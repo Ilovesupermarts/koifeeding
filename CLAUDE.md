@@ -1,0 +1,98 @@
+# CLAUDE.md — Co-Development Guide
+
+This repository is a meditative, top-down **Japanese Koi Feeding PWA** built with **Three.js + TypeScript + Vite (`vite-plugin-pwa`)**.
+It is designed for **mobile-first portrait & landscape play**: deep dark-olive natural garden pond, 6–10 serene Nishikigoi koi, floating lily pads, drifting autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves, GPU water ripples, and procedural Web Audio.
+
+---
+
+## Commands
+
+```bash
+npm install        # Install dependencies
+npm run dev        # Start local dev server (0.0.0.0 for LAN mobile testing)
+npm run typecheck  # Strict TypeScript check (tsc --noEmit)
+npm run build      # Typecheck + production bundle + PWA Service Worker (dist/)
+npm run preview    # Preview built PWA locally
+```
+
+---
+
+## Architecture & Module Map
+
+```text
+src/
+├── main.ts                      # Entry point: mounts PondEngine + HudOverlay + Vite HMR disposal
+├── config/pondConfig.ts         # Single source of truth for all tunable constants & MoodPreset palettes
+├── types/pond.ts                # Shared TS interfaces (MoodPreset, KoiVariety, Pellet, RippleImpulse, PondBounds)
+├── core/PondEngine.ts           # 2-pass renderer, pointer raycasting, mood lerping, resize & visibility pause
+├── water/
+│   ├── RippleSimulation.ts      # 384x384 GPU ping-pong 2D wave solver (auto HalfFloat -> UnsignedByte fallback)
+│   └── WaterSurface.ts          # Sobel-normal refractive water plane + procedural sky/canopy reflection map
+├── pond/
+│   └── PondBed.ts               # Dark-olive Voronoi river-stone & moss floor shader + cellular caustics
+├── koi/
+│   ├── KoiGeometry.ts           # Spline-skinned 3D koi mesh (body, gossamer fins, barbels) + curved shadow ribbon
+│   ├── KoiTextureGenerator.ts   # Organic 512x512 Nishikigoi painter (8 varieties) + procedural scale normal map
+│   ├── KoiMaterial.ts           # 12-joint Catmull-Rom world-space spine shader, scale normals, turbidity & curved shadows
+│   └── KoiSystem.ts             # Follow-the-leader 12-joint spine kinematics, burst-and-glide swimming & calm AI
+├── food/
+│   └── PelletSystem.ts          # Instanced tap/drag-scattered floating koi-esa pellets with airborne drop arcs
+├── foliage/
+│   └── PondFoliage.ts           # Mottled lily pads (+ lotus buds) & drifting autumn ginkgo/momiji + shadows
+├── effects/
+│   └── BubbleSystem.ts          # Pooled translucent surface gulp bubbles (InstancedMesh)
+├── audio/
+│   └── PondAudio.ts             # Zero-asset procedural Web Audio (ambient water hush, pellet plips, koi gulps)
+├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (fade-away hint, sound toggle, atmosphere & count popover)
+└── styles/main.css              # Mobile-first safe-area CSS, touch-action locks, matte dark-glass HUD
+```
+
+---
+
+## Critical Rendering & Coordinate Contracts
+
+Maintain these invariants when modifying shaders, geometry, or systems:
+
+1. **World Coordinate System**
+   - Water surface is strictly at `y = 0`.
+   - Pond bed lies around `y = -POND_CONFIG.bedDepth` (`-2.25`).
+   - Camera sits at `(0, 13.5, 0)` looking straight down `-Y` with `FOV = 34°`.
+   - Visible pond bounds (`PondBounds`) are computed dynamically from `aspect` on init and resize.
+
+2. **Two-Pass Render Pipeline (`PondEngine.renderFrame`)**
+   - **Pass 1 (`underwaterScene` -> `underwaterTarget`):** `PondBed`, `PondFoliage.shadowGroup`, `KoiSystem.group`.
+   - **Pass 2 (`surfaceScene` -> screen):** `WaterSurface` (refracts `underwaterTarget` using `RippleSimulation.texture` + `uEnvReflectMap`), then `PondFoliage.surfaceGroup`, `PelletSystem.mesh`, `BubbleSystem.mesh`.
+   - *Rule:* Anything **under** water (or shadows cast on the pond floor) goes into `underwaterScene`. Anything floating **on top** of water goes into `surfaceScene` (`y > 0`) so water refraction doesn't distort dry floating leaves/pellets.
+
+3. **Koi 12-Joint Spine Skinning <-> Geometry <-> Texture Contract**
+   - Each koi mesh sits at world origin `(0, 0, 0)` with `frustumCulled = false`; all vertices are deformed directly into world space along `uniform vec3 uSpinePos[12]` (snout `0` -> tail tip `11`) via Catmull-Rom interpolation in `KoiMaterial.ts`.
+   - `KoiSystem.ts` solves `baseSpine[0..11]` via follow-the-leader distance constraints with anatomically graded vertebral stiffness and angular bend limits, then writes `renderSpine[0..11]` (adding perpendicular subcarangiform wave undulation) shared by both the koi mesh and its curved shadow ribbon (`createKoiShadowGeometry`).
+   - Custom vertex attributes required by `KoiMaterial.ts`:
+     - `aSpine`: `0.0` (snout) -> `1.0` (caudal tail tip)
+     - `aFinMask`: `0.0` (opaque body) -> `1.0` (gossamer translucent fin)
+     - `aFinSide`: `-1.0` (left), `+1.0` (right), `0.0` (midline)
+     - `aFinSpan`: `0.0` (fin root) -> `1.0` (outer edge; drives dynamic braking flare & folding via `uFinFold`)
+   - UV layout shared by `KoiGeometry.ts` & `KoiTextureGenerator.ts` (`flipY = false`):
+     - `v ∈ [0.03, 0.72]`: body dorsal/flanks (`u = 0.5` is dorsal spine; seam hidden under belly).
+     - `v ∈ [0.76, 0.99]`: fin band (`0.76` root -> `0.99` gossamer edge).
+
+4. **Ripple Simulation Compatibility (`RippleSimulation.ts`)**
+   - Always probe HalfFloat FBO completeness on startup; when unavailable, `isEncoded === true` switches both `RippleSimulation` and `WaterSurface` to `[0..1]` biased UnsignedByte encoding (`raw * 2.0 - 1.0`).
+   - Never inject impulses faster than `maxImpulsesPerStep` without batching; `worldToRippleUv` accounts for the `-PI/2` X-rotation of `WaterSurface` (`v = 0.5 - z / waterSpanZ`).
+
+---
+
+## Mobile Performance Guidelines
+
+- Keep `renderer.setPixelRatio` capped at `POND_CONFIG.maxPixelRatio` (`2.0`).
+- Reuse shared geometries and `InstancedMesh` for stones, pellets, and bubbles—avoid per-frame allocations in `update()` loops.
+- Dispose every `BufferGeometry`, `Material`, `Texture`, and `WebGLRenderTarget` inside each subsystem's `dispose()` method (HMR relies on clean teardown).
+- Any new audio cue must stay inside `PondAudio.ts` and never load blocking network assets so offline PWA support stays intact.
+
+---
+
+## Conventions
+
+- TypeScript strict mode (`noUnusedLocals`, `noUnusedParameters`) must pass via `npm run typecheck`.
+- Centralize magic numbers and visual tuning palettes in `src/config/pondConfig.ts`.
+- See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for detailed subsystem behavior, AI state transitions, and shader uniform tables.

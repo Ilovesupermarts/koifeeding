@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="pondBg" cx="50%" cy="46%" r="58%">
+      <stop offset="0%" stop-color="#1d3222"/>
+      <stop offset="100%" stop-color="#0a140e"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#pondBg)"/>
+  <circle cx="256" cy="256" r="172" fill="none" stroke="#8aa892" stroke-opacity="0.16" stroke-width="5"/>
+  <circle cx="256" cy="256" r="126" fill="none" stroke="#8aa892" stroke-opacity="0.12" stroke-width="4"/>
+  <!-- Graceful stylized Kohaku koi silhouette -->
+  <path d="M188 158 C236 122 292 146 312 198 C332 250 326 316 286 356 C272 370 250 388 264 416 C236 402 222 374 226 346 C188 312 154 240 174 184 C178 172 182 163 188 158 Z" fill="#f7f4ec"/>
+  <!-- Red Kohaku crown & dorsal markings -->
+  <ellipse cx="222" cy="184" rx="22" ry="18" transform="rotate(-18 222 184)" fill="#df331b"/>
+  <path d="M208 232 C240 218 282 232 292 266 C272 288 232 286 206 266 Z" fill="#df331b"/>
+  <!-- Silky pectoral fins -->
+  <path d="M186 218 C142 226 128 262 152 280 C168 272 182 254 192 242 Z" fill="#f7f4ec" fill-opacity="0.72"/>
+  <path d="M294 188 C336 176 364 202 348 228 C330 226 312 216 298 208 Z" fill="#f7f4ec" fill-opacity="0.72"/>
+  <!-- Golden autumn ginkgo leaf accent -->
+  <path d="M352 332 C332 318 338 292 362 296 L368 308 L378 296 C400 296 402 322 380 336 L364 352 Z" fill="#ebc03c"/>
+</svg>

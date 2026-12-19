@@ -1,0 +1,92 @@
+import * as THREE from 'three';
+
+/** Visual lighting and atmosphere preset identifiers. */
+export type MoodId = 'morning' | 'overcast' | 'autumn' | 'lantern';
+
+/** Configuration for a lighting & water-color mood preset. */
+export interface MoodPreset {
+  readonly id: MoodId;
+  readonly label: string;
+  readonly jpLabel: string;
+  /** Deep pond absorption color (dark olive / moss green). */
+  readonly waterDeepColor: number;
+  /** Mid-depth water tint color. */
+  readonly waterShallowColor: number;
+  /** Ambient reflection tint for sky/canopy over the pond. */
+  readonly skyReflectColor: number;
+  /** Overhanging foliage reflection color. */
+  readonly canopyReflectColor: number;
+  /** Main directional sunlight / lantern color. */
+  readonly sunColor: number;
+  /** Sun direction vector (normalized in shader). */
+  readonly sunDirection: readonly [number, number, number];
+  /** Intensity of animated underwater caustics (0..1). */
+  readonly causticStrength: number;
+  /** Intensity of Fresnel surface reflection (0..1). */
+  readonly reflectionStrength: number;
+  /** Overall light multiplier on koi & foliage. */
+  readonly exposure: number;
+  /** Background color for clear & PWA theme. */
+  readonly backgroundColor: number;
+}
+
+/** Traditional Japanese Nishikigoi pattern varieties supported by the procedural texture generator. */
+export type KoiVariety =
+  | 'kohaku'
+  | 'sanke'
+  | 'showa'
+  | 'tancho'
+  | 'yamabuki'
+  | 'platinum'
+  | 'kiUtsuri'
+  | 'asagi';
+
+/** High-level behavioral state of an individual koi. */
+export type KoiBehaviorState = 'cruise' | 'approach' | 'feed' | 'dive';
+
+/** Runtime simulation state of a single floating food pellet. */
+export interface Pellet {
+  readonly id: number;
+  position: THREE.Vector3;
+  velocity: THREE.Vector2;
+  /** Height above water during initial toss arc (> 0 means airborne). */
+  airHeight: number;
+  /** Vertical speed while airborne. */
+  airVelocity: number;
+  /** True once pellet has splashed onto the water surface. */
+  landed: boolean;
+  /** Seconds elapsed since landing. */
+  age: number;
+  /** Radius in world units (expands slightly as it softens in water). */
+  radius: number;
+  /** Whether the pellet is currently active. */
+  alive: boolean;
+  /** Random bobbing phase. */
+  bobPhase: number;
+}
+
+/** Queued ripple impulse injected into the GPU wave simulation on the next tick. */
+export interface RippleImpulse {
+  /** Normalized UV X coordinate (0..1) on the pond water plane. */
+  u: number;
+  /** Normalized UV Y coordinate (0..1) on the pond water plane. */
+  v: number;
+  /** Normalized UV radius of the impulse. */
+  radius: number;
+  /** Signed displacement amplitude (positive = upward crest, negative = downward trough). */
+  strength: number;
+}
+
+/** Callback invoked when a koi gulps food at the surface. */
+export interface KoiGulpEvent {
+  readonly x: number;
+  readonly z: number;
+  readonly intensity: number;
+}
+
+/** Read-only snapshot of pond dimensions in world space. */
+export interface PondBounds {
+  readonly halfWidth: number;
+  readonly halfHeight: number;
+  readonly bedDepth: number;
+}

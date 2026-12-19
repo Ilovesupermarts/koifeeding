@@ -1,0 +1,157 @@
+import type { KoiVariety, MoodId, MoodPreset } from '../types/pond';
+
+/**
+ * Central configuration for the koi pond simulation.
+ * All spatial units are in arbitrary Three.js world meters:
+ * - Water surface lies at y = 0.
+ * - Pond bed lies around y = -2.2 (with gentle natural depth variation).
+ * - Camera looks straight down from y = +13.5 along -Y.
+ */
+export const POND_CONFIG = {
+  /** Camera vertical height above the water surface (world units). */
+  cameraHeight: 13.5,
+  /** Camera vertical field-of-view in degrees (narrow FOV keeps top-down view natural with subtle depth parallax). */
+  cameraFov: 34,
+  /** Average depth of the dark-olive pond bed below y = 0. */
+  bedDepth: 2.25,
+  /** Maximum device pixel ratio to protect mobile battery and thermals. */
+  maxPixelRatio: 2.0,
+
+  /** Water GPU ripple solver settings. */
+  ripple: {
+    /** High-definition square ping-pong FBO texture for crisp concentric capillary ripples. */
+    resolution: 384,
+    /** Wave propagation damping per simulation step (closer to 1 = longer lasting silky rings). */
+    damping: 0.989,
+    /** Fixed simulation step in seconds (60 Hz) for framerate-independent ripples. */
+    fixedStep: 1 / 60,
+    /** Maximum ripple impulses processed per simulation step. */
+    maxImpulsesPerStep: 20,
+    /** Subtle physically-grounded refraction UV offset on the water surface. */
+    refractionStrength: 0.018,
+  },
+
+  /** Calm, meditative koi school settings. */
+  koi: {
+    defaultCount: 8,
+    minCount: 6,
+    maxCount: 10,
+    /** Number of spine joints along each koi's flexible follow-the-leader body chain. */
+    spineSegments: 12,
+    /** Depth range for relaxed cruising (negative Y below water surface). */
+    cruiseDepthMin: -1.35,
+    cruiseDepthMax: -0.42,
+    /** Target Y when a koi rises to gulp a floating pellet. */
+    feedDepth: -0.07,
+    /** Relaxed cruising speed range (world units / sec). */
+    cruiseSpeedMin: 0.48,
+    cruiseSpeedMax: 0.78,
+    /** Feeding pursuit speed multiplier. */
+    pursuitSpeedMultiplier: 1.85,
+    /** Sensory distance at which a koi notices floating pellets. */
+    senseRadius: 5.0,
+    /** Distance from pellet where the koi triggers a surface gulp. */
+    gulpDistance: 0.26,
+    /** Soft personal space radius for natural jostling without hard clipping. */
+    separationRadius: 0.92,
+  },
+
+  /** Food pellet scatter & floating physics settings. */
+  pellets: {
+    maxActive: 90,
+    tapScatterMin: 3,
+    tapScatterMax: 6,
+    tapSpreadRadius: 0.58,
+    /** Lifetime in seconds before an uneaten pellet gently softens and sinks. */
+    maxAgeSeconds: 42,
+    /** Minimum time (ms) between drag-scatter spawns while finger slides. */
+    dragSpawnIntervalMs: 145,
+  },
+
+  /** Botanical surface elements (lily pads, ginkgo, momiji). */
+  foliage: {
+    lilyPadCount: 8,
+    ginkgoLeafCount: 5,
+    momijiLeafCount: 6,
+  },
+} as const;
+
+/** Curated Nishikigoi varieties for the initial calm school so every fish pops against dark-olive water. */
+export const DEFAULT_KOI_ROSTER: readonly KoiVariety[] = [
+  'kohaku',
+  'tancho',
+  'yamabuki',
+  'sanke',
+  'showa',
+  'kohaku',
+  'platinum',
+  'kiUtsuri',
+  'sanke',
+  'asagi',
+];
+
+/** Curated lighting moods tuned for a deeper dark-olive Japanese garden pond. */
+export const MOOD_PRESETS: Record<MoodId, MoodPreset> = {
+  overcast: {
+    id: 'overcast',
+    label: 'Zen Overcast',
+    jpLabel: '静寂の曇り',
+    waterDeepColor: 0x132419,
+    waterShallowColor: 0x26402b,
+    skyReflectColor: 0xa0b3a6,
+    canopyReflectColor: 0x1c2f20,
+    sunColor: 0xeaf2e8,
+    sunDirection: [0.32, 0.88, -0.35],
+    causticStrength: 0.26,
+    reflectionStrength: 0.22,
+    exposure: 1.04,
+    backgroundColor: 0x101f15,
+  },
+  morning: {
+    id: 'morning',
+    label: 'Morning Sun',
+    jpLabel: '朝陽',
+    waterDeepColor: 0x15291c,
+    waterShallowColor: 0x2c4b31,
+    skyReflectColor: 0xc5dcd3,
+    canopyReflectColor: 0x213824,
+    sunColor: 0xfff5dc,
+    sunDirection: [0.45, 0.82, -0.35],
+    causticStrength: 0.44,
+    reflectionStrength: 0.25,
+    exposure: 1.12,
+    backgroundColor: 0x122318,
+  },
+  autumn: {
+    id: 'autumn',
+    label: 'Autumn Gold',
+    jpLabel: '秋陽',
+    waterDeepColor: 0x182519,
+    waterShallowColor: 0x314226,
+    skyReflectColor: 0xdcc49a,
+    canopyReflectColor: 0x3d2a1b,
+    sunColor: 0xffd7a3,
+    sunDirection: [0.58, 0.68, -0.44],
+    causticStrength: 0.36,
+    reflectionStrength: 0.25,
+    exposure: 1.08,
+    backgroundColor: 0x142015,
+  },
+  lantern: {
+    id: 'lantern',
+    label: 'Evening Lantern',
+    jpLabel: '宵灯り',
+    waterDeepColor: 0x0b1610,
+    waterShallowColor: 0x192d20,
+    skyReflectColor: 0x354b4d,
+    canopyReflectColor: 0x0f1c16,
+    sunColor: 0xffbc75,
+    sunDirection: [-0.38, 0.78, 0.48],
+    causticStrength: 0.18,
+    reflectionStrength: 0.24,
+    exposure: 0.92,
+    backgroundColor: 0x09130e,
+  },
+};
+
+export const MOOD_ORDER: readonly MoodId[] = ['overcast', 'morning', 'autumn', 'lantern'];

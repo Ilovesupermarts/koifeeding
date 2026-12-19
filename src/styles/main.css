@@ -1,0 +1,258 @@
+:root {
+  --pond-bg: #0b1610;
+  --glass-bg: rgba(12, 22, 16, 0.56);
+  --glass-bg-hover: rgba(20, 35, 26, 0.72);
+  --glass-border: rgba(226, 236, 225, 0.14);
+  --glass-active: rgba(214, 189, 132, 0.22);
+  --text-primary: rgba(244, 246, 240, 0.92);
+  --text-muted: rgba(214, 224, 212, 0.62);
+  --accent-warm: #e2c07a;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--pond-bg);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Noto Sans JP', sans-serif;
+  color: var(--text-primary);
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#pond-root {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.pond-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* HUD Root sits transparently over pond without intercepting water taps. */
+.hud-root {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 20;
+}
+
+/* Quiet fade-away feeding invitation */
+.pond-hint {
+  position: absolute;
+  left: 50%;
+  bottom: calc(2.2rem + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.62rem 1.2rem;
+  border-radius: 999px;
+  background: rgba(9, 18, 13, 0.44);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(235, 242, 232, 0.11);
+  text-align: center;
+  transition: opacity 0.9s ease, transform 0.9s ease;
+  white-space: nowrap;
+}
+
+.pond-hint__jp {
+  font-family: 'Noto Serif JP', 'Hiragino Mincho ProN', Georgia, serif;
+  font-size: 0.78rem;
+  letter-spacing: 0.16em;
+  color: rgba(242, 232, 206, 0.88);
+}
+
+.pond-hint__en {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.pond-hint--hidden {
+  opacity: 0;
+  transform: translate(-50%, 10px);
+}
+
+/* Minimal corner controls */
+.hud-controls {
+  position: absolute;
+  right: calc(1rem + env(safe-area-inset-right, 0px));
+  bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+  display: flex;
+  gap: 0.5rem;
+  pointer-events: auto;
+}
+
+.hud-icon-btn {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: background-color 0.2s ease, transform 0.15s ease, border-color 0.2s ease;
+}
+
+.hud-icon-btn:hover {
+  background: var(--glass-bg-hover);
+}
+
+.hud-icon-btn:active {
+  transform: scale(0.94);
+}
+
+.hud-icon-btn--active {
+  border-color: rgba(226, 192, 122, 0.45);
+  color: var(--accent-warm);
+}
+
+/* Floating Atmosphere & Koi School Panel */
+.hud-panel {
+  position: absolute;
+  right: calc(1rem + env(safe-area-inset-right, 0px));
+  bottom: calc(4.2rem + env(safe-area-inset-bottom, 0px));
+  width: min(264px, calc(100vw - 2rem));
+  padding: 0.9rem;
+  border-radius: 16px;
+  background: rgba(10, 19, 14, 0.78);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+  pointer-events: auto;
+}
+
+.hud-panel__label {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+  margin-bottom: 0.55rem;
+}
+
+.hud-mood-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.45rem;
+  margin-bottom: 0.85rem;
+}
+
+.hud-mood-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.14rem;
+  padding: 0.52rem 0.65rem;
+  border-radius: 10px;
+  border: 1px solid rgba(235, 242, 232, 0.08);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.hud-mood-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.hud-mood-btn--active {
+  background: var(--glass-active);
+  border-color: rgba(226, 192, 122, 0.45);
+}
+
+.hud-mood-btn__title {
+  font-size: 0.76rem;
+  font-weight: 500;
+}
+
+.hud-mood-btn__jp {
+  font-family: 'Noto Serif JP', 'Hiragino Mincho ProN', Georgia, serif;
+  font-size: 0.66rem;
+  color: var(--text-muted);
+}
+
+.hud-koi-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 0.65rem;
+  border-top: 1px solid rgba(235, 242, 232, 0.08);
+}
+
+.hud-koi-row .hud-panel__label {
+  margin-bottom: 0;
+}
+
+.hud-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+
+.hud-step-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-primary);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hud-step-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.hud-step-value {
+  min-width: 1.4rem;
+  text-align: center;
+  font-size: 0.85rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}

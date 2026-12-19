@@ -1,0 +1,22 @@
+{
+  "name": "koifeeding",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Meditative top-down Three.js Japanese koi pond feeding PWA",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "^0.172.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.172.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "vite-plugin-pwa": "^0.21.1"
+  }
+}

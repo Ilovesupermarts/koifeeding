@@ -1,0 +1,150 @@
+import * as THREE from 'three';
+
+interface BubbleParticle {
+  x: number;
+  z: number;
+  vx: number;
+  vz: number;
+  age: number;
+  lifetime: number;
+  baseScale: number;
+  alive: boolean;
+}
+
+/**
+ * Lightweight pooled translucent surface bubbles & foam rings spawned when a koi
+ * gulps floating food at the water surface.
+ */
+export class BubbleSystem {
+  public readonly mesh: THREE.InstancedMesh;
+  private readonly material: THREE.MeshBasicMaterial;
+  private readonly texture: THREE.CanvasTexture;
+  private readonly pool: BubbleParticle[] = [];
+  private readonly dummy = new THREE.Object3D();
+  private readonly maxCount = 64;
+
+  constructor() {
+    this.texture = this.createBubbleRingTexture();
+    const geometry = new THREE.PlaneGeometry(0.11, 0.11);
+    geometry.rotateX(-Math.PI / 2);
+
+    this.material = new THREE.MeshBasicMaterial({
+      map: this.texture,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    });
+
+    this.mesh = new THREE.InstancedMesh(geometry, this.material, this.maxCount);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.count = 0;
+    this.mesh.renderOrder = 15;
+
+    for (let i = 0; i < this.maxCount; i++) {
+      this.pool.push({
+        x: 0,
+        z: 0,
+        vx: 0,
+        vz: 0,
+        age: 0,
+        lifetime: 1,
+        baseScale: 1,
+        alive: false,
+      });
+    }
+  }
+
+  /** Spawns a tiny cluster of 3–6 bubbles at a koi surface gulp location. */
+  public spawnGulpBurst(worldX: number, worldZ: number, intensity = 1): void {
+    const count = 3 + Math.floor(Math.random() * 4);
+    let spawned = 0;
+
+    for (const b of this.pool) {
+      if (b.alive) continue;
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.random() * 0.14;
+      b.x = worldX + Math.cos(a) * r;
+      b.z = worldZ + Math.sin(a) * r;
+      b.vx = Math.cos(a) * (0.08 + Math.random() * 0.16) * intensity;
+      b.vz = Math.sin(a) * (0.08 + Math.random() * 0.16) * intensity;
+      b.age = 0;
+      b.lifetime = 0.75 + Math.random() * 1.15;
+      b.baseScale = (0.45 + Math.random() * 0.75) * intensity;
+      b.alive = true;
+      spawned++;
+      if (spawned >= count) break;
+    }
+  }
+
+  public update(deltaSeconds: number): void {
+    const dt = Math.min(deltaSeconds, 0.05);
+    let visibleCount = 0;
+
+    for (const b of this.pool) {
+      if (!b.alive) continue;
+      b.age += dt;
+      if (b.age >= b.lifetime) {
+        b.alive = false;
+        continue;
+      }
+
+      b.vx *= 1 - dt * 2.4;
+      b.vz *= 1 - dt * 2.4;
+      b.x += b.vx * dt;
+      b.z += b.vz * dt;
+
+      const t = b.age / b.lifetime;
+      // Smoothly swell then shrink/pop at the end.
+      const envelope = Math.sin(Math.min(t * 5, 1) * Math.PI * 0.5) * (1 - Math.pow(t, 2.2));
+      const scale = Math.max(0.001, b.baseScale * (0.7 + t * 0.55) * envelope);
+
+      this.dummy.position.set(b.x, 0.022, b.z);
+      this.dummy.rotation.set(0, 0, 0);
+      this.dummy.scale.setScalar(scale);
+      this.dummy.updateMatrix();
+      this.mesh.setMatrixAt(visibleCount, this.dummy.matrix);
+      visibleCount++;
+    }
+
+    this.mesh.count = visibleCount;
+    if (visibleCount > 0) {
+      this.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+
+  public dispose(): void {
+    this.mesh.geometry.dispose();
+    this.material.dispose();
+    this.texture.dispose();
+  }
+
+  private createBubbleRingTexture(): THREE.CanvasTexture {
+    const size = 64;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
+
+    ctx.clearRect(0, 0, size, size);
+    const c = size / 2;
+
+    // Soft glass-like translucent water bubble dome + delicate rim & tiny sky glint.
+    const fillGrad = ctx.createRadialGradient(c, c, size * 0.1, c, c, size * 0.38);
+    fillGrad.addColorStop(0.0, 'rgba(220, 236, 226, 0.05)');
+    fillGrad.addColorStop(0.75, 'rgba(225, 240, 232, 0.22)');
+    fillGrad.addColorStop(0.95, 'rgba(240, 248, 244, 0.55)');
+    fillGrad.addColorStop(1.0, 'rgba(240, 248, 244, 0.0)');
+    ctx.fillStyle = fillGrad;
+    ctx.beginPath();
+    ctx.arc(c, c, size * 0.38, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+    ctx.beginPath();
+    ctx.arc(c - size * 0.11, c - size * 0.11, size * 0.065, 0, Math.PI * 2);
+    ctx.fill();
+
+    return new THREE.CanvasTexture(canvas);
+  }
+}
