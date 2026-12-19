@@ -9,6 +9,13 @@ export const KOI_UNIT_LENGTH = 1.78;
 /** aSpine where the fusiform body ends (slender caudal peduncle). */
 export const KOI_BODY_SPINE_END = 0.69;
 
+/**
+ * Resting roll (radians) of the upright caudal fin about the body axis. A real koi tail is a
+ * vertical fin (upper & lower lobe); seen straight from above it would be a line, so a gentle
+ * roll (animated around this value in `KoiMaterial.ts`) lets the fork read as a narrow streamer.
+ */
+export const KOI_CAUDAL_ROLL = 0.6;
+
 /** aSpine where the caudal fin root starts (tucked just inside the peduncle). */
 const TAIL_SPINE_START = 0.655;
 
@@ -530,6 +537,8 @@ export function createKoiGeometry(): THREE.BufferGeometry {
 
   // =========================================================================
   // 6. Long, Deeply Forked Flowing Caudal (Tail) Fin (aSpine in [0.655, 1.0])
+  //    Built UPRIGHT: local y holds the signed vertical lobe height (+ upper lobe, - lower lobe).
+  //    The shader rolls it about the body axis and adds the lagging flutter.
   // =========================================================================
   const addCaudalFin = () => {
     const segLen = 22;
@@ -540,14 +549,14 @@ export function createKoiGeometry(): THREE.BufferGeometry {
     for (let il = 0; il <= segLen; il++) {
       const sl = il / segLen;
       for (let is = 0; is <= segSpread; is++) {
-        const ss = (is / segSpread) * 2 - 1; // -1 (left outer lobe) .. +1 (right outer lobe)
+        const ss = (is / segSpread) * 2 - 1; // -1 (lower lobe edge) .. +1 (upper lobe edge)
         const a = Math.abs(ss);
 
         // Trailing-edge profile: deep, gently curved V-notch rising to long, softly pointed lobes.
         let lengthFactor: number;
         if (a <= 0.8) {
           const s = a / 0.8;
-          lengthFactor = 0.56 + 0.44 * (0.5 * Math.pow(s, 1.15) + 0.5 * (1 - Math.pow(1 - s, 2.0)));
+          lengthFactor = 0.6 + 0.4 * (0.5 * Math.pow(s, 1.15) + 0.5 * (1 - Math.pow(1 - s, 2.0)));
         } else {
           const s = (a - 0.8) / 0.2;
           lengthFactor = 1.0 - 0.13 * s * s;
@@ -556,18 +565,19 @@ export function createKoiGeometry(): THREE.BufferGeometry {
         // Each column is a straight fin ray fanning out from the peduncle.
         const r = sl * lengthFactor;
         const spine = TAIL_SPINE_START + r * tailSpan;
-        const halfSpread = 0.036 + 0.25 * Math.pow(r, 0.85);
-        // Lobes flare outward toward their tips like silk streamers.
-        const flare = Math.sign(ss) * 0.032 * r * r * Math.pow(a, 1.5);
-        const lx = ss * halfSpread + flare;
-        // Thin membrane with a soft longitudinal cup so the tail catches 3D light.
-        const ly = 0.006 + a * a * 0.014 * r - r * 0.006;
+        // Vertical half-height: slender at the peduncle, opening to tall swept-back lobes.
+        const halfSpread = 0.03 + 0.17 * Math.pow(r, 0.85);
+        // Lobes flare apart toward their tips like silk streamers.
+        const flare = Math.sign(ss) * 0.026 * r * r * Math.pow(a, 1.5);
+        const ly = ss * halfSpread + flare;
+        // Slight lateral cup of the membrane (lobe edges curl the same way) so it catches light.
+        const lx = a * a * r * 0.012;
 
         const uvU = THREE.MathUtils.lerp(0.36, 0.64, is / segSpread);
         const uvV = THREE.MathUtils.lerp(0.768, 0.982, sl);
         const finMask = 0.3 + 0.7 * sl;
 
-        pushVertex(lx, ly, 0, ss * 0.06, 0.99, 0, uvU, uvV, spine, finMask, KOI_PART.caudal, r);
+        pushVertex(lx, ly, 0, 0.32, 0.95, 0, uvU, uvV, spine, finMask, KOI_PART.caudal, r);
       }
     }
 
@@ -660,8 +670,8 @@ export function createKoiShadowGeometry(): THREE.BufferGeometry {
       bodyW = koiBodyHalfWidth(s / KOI_BODY_SPINE_END) * 1.4;
     } else {
       const sl = (s - KOI_BODY_SPINE_END) / (1 - KOI_BODY_SPINE_END);
-      // Translucent tail casts a lighter, narrower shadow that fades toward the forked tips.
-      bodyW = THREE.MathUtils.lerp(0.055, 0.2, sl);
+      // Upright tail casts only a narrow streak of shadow that fades toward the forked tips.
+      bodyW = THREE.MathUtils.lerp(0.05, 0.11, sl);
     }
     const pectoralBoost = Math.exp(-Math.pow((s - 0.2) / 0.07, 2)) * 0.17;
     const pelvicBoost = Math.exp(-Math.pow((s - 0.41) / 0.04, 2)) * 0.05;

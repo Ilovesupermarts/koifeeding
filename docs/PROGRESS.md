@@ -28,6 +28,13 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 
 ## Log
 
+### 2026-12-19 — Caudal fin rebuilt upright (correct top-down perspective)  (Claude Code, branch `claude/hopeful-brown-ozm5ou`)
+- **What:** The tail had been modelled as a flat horizontal fan (like a whale fluke). A koi's tail fin is upright, with an upper and a lower lobe, so from above it should read as a narrow forked streamer, as in the user's references. Rebuilt the caudal fin as an upright fin rolled about the body axis by `KOI_CAUDAL_ROLL` (0.6 rad, twisting ±0.12 rad with each stroke) so the fork shows from above. It keeps the lagging lateral flutter and the independent lobe ripple, and the lobes close slightly on fast rushes. Lobe height 0.03→0.20, fork center at 60% length. The pond-bed shadow under the tail is now a narrow streak.
+- **Files:** `src/koi/KoiGeometry.ts`, `src/koi/KoiMaterial.ts`.
+- **Contracts:** caudal vertices (`aFinSide = 0.5`) now store the signed vertical lobe height in local `y` (+ upper lobe); the shader applies the roll. New export `KOI_CAUDAL_ROLL`. ARCHITECTURE.md updated.
+- **Verification:** `npm run build` ✅; headless Chromium preview close-ups at two tail-stroke phases, plus the full app at 430×932.
+- **Follow-ups:** none.
+
 ### 2026-12-19 — Reference-faithful koi anatomy: head, eyes, mouth, fins & flowing tail  (Claude Code, branch `claude/hopeful-brown-ozm5ou`)
 - **What:** Reshaped the koi to match the user's reference images. Slimmer, longer body (about 4.2:1) built from monotone-cubic profiles (no flat spots in the outline), with a rounded protruding mouth that flows into a broad head. New 3D bead eyes that bulge past the head outline so they read from above (painted pupil, gold/silver iris, glossy catchlight). The mouth opens into a dark "O" with pouting lips (`uMouthOpen`), driven by breathing, rhythmic suction near food, and a gape on each gulp. Barbels now sweep forward from the lip corners. Pectoral/pelvic fins are rounded fans with radiating rays. The caudal fin is long (≈35% of length), deeply forked, with flared lobes and a lagging flutter and lobe ripple. All fins fade to sheer, see-through edges with a pale rim. The dorsal crest is now a faint ridge. The peduncle tapers into the tail root.
 - **Files:** `src/koi/KoiGeometry.ts`, `src/koi/KoiMaterial.ts`, `src/koi/KoiTextureGenerator.ts`, `src/koi/KoiSystem.ts`.

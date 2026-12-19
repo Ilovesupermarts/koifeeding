@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { MoodPreset } from '../types/pond';
-import { KOI_MOUTH_CENTER } from './KoiGeometry';
+import { KOI_CAUDAL_ROLL, KOI_MOUTH_CENTER } from './KoiGeometry';
 
 const SPINE_NODES = POND_CONFIG.koi.spineSegments;
 
@@ -104,14 +104,19 @@ const KOI_VERTEX = /* glsl */ `
       // Soft trailing-edge ripple across the membrane.
       ly += sin(uFinRowPhase * 1.7 + uv.x * 40.0) * 0.004 * aFinSpan * aFinSpan;
     } else if (abs(aFinSide - 0.5) < 0.1) {
-      // Caudal fin: silky lagging flutter that trails the body wave, lobes rippling independently.
+      // Caudal fin: an UPRIGHT fin (ly = signed lobe height). Roll it about the body axis so the
+      // fork reads from above as a narrow streamer, twisting with each tail stroke, then add a
+      // silky lateral lag that trails the body wave with the lobes rippling independently.
       float r = aFinSpan;
-      float lobe = sign(lx) * smoothstep(0.0, 0.12, abs(lx));
-      lx *= 1.0 - uFinFold * 0.14 * r;
-      lx += sin(uTailFlutterPhase - r * 2.6 - 0.7) * 0.060 * r * r;
-      lx += sin(uTailFlutterPhase * 1.35 - r * 5.2 + lobe * 1.4) * 0.016 * r * r;
-      ly += sin(uTailFlutterPhase * 1.2 - r * 6.0 + lx * 16.0) * 0.020 * r * r;
-      spineSample = clamp(spineSample - abs(sin(uTailFlutterPhase - r * 2.6 - 0.7)) * 0.012 * r * r, 0.0, 1.0);
+      float h = ly * (1.0 - uFinFold * 0.16 * r);
+      float lobe = sign(h) * smoothstep(0.0, 0.06, abs(h));
+      float stroke = sin(uTailFlutterPhase - r * 2.6 - 0.7);
+      float roll = ${KOI_CAUDAL_ROLL.toFixed(3)} + 0.12 * sin(uTailFlutterPhase - r * 1.8 - 1.2);
+      lx = lx + sin(roll) * h;
+      ly = cos(roll) * h;
+      lx += stroke * 0.060 * r * r;
+      lx += sin(uTailFlutterPhase * 1.35 - r * 5.2 + lobe * 1.4) * 0.014 * r * r;
+      spineSample = clamp(spineSample - abs(stroke) * 0.012 * r * r, 0.0, 1.0);
     } else if (abs(aFinSide - 0.25) < 0.1) {
       // Delicate lateral ribbon sway along the dorsal crest so it reads gracefully from top-down.
       lx += sin(uTailFlutterPhase - aSpine * 4.4) * 0.020 * aFinSpan;
