@@ -97,3 +97,14 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 - TypeScript strict mode (`noUnusedLocals`, `noUnusedParameters`) must pass via `npm run typecheck`.
 - Centralize magic numbers and visual tuning palettes in `src/config/pondConfig.ts`.
 - See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for detailed subsystem behavior, AI state transitions, and shader uniform tables.
+
+---
+
+## Co-Development Protocol (Claude Code + Gemini)
+
+This app is co-developed by **Claude Code** (reads `CLAUDE.md`) and **Gemini** (reads `GEMINI.md`). Both agents must stay in sync:
+
+1. **Start of session:** read this file, `docs/ARCHITECTURE.md`, and `docs/PROGRESS.md`; run `git status`, `git log -n 10 --oneline`, `git show --stat HEAD`, and `git fetch` to pick up the other agent's work.
+2. **Every feature/fix/refactor:** add a dated entry at the top of the Log in [docs/PROGRESS.md](./docs/PROGRESS.md) (agent, branch, what, files, contract changes, verification, follow-ups) and refresh its "Current State" snapshot — in the same commit as the code.
+3. **Contract or architecture changes:** update `docs/ARCHITECTURE.md`, and apply the same edit to **both** `CLAUDE.md` and `GEMINI.md` (they must stay content-identical apart from their title line).
+4. Run `npm run build` before committing and record the result in the progress entry.
