@@ -1,7 +1,10 @@
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+const base = process.env.VITE_BASE_PATH ?? '/';
+
 export default defineConfig({
+  base,
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
@@ -10,12 +13,12 @@ export default defineConfig({
         name: 'Koi Pond — Meditative Feeding',
         short_name: 'Koi Pond',
         description: 'A realistic, meditative top-down Japanese garden koi pond. Tap the water to feed the koi.',
-        theme_color: '#0e1712',
-        background_color: '#0e1712',
+        theme_color: '#101f15',
+        background_color: '#101f15',
         display: 'standalone',
         orientation: 'any',
-        start_url: '/',
-        scope: '/',
+        start_url: base,
+        scope: base,
         icons: [
           {
             src: 'pwa-192.png',

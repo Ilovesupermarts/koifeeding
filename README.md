@@ -14,6 +14,11 @@ A realistic, therapeutic top-down Japanese garden koi pond designed as an instal
 
 ## Quick Start
 
+Live PWA (deployed automatically via GitHub Pages on push to `main`):
+https://ilovesupermarts.github.io/koifeeding/
+
+Or run locally:
+
 ```bash
 npm install
 npm run dev
