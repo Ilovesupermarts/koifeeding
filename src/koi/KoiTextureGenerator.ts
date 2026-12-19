@@ -5,8 +5,32 @@ import { KOI_DETAIL_UV } from './KoiGeometry';
 const TEX_SIZE = 1024;
 const BODY_END_V = 0.745;
 const SCALE_START_V = 0.19;
-const SCALE_STEP_X = 36;
-const SCALE_STEP_Y = 25;
+/**
+ * Scale lattice in texture pixels. Texture u wraps the body circumference (~0.83 world units) while v
+ * runs the body length (~1.78 world units per v), so a 30 x 17 px cell is a roughly round ~0.026-unit
+ * scale in world space, giving ~33 rows nose-to-peduncle, like a real koi.
+ */
+const SCALE_STEP_X = 30;
+const SCALE_STEP_Y = 17;
+
+/** Deterministic per-scale jitter shared by the color texture and the normal map so they stay aligned. */
+function scaleCell(row: number, col: number): { cx: number; cy: number; vary: number } {
+  const h = (n: number) => {
+    const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+    return x - Math.floor(x);
+  };
+  const seed = row * 197 + col * 61;
+  return {
+    cx: col * SCALE_STEP_X + (row % 2) * SCALE_STEP_X * 0.5 + (h(seed) - 0.5) * SCALE_STEP_X * 0.1,
+    cy: Math.floor(TEX_SIZE * SCALE_START_V) + row * SCALE_STEP_Y + (h(seed + 7) - 0.5) * SCALE_STEP_Y * 0.1,
+    vary: h(seed + 13),
+  };
+}
+
+/** Rows fade in just behind the gill plate so scales never start at a hard line. */
+function scaleRowFade(row: number): number {
+  return Math.min(1, (row + 1) / 4);
+}
 
 /** Fin band sub-regions matching `KoiGeometry.ts` (geometry spans v in [0.768, 0.982]). */
 /** Detail patch strip (eye, mouth interior, barbels) between body and fin bands. */
@@ -39,23 +63,26 @@ export function createKoiScaleNormalMap(): THREE.CanvasTexture {
   const bodyEndY = Math.floor(size * BODY_END_V);
   const scaleStartY = Math.floor(size * SCALE_START_V);
 
-  // Overlapping convex carp scale domes behind the gill plate (v > 0.212).
-  for (let row = 0; scaleStartY + row * SCALE_STEP_Y < bodyEndY; row++) {
-    const cy = scaleStartY + row * SCALE_STEP_Y;
-    const offsetX = (row % 2) * (SCALE_STEP_X * 0.5);
-    for (let x = -SCALE_STEP_X; x < size + SCALE_STEP_X; x += SCALE_STEP_X) {
-      const cx = x + offsetX;
+  // Very gentle overlapping scale relief: each scale rises softly toward its free rear edge,
+  // then drops in a faint step onto the next scale. Kept subtle so the koi reads as smooth & glossy.
+  for (let row = 0; scaleStartY + row * SCALE_STEP_Y < bodyEndY + SCALE_STEP_Y; row++) {
+    const fade = scaleRowFade(row);
+    for (let col = -1; col * SCALE_STEP_X < size + SCALE_STEP_X; col++) {
+      const { cx, cy } = scaleCell(row, col);
+      if (cy > bodyEndY + 4) continue;
       ctx.save();
       ctx.translate(cx, cy);
-      ctx.scale(1.0, SCALE_STEP_Y / SCALE_STEP_X);
-      const r = SCALE_STEP_X * 0.58;
-      const grad = ctx.createRadialGradient(0, -3, 2, 0, 0, r);
-      grad.addColorStop(0.0, 'rgba(128, 158, 255, 0.78)');
-      grad.addColorStop(0.62, 'rgba(138, 118, 242, 0.52)');
-      grad.addColorStop(1.0, 'rgba(112, 92, 218, 0.0)');
+      ctx.scale(1.0, (SCALE_STEP_Y * 0.62) / (SCALE_STEP_X * 0.6));
+      const r = SCALE_STEP_X * 0.6;
+      const grad = ctx.createRadialGradient(0, -r * 0.35, 1, 0, 0, r);
+      grad.addColorStop(0.0, `rgba(128, 128, 255, 0)`);
+      grad.addColorStop(0.7, `rgba(128, 144, 252, ${(0.22 * fade).toFixed(3)})`);
+      grad.addColorStop(0.92, `rgba(128, 112, 250, ${(0.2 * fade).toFixed(3)})`);
+      grad.addColorStop(1.0, 'rgba(128, 128, 255, 0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.arc(0, 0, r, 0.05 * Math.PI, 0.95 * Math.PI);
+      ctx.closePath();
       ctx.fill();
       ctx.restore();
     }
@@ -282,9 +309,9 @@ export function generateKoiTexture(variety: KoiVariety, seed: number): THREE.Can
         ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
         ctx.fill();
 
-        // Crisp pale reticulated net border along rear crescent of each scale.
+        // Fine pale reticulated net border along rear crescent of each scale.
         ctx.strokeStyle = netLineColor;
-        ctx.lineWidth = 3.2;
+        ctx.lineWidth = 2.0;
         ctx.beginPath();
         ctx.ellipse(cx, cy, rx * 0.96, ry * 0.96, 0, 0.08 * Math.PI, 0.92 * Math.PI);
         ctx.stroke();
@@ -538,58 +565,59 @@ export function generateKoiTexture(variety: KoiVariety, seed: number): THREE.Can
   }
 
   // =========================================================================
-  // 3. Crisp Imbricated Carp Scales ("Fukurin") Over Body Torso (v >= 0.212)
+  // 3. Fine, Soft Overlapping Carp Scales ("Fukurin") Over the Body (v >= SCALE_START_V)
+  //    Real koi scales read as a delicate reticulated sheen, not outlined plates: each scale gets a
+  //    faint soft shadow along its free rear edge plus a gentle highlight, with slight per-scale variation.
   // =========================================================================
-  // Note: Asagi already has its crisp custom netted blue blanket; still add subtle scales on its red flanks.
+  const scaleLook = (() => {
+    switch (variety) {
+      case 'yamabuki':
+        return { edge: '150, 92, 10', edgeA: 0.2, sheen: '255, 244, 190', sheenA: 0.2 };
+      case 'platinum':
+        return { edge: '120, 136, 152', edgeA: 0.16, sheen: '255, 255, 255', sheenA: 0.26 };
+      case 'showa':
+      case 'shiroUtsuri':
+      case 'kiUtsuri':
+        return { edge: '0, 0, 0', edgeA: 0.16, sheen: '210, 222, 234', sheenA: 0.07 };
+      case 'goshiki':
+        return { edge: '14, 18, 26', edgeA: 0.2, sheen: '200, 214, 228', sheenA: 0.08 };
+      default:
+        return { edge: '96, 72, 66', edgeA: 0.085, sheen: '255, 255, 255', sheenA: 0.09 };
+    }
+  })();
+
   ctx.save();
-  for (let row = 0; scaleStartY + row * SCALE_STEP_Y < bodyEndY; row++) {
-    const y = scaleStartY + row * SCALE_STEP_Y;
-    const offsetX = (row % 2) * (SCALE_STEP_X * 0.5);
-    for (let x = -SCALE_STEP_X; x < size + SCALE_STEP_X; x += SCALE_STEP_X) {
-      const cx = x + offsetX;
-      if (variety === 'asagi' && cx > size * 0.36 && cx < size * 0.64) {
-        continue;
-      }
+  ctx.lineCap = 'round';
+  for (let row = 0; scaleStartY + row * SCALE_STEP_Y < bodyEndY + SCALE_STEP_Y; row++) {
+    const fade = scaleRowFade(row);
+    for (let col = -1; col * SCALE_STEP_X < size + SCALE_STEP_X; col++) {
+      const { cx, cy, vary } = scaleCell(row, col);
+      if (cy > bodyEndY + 4) continue;
+      if (variety === 'asagi' && cx > size * 0.36 && cx < size * 0.64) continue;
 
-      const rx = SCALE_STEP_X * 0.51;
-      const ry = SCALE_STEP_Y * 0.60;
+      const k = fade * (0.65 + 0.35 * vary);
+      const rx = SCALE_STEP_X * 0.6;
+      const ry = SCALE_STEP_Y * 0.62;
 
-      // Scale rear-pocket border line tuned per variety for reference-grade crispness.
-      if (variety === 'yamabuki') {
-        ctx.strokeStyle = 'rgba(164, 98, 8, 0.56)';
-        ctx.lineWidth = 2.4;
-      } else if (variety === 'platinum') {
-        ctx.strokeStyle = 'rgba(132, 148, 162, 0.52)';
-        ctx.lineWidth = 2.1;
-      } else if (variety === 'showa' || variety === 'shiroUtsuri' || variety === 'kiUtsuri') {
-        ctx.strokeStyle = 'rgba(195, 208, 220, 0.22)';
-        ctx.lineWidth = 1.6;
-      } else if (variety === 'goshiki') {
-        ctx.strokeStyle = 'rgba(20, 26, 34, 0.34)';
-        ctx.lineWidth = 1.8;
-      } else if (variety === 'tancho' || variety === 'shiroBekko') {
-        ctx.strokeStyle = 'rgba(140, 152, 164, 0.36)';
-        ctx.lineWidth = 1.6;
-      } else {
-        // Kohaku, Sanke, Asagi red flanks
-        ctx.strokeStyle = 'rgba(62, 46, 40, 0.22)';
-        ctx.lineWidth = 1.5;
-      }
-
+      // Soft sheen across the exposed rear half of the scale.
+      const sg = ctx.createRadialGradient(cx, cy + ry * 0.35, 0.5, cx, cy + ry * 0.2, rx * 0.95);
+      sg.addColorStop(0.0, `rgba(${scaleLook.sheen}, ${(scaleLook.sheenA * k).toFixed(3)})`);
+      sg.addColorStop(1.0, `rgba(${scaleLook.sheen}, 0)`);
+      ctx.fillStyle = sg;
       ctx.beginPath();
-      ctx.ellipse(cx, y, rx, ry, 0, 0.12 * Math.PI, 0.88 * Math.PI);
+      ctx.ellipse(cx, cy, rx, ry, 0, 0.0, Math.PI);
+      ctx.fill();
+
+      // Faint diffuse shadow just behind the free edge (wide & light) + a hairline edge.
+      ctx.strokeStyle = `rgba(${scaleLook.edge}, ${(scaleLook.edgeA * 0.45 * k).toFixed(3)})`;
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + 1.2, rx, ry, 0, 0.16 * Math.PI, 0.84 * Math.PI);
       ctx.stroke();
-
-      // Luminous inner scale highlight crest (stronger on metallic Ogon varieties).
-      ctx.strokeStyle =
-        variety === 'yamabuki'
-          ? 'rgba(255, 246, 178, 0.52)'
-          : variety === 'platinum'
-            ? 'rgba(255, 255, 255, 0.65)'
-            : 'rgba(255, 255, 255, 0.18)';
-      ctx.lineWidth = variety === 'yamabuki' || variety === 'platinum' ? 1.8 : 1.1;
+      ctx.strokeStyle = `rgba(${scaleLook.edge}, ${(scaleLook.edgeA * k).toFixed(3)})`;
+      ctx.lineWidth = 1.0;
       ctx.beginPath();
-      ctx.ellipse(cx, y - 2.5, rx * 0.78, ry * 0.74, 0, 0.20 * Math.PI, 0.80 * Math.PI);
+      ctx.ellipse(cx, cy, rx, ry, 0, 0.2 * Math.PI, 0.8 * Math.PI);
       ctx.stroke();
     }
   }

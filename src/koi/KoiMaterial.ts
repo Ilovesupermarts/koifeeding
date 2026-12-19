@@ -222,7 +222,11 @@ const KOI_FRAGMENT = /* glsl */ `
     vec3 T = normalize(vTangent - Nbase * dot(vTangent, Nbase));
     vec3 B = normalize(cross(Nbase, T));
     vec3 mapN = texture2D(uScaleNormalMap, vUv).xyz * 2.0 - 1.0;
-    float bumpStrength = mix(0.42, 0.16, finFlat) * (1.0 - deepMurk * 0.60) * (1.0 - vEye);
+    // Scales are tiny on screen at normal pond zoom: fade their relief as texels shrink below a pixel
+    // so the body reads as smooth wet skin with a soft sheen instead of a crosshatched mesh.
+    float texelsPerPixel = max(fwidth(vUv.x), fwidth(vUv.y)) * 1024.0;
+    float scaleDetail = 1.0 - smoothstep(1.2, 3.2, texelsPerPixel) * 0.75;
+    float bumpStrength = mix(0.2 * scaleDetail, 0.16, finFlat) * (1.0 - deepMurk * 0.60) * (1.0 - vEye);
     vec3 N = normalize(Nbase + (B * mapN.x + T * mapN.y) * bumpStrength);
 
     vec3 L = normalize(uSunDir);

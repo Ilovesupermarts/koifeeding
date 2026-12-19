@@ -28,6 +28,19 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 
 ## Log
 
+### 2026-12-19 — Fine, soft koi scales (no more armour-plate look)  (Claude Code, branch `claude/hopeful-brown-ozm5ou`)
+- **What:** The scales read like armadillo plates: large cells, thick dark outlines, strong raised domes in the normal map, and perfectly regular rows. Changes:
+  - Smaller, roughly round scales (30×17 px lattice ≈ 0.026 world units, ~33 rows), sized from the body's u/v world scale.
+  - Faint, soft edge shadows plus a gentle sheen on each scale, varied slightly per scale by a shared deterministic jitter so the color texture and normal map stay aligned.
+  - Rows fade in behind the gills instead of starting at a hard line.
+  - Much gentler normal-map relief (body bump 0.42 → 0.2).
+  - Relief fades further when scales shrink below a pixel on screen (`fwidth`), so koi look like smooth, wet skin at normal pond zoom.
+  - Asagi/Goshiki net lines thinned to match.
+- **Files:** `src/koi/KoiTextureGenerator.ts`, `src/koi/KoiMaterial.ts`.
+- **Contracts:** none.
+- **Verification:** `npm run build` ✅; headless Chromium preview close-ups (Sanke, Kohaku, Showa, Platinum, Asagi) and the full app at 430×932 (2× crop).
+- **Follow-ups:** none.
+
 ### 2026-12-19 — Caudal fin rebuilt upright (correct top-down perspective)  (Claude Code, branch `claude/hopeful-brown-ozm5ou`)
 - **What:** The tail had been modelled as a flat horizontal fan (like a whale fluke). A koi's tail fin is upright, with an upper and a lower lobe, so from above it should read as a narrow forked streamer, as in the user's references. Rebuilt the caudal fin as an upright fin rolled about the body axis by `KOI_CAUDAL_ROLL` (0.6 rad, twisting ±0.12 rad with each stroke) so the fork shows from above. It keeps the lagging lateral flutter and the independent lobe ripple, and the lobes close slightly on fast rushes. Lobe height 0.03→0.20, fork center at 60% length. The pond-bed shadow under the tail is now a narrow streak.
 - **Files:** `src/koi/KoiGeometry.ts`, `src/koi/KoiMaterial.ts`.
