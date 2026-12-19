@@ -33,7 +33,7 @@ export const POND_CONFIG = {
 
   /** Calm, meditative koi school settings. */
   koi: {
-    defaultCount: 8,
+    defaultCount: 10,
     minCount: 6,
     maxCount: 10,
     /** Number of spine joints along each koi's flexible follow-the-leader body chain. */
@@ -76,18 +76,18 @@ export const POND_CONFIG = {
   },
 } as const;
 
-/** Curated Nishikigoi varieties for the initial calm school so every fish pops against dark-olive water. */
+/** Curated 10 classic Nishikigoi varieties matching the reference collection. */
 export const DEFAULT_KOI_ROSTER: readonly KoiVariety[] = [
   'kohaku',
-  'tancho',
-  'yamabuki',
-  'sanke',
   'showa',
-  'kohaku',
-  'platinum',
-  'kiUtsuri',
   'sanke',
+  'tancho',
+  'shiroUtsuri',
+  'shiroBekko',
+  'yamabuki',
+  'platinum',
   'asagi',
+  'goshiki',
 ];
 
 /** Curated lighting moods tuned for a deeper dark-olive Japanese garden pond. */

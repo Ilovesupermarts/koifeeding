@@ -1,20 +1,84 @@
 import * as THREE from 'three';
 
 /**
- * Total anatomical length of the streamlined unit Nishikigoi from snout tip (aSpine = 0)
+ * Total anatomical length of the unit Nishikigoi from snout tip (aSpine = 0)
  * to forked caudal tail tip (aSpine = 1), in world units at scale = 1.
  */
 export const KOI_UNIT_LENGTH = 1.62;
 
 /**
- * Generates an anatomically streamlined, fusiform 3D Japanese Nishikigoi geometry built for
+ * Smooth cosine-interpolated lookup across sorted [t, value] control knots.
+ * Guarantees C1-continuous organic silhouettes without kinks.
+ */
+function sampleSmoothKnots(t: number, knots: readonly (readonly [number, number])[]): number {
+  if (t <= knots[0][0]) return knots[0][1];
+  const last = knots.length - 1;
+  if (t >= knots[last][0]) return knots[last][1];
+
+  for (let i = 0; i < last; i++) {
+    const [t0, v0] = knots[i];
+    const [t1, v1] = knots[i + 1];
+    if (t <= t1) {
+      const u = (t - t0) / Math.max(t1 - t0, 1e-6);
+      const s = 0.5 - 0.5 * Math.cos(u * Math.PI);
+      return v0 + (v1 - v0) * s;
+    }
+  }
+  return knots[last][1];
+}
+
+/**
+ * Top-down half-width profile (world units at scale = 1) along body t in [0..1]
+ * (aSpine in [0..0.775]), matched to classic stately Nishikigoi proportions:
+ * rounded carp snout -> broad muscular shoulders (~0.232 * L) -> graceful taper to peduncle.
+ */
+const BODY_WIDTH_KNOTS: readonly (readonly [number, number])[] = [
+  [0.0, 0.002],
+  [0.03, 0.068],
+  [0.075, 0.104],
+  [0.14, 0.132],
+  [0.24, 0.168],
+  [0.36, 0.186],
+  [0.48, 0.182],
+  [0.62, 0.155],
+  [0.76, 0.114],
+  [0.89, 0.072],
+  [1.0, 0.046],
+];
+
+const BODY_TOP_KNOTS: readonly (readonly [number, number])[] = [
+  [0.0, 0.006],
+  [0.04, 0.056],
+  [0.12, 0.098],
+  [0.24, 0.130],
+  [0.38, 0.142],
+  [0.56, 0.128],
+  [0.78, 0.084],
+  [1.0, 0.044],
+];
+
+const BODY_BOTTOM_KNOTS: readonly (readonly [number, number])[] = [
+  [0.0, 0.005],
+  [0.04, 0.044],
+  [0.12, 0.078],
+  [0.24, 0.102],
+  [0.38, 0.110],
+  [0.56, 0.098],
+  [0.78, 0.064],
+  [1.0, 0.038],
+];
+
+/**
+ * Generates an authentic, stately top-down 3D Japanese Nishikigoi geometry built for
  * 12-joint world-space Catmull-Rom spline skinning (`KoiMaterial.ts`).
  *
- * Proportions follow classic top-down Gosanke koi hydrofoil lines:
- * - Tapered, smoothly rounded snout (never blunt/stubby)
- * - Sleek athletic shoulders peaking around 31% of body length (~0.21 width-to-body ratio)
- * - Long, graceful tapering tail peduncle flowing into a delicate forked caudal ribbon
- * - Swept-back teardrop pectoral fins tucked smoothly into the shoulder contour
+ * UV layout (`flipY = false`):
+ * - `v in [0.03, 0.72]`: body dorsal & flanks (`u = 0.5` is dorsal spine; seam under belly)
+ * - `v in [0.765, 0.985]`: dedicated per-fin bands:
+ *   - `u in [0.02, 0.32]`: pectoral fins ("tebire")
+ *   - `u in [0.36, 0.64]`: forked caudal tail fin
+ *   - `u in [0.68, 0.83]`: pelvic (ventral) fins
+ *   - `u in [0.86, 0.98]`: dorsal crest fin
  */
 export function createKoiGeometry(): THREE.BufferGeometry {
   const positions: number[] = [];
@@ -52,44 +116,43 @@ export function createKoiGeometry(): THREE.BufferGeometry {
   };
 
   // =========================================================================
-  // 1. Streamlined Fusiform Nishikigoi Body (40 length rings x 20 radial segs)
-  //    Spans aSpine in [0.0, 0.75] (snout to slender caudal peduncle)
+  // 1. Stately Fusiform Nishikigoi Body (48 length rings x 24 radial segs)
+  //    Spans aSpine in [0.0, 0.775] (rounded snout to firm caudal peduncle)
   // =========================================================================
-  const lengthSegments = 40;
-  const radialSegments = 20;
-  const bodySpineEnd = 0.75;
+  const lengthSegments = 48;
+  const radialSegments = 24;
+  const bodySpineEnd = 0.775;
 
-  /** Streamlined top-down koi half-width profile (tapered snout -> sleek shoulders -> long peduncle). */
   const bodyWidthAt = (t: number): number => {
-    if (t <= 0) return 0.003;
-    // Smooth tapered conical-rounded carp snout reaching full sleek shoulder width at t ≈ 0.31.
-    const nose = Math.pow(Math.sin(Math.min(t / 0.32, 1) * Math.PI * 0.5), 0.90);
-    // Long continuous hydrofoil taper from shoulders through muscular rear into slender peduncle.
-    let rear = 1.0;
-    if (t > 0.31) {
-      const u = (t - 0.31) / 0.69;
-      rear = Math.pow(1.0 - u * 0.89, 1.52);
+    if (t <= 0) return 0.002;
+    if (t < 0.075) {
+      // Silky semi-elliptical carp snout contour (zero pinched beak).
+      const u = t / 0.075;
+      return 0.002 + 0.102 * Math.sqrt(Math.max(0, 1.0 - (1.0 - u) * (1.0 - u)));
     }
-    return Math.max(0.016, 0.132 * nose * rear);
+    return sampleSmoothKnots(t, BODY_WIDTH_KNOTS);
   };
 
-  /** Dorsal (+Y) and ventral (-Y) height profile for plump yet sleek hydrofoil cross-section. */
   const bodyHeightAt = (t: number): { top: number; bottom: number } => {
-    const nose = Math.pow(Math.sin(Math.min(t / 0.36, 1) * Math.PI * 0.5), 0.88);
-    let rear = 1.0;
-    if (t > 0.34) {
-      const u = (t - 0.34) / 0.66;
-      rear = Math.pow(1.0 - u * 0.84, 1.32);
+    if (t < 0.075) {
+      const u = t / 0.075;
+      const s = Math.sqrt(Math.max(0, 1.0 - (1.0 - u) * (1.0 - u)));
+      return {
+        top: 0.006 + 0.074 * s,
+        bottom: 0.005 + 0.058 * s,
+      };
     }
     return {
-      top: Math.max(0.022, 0.124 * nose * rear),
-      bottom: Math.max(0.018, 0.102 * nose * rear),
+      top: sampleSmoothKnots(t, BODY_TOP_KNOTS),
+      bottom: sampleSmoothKnots(t, BODY_BOTTOM_KNOTS),
     };
   };
 
   const bodyStartIdx = 0;
   for (let i = 0; i <= lengthSegments; i++) {
-    const t = i / lengthSegments;
+    // Slightly denser sampling right at the rounded snout nose for a velvety curve.
+    const rawT = i / lengthSegments;
+    const t = rawT < 0.15 ? Math.pow(rawT / 0.15, 1.25) * 0.15 : rawT;
     const spine = t * bodySpineEnd;
     const rx = bodyWidthAt(t);
     const { top, bottom } = bodyHeightAt(t);
@@ -106,7 +169,7 @@ export function createKoiGeometry(): THREE.BufferGeometry {
 
       const nx = sinT / Math.max(rx, 0.02);
       const ny = cosT / Math.max(cosT >= 0 ? top : bottom, 0.02);
-      const nz = t < 0.10 ? 0.72 * (1 - t / 0.10) : t > 0.88 ? -0.18 : 0.0;
+      const nz = t < 0.07 ? 0.62 * (1 - t / 0.07) : t > 0.90 ? -0.18 : 0.0;
       const nLen = Math.hypot(nx, ny, nz) || 1;
 
       const u = 0.04 + frac * 0.92;
@@ -126,16 +189,16 @@ export function createKoiGeometry(): THREE.BufferGeometry {
     }
   }
 
-  // Sleek rounded snout tip cap.
-  const snoutTip = pushVertex(0, -0.004, 0.016, 0, 0.14, 1, 0.5, 0.022, 0.0, 0.0, 0.0, 0.0);
+  // Flush rounded carp snout cap (no protruding tip bump).
+  const snoutTip = pushVertex(0, -0.002, 0.004, 0, 0.25, 0.97, 0.5, 0.026, 0.0, 0.0, 0.0, 0.0);
   for (let j = 0; j < radialSegments; j++) {
     indices.push(snoutTip, bodyStartIdx + j, bodyStartIdx + j + 1);
   }
 
   // =========================================================================
-  // 2. Sleek Swept-Back Pectoral Fins ("Tebire") & Subtle Tucked Pelvic Fins
+  // 2. Broad Rounded Paddle Pectoral Fins ("Tebire") & Visible Pelvic Fins
   // =========================================================================
-  const addLateralFin = (
+  const addPaddleFin = (
     side: -1 | 1,
     anchorSpine: number,
     anchorX: number,
@@ -144,32 +207,50 @@ export function createKoiGeometry(): THREE.BufferGeometry {
     spineSweepBack: number,
     chordSpineLen: number,
     droopY: number,
+    uvUMin: number,
+    uvUMax: number,
+    isPectoral: boolean,
   ) => {
-    const segChord = 7;
-    const segSpan = 8;
+    const segChord = 10;
+    const segSpan = 12;
     const baseIdx = positions.length / 3;
 
     for (let iv = 0; iv <= segSpan; iv++) {
       const sv = iv / segSpan;
-      // Sleek swept teardrop-fan profile: tapered tip curving smoothly backward along the flanks.
-      const widthEnvelope = Math.sin(Math.pow(sv, 0.78) * Math.PI * 0.92 + 0.08);
-      const lx = side * (anchorX + Math.pow(sv, 0.92) * spanX);
+
+      // Smooth teardrop-paddle width envelope: widens gently from shoulder root then rounds cleanly into a smooth oval tip!
+      const tipAngle = sv * Math.PI;
+      const widthEnv = Math.pow(Math.sin(tipAngle * 0.88 + 0.14), 0.72);
+      const bladeChord = chordSpineLen * Math.max(0.10, widthEnv);
+
+      const centerSpine =
+        anchorSpine +
+        chordSpineLen * 0.44 +
+        spineSweepBack * Math.pow(sv, 1.18);
 
       for (let iu = 0; iu <= segChord; iu++) {
-        const su = iu / segChord;
-        const leadSpine = anchorSpine + spineSweepBack * Math.pow(sv, 1.18);
-        const trailSpine =
-          anchorSpine + chordSpineLen * (0.42 + 0.62 * widthEnvelope) + spineSweepBack * sv * 0.82;
-        const spine = THREE.MathUtils.clamp(THREE.MathUtils.lerp(leadSpine, trailSpine, su), 0.14, 0.95);
+        const su = iu / segChord; // 0 = leading edge, 1 = trailing edge
+        const centered = su * 2 - 1; // -1 .. +1
+        // Smooth elliptical rounding of the outer paddle tip without angular corners.
+        const tipCurve = Math.sqrt(Math.max(0.08, 1.0 - centered * centered * 0.82));
+        const spanAtSu = Math.pow(sv, 0.92) * spanX * THREE.MathUtils.lerp(1.0, tipCurve, Math.pow(sv, 1.8) * 0.32);
+        const lx = side * (anchorX + spanAtSu);
 
-        const camber = Math.sin(su * Math.PI) * 0.010 * sv;
+        const spine = THREE.MathUtils.clamp(
+          centerSpine + (su - 0.44) * bladeChord,
+          0.14,
+          0.95,
+        );
+
+        const camber = Math.sin(su * Math.PI) * 0.011 * sv;
         const ly = anchorY - sv * droopY + camber;
 
-        const uvU = 0.06 + su * 0.88;
-        const uvV = THREE.MathUtils.lerp(0.765, 0.99, sv);
-        const finMask = 0.30 + 0.70 * sv;
+        const uvU = THREE.MathUtils.lerp(uvUMin, uvUMax, su);
+        const uvV = THREE.MathUtils.lerp(0.768, 0.982, sv);
+        const finMask = 0.32 + 0.68 * sv;
+        const finSideAttrVal = isPectoral ? side : 0.0;
 
-        pushVertex(lx, ly, 0, side * 0.08, 0.99, 0, uvU, uvV, spine, finMask, side, sv);
+        pushVertex(lx, ly, 0, side * 0.07, 0.99, 0, uvU, uvV, spine, finMask, finSideAttrVal, sv);
       }
     }
 
@@ -191,45 +272,49 @@ export function createKoiGeometry(): THREE.BufferGeometry {
     }
   };
 
-  // Streamlined, gracefully swept-back pectoral fins hugging the shoulder contour cleanly.
-  addLateralFin(-1, 0.23, 0.072, -0.022, 0.188, 0.145, 0.105, 0.024);
-  addLateralFin(1, 0.23, 0.072, -0.022, 0.188, 0.145, 0.105, 0.024);
+  // Broad rounded paddle pectoral fins extending gracefully out from behind the gills.
+  addPaddleFin(-1, 0.23, 0.140, -0.014, 0.245, 0.088, 0.150, 0.016, 0.02, 0.32, true);
+  addPaddleFin(1, 0.23, 0.140, -0.014, 0.245, 0.088, 0.150, 0.016, 0.02, 0.32, true);
 
-  // Subtle tucked pelvic fins barely peeking out during tight turns.
-  addLateralFin(-1, 0.45, 0.040, -0.058, 0.068, 0.082, 0.058, 0.022);
-  addLateralFin(1, 0.45, 0.040, -0.058, 0.068, 0.082, 0.058, 0.022);
+  // Crisp, neatly visible rounded pelvic fins peeking symmetrically from mid-body flanks.
+  addPaddleFin(-1, 0.495, 0.105, -0.028, 0.096, 0.068, 0.088, 0.012, 0.68, 0.83, false);
+  addPaddleFin(1, 0.495, 0.105, -0.028, 0.096, 0.068, 0.088, 0.012, 0.68, 0.83, false);
 
   // =========================================================================
-  // 3. Flowing Forked Caudal (Tail) Fin (aSpine in [0.73, 1.0])
+  // 3. Crisp Forked Caudal (Tail) Fin (aSpine in [0.755, 1.0])
   // =========================================================================
   const addCaudalFin = () => {
-    const segLen = 12;
-    const segSpread = 10;
+    const segLen = 14;
+    const segSpread = 14;
     const baseIdx = positions.length / 3;
-    const tailStart = 0.73;
-    const tailSpan = 0.27;
+    const tailStart = 0.755;
+    const tailSpan = 0.245;
 
     for (let il = 0; il <= segLen; il++) {
       const sl = il / segLen;
       for (let is = 0; is <= segSpread; is++) {
-        const ss = (is / segSpread) * 2 - 1;
+        const ss = (is / segSpread) * 2 - 1; // -1 (left outer lobe) .. +1 (right outer lobe)
         const absS = Math.abs(ss);
 
-        // Graceful streamlined forked koi tail notch with slender flowing lobes.
-        const forkNotch = 1.0 - (1.0 - absS * absS) * 0.30 * Math.pow(sl, 1.25);
-        const spine = THREE.MathUtils.clamp(tailStart + sl * tailSpan * forkNotch, tailStart, 1.0);
+        // Classic graceful V-forked Nishikigoi tail with softly rounded outer lobe tips.
+        const vNotch = (1.0 - Math.pow(absS, 1.45)) * 0.34;
+        const outerTipRound = Math.pow(Math.max(0, absS - 0.72) / 0.28, 2.0) * 0.09;
+        const lengthFactor = 1.0 - (vNotch + outerTipRound) * Math.pow(sl, 1.15);
+        const spine = THREE.MathUtils.clamp(tailStart + sl * tailSpan * lengthFactor, tailStart, 1.0);
 
-        const verticalFlare = 0.018 + Math.pow(sl, 0.88) * 0.105;
-        const ribbonFlareX = Math.pow(sl, 1.02) * 0.112 * ss;
+        const rootHalfW = 0.044;
+        const tipHalfW = 0.175;
+        const halfSpread = THREE.MathUtils.lerp(rootHalfW, tipHalfW, Math.pow(sl, 0.86));
+        const lx = halfSpread * ss;
 
-        const ly = ss * verticalFlare * 0.52;
-        const lx = ribbonFlareX;
+        // Gentle vertical ribbon cup so tail catches subtle 3D light while staying crisp top-down.
+        const ly = ss * (0.012 + sl * 0.026);
 
-        const uvU = 0.06 + (is / segSpread) * 0.88;
-        const uvV = THREE.MathUtils.lerp(0.765, 0.995, sl);
-        const finMask = 0.28 + 0.72 * sl;
+        const uvU = THREE.MathUtils.lerp(0.36, 0.64, is / segSpread);
+        const uvV = THREE.MathUtils.lerp(0.768, 0.982, sl);
+        const finMask = 0.30 + 0.70 * sl;
 
-        pushVertex(lx, ly, 0, 0.12, 0.99, 0, uvU, uvV, spine, finMask, 0.0, sl);
+        pushVertex(lx, ly, 0, 0.10, 0.99, 0, uvU, uvV, spine, finMask, 0.0, sl);
       }
     }
 
@@ -248,30 +333,33 @@ export function createKoiGeometry(): THREE.BufferGeometry {
   addCaudalFin();
 
   // =========================================================================
-  // 4. Translucent Dorsal Crest Ribbon (aSpine in [0.32, 0.59])
+  // 4. Delicate Dorsal Crest Ribbon (aSpine in [0.36, 0.66])
   // =========================================================================
   const addDorsalFin = () => {
-    const segLen = 10;
+    const segLen = 12;
     const segH = 4;
     const baseIdx = positions.length / 3;
-    const startSpine = 0.32;
-    const endSpine = 0.59;
+    const startSpine = 0.36;
+    const endSpine = 0.66;
 
     for (let il = 0; il <= segLen; il++) {
       const sl = il / segLen;
       const baseSpine = THREE.MathUtils.lerp(startSpine, endSpine, sl);
-      const tBody = baseSpine / bodySpineEnd;
-      const rootY = bodyHeightAt(THREE.MathUtils.clamp(tBody, 0, 1)).top * 0.94;
-      const finH = 0.088 * Math.sin(Math.pow(sl, 0.78) * Math.PI * 0.92 + 0.08);
+      const tBody = THREE.MathUtils.clamp(baseSpine / bodySpineEnd, 0, 1);
+      const rootY = bodyHeightAt(tBody).top * 0.95;
+      const finEnv = Math.sin(Math.pow(sl, 0.80) * Math.PI * 0.94 + 0.06);
+      const finH = 0.072 * finEnv;
 
       for (let ih = 0; ih <= segH; ih++) {
         const sh = ih / segH;
         const ly = rootY + sh * finH;
-        const lx = Math.sin(sl * Math.PI) * sh * 0.015;
-        const spine = THREE.MathUtils.clamp(baseSpine + sh * 0.032, 0.30, 0.65);
-        const uvU = 0.08 + sl * 0.84;
-        const uvV = THREE.MathUtils.lerp(0.77, 0.98, sh);
-        pushVertex(lx, ly, 0, 0.18, 0.98, 0, uvU, uvV, spine, 0.42 + 0.58 * sh, 0.0, sh);
+        // Subtle lateral lean so the translucent dorsal fin crest reads cleanly from top-down.
+        const lx = finEnv * sh * 0.032;
+        const spine = THREE.MathUtils.clamp(baseSpine + sh * 0.028, 0.34, 0.70);
+        const uvU = THREE.MathUtils.lerp(0.86, 0.98, sl);
+        const uvV = THREE.MathUtils.lerp(0.768, 0.982, sh);
+        // Tag aFinSide = 0.25 so the shader can give the dorsal crest a gentle wave sway!
+        pushVertex(lx, ly, 0, 0.22, 0.97, 0, uvU, uvV, spine, 0.45 + 0.55 * sh, 0.25, sh);
       }
     }
 
@@ -290,19 +378,20 @@ export function createKoiGeometry(): THREE.BufferGeometry {
   addDorsalFin();
 
   // =========================================================================
-  // 5. Delicate Mouth Barbels (Whiskers)
+  // 5. Crisp Delicate Mouth Barbels (Whiskers)
   // =========================================================================
   const addBarbel = (side: -1 | 1) => {
     const baseIdx = positions.length / 3;
-    const segs = 4;
+    const segs = 5;
     for (let i = 0; i <= segs; i++) {
       const s = i / segs;
-      const lx = side * (0.032 + s * 0.034);
-      const ly = -0.014 - s * 0.008;
-      const spine = 0.022 + s * 0.030;
-      const w = 0.0045 * (1 - s * 0.65);
-      pushVertex(lx, ly, w, 0, 1, 0, 0.5, 0.045, spine, 0.18, side, s);
-      pushVertex(lx, ly, -w, 0, 1, 0, 0.5, 0.045, spine, 0.18, side, s);
+      const lx = side * (0.056 + Math.pow(s, 0.88) * 0.048);
+      const ly = -0.008 - s * 0.006;
+      const spine = 0.018 + s * 0.026;
+      const w = 0.0065 * (1 - s * 0.72);
+      const uvU = 0.5 + side * 0.14;
+      pushVertex(lx, ly, w, 0, 1, 0, uvU, 0.038, spine, 0.0, 0.0, s);
+      pushVertex(lx, ly, -w, 0, 1, 0, uvU, 0.038, spine, 0.0, 0.0, s);
     }
     for (let i = 0; i < segs; i++) {
       const a = baseIdx + i * 2;
@@ -327,11 +416,11 @@ export function createKoiGeometry(): THREE.BufferGeometry {
 }
 
 /**
- * Generates a streamlined curved pond-bed shadow ribbon sharing `aSpine`
+ * Generates a matching curved pond-bed shadow ribbon sharing `aSpine`
  * so each koi's underwater shadow bends in exact synchrony with its flexible spine.
  */
 export function createKoiShadowGeometry(): THREE.BufferGeometry {
-  const segLen = 20;
+  const segLen = 22;
   const positions: number[] = [];
   const uvs: number[] = [];
   const spines: number[] = [];
@@ -339,14 +428,17 @@ export function createKoiShadowGeometry(): THREE.BufferGeometry {
 
   for (let i = 0; i <= segLen; i++) {
     const s = i / segLen;
-    const bodyW =
-      s < 0.31
-        ? Math.pow(Math.sin((s / 0.31) * Math.PI * 0.5), 0.88) * 0.23
-        : s < 0.75
-          ? Math.max(0.04, 0.23 * Math.pow(1 - (s - 0.31) / 0.50, 1.38))
-          : 0.06 + (s - 0.75) * 0.34;
-    const pectoralBoost = Math.exp(-Math.pow((s - 0.29) / 0.11, 2)) * 0.11;
-    const halfW = bodyW + pectoralBoost;
+    let bodyW: number;
+    if (s <= 0.775) {
+      const t = s / 0.775;
+      bodyW = sampleSmoothKnots(t, BODY_WIDTH_KNOTS) * 1.48;
+    } else {
+      const sl = (s - 0.775) / 0.225;
+      bodyW = THREE.MathUtils.lerp(0.072, 0.225, sl);
+    }
+    const pectoralBoost = Math.exp(-Math.pow((s - 0.31) / 0.095, 2)) * 0.165;
+    const pelvicBoost = Math.exp(-Math.pow((s - 0.55) / 0.06, 2)) * 0.045;
+    const halfW = bodyW + pectoralBoost + pelvicBoost;
 
     positions.push(-halfW, 0, 0);
     uvs.push(0, s);
