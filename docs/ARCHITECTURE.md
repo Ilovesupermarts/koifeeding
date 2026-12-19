@@ -41,19 +41,19 @@ Full-pond plane at `y = 0` (`overscan = 2.15×` half-bounds to eliminate refract
 Sculpted dark-olive riverbed at `y = -2.25` rendered via a multi-scale Voronoi river-stone & mossy silt patina fragment shader with delicate dual-layer cellular Voronoi caustics, plus `16` softly depth-blended mossy perimeter boulders.
 
 ### `KoiGeometry`, `KoiTextureGenerator`, `KoiMaterial` (`src/koi/`)
-- `createKoiGeometry()` — Builds one shared spline-skinning `BufferGeometry` with 36×20 body mesh, swept-back gossamer pectoral fins, subtle tucked pelvic fins, dorsal crest, 12×10 forked caudal ribbon, mouth barbels, and vertex attributes `aSpine`, `aFinMask`, `aFinSide`, `aFinSpan`.
+- `createKoiGeometry()` — Builds one shared streamlined fusiform spline-skinning `BufferGeometry` (`KOI_UNIT_LENGTH = 1.62`, 40×20 body with tapered snout & athletic shoulders, swept-back gossamer pectoral fins, subtle tucked pelvic fins, dorsal crest, 12×10 forked caudal ribbon, mouth barbels) with vertex attributes `aSpine`, `aFinMask`, `aFinSide`, `aFinSpan`.
 - `createKoiShadowGeometry()` — Builds a matching `aSpine`-driven curved shadow ribbon.
 - `generateKoiTexture(variety, seed)` & `createKoiScaleNormalMap()` — Deterministic `512×512` `CanvasTexture` generator supporting 8 Nishikigoi varieties (`kohaku`, `sanke`, `showa`, `tancho`, `yamabuki`, `platinum`, `kiUtsuri`, `asagi`) with soft *sashi* scale-feathered marking edges, diamond scale reticulation, gossamer fin rays, plus a shared micro-scale tangent-space normal map.
 - `createKoiMaterial(...)` & `createKoiShadowMaterial(...)` — Custom `ShaderMaterial`s evaluating world-space Catmull-Rom splines across `uniform vec3 uSpinePos[12]`:
   - **Vertex uniforms:** `uSpinePos[12]`, `uScale`, `uFinFold` (pectoral sweep/flare), `uFinRowPhase`, `uTailFlutterPhase`.
-  - **Fragment lighting:** Micro-scale normal perturbation, cylindrical flank rolloff, subtle subsurface rim warmth, wet/metallic specular sheen, Voronoi underwater caustics, and rich Beer-Lambert dark-olive pond turbidity (`1 - exp(-depth * 1.08)`).
+  - **Fragment depth & emergence optics:** Per-fragment water depth drives Mie-style contrast/saturation softening at depth, depth-attenuated specular highlights (`exp(-depth * 3.1)`), strong Beer-Lambert dark-olive turbidity (`1 - exp(-depth * 1.38)`, up to `89%` veiled in deep water), and a vivid wet-meniscus emergence gloss when rising above `y = -0.36`.
 
 ### `KoiSystem` (`src/koi/KoiSystem.ts`)
-Pre-allocates 10 koi (6–10 visible). Each koi maintains a 12-joint world-space `baseSpine[0..11]` solved via distance-constrained follow-the-leader kinematics with anatomically graded vertebral stiffness (firm skull, supple torso, fluid tail) and max-angle bend clamping so tight turns form natural living C-curves and S-curves. A burst-and-glide subcarangiform wave is layered perpendicular to the spine into `renderSpine[0..11]`, shared directly with both the koi mesh and its curved pond-bed shadow.
-- `cruise`: Alternating tranquil coasting glides and gentle tail bursts, soft schooling, separation, and organic bank turns.
-- `approach`: Detects landed pellets within `senseRadius`, folds pectorals slightly, accelerates, and rises smoothly out of murky depth toward `feedDepth` (`-0.07`).
-- `feed`: Applies subtle surface suction to pull the target pellet inward right before gulping, triggers concentric splash ripple + gulp bubbles + audio.
-- `dive`: Graceful `1.4–2.9 s` return to deeper dark-olive cruising depth.
+Pre-allocates 10 koi (6–10 visible) distributed across **3 distinct depth tiers** (deep lurkers `-1.92..-1.45`, mid-water `-1.25..-0.78`, shallow `-0.68..-0.34`). Each koi maintains a 12-joint world-space `baseSpine[0..11]` solved via distance-constrained follow-the-leader kinematics with anatomically graded vertebral stiffness, max-angle bend clamping, and gradual Y-trailing so ascending koi visibly pitch nose-first out of the murky depths. Enforces 3D vertical passing clearance and updates `mesh.renderOrder` every frame by average spine depth so koi layer cleanly over/under one another.
+- `cruise`: Alternating tranquil coasting glides and gentle tail bursts within each fish's depth tier, soft schooling, 3D separation, and organic bank turns.
+- `approach`: Detects landed pellets within `senseRadius`, folds pectorals, accelerates, progressively climbs toward the surface (emitting subsurface upwelling wakes from `y > -0.88`), and generates strong bow-wave and alternating tail-vortex surface disturbance near `y = 0`.
+- `feed`: Applies subtle surface suction to pull the pellet inward before gulping, then emits a multi-point gulp splash (crater + splash collar + tail-thrust wake) + 5–9 surface bubbles + gulp audio.
+- `dive`: Graceful `1.6–3.4 s` nose-first return to the fish's preferred depth tier.
 
 Public methods: `setCount(n)`, `getActivePositions()`, `update(...)`, `applyMood(mood, lerp)`, `dispose()`.
 

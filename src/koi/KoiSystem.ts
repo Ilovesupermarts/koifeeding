@@ -14,6 +14,13 @@ import { createKoiScaleNormalMap, generateKoiTexture } from './KoiTextureGenerat
 
 const SPINE_NODES = POND_CONFIG.koi.spineSegments;
 
+/** Distinct underwater depth tiers so the pond visibly has deep, mid, and shallow layers. */
+const DEPTH_TIER_RANGES: readonly [number, number][] = [
+  [-1.92, -1.45], // Deep murky tier
+  [-1.25, -0.78], // Mid-water tier
+  [-0.68, -0.34], // Shallow sunlit tier
+];
+
 interface KoiAgent {
   readonly id: number;
   readonly variety: KoiVariety;
@@ -27,20 +34,21 @@ interface KoiAgent {
   readonly baseCruiseSpeed: number;
   readonly turnAgility: number;
   readonly boldness: number;
+  /** Preferred depth tier index (0 = deep, 1 = mid, 2 = shallow) to keep layers distinct. */
+  readonly depthTier: number;
 
   /** Pure follow-the-leader physical spine nodes in world space (0 = snout -> 11 = tail tip). */
   readonly baseSpine: THREE.Vector3[];
   /** Deformed spine nodes (baseSpine + perpendicular subcarangiform wave) shared with GPU uniforms. */
   readonly renderSpine: THREE.Vector3[];
 
-  heading: number; // Radians in XZ plane (0 = +Z, PI/2 = +X)
+  heading: number;
   angularVelocity: number;
   speed: number;
   targetDepth: number;
   state: KoiBehaviorState;
   targetPelletId: number | null;
 
-  /** Swimming phase & natural burst-and-glide propulsion envelope. */
   swimPhase: number;
   finRowPhase: number;
   burstTimer: number;
@@ -52,13 +60,16 @@ interface KoiAgent {
   wanderTimer: number;
   diveTimer: number;
   wakeCooldown: number;
+  tailWakeSign: number;
   active: boolean;
 }
 
 /**
- * Manages the serene school of 6–10 Japanese Nishikigoi with genuine 12-joint
- * follow-the-leader flexible spine kinematics, burst-and-glide swimming propulsion,
- * dynamic pectoral fin braking/folding, realistic surface feeding, and curved shadows.
+ * Manages the serene school of 6–10 streamlined Japanese Nishikigoi with:
+ * - 12-joint follow-the-leader flexible spine kinematics (C-curves / S-curves on turns)
+ * - Distinct 3D depth tiers, vertical collision avoidance, and dynamic depth-sorted renderOrder
+ * - Realistic nose-first rising emergence out of deep murky olive water
+ * - Energetic rushing wakes, oscillating tail vortex splashes, and multi-ring gulp disturbances
  */
 export class KoiSystem {
   public readonly group = new THREE.Group();
@@ -69,7 +80,6 @@ export class KoiSystem {
   private activeCount: number;
   private readonly sunOffset = new THREE.Vector2(-0.35, 0.35);
 
-  // Reusable scratch vectors to avoid per-frame GC churn on mobile.
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpPrevDir = new THREE.Vector3();
 
@@ -99,7 +109,6 @@ export class KoiSystem {
     return this.activeCount;
   }
 
-  /** Adjust visible koi population smoothly between 6 and 10. */
   public setCount(count: number): void {
     this.activeCount = THREE.MathUtils.clamp(
       Math.round(count),
@@ -114,7 +123,6 @@ export class KoiSystem {
     }
   }
 
-  /** Returns active koi shoulder positions (spine node 3) for foliage wakes & interactions. */
   public getActivePositions(): ReadonlyArray<{ x: number; y: number; z: number; speed: number }> {
     const out: Array<{ x: number; y: number; z: number; speed: number }> = [];
     for (const a of this.agents) {
@@ -125,10 +133,6 @@ export class KoiSystem {
     return out;
   }
 
-  /**
-   * Advances all koi AI, 12-joint flexible spine kinematics, burst-and-glide tail waves,
-   * wakes, pellet suction, and curved shadows.
-   */
   public update(
     deltaSeconds: number,
     elapsedTime: number,
@@ -192,7 +196,7 @@ export class KoiSystem {
           const dist = Math.hypot(p.position.x - snout.x, p.position.z - snout.z);
           if (dist > senseRadius) continue;
           const claims = pelletClaimCount.get(p.id) ?? 0;
-          const score = dist + claims * 0.55 - (p.age < 1.2 ? 0.65 : 0);
+          const score = dist + claims * 0.50 - (p.age < 1.2 ? 0.72 : 0);
           if (score < bestScore - 0.14) {
             bestScore = score;
             bestPellet = p;
@@ -215,17 +219,16 @@ export class KoiSystem {
             targetPellet.position.x - snout.x,
             targetPellet.position.z - snout.z,
           );
-          koi.state = distToPellet < 1.1 ? 'feed' : 'approach';
+          koi.state = distToPellet < 1.25 ? 'feed' : 'approach';
         }
       }
 
       // =====================================================================
-      // 2. Natural Burst-and-Glide Rhythm & Desired Steering Vector
+      // 2. Burst-and-Glide Rhythm, 3D Vertical Layering & Steering
       // =====================================================================
       koi.burstTimer -= dt;
       if (koi.burstTimer <= 0) {
         koi.burstActive = !koi.burstActive;
-        // Real koi alternate 1.2–2.2s gentle tail-sweep bursts with 1.8–3.8s serene coasts!
         koi.burstTimer = koi.burstActive
           ? 1.1 + Math.random() * 1.2
           : 1.6 + Math.random() * 2.4;
@@ -235,57 +238,62 @@ export class KoiSystem {
       let desiredDirZ = Math.cos(koi.heading);
       let desiredSpeed = koi.baseCruiseSpeed * (koi.burstActive ? 1.18 : 0.72);
       let desiredEffort = koi.burstActive ? 0.82 : 0.34;
+      const isRushing = (koi.state === 'approach' || koi.state === 'feed') && targetPellet !== null;
 
-      if ((koi.state === 'approach' || koi.state === 'feed') && targetPellet) {
+      if (isRushing && targetPellet) {
         const dx = targetPellet.position.x - snout.x;
         const dz = targetPellet.position.z - snout.z;
         const dist = Math.hypot(dx, dz) || 0.001;
         desiredDirX = dx / dist;
         desiredDirZ = dz / dist;
 
-        const slowingForGulp = koi.state === 'feed' ? 0.76 : 1.0;
+        const slowingForGulp = koi.state === 'feed' ? 0.80 : 1.0;
         desiredSpeed =
           koi.baseCruiseSpeed * (1.0 + (cfg.pursuitSpeedMultiplier - 1.0) * slowingForGulp);
-        desiredEffort = koi.state === 'feed' ? 0.92 : 1.08;
-        koi.targetDepth = cfg.feedDepth;
+        desiredEffort = koi.state === 'feed' ? 1.05 : 1.18;
 
-        // Subtle surface water suction pulling the pellet gently toward the koi's mouth right before gulp.
-        if (dist < 0.52 && snout.y > -0.26) {
-          targetPellet.velocity.x += ((snout.x - targetPellet.position.x) / dist) * 0.45 * dt;
-          targetPellet.velocity.y += ((snout.z - targetPellet.position.z) / dist) * 0.45 * dt;
+        // Realistic progressive ascent: as the koi closes within ~2.6 units, its nose climbs steeply
+        // toward the water surface so its bright head breaks through the olive murk first!
+        const climbProgress = THREE.MathUtils.clamp(1.0 - (dist - 0.35) / 2.6, 0.15, 1.0);
+        koi.targetDepth = THREE.MathUtils.lerp(-0.95, cfg.feedDepth, climbProgress);
+
+        // Surface suction pulls floating pellets gently toward the koi's mouth right before gulp.
+        if (dist < 0.56 && snout.y > -0.26) {
+          targetPellet.velocity.x += ((snout.x - targetPellet.position.x) / dist) * 0.55 * dt;
+          targetPellet.velocity.y += ((snout.z - targetPellet.position.z) / dist) * 0.55 * dt;
         }
 
-        if (dist < cfg.gulpDistance * koi.scale && snout.y > -0.28) {
+        if (dist < cfg.gulpDistance * koi.scale && snout.y > -0.26) {
           consumePellet(targetPellet.id);
           onGulp({
             x: targetPellet.position.x,
             z: targetPellet.position.z,
-            intensity: 0.78 + koi.scale * 0.32,
+            intensity: 0.92 + koi.scale * 0.38,
           });
-          // Crisp localized concentric splash + subtle secondary ring.
-          emitWake(targetPellet.position.x, targetPellet.position.z, 0.036, -0.28 * koi.scale);
+
+          // Lively yet crisp multi-point surface gulp disturbance:
+          // 1) Crisp central gulp suction ring right at the pellet
+          emitWake(targetPellet.position.x, targetPellet.position.z, 0.024, -0.24 * koi.scale);
+          // 2) Tight raised splash crest just ahead of the snout
+          const aheadX = targetPellet.position.x + Math.sin(koi.heading) * 0.14;
+          const aheadZ = targetPellet.position.z + Math.cos(koi.heading) * 0.14;
+          emitWake(aheadX, aheadZ, 0.028, 0.14 * koi.scale);
+          // 3) Crisp tail-flick vortex ring as the koi pivots away
+          const tailNode = koi.renderSpine[9];
+          emitWake(tailNode.x, tailNode.z, 0.024, -0.18 * koi.scale);
 
           koi.targetPelletId = null;
           koi.state = 'dive';
-          koi.diveTimer = 1.4 + Math.random() * 1.5;
-          koi.targetDepth = THREE.MathUtils.lerp(
-            cfg.cruiseDepthMin,
-            cfg.cruiseDepthMax,
-            Math.random(),
-          );
+          koi.diveTimer = 1.6 + Math.random() * 1.8;
+          koi.targetDepth = this.sampleTierDepth(koi.depthTier);
         }
       } else {
-        // Serene, unhurried wandering arcs.
         koi.wanderTimer -= dt;
         if (koi.wanderTimer <= 0) {
-          koi.wanderTimer = 2.4 + Math.random() * 4.0;
+          koi.wanderTimer = 2.6 + Math.random() * 4.2;
           koi.wanderAngle = (Math.random() - 0.5) * 1.35;
           if (koi.state === 'cruise') {
-            koi.targetDepth = THREE.MathUtils.lerp(
-              cfg.cruiseDepthMin,
-              cfg.cruiseDepthMax,
-              Math.random(),
-            );
+            koi.targetDepth = this.sampleTierDepth(koi.depthTier);
           }
         }
         const gentleAngle = koi.heading + koi.wanderAngle * 0.52;
@@ -293,9 +301,11 @@ export class KoiSystem {
         desiredDirZ = Math.cos(gentleAngle);
       }
 
-      // Soft inter-koi separation + mild graceful schooling alignment.
+      // 3D Inter-Koi Separation (both horizontal XZ avoidance AND vertical Y passing clearance!)
+      // Prevents koi from ever looking like they swim flatly "through" each other.
       let sepX = 0;
       let sepZ = 0;
+      let vertNudge = 0;
       let cohX = 0;
       let cohZ = 0;
       let neighbors = 0;
@@ -305,14 +315,31 @@ export class KoiSystem {
         const otherBody = other.baseSpine[3];
         const dx = shoulder.x - otherBody.x;
         const dz = shoulder.z - otherBody.z;
-        const dist = Math.hypot(dx, dz);
-        const minSpace = cfg.separationRadius * (koi.state === 'feed' ? 0.58 : 1.0);
+        const distXZ = Math.hypot(dx, dz);
+        const dy = shoulder.y - otherBody.y;
+        const absDy = Math.abs(dy);
 
-        if (dist > 0.001 && dist < minSpace) {
-          const push = (minSpace - dist) / minSpace;
-          sepX += (dx / dist) * push * 1.5;
-          sepZ += (dz / dist) * push * 1.5;
-        } else if (dist < 3.1 && koi.state === 'cruise') {
+        // If two koi cross paths in XZ at similar depths, separate them both sideways AND vertically!
+        if (distXZ < 1.25 && absDy < 0.46) {
+          const overlap = (1.25 - distXZ) / 1.25;
+          // Deterministic vertical tie-breaker (shallower or lower-tier fish yields smoothly below).
+          const goAbove = dy > 0.02 || (absDy <= 0.02 && koi.depthTier > other.depthTier);
+          if (!isRushing) {
+            vertNudge += (goAbove ? 0.55 : -0.75) * overlap;
+          } else if (!goAbove) {
+            // Even while rushing, slightly duck under a higher fish if overlapping right on top.
+            vertNudge -= 0.35 * overlap;
+          }
+        }
+
+        // Only apply strong horizontal push when fish are close in BOTH XZ and depth (Y)!
+        const minSpace = cfg.separationRadius * (koi.state === 'feed' ? 0.62 : 1.0);
+        if (distXZ > 0.001 && distXZ < minSpace && absDy < 0.55) {
+          const depthFactor = 1.0 - absDy / 0.55;
+          const push = ((minSpace - distXZ) / minSpace) * (0.45 + 0.85 * depthFactor);
+          sepX += (dx / distXZ) * push * 1.65;
+          sepZ += (dz / distXZ) * push * 1.65;
+        } else if (distXZ < 3.1 && absDy < 0.7 && koi.state === 'cruise') {
           cohX += Math.sin(other.heading);
           cohZ += Math.cos(other.heading);
           neighbors++;
@@ -326,7 +353,6 @@ export class KoiSystem {
       desiredDirX += sepX;
       desiredDirZ += sepZ;
 
-      // Smooth organic pond-bank boundary turn-back so koi curve gracefully back inward.
       const marginX = Math.max(1.05, bounds.halfWidth * 0.80);
       const marginZ = Math.max(1.45, bounds.halfHeight * 0.80);
       if (Math.abs(snout.x) > marginX) {
@@ -339,7 +365,7 @@ export class KoiSystem {
       }
 
       // =====================================================================
-      // 3. Smooth Heading Inertia, Speed & 12-Joint Follow-the-Leader Spine!
+      // 3. Heading Inertia, Progressive Rising Ascent & 12-Joint Spine Chain
       // =====================================================================
       const targetHeading = Math.atan2(desiredDirX, desiredDirZ);
       let angleDiff = targetHeading - koi.heading;
@@ -347,44 +373,51 @@ export class KoiSystem {
       while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
 
       const maxTurnRate =
-        koi.turnAgility * (koi.state === 'approach' || koi.state === 'feed' ? 1.85 : 1.15);
-      const desiredAngVel = THREE.MathUtils.clamp(angleDiff * 2.6, -maxTurnRate, maxTurnRate);
-      // Smooth angular acceleration avoids any robotic snappy head jerks.
-      koi.angularVelocity = THREE.MathUtils.lerp(koi.angularVelocity, desiredAngVel, Math.min(1, dt * 5.2));
+        koi.turnAgility * (isRushing ? 1.95 : 1.15);
+      const desiredAngVel = THREE.MathUtils.clamp(angleDiff * 2.7, -maxTurnRate, maxTurnRate);
+      koi.angularVelocity = THREE.MathUtils.lerp(
+        koi.angularVelocity,
+        desiredAngVel,
+        Math.min(1, dt * 5.2),
+      );
       koi.heading += koi.angularVelocity * dt;
 
-      // Active turns subtly boost tail propulsion effort so the tail pushes the turn realistically!
       const turnEffortBoost = Math.min(0.45, Math.abs(koi.angularVelocity) * 0.35);
       koi.swimEffort = THREE.MathUtils.lerp(
         koi.swimEffort,
-        Math.min(1.25, desiredEffort + turnEffortBoost),
-        Math.min(1, dt * 3.0),
+        Math.min(1.35, desiredEffort + turnEffortBoost),
+        Math.min(1, dt * 3.2),
       );
-      koi.speed = THREE.MathUtils.lerp(koi.speed, desiredSpeed, Math.min(1, dt * 2.2));
+      koi.speed = THREE.MathUtils.lerp(koi.speed, desiredSpeed, Math.min(1, dt * 2.4));
 
-      // Advance snout (node 0) smoothly through water.
-      const depthLerp = koi.state === 'feed' || koi.state === 'approach' ? 1.9 : 0.75;
+      // Compute effective depth target including 3D vertical passing separation.
+      const effectiveTargetY = THREE.MathUtils.clamp(
+        koi.targetDepth + vertNudge * 0.45,
+        -bounds.bedDepth + 0.38,
+        cfg.feedDepth,
+      );
+
+      // Head rises decisively when rushing for food, creating an unmistakable nose-first
+      // emergence out of the murky dark-olive water!
+      const depthLerp = isRushing ? 2.6 : koi.state === 'dive' ? 1.15 : 0.72;
       snout.x += Math.sin(koi.heading) * koi.speed * dt;
       snout.z += Math.cos(koi.heading) * koi.speed * dt;
-      snout.y = THREE.MathUtils.lerp(snout.y, koi.targetDepth, Math.min(1, dt * depthLerp));
+      snout.y = THREE.MathUtils.lerp(snout.y, effectiveTargetY, Math.min(1, dt * depthLerp));
 
-      // Keep snout inside generous safety margin after abrupt viewport resizes.
       const hardX = bounds.halfWidth + 1.5;
       const hardZ = bounds.halfHeight + 1.5;
       snout.x = THREE.MathUtils.clamp(snout.x, -hardX, hardX);
       snout.z = THREE.MathUtils.clamp(snout.z, -hardZ, hardZ);
 
-      // Propagate follow-the-leader distance constraints down all 11 trailing spine joints!
-      this.solveFlexibleSpineChain(koi, dt);
+      this.solveFlexibleSpineChain(koi, dt, isRushing);
 
       // =====================================================================
-      // 4. Layer Subcarangiform Traveling Muscle Wave Perpendicular to Spine
+      // 4. Subcarangiform Swimming Wave, Dynamic Fin Folding & Depth Sorting
       // =====================================================================
-      const tailFreq = 2.1 + koi.speed * 3.0 + koi.swimEffort * 1.4;
+      const tailFreq = 2.1 + koi.speed * 3.2 + koi.swimEffort * 1.5;
       koi.swimPhase += tailFreq * dt;
       koi.finRowPhase += (1.9 + (1.2 - Math.min(koi.speed, 1.2)) * 1.1) * dt;
 
-      // Pectoral fins sweep sleekly back at high speed and flare gently open while gliding/turning!
       const speedNorm = THREE.MathUtils.clamp((koi.speed - 0.45) / 0.95, 0, 1);
       const targetFold = THREE.MathUtils.clamp(
         speedNorm * 0.95 - Math.abs(koi.angularVelocity) * 0.25,
@@ -395,25 +428,54 @@ export class KoiSystem {
 
       this.applySwimmingUndulation(koi);
 
-      // =====================================================================
-      // 5. Update GPU Uniforms & Surface Tail/Back Wakes
-      // =====================================================================
+      // Dynamic back-to-front depth renderOrder so shallower koi ALWAYS layer cleanly over deeper koi!
+      const avgY = (koi.renderSpine[1].y + koi.renderSpine[4].y + koi.renderSpine[7].y) / 3;
+      koi.mesh.renderOrder = 20 + Math.round((avgY + 3.0) * 100);
+
       const u = koi.material.uniforms;
       u.uTime.value = elapsedTime;
       u.uFinFold.value = koi.finFold;
       u.uFinRowPhase.value = koi.finRowPhase;
       u.uTailFlutterPhase.value = koi.swimPhase;
 
-      // Delicate continuous surface ripples when a koi glides right beneath the water mirror.
+      // =====================================================================
+      // 5. Crisp, Lively Water Surface Disturbance When Rushing & Feeding
+      // =====================================================================
       koi.wakeCooldown -= dt;
-      if (snout.y > -0.30 && koi.wakeCooldown <= 0) {
-        const proximity = 1 - Math.abs(snout.y) / 0.30;
-        // Subtle bow-wave ahead of crown + trailing tail flicker ripple.
-        const crown = koi.renderSpine[2];
+      if (koi.wakeCooldown <= 0) {
+        const crown = koi.renderSpine[1];
         const tail = koi.renderSpine[9];
-        emitWake(crown.x, crown.z, 0.024, 0.045 * proximity * Math.min(koi.speed, 1.3));
-        emitWake(tail.x, tail.z, 0.022, -0.052 * proximity * Math.min(koi.speed, 1.3));
-        koi.wakeCooldown = 0.085;
+
+        if (snout.y > -0.38) {
+          // Near or breaking the surface: crisp thin V-wake bow wave + alternating tail ripples.
+          const proximity = THREE.MathUtils.clamp(1.0 - Math.abs(snout.y) / 0.38, 0.15, 1.0);
+          const rushBoost = isRushing ? 1.55 : 0.72;
+          const speedFactor = Math.min(koi.speed, 1.45);
+
+          emitWake(
+            crown.x,
+            crown.z,
+            isRushing ? 0.020 : 0.018,
+            0.046 * proximity * rushBoost * speedFactor,
+          );
+          koi.tailWakeSign *= -1;
+          emitWake(
+            tail.x,
+            tail.z,
+            isRushing ? 0.022 : 0.018,
+            koi.tailWakeSign * 0.054 * proximity * rushBoost * koi.swimEffort,
+          );
+
+          koi.wakeCooldown = isRushing ? 0.068 : 0.11;
+        } else if (isRushing && snout.y > -0.85) {
+          // Gentle subsurface upwelling rings as a rushing koi climbs out of the depths.
+          const subProx = 1.0 - (Math.abs(snout.y) - 0.38) / 0.47;
+          emitWake(crown.x, crown.z, 0.028, 0.036 * subProx * koi.swimEffort);
+          emitWake(tail.x, tail.z, 0.030, -0.032 * subProx * koi.swimEffort);
+          koi.wakeCooldown = 0.095;
+        } else {
+          koi.wakeCooldown = 0.15;
+        }
       }
     }
   }
@@ -461,15 +523,14 @@ export class KoiSystem {
   }
 
   /**
-   * Solves the distance-constrained follow-the-leader spine chain (`baseSpine[1..11]`)
-   * with anatomically graded vertebral stiffness and angular bend limits so koi curve
-   * effortlessly into natural living C-curves and S-curves on every turn.
+   * Solves the distance-constrained follow-the-leader spine chain (`baseSpine[1..11]`).
+   * Vertical Y trails gradually behind the head so rising koi visually pitch nose-up
+   * with their bright forehead emerging first while their tail trails down into deep olive murk!
    */
-  private solveFlexibleSpineChain(koi: KoiAgent, dt: number): void {
+  private solveFlexibleSpineChain(koi: KoiAgent, dt: number, isRushing: boolean): void {
     const nodes = koi.baseSpine;
     const segLen = koi.segLength;
 
-    // Head forward unit vector in XZ.
     const headBackX = -Math.sin(koi.heading);
     const headBackZ = -Math.cos(koi.heading);
 
@@ -477,7 +538,6 @@ export class KoiSystem {
       const prev = nodes[i - 1];
       const curr = nodes[i];
 
-      // Raw vector trailing from previous joint to current joint.
       this.tmpDir.subVectors(curr, prev);
       const dist = this.tmpDir.length();
       if (dist < 0.0001) {
@@ -486,7 +546,6 @@ export class KoiSystem {
         this.tmpDir.divideScalar(dist);
       }
 
-      // Reference straight-back tangent from parent segment.
       if (i === 1) {
         this.tmpPrevDir.set(headBackX, 0, headBackZ);
       } else {
@@ -496,16 +555,10 @@ export class KoiSystem {
         else this.tmpPrevDir.set(headBackX, 0, headBackZ);
       }
 
-      // Anatomically graded stiffness:
-      // - Skull (i=1..2): firm & solid
-      // - Muscular torso (i=3..7): supple & bends smoothly around turn arcs
-      // - Caudal peduncle & tail fin (i=8..11): ultra-flexible trailing silk
       const stiffRate = i === 1 ? 8.5 : i === 2 ? 3.8 : i <= 6 ? 1.45 : 0.75;
       const relax = Math.min(0.65, dt * stiffRate);
       this.tmpDir.lerp(this.tmpPrevDir, relax).normalize();
 
-      // Enforce biologically plausible max bend angle per vertebra (~12° at skull, ~25° at tail)
-      // so sharp U-turns form a graceful round C-arc instead of a sharp kink.
       const maxBendRad = i === 1 ? 0.16 : i === 2 ? 0.24 : i <= 7 ? 0.34 : 0.42;
       const prevAngle = Math.atan2(this.tmpPrevDir.x, this.tmpPrevDir.z);
       const currAngle = Math.atan2(this.tmpDir.x, this.tmpDir.z);
@@ -521,20 +574,21 @@ export class KoiSystem {
         this.tmpDir.normalize();
       }
 
-      // Vertical depth trails smoothly behind the head for natural pitch while rising/diving.
-      const targetY = THREE.MathUtils.lerp(curr.y, prev.y, Math.min(1, dt * 6.5));
+      // Gradual vertical trail along spine: nose leads climbs and dives cleanly,
+      // making the rising transition from murky depth to bright surface visually unmistakable!
+      const yFollowRate = isRushing ? 3.2 : 2.3;
+      const trailedY = THREE.MathUtils.lerp(curr.y, prev.y, Math.min(1, dt * yFollowRate));
+      // Keep consecutive joint vertical drop anatomically natural (~max 28° climb angle).
+      const clampedY = THREE.MathUtils.clamp(trailedY, prev.y - segLen * 0.45, prev.y + segLen * 0.35);
+
       curr.set(
         prev.x + this.tmpDir.x * segLen,
-        THREE.MathUtils.clamp(targetY, -POND_CONFIG.bedDepth + 0.22, -0.055),
+        THREE.MathUtils.clamp(clampedY, -POND_CONFIG.bedDepth + 0.25, -0.04),
         prev.z + this.tmpDir.z * segLen,
       );
     }
   }
 
-  /**
-   * Computes `renderSpine[0..11]` by layering a subcarangiform traveling muscle wave
-   * perpendicular to each joint's local spine tangent.
-   */
   private applySwimmingUndulation(koi: KoiAgent): void {
     const base = koi.baseSpine;
     const render = koi.renderSpine;
@@ -542,7 +596,6 @@ export class KoiSystem {
     for (let i = 0; i < SPINE_NODES; i++) {
       const s = i / (SPINE_NODES - 1);
 
-      // Local trailing tangent along the curved spine.
       let tx: number;
       let tz: number;
       if (i === 0) {
@@ -556,17 +609,20 @@ export class KoiSystem {
         tz = base[i + 1].z - base[i - 1].z;
       }
       const tLen = Math.hypot(tx, tz) || 1;
-      // Lateral perpendicular unit vector in XZ.
       const rightX = tz / tLen;
       const rightZ = -tx / tLen;
 
-      // Authentic carp/koi subcarangiform envelope: minimal head recoil, smooth muscular sweep to tail!
-      const env = 0.008 + Math.pow(s, 1.55) * 0.135;
-      const wave = Math.sin(koi.swimPhase - s * 5.0);
+      const env = 0.008 + Math.pow(s, 1.55) * 0.138;
+      const wave = Math.sin(koi.swimPhase - s * 5.1);
       const offset = wave * env * koi.scale * koi.swimEffort;
 
       render[i].set(base[i].x + rightX * offset, base[i].y, base[i].z + rightZ * offset);
     }
+  }
+
+  private sampleTierDepth(tier: number): number {
+    const [minY, maxY] = DEPTH_TIER_RANGES[tier % DEPTH_TIER_RANGES.length];
+    return THREE.MathUtils.lerp(minY, maxY, Math.random());
   }
 
   private createAgent(
@@ -576,21 +632,20 @@ export class KoiSystem {
     mood: MoodPreset,
     active: boolean,
   ): KoiAgent {
-    const scale = 0.82 + ((id * 37) % 100) / 100 * 0.34;
+    const scale = 0.80 + ((id * 37) % 100) / 100 * 0.34;
     const segLength = (KOI_UNIT_LENGTH * scale) / (SPINE_NODES - 1);
+
+    // Assign balanced depth tiers across the school: deep lurkers (0), mid cruisers (1), shallow (2).
+    const depthTier = id % 3;
+    const [tierMin, tierMax] = DEPTH_TIER_RANGES[depthTier];
+    const startY = THREE.MathUtils.lerp(tierMin, tierMax, ((id * 29) % 100) / 100);
 
     const angle = (id / POND_CONFIG.koi.maxCount) * Math.PI * 2 + 0.45;
     const radiusFrac = 0.22 + ((id * 53) % 100) / 100 * 0.48;
     const startX = Math.cos(angle) * bounds.halfWidth * radiusFrac;
     const startZ = Math.sin(angle) * bounds.halfHeight * radiusFrac;
-    const startY = THREE.MathUtils.lerp(
-      POND_CONFIG.koi.cruiseDepthMin,
-      POND_CONFIG.koi.cruiseDepthMax,
-      ((id * 29) % 100) / 100,
-    );
     const heading = angle + Math.PI * 0.55;
 
-    // Initialize 12-node spine along a gentle organic initial curve so koi look alive on frame 1!
     const baseSpine: THREE.Vector3[] = [];
     const renderSpine: THREE.Vector3[] = [];
     const curveSign = id % 2 === 0 ? 1 : -1;
@@ -616,9 +671,8 @@ export class KoiSystem {
       metallic,
     );
     const mesh = new THREE.Mesh(this.sharedGeometry, material);
-    // Vertices are skinned directly into world space by uSpinePos[12].
     mesh.frustumCulled = false;
-    mesh.renderOrder = 4;
+    mesh.renderOrder = 20 + Math.round((startY + 3.0) * 100);
     mesh.visible = active;
 
     const shadowMaterial = createKoiShadowMaterial(
@@ -636,7 +690,7 @@ export class KoiSystem {
     const baseCruiseSpeed = THREE.MathUtils.lerp(
       cfg.cruiseSpeedMin,
       cfg.cruiseSpeedMax,
-      1 - (scale - 0.82) / 0.34,
+      1 - (scale - 0.80) / 0.34,
     );
 
     return {
@@ -650,8 +704,9 @@ export class KoiSystem {
       scale,
       segLength,
       baseCruiseSpeed,
-      turnAgility: 1.35 + (1.16 - scale) * 0.8,
+      turnAgility: 1.35 + (1.14 - scale) * 0.8,
       boldness: 0.3 + ((id * 71) % 100) / 100 * 0.7,
+      depthTier,
       baseSpine,
       renderSpine,
       heading,
@@ -670,6 +725,7 @@ export class KoiSystem {
       wanderTimer: 1.0 + id * 0.5,
       diveTimer: 0,
       wakeCooldown: 0,
+      tailWakeSign: id % 2 === 0 ? 1 : -1,
       active,
     };
   }

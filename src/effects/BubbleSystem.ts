@@ -21,7 +21,7 @@ export class BubbleSystem {
   private readonly texture: THREE.CanvasTexture;
   private readonly pool: BubbleParticle[] = [];
   private readonly dummy = new THREE.Object3D();
-  private readonly maxCount = 64;
+  private readonly maxCount = 96;
 
   constructor() {
     this.texture = this.createBubbleRingTexture();
@@ -31,7 +31,7 @@ export class BubbleSystem {
     this.material = new THREE.MeshBasicMaterial({
       map: this.texture,
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.54,
       depthWrite: false,
       blending: THREE.NormalBlending,
     });
@@ -55,22 +55,22 @@ export class BubbleSystem {
     }
   }
 
-  /** Spawns a tiny cluster of 3–6 bubbles at a koi surface gulp location. */
+  /** Spawns a lively cluster of 5–9 varied surface bubbles when a koi gulps food at the meniscus. */
   public spawnGulpBurst(worldX: number, worldZ: number, intensity = 1): void {
-    const count = 3 + Math.floor(Math.random() * 4);
+    const count = 5 + Math.floor(Math.random() * 5);
     let spawned = 0;
 
     for (const b of this.pool) {
       if (b.alive) continue;
       const a = Math.random() * Math.PI * 2;
-      const r = Math.random() * 0.14;
+      const r = Math.random() * 0.18;
       b.x = worldX + Math.cos(a) * r;
       b.z = worldZ + Math.sin(a) * r;
-      b.vx = Math.cos(a) * (0.08 + Math.random() * 0.16) * intensity;
-      b.vz = Math.sin(a) * (0.08 + Math.random() * 0.16) * intensity;
+      b.vx = Math.cos(a) * (0.12 + Math.random() * 0.24) * intensity;
+      b.vz = Math.sin(a) * (0.12 + Math.random() * 0.24) * intensity;
       b.age = 0;
-      b.lifetime = 0.75 + Math.random() * 1.15;
-      b.baseScale = (0.45 + Math.random() * 0.75) * intensity;
+      b.lifetime = 0.75 + Math.random() * 1.35;
+      b.baseScale = (0.38 + Math.random() * 0.82) * intensity;
       b.alive = true;
       spawned++;
       if (spawned >= count) break;

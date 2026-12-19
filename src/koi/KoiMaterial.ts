@@ -7,15 +7,12 @@ const SPINE_NODES = POND_CONFIG.koi.spineSegments;
 /**
  * Shared GLSL spline evaluator sampling the live 12-node world-space spine chain
  * via smooth Catmull-Rom interpolation.
- *
- * Returns position `P` and forward tangent `F` (pointing toward head/snout, -ds direction).
  */
 const GLSL_SPINE_EVAL = /* glsl */ `
   uniform vec3 uSpinePos[${SPINE_NODES}];
 
   vec3 getNode(int idx) {
     int c = clamp(idx, 0, ${SPINE_NODES - 1});
-    // WebGL1/2 safe constant-bounded lookup.
     for (int i = 0; i < ${SPINE_NODES}; i++) {
       if (i == c) return uSpinePos[i];
     }
@@ -35,7 +32,6 @@ const GLSL_SPINE_EVAL = /* glsl */ `
     float t2 = t * t;
     float t3 = t2 * t;
 
-    // Catmull-Rom position
     pos = 0.5 * (
       (2.0 * p1) +
       (-p0 + p2) * t +
@@ -43,7 +39,6 @@ const GLSL_SPINE_EVAL = /* glsl */ `
       (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
     );
 
-    // Analytic derivative dp/dt points from snout (0) -> tail (1), so forward = -dp/dt.
     vec3 dp = 0.5 * (
       (-p0 + p2) +
       2.0 * (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t +
@@ -77,44 +72,38 @@ const KOI_VERTEX = /* glsl */ `
     vUv = uv;
     vFinMask = aFinMask;
 
-    // 1. Evaluate smooth world-space curved spine center and local orthonormal frame (R, U, F).
     float spineSample = aSpine;
-
-    // Pectoral fins fold gracefully backward during fast bursts and flare outward when gliding/braking!
     float lx = position.x;
     float ly = position.y;
     float lz = position.z;
 
     if (abs(aFinSide) > 0.5) {
+      // Pectorals fold smoothly back during fast rushes and flare gently while gliding/braking.
       float sweep = uFinFold * aFinSpan;
-      lx *= (1.0 - sweep * 0.28);
-      spineSample = clamp(spineSample + sweep * 0.065, 0.05, 0.98);
+      lx *= (1.0 - sweep * 0.30);
+      spineSample = clamp(spineSample + sweep * 0.068, 0.05, 0.98);
 
-      // Gentle alternating pectoral fin feathering/rowing for balance.
       float rowAngle = uFinRowPhase + aFinSide * 1.15;
-      spineSample = clamp(spineSample + sin(rowAngle) * 0.024 * aFinSpan, 0.05, 0.98);
-      ly += cos(rowAngle) * 0.014 * aFinSpan;
-    } else if (aSpine > 0.69 && aFinMask > 0.15) {
-      // Silky secondary ribbon flutter on the trailing tips of the forked caudal tail fin.
-      lx += sin(uTailFlutterPhase - aFinSpan * 2.2) * 0.042 * aFinSpan * aFinSpan;
+      spineSample = clamp(spineSample + sin(rowAngle) * 0.022 * aFinSpan, 0.05, 0.98);
+      ly += cos(rowAngle) * 0.012 * aFinSpan;
+    } else if (aSpine > 0.72 && aFinMask > 0.15) {
+      // Silky secondary ribbon drag on the trailing caudal fin lobes.
+      lx += sin(uTailFlutterPhase - aFinSpan * 2.2) * 0.040 * aFinSpan * aFinSpan;
     }
 
     vec3 spineCenter;
     vec3 forward;
     sampleSpine(spineSample, spineCenter, forward);
 
-    // Orthonormal frame aligned to world up so the koi stays upright naturally while curving in XZ & pitching in Y.
     vec3 worldUp = vec3(0.0, 1.0, 0.0);
     vec3 right = normalize(cross(worldUp, forward));
     vec3 up = normalize(cross(forward, right));
 
-    // Place vertex directly in curved world space!
     vec3 worldPos = spineCenter
       + right * (lx * uScale)
       + up * (ly * uScale)
       + forward * (lz * uScale);
 
-    // Transform local normal & forward tangent cleanly into the curved spine frame.
     vec3 worldNormal = normalize(right * normal.x + up * normal.y + forward * normal.z);
 
     vWorldPos = worldPos;
@@ -150,8 +139,9 @@ const KOI_FRAGMENT = /* glsl */ `
     return fract(sin(p) * 43758.5453);
   }
 
-  // Delicate Voronoi cellular caustics matching PondBed.
   float voronoiCaustic(vec2 p, float t) {
+    vec2 warp = vec2(sin(p.y * 1.4 + t * 0.6), cos(p.x * 1.3 - t * 0.5)) * 0.20;
+    p += warp;
     vec2 n = floor(p);
     vec2 f = fract(p);
     float d1 = 8.0;
@@ -172,63 +162,81 @@ const KOI_FRAGMENT = /* glsl */ `
       }
     }
     float ridge = clamp(sqrt(d2) - sqrt(d1), 0.0, 1.0);
-    return pow(clamp(1.0 - ridge * 2.8, 0.0, 1.0), 4.2);
+    return pow(clamp(1.0 - ridge * 2.9, 0.0, 1.0), 4.4);
   }
 
   void main() {
     vec4 tex = texture2D(uMap, vUv);
     if (tex.a < 0.035) discard;
 
-    // 1. Perturb curved surface normal with micro-scale normal map for realistic wet scale sparkle.
+    // Per-fragment water depth (y <= 0). When a koi pitches upward to feed, its snout/crown
+    // emerges vividly right at the surface while its rear torso & tail stay veiled in deep olive!
+    float depth = max(0.0, -vWorldPos.y);
+    float finFlat = step(0.15, vFinMask);
+
+    // Smooth surface-emergence curve (1.0 right at the water meniscus, 0.0 below 0.36m).
+    float emergence = 1.0 - smoothstep(0.015, 0.36, depth);
+    // Deep murky-water softness curve (0.0 near surface -> 1.0 deep near pond bed).
+    float deepMurk = smoothstep(0.25, 1.85, depth);
+
+    // 1. Micro-scale normal perturbation (crisp near surface, softened by murky water at depth).
     vec3 Nbase = normalize(gl_FrontFacing ? vNormal : -vNormal);
     vec3 T = normalize(vTangent - Nbase * dot(vTangent, Nbase));
     vec3 B = normalize(cross(Nbase, T));
     vec3 mapN = texture2D(uScaleNormalMap, vUv).xyz * 2.0 - 1.0;
-    float bumpStrength = mix(0.42, 0.18, step(0.15, vFinMask));
+    float bumpStrength = mix(0.46, 0.14, finFlat) * (1.0 - deepMurk * 0.65);
     vec3 N = normalize(Nbase + (B * mapN.x + T * mapN.y) * bumpStrength);
 
     vec3 L = normalize(uSunDir);
     vec3 V = normalize(vec3(0.0, 1.0, 0.05));
 
-    // 2. Plump 3D cylindrical volume shading (strong natural limb darkening along rounded flanks).
+    // 2. Underwater color & contrast softening (Mie scattering in algae-rich dark-olive pond water).
+    float luma = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
+    vec3 mutedAlbedo = mix(tex.rgb, vec3(luma * 0.88), deepMurk * 0.55);
+    // Shallow emerging koi regain punchy, jewel-like Nishikigoi saturation!
+    vec3 skinColor = mix(mutedAlbedo, tex.rgb * (1.04 + emergence * 0.12), 1.0 - deepMurk * 0.8);
+
+    // Plump 3D cylindrical volume shading.
     float ndotl = dot(N, L) * 0.5 + 0.5;
-    float domeWrap = pow(clamp(Nbase.y * 0.58 + 0.42, 0.12, 1.0), 0.85);
-    float finFlat = step(0.15, vFinMask);
-    float volumeShade = mix(domeWrap, 0.86, finFlat);
+    float domeWrap = pow(clamp(Nbase.y * 0.60 + 0.40, 0.10, 1.0), 0.90);
+    float volumeShade = mix(domeWrap, 0.84, finFlat);
+    vec3 diffuse = skinColor * (0.30 + 0.76 * ndotl) * volumeShade;
 
-    vec3 diffuse = tex.rgb * (0.34 + 0.72 * ndotl) * volumeShade;
-
-    // Subtle organic subsurface warmth on shallow dorsal edges.
-    float rim = pow(1.0 - clamp(dot(Nbase, V), 0.0, 1.0), 2.5);
-    vec3 sss = tex.rgb * uSunColor * rim * 0.12 * (1.0 - finFlat * 0.5);
-
-    // Wet glossy skin & individual micro-scale specular highlights.
+    // Wet specular highlights fade quickly with depth and gleam dramatically at the surface!
     vec3 H = normalize(L + V);
-    float shininess = mix(48.0, 88.0, uMetallic);
-    float specAmt = mix(0.24, 0.48, uMetallic) * (1.0 - finFlat * 0.75);
+    float specDepthAtten = exp(-depth * 3.1);
+    float shininess = mix(46.0, 86.0, uMetallic);
+    float specAmt = mix(0.26, 0.52, uMetallic) * (1.0 - finFlat * 0.78) * specDepthAtten;
     vec3 spec = uSunColor * pow(max(dot(N, H), 0.0), shininess) * specAmt;
 
-    // 3. Soft dancing underwater Voronoi caustics projected onto the koi's back.
-    float depth = max(0.0, -vWorldPos.y);
-    float causticMask = smoothstep(0.03, 0.22, depth) * (1.0 - smoothstep(1.15, 2.0, depth));
+    // 3. Soft dancing Voronoi caustics visible primarily on mid-depth koi backs (0.12..1.35m).
+    float causticMask = smoothstep(0.06, 0.28, depth) * (1.0 - smoothstep(1.15, 1.95, depth));
     float caust = voronoiCaustic(vWorldPos.xz * 1.15 + vec2(uTime * 0.07, uTime * 0.05), uTime);
-    vec3 causticLight = uSunColor * caust * uCausticStrength * causticMask * 0.34 * (1.0 - finFlat * 0.5);
+    vec3 causticLight = uSunColor * caust * uCausticStrength * causticMask * 0.36 * (1.0 - finFlat * 0.5);
 
-    vec3 lit = (diffuse + sss + spec + causticLight) * uExposure;
+    vec3 lit = (diffuse + spec + causticLight) * uExposure;
 
-    // 4. Authentic dark-olive murky pond turbidity falloff (Beer-Lambert depth absorption):
-    //    Deep cruising koi recede moodily into the olive depths; rising koi burst vividly into view!
-    float turbidity = clamp(1.0 - exp(-depth * 1.08), 0.0, 0.80);
-    vec3 waterVeil = mix(uWaterShallowColor * 0.92, uWaterDeepColor * 0.88, clamp(depth * 0.75, 0.0, 1.0));
+    // 4. Dramatic Beer-Lambert dark-olive pond turbidity falloff:
+    //    - Deep koi (depth ~ 1.5-1.9): moody smoky dark-olive silhouettes (~82-88% veiled)
+    //    - Mid koi (depth ~ 0.6-1.0): distinctly tinted olive-green, softer contrast (~52-70% veiled)
+    //    - Surface koi (depth < 0.20): razor-sharp vivid colors bursting through the dark mirror!
+    float turbidity = clamp(1.0 - exp(-depth * 1.38), 0.0, 0.89);
+    vec3 waterVeil = mix(
+      uWaterShallowColor * 0.88,
+      uWaterDeepColor * 0.82,
+      clamp(depth * 0.68, 0.0, 1.0)
+    );
     vec3 finalColor = mix(lit, waterVeil, turbidity);
 
-    // Glistening wet highlight when a koi's arched back breaks right near the water surface to feed.
-    float surfaceProximity = 1.0 - smoothstep(0.0, 0.20, depth);
-    finalColor += uSunColor * pow(max(dot(N, H), 0.0), 120.0) * surfaceProximity * 0.42 * (1.0 - finFlat);
+    // 5. Unmistakable wet surface-break sheen & meniscus rim when rising to gulp pellets!
+    float wetCrownSpec = pow(max(dot(N, H), 0.0), 105.0) * emergence * 0.62 * (1.0 - finFlat);
+    float meniscusRim = pow(1.0 - clamp(dot(Nbase, V), 0.0, 1.0), 2.8) * emergence * 0.22 * (1.0 - finFlat);
+    finalColor += uSunColor * (wetCrownSpec + meniscusRim);
 
-    // Gossamer fin translucency softens further in deeper water.
-    float finAlpha = tex.a * mix(0.82, 0.48, turbidity);
-    float alpha = mix(1.0, finAlpha, finFlat);
+    // Slight soft body opacity fade in the deepest murky abyss & gossamer fin fade with depth.
+    float bodyAlpha = mix(1.0, 0.82, smoothstep(1.15, 2.15, depth));
+    float finAlpha = tex.a * mix(0.84, 0.32, turbidity);
+    float alpha = mix(bodyAlpha, finAlpha, finFlat);
 
     gl_FragColor = vec4(finalColor, alpha);
   }
@@ -245,6 +253,7 @@ const SHADOW_VERTEX = /* glsl */ `
 
   varying vec2 vUv;
   varying float vOpacity;
+  varying float vSoftness;
 
   void main() {
     vUv = uv;
@@ -256,16 +265,17 @@ const SHADOW_VERTEX = /* glsl */ `
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), forward));
     float heightAboveBed = max(0.08, spineCenter.y - uBedY);
 
-    // Project each spine cross-section down onto the pond bed, softening and widening with height.
-    float spread = uScale * (0.95 + heightAboveBed * 0.16);
+    // Shadows separate noticeably sideways and expand softer as a koi rises toward the surface!
+    float spread = uScale * (0.94 + heightAboveBed * 0.22);
     vec3 bedPos = vec3(
-      spineCenter.x + uSunOffset.x * heightAboveBed * 0.38,
+      spineCenter.x + uSunOffset.x * heightAboveBed * 0.46,
       uBedY + 0.055,
-      spineCenter.z + uSunOffset.y * heightAboveBed * 0.38
+      spineCenter.z + uSunOffset.y * heightAboveBed * 0.46
     );
     bedPos += right * (position.x * spread);
 
-    vOpacity = clamp(0.56 - heightAboveBed * 0.13, 0.18, 0.52);
+    vOpacity = clamp(0.62 - heightAboveBed * 0.14, 0.18, 0.58);
+    vSoftness = clamp(0.18 + heightAboveBed * 0.22, 0.18, 0.72);
 
     gl_Position = projectionMatrix * viewMatrix * vec4(bedPos, 1.0);
   }
@@ -276,20 +286,21 @@ const SHADOW_FRAGMENT = /* glsl */ `
 
   varying vec2 vUv;
   varying float vOpacity;
+  varying float vSoftness;
 
   void main() {
-    // Soft organic feathered silhouette along ribbon width (vUv.x) and ends (vUv.y).
     float across = abs(vUv.x - 0.5) * 2.0;
-    float edgeSoft = smoothstep(1.0, 0.12, across);
-    float tipSoft = smoothstep(0.0, 0.10, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
+    float edgeSoft = smoothstep(1.0, max(0.05, 0.45 - vSoftness * 0.45), across);
+    float tipSoft = smoothstep(0.0, 0.10, vUv.y) * smoothstep(1.0, 0.80, vUv.y);
     float alpha = edgeSoft * tipSoft * vOpacity;
     if (alpha < 0.01) discard;
-    gl_FragColor = vec4(0.015, 0.035, 0.022, alpha);
+    gl_FragColor = vec4(0.012, 0.028, 0.018, alpha);
   }
 `;
 
 /**
- * Creates a spline-skinned ShaderMaterial for an individual koi.
+ * Creates a spline-skinned ShaderMaterial for an individual koi with dramatic underwater
+ * depth distinction, surface emergence gloss, and micro-scale normal lighting.
  */
 export function createKoiMaterial(
   texture: THREE.Texture,
@@ -326,8 +337,8 @@ export function createKoiMaterial(
 }
 
 /**
- * Creates a spline-deformed pond-bed shadow material that curves in exact synchrony
- * with each koi's flexible 12-joint spine.
+ * Creates a spline-deformed pond-bed shadow material that curves, offsets, and softens
+ * dynamically with each koi's elevation above the riverbed.
  */
 export function createKoiShadowMaterial(
   spineUniformArray: THREE.Vector3[],

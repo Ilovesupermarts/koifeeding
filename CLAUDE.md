@@ -55,8 +55,8 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 
 1. **World Coordinate System**
    - Water surface is strictly at `y = 0`.
-   - Pond bed lies around `y = -POND_CONFIG.bedDepth` (`-2.25`).
-   - Camera sits at `(0, 13.5, 0)` looking straight down `-Y` with `FOV = 34°`.
+   - Pond bed lies around `y = -POND_CONFIG.bedDepth` (`-2.65`).
+   - Camera sits at `(0, 10.6, 0)` looking straight down `-Y` with `FOV = 42°` (gives natural standing depth parallax between deep and surface koi).
    - Visible pond bounds (`PondBounds`) are computed dynamically from `aspect` on init and resize.
 
 2. **Two-Pass Render Pipeline (`PondEngine.renderFrame`)**
@@ -64,9 +64,10 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - **Pass 2 (`surfaceScene` -> screen):** `WaterSurface` (refracts `underwaterTarget` using `RippleSimulation.texture` + `uEnvReflectMap`), then `PondFoliage.surfaceGroup`, `PelletSystem.mesh`, `BubbleSystem.mesh`.
    - *Rule:* Anything **under** water (or shadows cast on the pond floor) goes into `underwaterScene`. Anything floating **on top** of water goes into `surfaceScene` (`y > 0`) so water refraction doesn't distort dry floating leaves/pellets.
 
-3. **Koi 12-Joint Spine Skinning <-> Geometry <-> Texture Contract**
+3. **Koi 12-Joint Spine Skinning, Depth Layering & Texture Contract**
    - Each koi mesh sits at world origin `(0, 0, 0)` with `frustumCulled = false`; all vertices are deformed directly into world space along `uniform vec3 uSpinePos[12]` (snout `0` -> tail tip `11`) via Catmull-Rom interpolation in `KoiMaterial.ts`.
-   - `KoiSystem.ts` solves `baseSpine[0..11]` via follow-the-leader distance constraints with anatomically graded vertebral stiffness and angular bend limits, then writes `renderSpine[0..11]` (adding perpendicular subcarangiform wave undulation) shared by both the koi mesh and its curved shadow ribbon (`createKoiShadowGeometry`).
+   - Because all koi meshes share world origin `(0, 0, 0)`, `KoiSystem.update()` dynamically assigns `koi.mesh.renderOrder = 20 + Math.round((avgY + 3.0) * 100)` every frame so deeper koi always draw before shallower koi, paired with 3D vertical passing separation so koi glide cleanly over/under one another without clipping.
+   - `KoiSystem.ts` solves `baseSpine[0..11]` via follow-the-leader distance constraints with anatomically graded vertebral stiffness, angular bend limits, and gradual Y-trailing (nose pitches upward first when rising to feed), then writes `renderSpine[0..11]` (adding perpendicular subcarangiform wave undulation) shared by both the koi mesh and its curved shadow ribbon (`createKoiShadowGeometry`).
    - Custom vertex attributes required by `KoiMaterial.ts`:
      - `aSpine`: `0.0` (snout) -> `1.0` (caudal tail tip)
      - `aFinMask`: `0.0` (opaque body) -> `1.0` (gossamer translucent fin)

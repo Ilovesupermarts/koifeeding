@@ -8,12 +8,12 @@ import type { KoiVariety, MoodId, MoodPreset } from '../types/pond';
  * - Camera looks straight down from y = +13.5 along -Y.
  */
 export const POND_CONFIG = {
-  /** Camera vertical height above the water surface (world units). */
-  cameraHeight: 13.5,
-  /** Camera vertical field-of-view in degrees (narrow FOV keeps top-down view natural with subtle depth parallax). */
-  cameraFov: 34,
+  /** Camera vertical height above the water surface (closer natural standing perspective for true depth scale cues). */
+  cameraHeight: 10.6,
+  /** Camera vertical field-of-view in degrees (natural standing eye perspective over a real garden pond). */
+  cameraFov: 42,
   /** Average depth of the dark-olive pond bed below y = 0. */
-  bedDepth: 2.25,
+  bedDepth: 2.65,
   /** Maximum device pixel ratio to protect mobile battery and thermals. */
   maxPixelRatio: 2.0,
 
@@ -22,13 +22,13 @@ export const POND_CONFIG = {
     /** High-definition square ping-pong FBO texture for crisp concentric capillary ripples. */
     resolution: 384,
     /** Wave propagation damping per simulation step (closer to 1 = longer lasting silky rings). */
-    damping: 0.989,
+    damping: 0.988,
     /** Fixed simulation step in seconds (60 Hz) for framerate-independent ripples. */
     fixedStep: 1 / 60,
-    /** Maximum ripple impulses processed per simulation step. */
-    maxImpulsesPerStep: 20,
-    /** Subtle physically-grounded refraction UV offset on the water surface. */
-    refractionStrength: 0.018,
+    /** Maximum ripple impulses processed per simulation step (supports energetic multi-koi feeding churn). */
+    maxImpulsesPerStep: 28,
+    /** Physically-grounded refraction UV offset on the water surface. */
+    refractionStrength: 0.022,
   },
 
   /** Calm, meditative koi school settings. */
@@ -38,22 +38,22 @@ export const POND_CONFIG = {
     maxCount: 10,
     /** Number of spine joints along each koi's flexible follow-the-leader body chain. */
     spineSegments: 12,
-    /** Depth range for relaxed cruising (negative Y below water surface). */
-    cruiseDepthMin: -1.35,
-    cruiseDepthMax: -0.42,
-    /** Target Y when a koi rises to gulp a floating pellet. */
-    feedDepth: -0.07,
+    /** Depth range for relaxed cruising across distinct underwater layers (deep lurkers to shallow cruisers). */
+    cruiseDepthMin: -1.95,
+    cruiseDepthMax: -0.35,
+    /** Target Y when a koi rises to gulp a floating pellet right at the meniscus. */
+    feedDepth: -0.045,
     /** Relaxed cruising speed range (world units / sec). */
     cruiseSpeedMin: 0.48,
     cruiseSpeedMax: 0.78,
     /** Feeding pursuit speed multiplier. */
-    pursuitSpeedMultiplier: 1.85,
+    pursuitSpeedMultiplier: 2.05,
     /** Sensory distance at which a koi notices floating pellets. */
-    senseRadius: 5.0,
+    senseRadius: 5.4,
     /** Distance from pellet where the koi triggers a surface gulp. */
-    gulpDistance: 0.26,
+    gulpDistance: 0.28,
     /** Soft personal space radius for natural jostling without hard clipping. */
-    separationRadius: 0.92,
+    separationRadius: 0.96,
   },
 
   /** Food pellet scatter & floating physics settings. */

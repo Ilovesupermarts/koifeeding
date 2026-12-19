@@ -79,7 +79,7 @@ const WATER_FRAGMENT = /* glsl */ `
     float gx = (hTL + 2.0 * hL + hBL) - (hTR + 2.0 * hR + hBR);
     float gy = (hBL + 2.0 * hD + hBR) - (hTL + 2.0 * hU + hTR);
 
-    vec2 rippleGrad = clamp(vec2(gx, gy) * 0.62, vec2(-0.48), vec2(0.48));
+    vec2 rippleGrad = clamp(vec2(gx, gy) * 0.68, vec2(-0.46), vec2(0.46));
     vec2 breezeGrad = microWaveNormal(vWorldPos.xz, uTime);
     vec2 totalGrad = rippleGrad + breezeGrad;
 
@@ -90,45 +90,39 @@ const WATER_FRAGMENT = /* glsl */ `
     vec2 refractedUv = clamp(vScreenUv + normal.xz * uRefractionStrength, 0.001, 0.999);
     vec3 underwater = texture2D(uUnderwaterMap, refractedUv).rgb;
 
-    // Subtle light-bending brightness modulation on wave slopes (real ripple caustics on surface).
+    // Subtle optical lensing brightness modulation across delicate wave crests.
     float waveCurvature = (hL + hR + hD + hU) * 0.25 - sampleRipple(vUv);
-    underwater *= 1.0 + clamp(waveCurvature * 1.15, -0.10, 0.14);
+    underwater *= 1.0 + clamp(waveCurvature * 1.10, -0.10, 0.14);
 
     // 3. Realistic dark-water mirror reflection of overhanging Japanese garden canopy & sky gaps.
     vec3 viewDir = normalize(vec3(-vWorldPos.x * 0.075, 1.0, -vWorldPos.z * 0.075));
     float ndotv = clamp(dot(normal, viewDir), 0.0, 1.0);
-    // Physical water Schlick Fresnel (F0 = 0.02 at normal incidence, stronger on tilted wave slopes).
-    float fresnel = 0.025 + 0.975 * pow(1.0 - ndotv, 4.5);
+    float fresnel = 0.022 + 0.978 * pow(1.0 - ndotv, 4.6);
 
-    // Sample procedural sky + overhanging maple/pine silhouette reflection map distorted by wave normals.
-    vec2 envUv = vScreenUv * 0.85 + vec2(0.075) + normal.xz * 0.42 + vec2(uTime * 0.003, -uTime * 0.002);
+    vec2 envUv = vScreenUv * 0.85 + vec2(0.075) + normal.xz * 0.44 + vec2(uTime * 0.003, -uTime * 0.002);
     vec4 envSample = texture2D(uEnvReflectMap, fract(envUv));
-    // envSample.r = sky openness (1 = bright sky gap, 0 = dark overhanging tree canopy)
-    // envSample.g = warm autumn leaf glint inside canopy
-    vec3 skyTint = uSkyReflectColor * (0.78 + 0.36 * envSample.b);
-    vec3 canopyTint = mix(uCanopyReflectColor, uSunColor * 0.45, envSample.g * 0.42);
+    vec3 skyTint = uSkyReflectColor * (0.78 + 0.34 * envSample.b);
+    vec3 canopyTint = mix(uCanopyReflectColor, uSunColor * 0.42, envSample.g * 0.38);
     vec3 envColor = mix(canopyTint, skyTint, envSample.r);
 
-    // Real dark-olive garden ponds show a delicate glassy reflection veil across the surface,
-    // which shimmers and breaks cleanly whenever ripples tilt the surface normals!
-    float baseMirror = 0.11 + fresnel * 1.4 + smoothstep(0.012, 0.22, rippleSlope) * 0.36;
-    float reflFactor = clamp(baseMirror * uReflectionStrength, 0.0, 0.46);
+    // Clear glassy reflection that stays transparent over koi while shimmering cleanly along ripples.
+    float baseMirror = 0.09 + fresnel * 1.35 + smoothstep(0.014, 0.26, rippleSlope) * 0.32;
+    float reflFactor = clamp(baseMirror * uReflectionStrength, 0.0, 0.38);
 
-    // 4. Crisp sparkling specular highlights strictly along wave facets facing the sun/sky.
+    // 4. Crisp, pinpoint liquid specular highlights along thin ripple crests (never broad oily grey).
     vec3 sunDir = normalize(uSunDir);
     vec3 halfVec = normalize(sunDir + viewDir);
-    float specBroad = pow(max(dot(normal, halfVec), 0.0), 48.0) * 0.10;
-    float specGlint = pow(max(dot(normal, halfVec), 0.0), 260.0) * 0.72;
-    // Glints appear strongest where sky gap shines through the overhanging canopy!
-    float canopyLightMask = 0.35 + 0.65 * envSample.r;
-    vec3 specular = uSunColor * min(0.65, (specBroad + specGlint) * canopyLightMask * (0.25 + rippleSlope * 2.2));
+    float specBroad = pow(max(dot(normal, halfVec), 0.0), 64.0) * 0.08;
+    float specGlint = pow(max(dot(normal, halfVec), 0.0), 280.0) * 0.85;
+    float canopyLightMask = 0.38 + 0.62 * envSample.r;
+    vec3 specular = uSunColor * min(0.68, (specBroad + specGlint) * canopyLightMask * (0.20 + rippleSlope * 2.4));
 
-    // 5. Composite: refracted underwater pond + mirror sky/canopy reflection + crisp liquid glints.
+    // 5. Composite: refracted underwater pond + clear sky/canopy reflection + crisp liquid glints.
     vec3 color = mix(underwater, envColor, reflFactor);
     color += specular;
 
     // Subtle dark-olive surface tint integration so water feels cohesive and deep.
-    color = mix(color, uWaterShallowColor * 0.75, 0.035);
+    color = mix(color, uWaterShallowColor * 0.72, 0.03);
 
     gl_FragColor = vec4(color, 1.0);
   }
