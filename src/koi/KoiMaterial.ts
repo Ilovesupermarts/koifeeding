@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { MoodPreset } from '../types/pond';
+import { KOI_MOUTH_CENTER } from './KoiGeometry';
 
 const SPINE_NODES = POND_CONFIG.koi.spineSegments;
 
@@ -59,6 +60,7 @@ const KOI_VERTEX = /* glsl */ `
   uniform float uFinFold;
   uniform float uFinRowPhase;
   uniform float uTailFlutterPhase;
+  uniform float uMouthOpen;
 
   ${GLSL_SPINE_EVAL}
 
@@ -67,31 +69,58 @@ const KOI_VERTEX = /* glsl */ `
   varying vec3 vTangent;
   varying vec3 vWorldPos;
   varying float vFinMask;
+  varying float vEye;
 
   void main() {
     vUv = uv;
     vFinMask = aFinMask;
+    vEye = step(2.5, aFinSide);
 
     float spineSample = aSpine;
     float lx = position.x;
     float ly = position.y;
     float lz = position.z;
 
-    if (abs(aFinSide) > 0.5) {
-      // Pectorals keep their iconic broad rounded paddle silhouette, folding gently back on fast rushes.
+    if (aFinSide > 2.5) {
+      // Eyes: rigid beads riding on the head.
+    } else if (aFinSide > 1.5) {
+      // Mouth disc: collapses to a point when closed, opens into a round "O" when gulping.
+      float open = uMouthOpen;
+      lx *= open;
+      ly = ${KOI_MOUTH_CENTER.y.toFixed(4)} + (ly - ${KOI_MOUTH_CENTER.y.toFixed(4)}) * open;
+      lz = ${KOI_MOUTH_CENTER.z.toFixed(4)} + (lz - ${KOI_MOUTH_CENTER.z.toFixed(4)}) * open + open * 0.014;
+    } else if (abs(aFinSide) > 0.7) {
+      // Pectoral (|1.0|) & pelvic (|0.8|) fans: paddle gently, fold back against the body on fast rushes.
+      float isPectoral = step(0.9, abs(aFinSide));
+      float side = sign(aFinSide);
       float sweep = uFinFold * aFinSpan;
-      lx *= (1.0 - sweep * 0.16);
-      spineSample = clamp(spineSample + sweep * 0.042, 0.05, 0.98);
+      lx = side * (abs(lx) - (abs(lx) - 0.09) * sweep * mix(0.22, 0.38, isPectoral));
+      spineSample = clamp(spineSample + sweep * mix(0.028, 0.055, isPectoral), 0.04, 0.98);
 
-      float rowAngle = uFinRowPhase + aFinSide * 1.15;
-      spineSample = clamp(spineSample + sin(rowAngle) * 0.018 * aFinSpan, 0.05, 0.98);
-      ly += cos(rowAngle) * 0.010 * aFinSpan;
+      float rowAngle = uFinRowPhase + side * 1.15 + (1.0 - isPectoral) * 1.9;
+      float rowAmp = mix(0.010, 0.020, isPectoral) * aFinSpan;
+      spineSample = clamp(spineSample + sin(rowAngle) * rowAmp, 0.04, 0.98);
+      ly += cos(rowAngle) * 0.012 * aFinSpan;
+      // Soft trailing-edge ripple across the membrane.
+      ly += sin(uFinRowPhase * 1.7 + uv.x * 40.0) * 0.004 * aFinSpan * aFinSpan;
+    } else if (abs(aFinSide - 0.5) < 0.1) {
+      // Caudal fin: silky lagging flutter that trails the body wave, lobes rippling independently.
+      float r = aFinSpan;
+      float lobe = sign(lx) * smoothstep(0.0, 0.12, abs(lx));
+      lx *= 1.0 - uFinFold * 0.14 * r;
+      lx += sin(uTailFlutterPhase - r * 2.6 - 0.7) * 0.060 * r * r;
+      lx += sin(uTailFlutterPhase * 1.35 - r * 5.2 + lobe * 1.4) * 0.016 * r * r;
+      ly += sin(uTailFlutterPhase * 1.2 - r * 6.0 + lx * 16.0) * 0.020 * r * r;
+      spineSample = clamp(spineSample - abs(sin(uTailFlutterPhase - r * 2.6 - 0.7)) * 0.012 * r * r, 0.0, 1.0);
     } else if (abs(aFinSide - 0.25) < 0.1) {
       // Delicate lateral ribbon sway along the dorsal crest so it reads gracefully from top-down.
-      lx += sin(uTailFlutterPhase - aSpine * 4.4) * 0.022 * aFinSpan;
-    } else if (aSpine > 0.74 && aFinMask > 0.15) {
-      // Silky secondary ribbon drag on the trailing forked caudal fin lobes.
-      lx += sin(uTailFlutterPhase - aFinSpan * 2.1) * 0.036 * aFinSpan * aFinSpan;
+      lx += sin(uTailFlutterPhase - aSpine * 4.4) * 0.020 * aFinSpan;
+    } else if (aSpine < 0.035) {
+      // Lips & barbels push forward and pout open around the mouth when feeding.
+      float lipK = (1.0 - smoothstep(0.0, 0.035, aSpine)) * uMouthOpen;
+      lz += lipK * 0.018;
+      lx *= 1.0 + lipK * 0.16;
+      ly = mix(ly, ${KOI_MOUTH_CENTER.y.toFixed(4)} + (ly - ${KOI_MOUTH_CENTER.y.toFixed(4)}) * 1.16, lipK);
     }
 
     vec3 spineCenter;
@@ -136,6 +165,7 @@ const KOI_FRAGMENT = /* glsl */ `
   varying vec3 vTangent;
   varying vec3 vWorldPos;
   varying float vFinMask;
+  varying float vEye;
 
   vec2 hash22(vec2 p) {
     p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
@@ -187,7 +217,7 @@ const KOI_FRAGMENT = /* glsl */ `
     vec3 T = normalize(vTangent - Nbase * dot(vTangent, Nbase));
     vec3 B = normalize(cross(Nbase, T));
     vec3 mapN = texture2D(uScaleNormalMap, vUv).xyz * 2.0 - 1.0;
-    float bumpStrength = mix(0.42, 0.16, finFlat) * (1.0 - deepMurk * 0.60);
+    float bumpStrength = mix(0.42, 0.16, finFlat) * (1.0 - deepMurk * 0.60) * (1.0 - vEye);
     vec3 N = normalize(Nbase + (B * mapN.x + T * mapN.y) * bumpStrength);
 
     vec3 L = normalize(uSunDir);
@@ -202,7 +232,7 @@ const KOI_FRAGMENT = /* glsl */ `
     // Smooth plump 3D cylindrical volume shading.
     float ndotl = dot(N, L) * 0.5 + 0.5;
     float domeWrap = pow(clamp(Nbase.y * 0.58 + 0.42, 0.16, 1.0), 0.85);
-    float volumeShade = mix(domeWrap, 0.98, finFlat);
+    float volumeShade = mix(mix(domeWrap, 0.98, finFlat), 0.92, vEye);
     float lightTerm = mix(0.36 + 0.72 * ndotl, 0.52 + 0.54 * ndotl, finFlat);
     vec3 diffuse = skinColor * lightTerm * volumeShade;
 
@@ -212,6 +242,8 @@ const KOI_FRAGMENT = /* glsl */ `
     float shininess = mix(48.0, 88.0, uMetallic);
     float specAmt = mix(0.20, 0.36, uMetallic) * (1.0 - finFlat * 0.75) * specDepthAtten;
     vec3 spec = uSunColor * pow(max(dot(N, H), 0.0), shininess) * specAmt;
+    // Wet glassy eye bead: tight bright catchlight + soft sheen.
+    spec += uSunColor * vEye * (pow(max(dot(N, H), 0.0), 140.0) * 1.4 + pow(max(dot(N, H), 0.0), 18.0) * 0.12) * exp(-depth * 1.6);
 
     // 3. Soft dancing Voronoi caustics visible primarily on mid-depth koi backs (0.12..1.35m).
     float causticMask = smoothstep(0.06, 0.28, depth) * (1.0 - smoothstep(1.15, 1.95, depth));
@@ -323,6 +355,7 @@ export function createKoiMaterial(
       uFinFold: { value: 0.2 },
       uFinRowPhase: { value: 0 },
       uTailFlutterPhase: { value: 0 },
+      uMouthOpen: { value: 0 },
       uMap: { value: texture },
       uScaleNormalMap: { value: scaleNormalMap },
       uTime: { value: 0 },

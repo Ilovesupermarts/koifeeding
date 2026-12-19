@@ -18,15 +18,22 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 
 ## Current State (snapshot — keep this section updated)
 
-- **Last verified build:** 2026-12-19, `npm run build` ✅ (typecheck + Vite bundle + PWA `generateSW`, 14 precache entries ≈ 593 KiB).
+- **Last verified build:** 2026-12-19, `npm run build` ✅ (typecheck + Vite bundle + PWA `generateSW`, 14 precache entries ≈ 600 KiB).
 - **Deployment:** GitHub Pages via `.github/workflows/deploy-pages.yml`.
-- **Koi:** 10 pre-allocated (6–10 visible), 11 varieties in `KoiVariety` (`kohaku`, `showa`, `sanke`, `tancho`, `shiroUtsuri`, `shiroBekko`, `yamabuki`, `platinum`, `asagi`, `goshiki`, `kiUtsuri`).
+- **Koi:** 10 pre-allocated (6–10 visible), `KOI_UNIT_LENGTH = 1.78` with bead eyes, opening mouth, barbels, fan fins & long forked caudal; 11 varieties in `KoiVariety` (`kohaku`, `showa`, `sanke`, `tancho`, `shiroUtsuri`, `shiroBekko`, `yamabuki`, `platinum`, `asagi`, `goshiki`, `kiUtsuri`).
 - **Pond bed:** `y = -POND_CONFIG.bedDepth` (`-2.65`).
 - **Known gaps / ideas:** none recorded yet — add them here.
 
 ---
 
 ## Log
+
+### 2026-12-19 — Reference-faithful koi anatomy: head, eyes, mouth, fins & flowing tail  (Claude Code, branch `claude/hopeful-brown-ozm5ou`)
+- **What:** Reshaped the koi to match the user's reference images. Slimmer, longer body (about 4.2:1) built from monotone-cubic profiles (no flat spots in the outline), with a rounded protruding mouth that flows into a broad head. New 3D bead eyes that bulge past the head outline so they read from above (painted pupil, gold/silver iris, glossy catchlight). The mouth opens into a dark "O" with pouting lips (`uMouthOpen`), driven by breathing, rhythmic suction near food, and a gape on each gulp. Barbels now sweep forward from the lip corners. Pectoral/pelvic fins are rounded fans with radiating rays. The caudal fin is long (≈35% of length), deeply forked, with flared lobes and a lagging flutter and lobe ripple. All fins fade to sheer, see-through edges with a pale rim. The dorsal crest is now a faint ridge. The peduncle tapers into the tail root.
+- **Files:** `src/koi/KoiGeometry.ts`, `src/koi/KoiMaterial.ts`, `src/koi/KoiTextureGenerator.ts`, `src/koi/KoiSystem.ts`.
+- **Contracts:** `KOI_UNIT_LENGTH` 1.62 → 1.78; body ends at `aSpine 0.69` (was 0.775). `aFinSide` is now a part tag (`KOI_PART`: body 0, pectoral ±1, pelvic ±0.8, dorsal 0.25, caudal 0.5, mouth 2, eye 3). New `uMouthOpen` uniform. New UV detail strip `v ∈ [0.722, 0.758]`, `u < 0.25` (`KOI_DETAIL_UV`). CLAUDE.md, GEMINI.md, and ARCHITECTURE.md updated.
+- **Verification:** `npm run build` ✅. Checked with headless Chromium renders: a close-up preview of several varieties on black, plus the full app at 430×932 idle and while feeding.
+- **Follow-ups:** Mouth opening is subtle at normal phone zoom; an optional close-up/inspect mode would show the head detail better. Still not tested on a real mobile GPU.
 
 ### 2026-12-19 — Co-development docs set up  (Claude Code, branch `claude/blissful-wright-8ln50c`)
 - **What:** Added this shared `docs/PROGRESS.md` log and `GEMINI.md` (mirror of `CLAUDE.md`) so Claude Code and Gemini work from the same instructions and history. Added a "Co-Development Protocol" section to `CLAUDE.md`. Fixed stale facts in `docs/ARCHITECTURE.md` (pond bed depth `-2.25` → `-2.65`; variety count 10 → 11).

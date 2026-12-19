@@ -1,13 +1,17 @@
 import * as THREE from 'three';
 import type { KoiVariety } from '../types/pond';
+import { KOI_DETAIL_UV } from './KoiGeometry';
 
 const TEX_SIZE = 1024;
 const BODY_END_V = 0.745;
-const SCALE_START_V = 0.212;
+const SCALE_START_V = 0.19;
 const SCALE_STEP_X = 36;
 const SCALE_STEP_Y = 25;
 
-/** Fin band sub-regions matching `KoiGeometry.ts` (all inside v in [0.765, 0.985]). */
+/** Fin band sub-regions matching `KoiGeometry.ts` (geometry spans v in [0.768, 0.982]). */
+/** Detail patch strip (eye, mouth interior, barbels) between body and fin bands. */
+const DETAIL_STRIP = { y0: 739, y1: 777 } as const;
+
 const FIN_BAND = {
   vStart: 0.76,
   vEnd: 1.0,
@@ -57,6 +61,10 @@ export function createKoiScaleNormalMap(): THREE.CanvasTexture {
     }
   }
 
+  // Neutral normals for the eye / mouth / barbel detail patches.
+  ctx.fillStyle = 'rgb(128, 128, 255)';
+  ctx.fillRect(0, DETAIL_STRIP.y0, size * 0.25, DETAIL_STRIP.y1 - DETAIL_STRIP.y0);
+
   // Crisp longitudinal fin-ray normal ridges inside each dedicated fin UV band.
   const finStartY = Math.floor(size * FIN_BAND.vStart);
   const drawRayNormals = (u0: number, u1: number, rayCount: number) => {
@@ -79,8 +87,8 @@ export function createKoiScaleNormalMap(): THREE.CanvasTexture {
     }
   };
 
-  drawRayNormals(FIN_BAND.pectoral.u0, FIN_BAND.pectoral.u1, 18);
-  drawRayNormals(FIN_BAND.caudal.u0, FIN_BAND.caudal.u1, 22);
+  drawRayNormals(FIN_BAND.pectoral.u0, FIN_BAND.pectoral.u1, 16);
+  drawRayNormals(FIN_BAND.caudal.u0, FIN_BAND.caudal.u1, 26);
   drawRayNormals(FIN_BAND.pelvic.u0, FIN_BAND.pelvic.u1, 10);
   drawRayNormals(FIN_BAND.dorsal.u0, FIN_BAND.dorsal.u1, 12);
 
@@ -593,62 +601,113 @@ export function generateKoiTexture(variety: KoiVariety, seed: number): THREE.Can
   const isDarkHead = variety === 'showa' || variety === 'shiroUtsuri' || variety === 'goshiki' || variety === 'kiUtsuri';
 
   ctx.save();
-  // Subtle curved carp gill-cover (operculum) lines separating smooth head from scaled body.
-  ctx.strokeStyle = isDarkHead ? 'rgba(220, 228, 236, 0.24)' : 'rgba(55, 62, 70, 0.24)';
-  ctx.lineWidth = 3.2;
   ctx.lineCap = 'round';
-  // Left gill curve
-  ctx.beginPath();
-  ctx.moveTo(size * 0.27, size * 0.145);
-  ctx.quadraticCurveTo(size * 0.30, size * 0.205, size * 0.375, size * 0.222);
-  ctx.stroke();
-  // Right gill curve
-  ctx.beginPath();
-  ctx.moveTo(size * 0.73, size * 0.145);
-  ctx.quadraticCurveTo(size * 0.70, size * 0.205, size * 0.625, size * 0.222);
-  ctx.stroke();
-
-  // Delicate snout lip crease at the very front.
-  ctx.strokeStyle = isDarkHead ? 'rgba(235, 240, 246, 0.28)' : 'rgba(72, 68, 64, 0.24)';
-  ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.arc(size * 0.50, size * 0.052, size * 0.088, 1.22 * Math.PI, 1.78 * Math.PI);
-  ctx.stroke();
-
-  // Tiny subtle carp nostrils (nares) ahead of the eyes.
-  ctx.fillStyle = isDarkHead ? 'rgba(210, 220, 230, 0.35)' : 'rgba(64, 60, 58, 0.38)';
-  ctx.beginPath();
-  ctx.ellipse(size * 0.435, size * 0.068, 4.2, 2.8, -0.35, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.ellipse(size * 0.565, size * 0.068, 4.2, 2.8, 0.35, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Crisp bead-like side-set carp eyes tucked cleanly along the cheek contour (u ≈ 0.28 & 0.72).
-  const drawEye = (u: number, v: number) => {
-    const ex = u * size;
-    const ey = v * size;
-    // Outer socket / silvery iris ring
-    ctx.fillStyle = isDarkHead ? 'rgba(205, 214, 224, 0.85)' : 'rgba(182, 188, 194, 0.85)';
+  // Soft curved carp gill-cover (operculum) arcs separating the smooth head from the scaled body.
+  ctx.strokeStyle = isDarkHead ? 'rgba(220, 228, 236, 0.22)' : 'rgba(55, 62, 70, 0.22)';
+  ctx.lineWidth = 3.0;
+  for (const side of [-1, 1]) {
     ctx.beginPath();
-    ctx.ellipse(ex, ey, 11.5, 13.5, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.moveTo(size * (0.5 + side * 0.25), size * 0.112);
+    ctx.quadraticCurveTo(size * (0.5 + side * 0.215), size * 0.168, size * (0.5 + side * 0.105), size * 0.182);
+    ctx.stroke();
+  }
+  // Gentle gill-plate sheen just ahead of each arc.
+  for (const side of [-1, 1]) {
+    const gx = size * (0.5 + side * 0.2);
+    const gy = size * 0.145;
+    const gg = ctx.createRadialGradient(gx, gy, 2, gx, gy, size * 0.06);
+    gg.addColorStop(0, isDarkHead ? 'rgba(200, 210, 222, 0.10)' : 'rgba(255, 255, 255, 0.16)');
+    gg.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = gg;
+    ctx.fillRect(gx - size * 0.06, gy - size * 0.06, size * 0.12, size * 0.12);
+  }
 
-    // Dark glossy pupil
-    ctx.fillStyle = '#0b0d10';
-    ctx.beginPath();
-    ctx.ellipse(ex, ey, 8.2, 9.8, 0, 0, Math.PI * 2);
-    ctx.fill();
+  // Fleshy lips: slightly translucent rosy tint on the protruding lip cap.
+  const lipGrad = ctx.createLinearGradient(0, size * 0.03, 0, size * 0.062);
+  lipGrad.addColorStop(0.0, isDarkHead ? 'rgba(150, 140, 136, 0.30)' : 'rgba(236, 176, 160, 0.30)');
+  lipGrad.addColorStop(1.0, 'rgba(236, 176, 160, 0)');
+  ctx.fillStyle = lipGrad;
+  ctx.fillRect(0, size * 0.03, size, size * 0.032);
 
-    // Tiny crisp specular eye catchlight
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  // Lip crease where the protruding mouth meets the forehead.
+  ctx.strokeStyle = isDarkHead ? 'rgba(235, 240, 246, 0.26)' : 'rgba(80, 60, 56, 0.30)';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(size * 0.2, size * 0.066);
+  ctx.quadraticCurveTo(size * 0.5, size * 0.05, size * 0.8, size * 0.066);
+  ctx.stroke();
+
+  // Paired carp nostrils (nares) between lips and eyes.
+  ctx.fillStyle = isDarkHead ? 'rgba(210, 220, 230, 0.34)' : 'rgba(64, 54, 50, 0.42)';
+  for (const side of [-1, 1]) {
     ctx.beginPath();
-    ctx.arc(ex - 2.2, ey - 3.0, 2.6, 0, Math.PI * 2);
+    ctx.ellipse(size * (0.5 + side * 0.075), size * 0.078, 5.0, 3.2, side * 0.35, 0, Math.PI * 2);
     ctx.fill();
-  };
-  drawEye(0.312, 0.108);
-  drawEye(0.688, 0.108);
+  }
+  // Dark eye sockets under the protruding eye beads (u ≈ 0.26 / 0.74 at the head's outline).
+  ctx.fillStyle = isDarkHead ? 'rgba(10, 12, 14, 0.35)' : 'rgba(70, 70, 72, 0.30)';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(size * (0.5 + side * 0.235), size * 0.098, 16, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
   ctx.restore();
+
+  // =========================================================================
+  // 4b. Detail Patches: Eye Bead, Mouth Interior & Barbel Flesh
+  // =========================================================================
+  ctx.clearRect(0, DETAIL_STRIP.y0, size * 0.25, DETAIL_STRIP.y1 - DETAIL_STRIP.y0);
+  {
+    const ex = KOI_DETAIL_UV.eye.u * size;
+    const ey = KOI_DETAIL_UV.eye.v * size;
+    const er = KOI_DETAIL_UV.eye.r * size;
+    // Back of the eyeball / socket rim.
+    ctx.fillStyle = '#16181a';
+    ctx.fillRect(ex - er - 4, ey - er - 4, er * 2 + 8, er * 2 + 8);
+    // Metallic iris ring (gold for warm varieties, silver-blue otherwise).
+    const warmIris = variety === 'yamabuki' || variety === 'kiUtsuri' || variety === 'kohaku' || variety === 'sanke';
+    const iris = ctx.createRadialGradient(ex, ey, er * 0.45, ex, ey, er * 0.92);
+    iris.addColorStop(0.0, warmIris ? '#e8c27a' : '#d4dee6');
+    iris.addColorStop(0.6, warmIris ? '#d9b062' : '#b9c6d0');
+    iris.addColorStop(0.88, warmIris ? '#8a6630' : '#6d7a85');
+    iris.addColorStop(1.0, '#202225');
+    ctx.fillStyle = iris;
+    ctx.beginPath();
+    ctx.arc(ex, ey, er * 0.92, 0, Math.PI * 2);
+    ctx.fill();
+    // Large glossy black pupil.
+    ctx.fillStyle = '#040506';
+    ctx.beginPath();
+    ctx.arc(ex, ey, er * 0.46, 0, Math.PI * 2);
+    ctx.fill();
+    // Painted catchlight.
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.beginPath();
+    ctx.arc(ex - er * 0.2, ey - er * 0.22, er * 0.14, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Mouth interior: dark throat ringed by fleshy lips.
+    const mx = KOI_DETAIL_UV.mouth.u * size;
+    const my = KOI_DETAIL_UV.mouth.v * size;
+    const mr = KOI_DETAIL_UV.mouth.r * size;
+    const lipColor = isDarkHead ? '#b9b2ae' : variety === 'yamabuki' ? '#f2c45a' : '#efc3b4';
+    ctx.fillStyle = lipColor;
+    ctx.fillRect(mx - mr - 4, my - mr - 4, mr * 2 + 8, mr * 2 + 8);
+    const throat = ctx.createRadialGradient(mx, my, 1, mx, my, mr);
+    throat.addColorStop(0.0, '#0b0405');
+    throat.addColorStop(0.5, '#2a0f0e');
+    throat.addColorStop(0.72, '#6e3a34');
+    throat.addColorStop(0.86, lipColor);
+    throat.addColorStop(1.0, lipColor);
+    ctx.fillStyle = throat;
+    ctx.beginPath();
+    ctx.arc(mx, my, mr, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Barbel flesh.
+    ctx.fillStyle = isDarkHead ? '#8d9298' : variety === 'yamabuki' ? '#f0cf78' : '#eadfd6';
+    ctx.fillRect(KOI_DETAIL_UV.barbel.u * size - 12, my - 14, 24, 28);
+  }
 
   // =========================================================================
   // 5. Dedicated Variety-Accurate Fins (Pectoral, Caudal, Pelvic, Dorsal)
@@ -1089,12 +1148,14 @@ export function generateKoiTexture(variety: KoiVariety, seed: number): THREE.Can
       rayGrad.addColorStop(0.82, style.rayColor);
       rayGrad.addColorStop(1.0, 'rgba(255, 255, 255, 0.08)');
       ctx.strokeStyle = rayGrad;
-      ctx.lineWidth = isCaudal ? 2.2 : 2.0;
+      ctx.globalAlpha = 0.62;
+      ctx.lineWidth = isCaudal ? 2.0 : 2.0;
       ctx.beginPath();
       ctx.moveTo(rx, finStartY);
       ctx.lineTo(rx + (frac - 0.5) * w * 0.04, size - 4);
       ctx.stroke();
     }
+    ctx.globalAlpha = 1.0;
 
     // Stronger leading fin-ray edge + subtle clean outer rim contour.
     ctx.strokeStyle = style.rimColor;
@@ -1111,22 +1172,47 @@ export function generateKoiTexture(variety: KoiVariety, seed: number): THREE.Can
       ctx.stroke();
     }
 
-    // Clean subtle outer fin rim highlight/border.
-    const rimGrad = ctx.createLinearGradient(0, size - 22, 0, size);
-    rimGrad.addColorStop(0.0, 'rgba(0,0,0,0)');
-    rimGrad.addColorStop(0.65, style.rimColor);
-    rimGrad.addColorStop(1.0, style.rimColor);
+    // Outer edge (geometry ends at fin-band fraction ~0.925): luminous pale rim.
+    const edgeY = finStartY + finHeight * 0.925;
+    const rimGrad = ctx.createLinearGradient(0, edgeY - 26, 0, edgeY);
+    rimGrad.addColorStop(0.0, 'rgba(255,252,246,0)');
+    rimGrad.addColorStop(0.7, 'rgba(255,252,246,0.42)');
+    rimGrad.addColorStop(1.0, 'rgba(255,252,246,0.5)');
     ctx.fillStyle = rimGrad;
-    ctx.fillRect(x0, size - 22, w, 22);
+    ctx.fillRect(x0, edgeY - 26, w, 26);
+
+    // Gossamer translucency: membrane opacity fades from a solid root to sheer outer edges.
+    ctx.globalCompositeOperation = 'destination-in';
+    const fade = ctx.createLinearGradient(0, finStartY, 0, size);
+    fade.addColorStop(0.0, 'rgba(0,0,0,1)');
+    fade.addColorStop(0.3, 'rgba(0,0,0,0.98)');
+    fade.addColorStop(0.62, 'rgba(0,0,0,0.9)');
+    fade.addColorStop(0.86, 'rgba(0,0,0,0.68)');
+    fade.addColorStop(0.925, 'rgba(0,0,0,0.3)');
+    fade.addColorStop(1.0, 'rgba(0,0,0,0)');
+    ctx.fillStyle = fade;
+    ctx.fillRect(x0, finStartY, w, finHeight);
+    ctx.globalCompositeOperation = 'source-over';
 
     ctx.restore();
   };
 
   const fs = finStyles[variety];
-  paintFinRegion(FIN_BAND.pectoral.u0, FIN_BAND.pectoral.u1, fs.pectoral, 14, false);
-  paintFinRegion(FIN_BAND.caudal.u0, FIN_BAND.caudal.u1, fs.caudal, 18, true);
+  paintFinRegion(FIN_BAND.pectoral.u0, FIN_BAND.pectoral.u1, fs.pectoral, 16, false);
+  paintFinRegion(FIN_BAND.caudal.u0, FIN_BAND.caudal.u1, fs.caudal, 26, true);
   paintFinRegion(FIN_BAND.pelvic.u0, FIN_BAND.pelvic.u1, fs.pelvic, 8, false);
   paintFinRegion(FIN_BAND.dorsal.u0, FIN_BAND.dorsal.u1, fs.dorsal, 10, false);
+  // Dorsal crest is seen nearly edge-on from above: keep it a faint, sheer ridge.
+  ctx.save();
+  const dorsalX = Math.floor(FIN_BAND.dorsal.u0 * size);
+  const dorsalW = Math.ceil((FIN_BAND.dorsal.u1 - FIN_BAND.dorsal.u0) * size);
+  ctx.beginPath();
+  ctx.rect(dorsalX, finStartY, dorsalW, finHeight);
+  ctx.clip(); // destination-in clears everything outside its source: confine it to the dorsal band
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.fillRect(dorsalX, finStartY, dorsalW, finHeight);
+  ctx.restore();
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
