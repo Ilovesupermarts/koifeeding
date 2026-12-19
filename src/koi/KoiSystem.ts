@@ -635,8 +635,8 @@ export class KoiSystem {
     const scale = 0.80 + ((id * 37) % 100) / 100 * 0.34;
     const segLength = (KOI_UNIT_LENGTH * scale) / (SPINE_NODES - 1);
 
-    // Assign balanced depth tiers across the school: deep lurkers (0), mid cruisers (1), shallow (2).
-    const depthTier = id % 3;
+    // Assign balanced depth tiers across the school: shallow sunlit (2), mid cruisers (1), deep lurkers (0).
+    const depthTier = id % 3 === 0 ? 2 : id % 3 === 1 ? 1 : 0;
     const [tierMin, tierMax] = DEPTH_TIER_RANGES[depthTier];
     const startY = THREE.MathUtils.lerp(tierMin, tierMax, ((id * 29) % 100) / 100);
 
@@ -661,7 +661,12 @@ export class KoiSystem {
     }
 
     const texture = generateKoiTexture(variety, id + 1.37);
-    const metallic = variety === 'yamabuki' || variety === 'platinum' ? 0.85 : 0.16;
+    const metallic =
+      variety === 'yamabuki' || variety === 'platinum'
+        ? 0.86
+        : variety === 'asagi' || variety === 'goshiki'
+          ? 0.36
+          : 0.18;
     const material = createKoiMaterial(
       texture,
       this.sharedScaleNormalMap,

@@ -32,7 +32,7 @@ src/
 │   └── PondBed.ts               # Dark-olive Voronoi river-stone & moss floor shader + cellular caustics
 ├── koi/
 │   ├── KoiGeometry.ts           # Spline-skinned 3D koi mesh (body, gossamer fins, barbels) + curved shadow ribbon
-│   ├── KoiTextureGenerator.ts   # Organic 512x512 Nishikigoi painter (8 varieties) + procedural scale normal map
+│   ├── KoiTextureGenerator.ts   # Crisp 1024x1024 Nishikigoi painter (10 reference varieties) + aligned scale normal map
 │   ├── KoiMaterial.ts           # 12-joint Catmull-Rom world-space spine shader, scale normals, turbidity & curved shadows
 │   └── KoiSystem.ts             # Follow-the-leader 12-joint spine kinematics, burst-and-glide swimming & calm AI
 ├── food/

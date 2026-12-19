@@ -78,17 +78,20 @@ const KOI_VERTEX = /* glsl */ `
     float lz = position.z;
 
     if (abs(aFinSide) > 0.5) {
-      // Pectorals fold smoothly back during fast rushes and flare gently while gliding/braking.
+      // Pectorals keep their iconic broad rounded paddle silhouette, folding gently back on fast rushes.
       float sweep = uFinFold * aFinSpan;
-      lx *= (1.0 - sweep * 0.30);
-      spineSample = clamp(spineSample + sweep * 0.068, 0.05, 0.98);
+      lx *= (1.0 - sweep * 0.16);
+      spineSample = clamp(spineSample + sweep * 0.042, 0.05, 0.98);
 
       float rowAngle = uFinRowPhase + aFinSide * 1.15;
-      spineSample = clamp(spineSample + sin(rowAngle) * 0.022 * aFinSpan, 0.05, 0.98);
-      ly += cos(rowAngle) * 0.012 * aFinSpan;
-    } else if (aSpine > 0.72 && aFinMask > 0.15) {
-      // Silky secondary ribbon drag on the trailing caudal fin lobes.
-      lx += sin(uTailFlutterPhase - aFinSpan * 2.2) * 0.040 * aFinSpan * aFinSpan;
+      spineSample = clamp(spineSample + sin(rowAngle) * 0.018 * aFinSpan, 0.05, 0.98);
+      ly += cos(rowAngle) * 0.010 * aFinSpan;
+    } else if (abs(aFinSide - 0.25) < 0.1) {
+      // Delicate lateral ribbon sway along the dorsal crest so it reads gracefully from top-down.
+      lx += sin(uTailFlutterPhase - aSpine * 4.4) * 0.022 * aFinSpan;
+    } else if (aSpine > 0.74 && aFinMask > 0.15) {
+      // Silky secondary ribbon drag on the trailing forked caudal fin lobes.
+      lx += sin(uTailFlutterPhase - aFinSpan * 2.1) * 0.036 * aFinSpan * aFinSpan;
     }
 
     vec3 spineCenter;
@@ -184,7 +187,7 @@ const KOI_FRAGMENT = /* glsl */ `
     vec3 T = normalize(vTangent - Nbase * dot(vTangent, Nbase));
     vec3 B = normalize(cross(Nbase, T));
     vec3 mapN = texture2D(uScaleNormalMap, vUv).xyz * 2.0 - 1.0;
-    float bumpStrength = mix(0.46, 0.14, finFlat) * (1.0 - deepMurk * 0.65);
+    float bumpStrength = mix(0.42, 0.16, finFlat) * (1.0 - deepMurk * 0.60);
     vec3 N = normalize(Nbase + (B * mapN.x + T * mapN.y) * bumpStrength);
 
     vec3 L = normalize(uSunDir);
@@ -192,50 +195,51 @@ const KOI_FRAGMENT = /* glsl */ `
 
     // 2. Underwater color & contrast softening (Mie scattering in algae-rich dark-olive pond water).
     float luma = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
-    vec3 mutedAlbedo = mix(tex.rgb, vec3(luma * 0.88), deepMurk * 0.55);
-    // Shallow emerging koi regain punchy, jewel-like Nishikigoi saturation!
-    vec3 skinColor = mix(mutedAlbedo, tex.rgb * (1.04 + emergence * 0.12), 1.0 - deepMurk * 0.8);
+    vec3 mutedAlbedo = mix(tex.rgb, vec3(luma * 0.90), deepMurk * 0.48);
+    // Shallow & emerging koi retain crisp, jewel-like Nishikigoi saturation!
+    vec3 skinColor = mix(mutedAlbedo, tex.rgb * (1.05 + emergence * 0.10), 1.0 - deepMurk * 0.75);
 
-    // Plump 3D cylindrical volume shading.
+    // Smooth plump 3D cylindrical volume shading.
     float ndotl = dot(N, L) * 0.5 + 0.5;
-    float domeWrap = pow(clamp(Nbase.y * 0.60 + 0.40, 0.10, 1.0), 0.90);
-    float volumeShade = mix(domeWrap, 0.84, finFlat);
-    vec3 diffuse = skinColor * (0.30 + 0.76 * ndotl) * volumeShade;
+    float domeWrap = pow(clamp(Nbase.y * 0.58 + 0.42, 0.16, 1.0), 0.85);
+    float volumeShade = mix(domeWrap, 0.98, finFlat);
+    float lightTerm = mix(0.36 + 0.72 * ndotl, 0.52 + 0.54 * ndotl, finFlat);
+    vec3 diffuse = skinColor * lightTerm * volumeShade;
 
-    // Wet specular highlights fade quickly with depth and gleam dramatically at the surface!
+    // Wet specular highlights fade quickly with depth and gleam smoothly at the surface without clipping gold!
     vec3 H = normalize(L + V);
-    float specDepthAtten = exp(-depth * 3.1);
-    float shininess = mix(46.0, 86.0, uMetallic);
-    float specAmt = mix(0.26, 0.52, uMetallic) * (1.0 - finFlat * 0.78) * specDepthAtten;
+    float specDepthAtten = exp(-depth * 2.8);
+    float shininess = mix(48.0, 88.0, uMetallic);
+    float specAmt = mix(0.20, 0.36, uMetallic) * (1.0 - finFlat * 0.75) * specDepthAtten;
     vec3 spec = uSunColor * pow(max(dot(N, H), 0.0), shininess) * specAmt;
 
     // 3. Soft dancing Voronoi caustics visible primarily on mid-depth koi backs (0.12..1.35m).
     float causticMask = smoothstep(0.06, 0.28, depth) * (1.0 - smoothstep(1.15, 1.95, depth));
     float caust = voronoiCaustic(vWorldPos.xz * 1.15 + vec2(uTime * 0.07, uTime * 0.05), uTime);
-    vec3 causticLight = uSunColor * caust * uCausticStrength * causticMask * 0.36 * (1.0 - finFlat * 0.5);
+    vec3 causticLight = uSunColor * caust * uCausticStrength * causticMask * 0.32 * (1.0 - finFlat * 0.5);
 
     vec3 lit = (diffuse + spec + causticLight) * uExposure;
 
-    // 4. Dramatic Beer-Lambert dark-olive pond turbidity falloff:
-    //    - Deep koi (depth ~ 1.5-1.9): moody smoky dark-olive silhouettes (~82-88% veiled)
-    //    - Mid koi (depth ~ 0.6-1.0): distinctly tinted olive-green, softer contrast (~52-70% veiled)
-    //    - Surface koi (depth < 0.20): razor-sharp vivid colors bursting through the dark mirror!
-    float turbidity = clamp(1.0 - exp(-depth * 1.38), 0.0, 0.89);
+    // 4. Balanced Beer-Lambert dark-olive pond turbidity falloff:
+    //    - Deep koi (depth ~ 1.5-1.9): moody smoky dark-olive silhouettes (~78-84% veiled)
+    //    - Mid koi (depth ~ 0.7-1.1): naturally submerged with recognizable markings (~50-66% veiled)
+    //    - Shallow/surface koi (depth < 0.45): crisp Nishikigoi patterns, scales & paddle fins!
+    float turbidity = clamp(1.0 - exp(-depth * 1.08), 0.0, 0.85);
     vec3 waterVeil = mix(
       uWaterShallowColor * 0.88,
       uWaterDeepColor * 0.82,
-      clamp(depth * 0.68, 0.0, 1.0)
+      clamp(depth * 0.65, 0.0, 1.0)
     );
     vec3 finalColor = mix(lit, waterVeil, turbidity);
 
-    // 5. Unmistakable wet surface-break sheen & meniscus rim when rising to gulp pellets!
-    float wetCrownSpec = pow(max(dot(N, H), 0.0), 105.0) * emergence * 0.62 * (1.0 - finFlat);
-    float meniscusRim = pow(1.0 - clamp(dot(Nbase, V), 0.0, 1.0), 2.8) * emergence * 0.22 * (1.0 - finFlat);
+    // 5. Crisp wet surface-break sheen & meniscus rim when rising to gulp pellets.
+    float wetCrownSpec = pow(max(dot(N, H), 0.0), 115.0) * emergence * 0.36 * (1.0 - finFlat);
+    float meniscusRim = pow(1.0 - clamp(dot(Nbase, V), 0.0, 1.0), 2.8) * emergence * 0.16 * (1.0 - finFlat);
     finalColor += uSunColor * (wetCrownSpec + meniscusRim);
 
-    // Slight soft body opacity fade in the deepest murky abyss & gossamer fin fade with depth.
-    float bodyAlpha = mix(1.0, 0.82, smoothstep(1.15, 2.15, depth));
-    float finAlpha = tex.a * mix(0.84, 0.32, turbidity);
+    // Slight soft body opacity fade in the deepest murky abyss & luminous translucent fin blades.
+    float bodyAlpha = mix(1.0, 0.84, smoothstep(1.15, 2.15, depth));
+    float finAlpha = tex.a * mix(0.98, 0.66, turbidity);
     float alpha = mix(bodyAlpha, finAlpha, finFlat);
 
     gl_FragColor = vec4(finalColor, alpha);

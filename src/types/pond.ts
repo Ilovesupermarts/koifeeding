@@ -33,13 +33,16 @@ export interface MoodPreset {
 /** Traditional Japanese Nishikigoi pattern varieties supported by the procedural texture generator. */
 export type KoiVariety =
   | 'kohaku'
-  | 'sanke'
   | 'showa'
+  | 'sanke'
   | 'tancho'
+  | 'shiroUtsuri'
+  | 'shiroBekko'
   | 'yamabuki'
   | 'platinum'
-  | 'kiUtsuri'
-  | 'asagi';
+  | 'asagi'
+  | 'goshiki'
+  | 'kiUtsuri';
 
 /** High-level behavioral state of an individual koi. */
 export type KoiBehaviorState = 'cruise' | 'approach' | 'feed' | 'dive';
