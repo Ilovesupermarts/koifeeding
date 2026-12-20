@@ -8,11 +8,11 @@ export interface MoodPreset {
   readonly id: MoodId;
   readonly label: string;
   readonly jpLabel: string;
-  /** Deep pond absorption color (dark olive / moss green). */
+  /** Deep pond absorption color (serene spring jade / twilight indigo-teal). */
   readonly waterDeepColor: number;
   /** Mid-depth water tint color. */
   readonly waterShallowColor: number;
-  /** Ambient reflection tint for sky/canopy over the pond. */
+  /** Ambient reflection tint for sky over the pond. */
   readonly skyReflectColor: number;
   /** Overhanging foliage reflection color. */
   readonly canopyReflectColor: number;
@@ -24,6 +24,8 @@ export interface MoodPreset {
   readonly causticStrength: number;
   /** Intensity of Fresnel surface reflection (0..1). */
   readonly reflectionStrength: number;
+  /** Intensity of sunlight diamond glitter & HDR sparkle bloom (0..1.5). */
+  readonly glitterStrength: number;
   /** Overall light multiplier on koi & foliage. */
   readonly exposure: number;
   /** Background color for clear & PWA theme. */

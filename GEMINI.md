@@ -1,7 +1,7 @@
 # GEMINI.md — Co-Development Guide
 
 This repository is a meditative, top-down **Japanese Koi Feeding PWA** built with **Three.js + TypeScript + Vite (`vite-plugin-pwa`)**.
-It is designed for **mobile-first portrait & landscape play**: deep dark-olive natural garden pond, 6–10 serene Nishikigoi koi, floating lily pads, drifting autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves, GPU water ripples, and procedural Web Audio.
+It is designed for **mobile-first portrait & landscape play**: calm sunlit crystal jade-teal Japanese garden pond, 6–10 serene Nishikigoi koi, floating lily pads, drifting autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves, GPU water ripples with photorealistic sunlight glitter & live riverbed caustics, and procedural Web Audio.
 
 ---
 
@@ -24,16 +24,16 @@ src/
 ├── main.ts                      # Entry point: mounts PondEngine + ImmersiveMode + HudOverlay + Vite HMR disposal
 ├── config/pondConfig.ts         # Single source of truth for all tunable constants & MoodPreset palettes
 ├── types/pond.ts                # Shared TS interfaces (MoodPreset, KoiVariety, Pellet, RippleImpulse, PondBounds)
-├── core/PondEngine.ts           # 2-pass renderer, pointer raycasting, mood lerping, resize & visibility pause
+├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer, raycasting, mood lerping & resize
 ├── water/
-│   ├── RippleSimulation.ts      # 384x384 GPU ping-pong 2D wave solver (auto HalfFloat -> UnsignedByte fallback)
-│   └── WaterSurface.ts          # Sobel-normal refractive water plane + procedural sky/canopy reflection map
+│   ├── RippleSimulation.ts      # 512x512 9-point isotropic GPU wave solver (auto HalfFloat -> UnsignedByte fallback)
+│   └── WaterSurface.ts          # Scharr-normal GGX refractive/glittering water plane + 1024x1024 sky/canopy dome
 ├── pond/
-│   └── PondBed.ts               # Dark-olive Voronoi river-stone & moss floor shader + cellular caustics
+│   └── PondBed.ts               # Sunlit mineral river-stone shader + dappled Voronoi & live ripple-projected caustics
 ├── koi/
 │   ├── KoiGeometry.ts           # Spline-skinned 3D koi mesh (body, gossamer fins, barbels) + curved shadow ribbon
 │   ├── KoiTextureGenerator.ts   # Crisp 1024x1024 Nishikigoi painter (10 reference varieties) + aligned scale normal map
-│   ├── KoiMaterial.ts           # 12-joint Catmull-Rom world-space spine shader, scale normals, turbidity & curved shadows
+│   ├── KoiMaterial.ts           # 12-joint Catmull-Rom world-space spine shader, scale normals, spectral clarity & shadows
 │   └── KoiSystem.ts             # Follow-the-leader 12-joint spine kinematics, burst-and-glide swimming & calm AI
 ├── food/
 │   └── PelletSystem.ts          # Instanced tap/flick/drag koi-esa pellets with 3D ballistics, buoyancy, wave coupling & shadows
@@ -60,10 +60,10 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - Camera sits at `(0, 10.6, 0)` looking straight down `-Y` with `FOV = 42°` (gives natural standing depth parallax between deep and surface koi).
    - Visible pond bounds (`PondBounds`) are computed dynamically from `aspect` on init and resize.
 
-2. **Two-Pass Render Pipeline (`PondEngine.renderFrame`)**
-   - **Pass 1 (`underwaterScene` -> `underwaterTarget`):** `PondBed`, `PondFoliage.shadowGroup`, `KoiSystem.group`.
-   - **Pass 2 (`surfaceScene` -> screen):** `WaterSurface` (refracts `underwaterTarget` using `RippleSimulation.texture` + `uEnvReflectMap`), `PelletSystem.shadowMesh`, then `PondFoliage.surfaceGroup`, `PelletSystem.mesh`, `BubbleSystem.mesh`.
-   - *Rule:* Anything **under** water (or shadows cast on the pond floor) goes into `underwaterScene`. Anything floating **on top** of water goes into `surfaceScene` (`y > 0`) so water refraction doesn't distort dry floating leaves/pellets.
+2. **Linear HDR Two-Pass + Selective Bloom Pipeline (`PondEngine.renderFrame`)**
+   - **Pass 1 (`underwaterScene` -> linear HDR `underwaterTarget`):** `PondBed` (with live `uRippleMap` caustics), `PondFoliage.shadowGroup`, `KoiSystem.group`.
+   - **Pass 2 (`surfaceScene` -> `EffectComposer`: `RenderPass` -> `UnrealBloomPass` -> `OutputPass`):** `WaterSurface` (refracts `underwaterTarget` with chromatic RGB dispersion, GGX specular, and HDR wave-crest glitter using `RippleSimulation.texture` + `uEnvReflectMap`), `PelletSystem.shadowMesh`, then `PondFoliage.surfaceGroup`, `PelletSystem.mesh`, `BubbleSystem.mesh`. `OutputPass` performs single-pass `ACESFilmicToneMapping` + linear-to-sRGB encoding.
+   - *Rule:* Anything **under** water (or shadows cast on the pond floor) goes into `underwaterScene`. Anything floating **on top** of water goes into `surfaceScene` (`y > 0`) so water refraction doesn't distort dry floating leaves/pellets. Custom fragment shaders in both passes output linear HDR values (do not manually gamma-encode).
 
 3. **Koi 12-Joint Spine Skinning, Depth Layering & Texture Contract**
    - Each koi mesh sits at world origin `(0, 0, 0)` with `frustumCulled = false`; all vertices are deformed directly into world space along `uniform vec3 uSpinePos[12]` (snout `0` -> tail tip `11`) via Catmull-Rom interpolation in `KoiMaterial.ts`.
@@ -80,8 +80,8 @@ Maintain these invariants when modifying shaders, geometry, or systems:
      - `v ∈ [0.76, 0.99]`: fin band (`0.768` root -> `0.982` gossamer edge, alpha fades toward the edge).
 
 4. **Ripple Simulation Compatibility (`RippleSimulation.ts`)**
-   - Always probe HalfFloat FBO completeness on startup; when unavailable, `isEncoded === true` switches both `RippleSimulation` and `WaterSurface` to `[0..1]` biased UnsignedByte encoding (`raw * 2.0 - 1.0`).
-   - Never inject impulses faster than `maxImpulsesPerStep` without batching; `worldToRippleUv` accounts for the `-PI/2` X-rotation of `WaterSurface` (`v = 0.5 - z / waterSpanZ`).
+   - Always probe HalfFloat FBO completeness on startup; when unavailable, `isEncoded === true` switches `RippleSimulation`, `PondBed`, and `WaterSurface` to `[0..1]` biased UnsignedByte encoding (`raw * 2.0 - 1.0`) and falls back HDR render targets to `UnsignedByteType`.
+   - Never inject impulses faster than `maxImpulsesPerStep` without batching; `worldToRippleUv` accounts for the `-PI/2` X-rotation of `WaterSurface` (`v = 0.5 - z / waterSpanZ`). Keep `PondEngine`'s analytical `PelletSystem` wave speed synced with `sqrt(0.3 * waveC2)` texels per fixed step.
 
 5. **Feeding Contract (`KoiSystem.ts` ↔ `PelletSystem.ts`)**
    - Koi never delete a pellet on proximity. A koi in `feed` slows under its pellet with its head tilting up (`headPitch` bends the front spine segments by `POND_CONFIG.koi.eatPitch`), then grabs it within `captureDistance` once its lips reach the surface: `pellet.capturedBy = koi.id` and the koi enters `eat`.

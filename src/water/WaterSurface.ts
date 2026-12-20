@@ -28,9 +28,11 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform float uTime;
   uniform float uRefractionStrength;
   uniform float uReflectionStrength;
+  uniform float uGlitterStrength;
   uniform vec3 uSkyReflectColor;
   uniform vec3 uCanopyReflectColor;
   uniform vec3 uWaterShallowColor;
+  uniform vec3 uWaterDeepColor;
   uniform vec3 uSunColor;
   uniform vec3 uSunDir;
 
@@ -38,91 +40,194 @@ const WATER_FRAGMENT = /* glsl */ `
   varying vec2 vScreenUv;
   varying vec3 vWorldPos;
 
+  const float PI = 3.14159265359;
+
   float sampleRipple(vec2 uv) {
     float raw = texture2D(uRippleMap, clamp(uv, 0.002, 0.998)).r;
     return mix(raw, (raw - 0.5) * 2.0, uRippleEncoded);
   }
 
-  // Multi-directional organic capillary breeze waves (subtle, living pond surface motion).
-  vec2 microWaveNormal(vec2 p, float t) {
-    vec2 g = vec2(0.0);
-    // 4 subtle directional wave trains at non-harmonic frequencies.
-    float w1 = dot(p, vec2(1.7, 1.1)) + t * 0.65;
-    float w2 = dot(p, vec2(-1.4, 2.2)) - t * 0.52;
-    float w3 = dot(p, vec2(3.1, -1.9)) + t * 0.88;
-    float w4 = dot(p, vec2(-2.6, -2.8)) + t * 0.74;
+  // Mesoscale organic Gerstner-like pond breeze swells (non-harmonic directional wave trains).
+  vec2 mesoBreezeGrad(vec2 p, float t) {
+    // Gentle low-frequency domain warp prevents synthetic tiling lines.
+    vec2 warp = vec2(
+      sin(p.y * 0.62 + t * 0.28),
+      cos(p.x * 0.56 - t * 0.24)
+    ) * 0.34;
+    vec2 q = p + warp;
 
-    g += vec2(1.7, 1.1) * cos(w1) * 0.0042;
-    g += vec2(-1.4, 2.2) * cos(w2) * 0.0034;
-    g += vec2(3.1, -1.9) * cos(w3) * 0.0022;
-    g += vec2(-2.6, -2.8) * cos(w4) * 0.0018;
+    vec2 g = vec2(0.0);
+    float w1 = dot(q, vec2(1.55, 1.05)) + t * 0.72;
+    float w2 = dot(q, vec2(-1.28, 2.05)) - t * 0.58;
+    float w3 = dot(q, vec2(2.85, -1.75)) + t * 0.96;
+    float w4 = dot(q, vec2(-2.40, -2.55)) + t * 0.82;
+    float w5 = dot(q, vec2(4.10, 2.20)) - t * 1.18;
+    float w6 = dot(q, vec2(-3.75, 3.30)) + t * 1.05;
+
+    // Subtle trochoidal crest sharpening.
+    g += vec2(1.55, 1.05) * (cos(w1) + 0.20 * cos(2.0 * w1)) * 0.0062;
+    g += vec2(-1.28, 2.05) * (cos(w2) + 0.18 * cos(2.0 * w2)) * 0.0052;
+    g += vec2(2.85, -1.75) * cos(w3) * 0.0038;
+    g += vec2(-2.40, -2.55) * cos(w4) * 0.0031;
+    g += vec2(4.10, 2.20) * cos(w5) * 0.0022;
+    g += vec2(-3.75, 3.30) * cos(w6) * 0.0019;
     return g;
   }
 
+  // Fine continuous capillary wavelets (multi-directional interference creates organic liquid glints).
+  vec2 capillaryGrad(vec2 p, float t) {
+    vec2 warp = vec2(
+      sin(p.x * 1.9 - p.y * 1.4 + t * 0.55),
+      cos(p.x * 1.5 + p.y * 2.1 - t * 0.48)
+    ) * 0.16;
+    vec2 q = p + warp;
+
+    vec2 g = vec2(0.0);
+    float c1 = dot(q, vec2(6.8, 4.9)) + t * 1.65;
+    float c2 = dot(q, vec2(-5.7, 7.8)) - t * 1.42;
+    float c3 = dot(q, vec2(10.6, -8.1)) + t * 2.05;
+    float c4 = dot(q, vec2(-9.4, -10.8)) - t * 1.84;
+    float c5 = dot(q, vec2(15.2, 11.4)) + t * 2.45;
+    float c6 = dot(q, vec2(-14.1, 13.6)) - t * 2.22;
+
+    g += vec2(6.8, 4.9) * cos(c1) * 0.0036;
+    g += vec2(-5.7, 7.8) * cos(c2) * 0.0032;
+    g += vec2(10.6, -8.1) * cos(c3) * 0.0023;
+    g += vec2(-9.4, -10.8) * cos(c4) * 0.0020;
+    g += vec2(15.2, 11.4) * cos(c5) * 0.0014;
+    g += vec2(-14.1, 13.6) * cos(c6) * 0.0012;
+    return g;
+  }
+
+  // Physically-based GGX / Trowbridge-Reitz normal distribution function.
+  float ggxDistribution(float ndoth, float roughness) {
+    float a = roughness * roughness;
+    float a2 = a * a;
+    float denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    return a2 / max(PI * denom * denom, 0.0001);
+  }
+
   void main() {
-    // 1. Sample 3x3 smoothed heightfield gradient from the 384x384 GPU wave solver
-    //    for silky, artifact-free water surface normals.
+    // 1. Sample 3x3 Scharr gradient from the 512x512 isotropic GPU wave solver.
     vec2 tx = vec2(uRippleTexel.x, 0.0);
     vec2 ty = vec2(0.0, uRippleTexel.y);
 
-    float hL = sampleRipple(vUv - tx);
-    float hR = sampleRipple(vUv + tx);
-    float hD = sampleRipple(vUv - ty);
-    float hU = sampleRipple(vUv + ty);
-
+    float hC  = sampleRipple(vUv);
+    float hL  = sampleRipple(vUv - tx);
+    float hR  = sampleRipple(vUv + tx);
+    float hD  = sampleRipple(vUv - ty);
+    float hU  = sampleRipple(vUv + ty);
     float hTL = sampleRipple(vUv - tx + ty);
     float hTR = sampleRipple(vUv + tx + ty);
     float hBL = sampleRipple(vUv - tx - ty);
     float hBR = sampleRipple(vUv + tx - ty);
 
-    // Sobel-style smooth gradient eliminates blocky texel stair-stepping on ripples.
-    float gx = (hTL + 2.0 * hL + hBL) - (hTR + 2.0 * hR + hBR);
-    float gy = (hBL + 2.0 * hD + hBR) - (hTL + 2.0 * hU + hTR);
+    // Rotationally invariant Scharr filter yields silky, perfectly circular concentric highlights.
+    float gx = (3.0 * hTL + 10.0 * hL + 3.0 * hBL) - (3.0 * hTR + 10.0 * hR + 3.0 * hBR);
+    float gy = (3.0 * hBL + 10.0 * hD + 3.0 * hBR) - (3.0 * hTL + 10.0 * hU + 3.0 * hTR);
 
-    vec2 rippleGrad = clamp(vec2(gx, gy) * 0.68, vec2(-0.46), vec2(0.46));
-    vec2 breezeGrad = microWaveNormal(vWorldPos.xz, uTime);
-    vec2 totalGrad = rippleGrad + breezeGrad;
+    vec2 rippleGrad = clamp(vec2(gx, gy) * 0.26, vec2(-0.90), vec2(0.90));
+    vec2 mesoGrad = mesoBreezeGrad(vWorldPos.xz, uTime);
+    vec2 capGrad = capillaryGrad(vWorldPos.xz, uTime);
 
-    vec3 normal = normalize(vec3(totalGrad.x, 1.0, totalGrad.y));
+    vec2 macroGrad = rippleGrad + mesoGrad;
+    vec2 microGrad = macroGrad + capGrad;
+    // Ultra-fine glint normal amplifies capillary wavelet slope slightly for sharp liquid sparkles.
+    vec2 glintGrad = rippleGrad * 1.15 + mesoGrad * 1.65 + capGrad * 2.15;
+
+    vec3 macroNormal = normalize(vec3(macroGrad.x, 1.0, macroGrad.y));
+    vec3 microNormal = normalize(vec3(microGrad.x, 1.0, microGrad.y));
+    vec3 glintNormal = normalize(vec3(glintGrad.x, 1.0, glintGrad.y));
+
     float rippleSlope = length(rippleGrad);
+    float totalSlope = length(macroGrad);
+    float waveCurv = (0.20 * (hL + hR + hD + hU) + 0.05 * (hTL + hTR + hBL + hBR)) - hC;
 
-    // 2. Optical refraction of the underwater pond scene (koi, shadows, river stones).
-    vec2 refractedUv = clamp(vScreenUv + normal.xz * uRefractionStrength, 0.001, 0.999);
-    vec3 underwater = texture2D(uUnderwaterMap, refractedUv).rgb;
+    // 2. Chromatic-dispersion optical refraction of the linear HDR underwater pond pass.
+    //    Calm water stays razor sharp; steep ripple crests bend R/G/B slightly like crystal glass.
+    vec2 baseRefract = macroNormal.xz * uRefractionStrength;
+    float dispersion = 0.04 + smoothstep(0.03, 0.42, rippleSlope) * 0.14;
+    vec2 uvR = clamp(vScreenUv + baseRefract * (1.0 + dispersion), 0.001, 0.999);
+    vec2 uvG = clamp(vScreenUv + baseRefract, 0.001, 0.999);
+    vec2 uvB = clamp(vScreenUv + baseRefract * (1.0 - dispersion), 0.001, 0.999);
 
-    // Subtle optical lensing brightness modulation across delicate wave crests.
-    float waveCurvature = (hL + hR + hD + hU) * 0.25 - sampleRipple(vUv);
-    underwater *= 1.0 + clamp(waveCurvature * 1.10, -0.10, 0.14);
+    vec3 underwater = vec3(
+      texture2D(uUnderwaterMap, uvR).r,
+      texture2D(uUnderwaterMap, uvG).g,
+      texture2D(uUnderwaterMap, uvB).b
+    );
 
-    // 3. Realistic dark-water mirror reflection of overhanging Japanese garden canopy & sky gaps.
-    vec3 viewDir = normalize(vec3(-vWorldPos.x * 0.075, 1.0, -vWorldPos.z * 0.075));
-    float ndotv = clamp(dot(normal, viewDir), 0.0, 1.0);
-    float fresnel = 0.022 + 0.978 * pow(1.0 - ndotv, 4.6);
+    // Physical optical wave-crest focusing & lensing modulation.
+    float lensing = 1.0 + clamp(waveCurv * 2.8, -0.15, 0.25);
+    underwater *= lensing;
 
-    vec2 envUv = vScreenUv * 0.85 + vec2(0.075) + normal.xz * 0.44 + vec2(uTime * 0.003, -uTime * 0.002);
+    // 3. True 3D perspective Fresnel mirror reflection of sunlit sky, clouds & Japanese garden canopy.
+    vec3 viewDir = normalize(cameraPosition - vWorldPos);
+    vec3 sunDir = normalize(uSunDir);
+    vec3 reflectDir = reflect(-viewDir, microNormal);
+
+    float ndotv = clamp(dot(microNormal, viewDir), 0.0, 1.0);
+    // Physical water Schlick Fresnel (IOR = 1.333 -> F0 = 0.0204).
+    float fresnel = 0.0204 + 0.9796 * pow(1.0 - ndotv, 5.0);
+
+    vec2 envUv = vScreenUv * 0.78 + vec2(0.11)
+      + reflectDir.xz * 0.34
+      + vec2(uTime * 0.0038, -uTime * 0.0022);
     vec4 envSample = texture2D(uEnvReflectMap, fract(envUv));
-    vec3 skyTint = uSkyReflectColor * (0.78 + 0.34 * envSample.b);
-    vec3 canopyTint = mix(uCanopyReflectColor, uSunColor * 0.42, envSample.g * 0.38);
+
+    // Sky openness (R), sunlit warm canopy dapple (G), fluffy bright cloud radiance (B).
+    vec3 skyTint = uSkyReflectColor * (0.72 + 0.46 * envSample.b);
+    vec3 canopyTint = mix(uCanopyReflectColor, uSunColor * 0.52, envSample.g * 0.42);
     vec3 envColor = mix(canopyTint, skyTint, envSample.r);
 
-    // Clear glassy reflection that stays transparent over koi while shimmering cleanly along ripples.
-    float baseMirror = 0.09 + fresnel * 1.35 + smoothstep(0.014, 0.26, rippleSlope) * 0.32;
-    float reflFactor = clamp(baseMirror * uReflectionStrength, 0.0, 0.38);
+    // Clear glassy reflection that keeps koi vivid while mirroring bright sky cleanly along ripples.
+    float rippleMirrorBoost = smoothstep(0.015, 0.34, rippleSlope) * 0.48
+                            + smoothstep(0.020, 0.14, totalSlope) * 0.09;
+    float reflFactor = clamp((0.055 + fresnel * 1.40 + rippleMirrorBoost) * uReflectionStrength, 0.0, 0.46);
 
-    // 4. Crisp, pinpoint liquid specular highlights along thin ripple crests (never broad oily grey).
-    vec3 sunDir = normalize(uSunDir);
+    // 4. Translucent subsurface water scatter (luminous jade/aqua glow inside backlit ripple crests).
+    float canopyLightMask = 0.36 + 0.64 * envSample.r;
+    vec3 sssHalf = normalize(sunDir + macroNormal * 0.52);
+    float sssForward = pow(clamp(dot(viewDir, -sssHalf), 0.0, 1.0), 2.5);
+    float crestEnergy = clamp(hC * 3.0 + rippleSlope * 0.95, 0.0, 1.0);
+    vec3 sssColor = mix(uWaterDeepColor, uWaterShallowColor, 0.80) * uSunColor;
+    vec3 subsurface = sssColor * (0.03 + sssForward * 0.18 + crestEnergy * 0.24) * canopyLightMask;
+
+    // 5. Continuous wave-physics GGX liquid sheen + curved wave-crest HDR sun glitter!
+    //    Every glint follows real tilted capillary ridges and concentric ripple walls — never static dots.
     vec3 halfVec = normalize(sunDir + viewDir);
-    float specBroad = pow(max(dot(normal, halfVec), 0.0), 64.0) * 0.08;
-    float specGlint = pow(max(dot(normal, halfVec), 0.0), 280.0) * 0.85;
-    float canopyLightMask = 0.38 + 0.62 * envSample.r;
-    vec3 specular = uSunColor * min(0.68, (specBroad + specGlint) * canopyLightMask * (0.20 + rippleSlope * 2.4));
+    float ndothMacro = max(dot(macroNormal, halfVec), 0.0);
+    float ndothMicro = max(dot(microNormal, halfVec), 0.0);
+    float ndothGlint = max(dot(glintNormal, halfVec), 0.0);
 
-    // 5. Composite: refracted underwater pond + clear sky/canopy reflection + crisp liquid glints.
-    vec3 color = mix(underwater, envColor, reflFactor);
-    color += specular;
+    // Silky curved liquid specular ribbons hugging every concentric ripple crest and koi wake.
+    float ggxRippleRibbon = ggxDistribution(ndothMicro, 0.052) * 0.024;
+    float ggxSoftSheen    = ggxDistribution(ndothMacro, 0.160) * 0.014;
+    float rippleSpecGain  = 0.22 + smoothstep(0.010, 0.32, rippleSlope) * 3.20;
+    vec3 liquidSpec = uSunColor * min(2.8, (ggxRippleRibbon + ggxSoftSheen) * rippleSpecGain * canopyLightMask);
 
-    // Subtle dark-olive surface tint integration so water feels cohesive and deep.
-    color = mix(color, uWaterShallowColor * 0.72, 0.03);
+    // Razor-sharp continuous capillary diamond glints (HDR spikes > 1.1 trigger selective optical bloom!).
+    // Concentrates naturally in the sunlit reflection lane and flashes brilliantly along active ripple crests.
+    float ggxNeedle = ggxDistribution(ndothGlint, 0.020) * 0.0085;
+    float sharpCrestPinpoint = pow(ndothGlint, 340.0) * 3.6;
+    float shimmerMod = 0.55 + 0.45 * sin(
+      dot(vWorldPos.xz, vec2(11.3, -9.7)) + uTime * 3.2 + hC * 18.0
+    ) * cos(
+      dot(vWorldPos.xz, vec2(-8.9, -12.1)) - uTime * 2.7
+    );
+    float glitterMask = (0.28 + smoothstep(0.012, 0.28, rippleSlope) * 2.40 + smoothstep(0.03, 0.16, totalSlope) * 0.65)
+                      * canopyLightMask
+                      * uGlitterStrength;
+    vec3 sparkleTint = mix(uSunColor, vec3(1.0, 0.99, 0.95), 0.42);
+    vec3 diamondGlitter = sparkleTint * min(4.6, (ggxNeedle + sharpCrestPinpoint * shimmerMod) * glitterMask);
+
+    // Subtle crisp aerated meniscus highlight on energetic splashes and feeding gulps.
+    float crestMeniscus = smoothstep(0.22, 0.65, rippleSlope) * clamp(-waveCurv * 6.5 + 0.45, 0.0, 1.0);
+    vec3 meniscusRim = mix(uSkyReflectColor, uSunColor, 0.52) * crestMeniscus * 0.30 * canopyLightMask;
+
+    // 6. Final linear HDR composite (tone-mapped & gamma-encoded in OutputPass).
+    vec3 color = mix(underwater + subsurface, envColor, reflFactor);
+    color += liquidSpec + diamondGlitter + meniscusRim;
 
     gl_FragColor = vec4(color, 1.0);
   }
@@ -130,8 +235,10 @@ const WATER_FRAGMENT = /* glsl */ `
 
 /**
  * Photorealistic interactive water surface mesh at y = 0.
- * Combines Sobel-smoothed normals from `RippleSimulation`, organic capillary breeze waves,
- * underwater refraction, and a procedural Japanese garden sky/canopy mirror reflection map.
+ * Combines Scharr-filtered normals from `RippleSimulation`, organic Gerstner breeze swells,
+ * high-frequency capillary shimmer, chromatic-dispersion refraction, subsurface jade scatter,
+ * Schlick Fresnel reflection of a 1024x1024 sunlit garden sky dome, GGX specular, and
+ * HDR micro-facet diamond sun glitter.
  */
 export class WaterSurface {
   public readonly mesh: THREE.Mesh;
@@ -168,9 +275,11 @@ export class WaterSurface {
         uTime: { value: 0 },
         uRefractionStrength: { value: POND_CONFIG.ripple.refractionStrength },
         uReflectionStrength: { value: mood.reflectionStrength },
+        uGlitterStrength: { value: mood.glitterStrength },
         uSkyReflectColor: { value: new THREE.Color(mood.skyReflectColor) },
         uCanopyReflectColor: { value: new THREE.Color(mood.canopyReflectColor) },
         uWaterShallowColor: { value: new THREE.Color(mood.waterShallowColor) },
+        uWaterDeepColor: { value: new THREE.Color(mood.waterDeepColor) },
         uSunColor: { value: new THREE.Color(mood.sunColor) },
         uSunDir: { value: new THREE.Vector3(...mood.sunDirection).normalize() },
       },
@@ -203,6 +312,7 @@ export class WaterSurface {
     (u.uSkyReflectColor.value as THREE.Color).lerp(new THREE.Color(mood.skyReflectColor), lerpFactor);
     (u.uCanopyReflectColor.value as THREE.Color).lerp(new THREE.Color(mood.canopyReflectColor), lerpFactor);
     (u.uWaterShallowColor.value as THREE.Color).lerp(new THREE.Color(mood.waterShallowColor), lerpFactor);
+    (u.uWaterDeepColor.value as THREE.Color).lerp(new THREE.Color(mood.waterDeepColor), lerpFactor);
     (u.uSunColor.value as THREE.Color).lerp(new THREE.Color(mood.sunColor), lerpFactor);
     (u.uSunDir.value as THREE.Vector3)
       .lerp(new THREE.Vector3(...mood.sunDirection).normalize(), lerpFactor)
@@ -210,6 +320,11 @@ export class WaterSurface {
     u.uReflectionStrength.value = THREE.MathUtils.lerp(
       u.uReflectionStrength.value as number,
       mood.reflectionStrength,
+      lerpFactor,
+    );
+    u.uGlitterStrength.value = THREE.MathUtils.lerp(
+      u.uGlitterStrength.value as number,
+      mood.glitterStrength,
       lerpFactor,
     );
   }
@@ -221,22 +336,33 @@ export class WaterSurface {
   }
 
   /**
-   * Generates a soft, natural out-of-focus reflection map of bright sky gaps peeking through
-   * overhanging Japanese maple/pine branches.
+   * Generates a lush 1024x1024 reflection dome of bright sunlit sky, soft drifting cumulus clouds,
+   * and delicate overhanging Japanese maple/bamboo branches framing the perimeter.
    * Channels:
-   * - R: sky openness (1 = open sky patch, 0 = shadowed tree canopy)
-   * - G: subtle warm sunlit leaf canopy accents
-   * - B: soft cloud luminance variation
+   * - R: open sunlit sky (1 = open sky, 0 = shaded overhanging foliage)
+   * - G: warm sun-dappled translucent leaf canopy accents
+   * - B: soft cloud & sky-zenith luminance variation
    */
   private createGardenCanopyReflectionMap(): THREE.CanvasTexture {
-    const size = 512;
+    const size = 1024;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext('2d')!;
 
-    // Soft bright overcast/sunlit sky base with gentle cloud patches.
-    ctx.fillStyle = 'rgb(225, 20, 195)';
+    // Bright, inviting open sky zenith gradient.
+    const skyGrad = ctx.createRadialGradient(
+      size * 0.56,
+      size * 0.42,
+      size * 0.04,
+      size * 0.5,
+      size * 0.5,
+      size * 0.68,
+    );
+    skyGrad.addColorStop(0, 'rgb(255, 34, 245)');
+    skyGrad.addColorStop(0.45, 'rgb(244, 24, 210)');
+    skyGrad.addColorStop(1, 'rgb(218, 18, 170)');
+    ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, size, size);
 
     let seed = 9021;
@@ -245,53 +371,54 @@ export class WaterSurface {
       return (seed - 1) / 2147483646;
     };
 
-    // Soft bright cloud luminance puffs (encoded in R + B).
-    for (let i = 0; i < 24; i++) {
+    // Soft luminous cumulus cloud puffs drifting across the open sky.
+    for (let i = 0; i < 34; i++) {
       const cx = rand() * size;
       const cy = rand() * size;
-      const r = 65 + rand() * 115;
-      const g = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
-      g.addColorStop(0, 'rgba(255, 18, 255, 0.35)');
-      g.addColorStop(1, 'rgba(255, 18, 255, 0)');
+      const r = 110 + rand() * 195;
+      const g = ctx.createRadialGradient(cx, cy, 10, cx, cy, r);
+      g.addColorStop(0, 'rgba(255, 24, 255, 0.36)');
+      g.addColorStop(0.55, 'rgba(255, 20, 242, 0.16)');
+      g.addColorStop(1, 'rgba(255, 18, 230, 0)');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, size, size);
     }
 
-    // Overhanging Japanese garden tree canopy clusters around the perimeter & reaching gently inward.
-    ctx.filter = 'blur(9px)';
-    for (let i = 0; i < 65; i++) {
-      const edgeBias = rand() < 0.72;
+    // Airy overhanging Japanese garden foliage framing the outer edge (leaving a wide sunlit sky opening).
+    ctx.filter = 'blur(14px)';
+    for (let i = 0; i < 58; i++) {
+      const edgeBias = rand() < 0.84;
       let cx = rand() * size;
       let cy = rand() * size;
       if (edgeBias) {
         const angle = rand() * Math.PI * 2;
-        const dist = size * (0.34 + rand() * 0.24);
+        const dist = size * (0.39 + rand() * 0.22);
         cx = size * 0.5 + Math.cos(angle) * dist;
         cy = size * 0.5 + Math.sin(angle) * dist;
       }
-      const rx = 24 + rand() * 52;
-      const ry = 18 + rand() * 44;
-      const warmAccent = rand() < 0.35 ? 165 : 22;
+      const rx = 38 + rand() * 78;
+      const ry = 28 + rand() * 64;
+      const warmAccent = rand() < 0.45 ? 195 : 42;
 
-      ctx.fillStyle = `rgba(16, ${warmAccent}, 38, ${0.42 + rand() * 0.42})`;
+      ctx.fillStyle = `rgba(28, ${warmAccent}, 62, ${0.34 + rand() * 0.36})`;
       ctx.beginPath();
       ctx.ellipse(cx, cy, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Fine silhouetted garden boughs/twigs softly reflected along edges.
-    ctx.filter = 'blur(5px)';
-    ctx.strokeStyle = 'rgba(10, 12, 20, 0.65)';
+    // Delicate silhouetted garden boughs reaching gently from the perimeter.
+    ctx.filter = 'blur(7px)';
+    ctx.strokeStyle = 'rgba(24, 28, 42, 0.48)';
     for (let b = 0; b < 10; b++) {
       const startEdge = b % 4;
       const sx = startEdge === 0 ? 0 : startEdge === 1 ? size : rand() * size;
       const sy = startEdge === 2 ? 0 : startEdge === 3 ? size : rand() * size;
-      const ex = size * (0.2 + rand() * 0.6);
-      const ey = size * (0.2 + rand() * 0.6);
-      ctx.lineWidth = 4 + rand() * 7;
+      const ex = size * (0.22 + rand() * 0.56);
+      const ey = size * (0.22 + rand() * 0.56);
+      ctx.lineWidth = 6 + rand() * 11;
       ctx.beginPath();
       ctx.moveTo(sx, sy);
-      ctx.quadraticCurveTo((sx + ex) * 0.5 + (rand() - 0.5) * 90, (sy + ey) * 0.5, ex, ey);
+      ctx.quadraticCurveTo((sx + ex) * 0.5 + (rand() - 0.5) * 160, (sy + ey) * 0.5, ex, ey);
       ctx.stroke();
     }
 

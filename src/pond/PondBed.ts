@@ -23,8 +23,13 @@ const BED_FRAGMENT = /* glsl */ `
   uniform vec3 uDeepColor;
   uniform vec3 uShallowColor;
   uniform vec3 uSunColor;
+  uniform vec3 uSunDir;
   uniform float uCausticStrength;
   uniform vec2 uHalfSize;
+  uniform sampler2D uRippleMap;
+  uniform vec2 uRippleTexel;
+  uniform float uRippleEncoded;
+  uniform vec2 uWaterSpan;
 
   varying vec2 vUv;
   varying vec3 vWorldPos;
@@ -64,7 +69,12 @@ const BED_FRAGMENT = /* glsl */ `
     return v;
   }
 
-  // Smooth river-bed pebble mosaic (Voronoi F1/F2 stone cells + mossy sediment crevices).
+  float sampleRipple(vec2 uv) {
+    float raw = texture2D(uRippleMap, clamp(uv, 0.002, 0.998)).r;
+    return mix(raw, (raw - 0.5) * 2.0, uRippleEncoded);
+  }
+
+  // Smooth river-bed pebble mosaic (Voronoi F1/F2 stone cells + sandy silt crevices).
   // Returns vec3(stoneHeight, stoneIdHash, creviceMask).
   vec3 riverPebbles(vec2 p) {
     vec2 n = floor(p);
@@ -92,17 +102,16 @@ const BED_FRAGMENT = /* glsl */ `
 
     float edgeDist = sqrt(md2) - sqrt(md1);
     float stoneMask = smoothstep(0.02, 0.24, edgeDist);
-    float dome = clamp(1.0 - sqrt(md1) * 1.15, 0.0, 1.0) * stoneMask;
+    float dome = clamp(1.0 - sqrt(md1) * 1.12, 0.0, 1.0) * stoneMask;
     return vec3(dome, cellHash, stoneMask);
   }
 
-  // Authentic liquid cellular sunlight caustics with organic domain warping (zero straight polygon lines).
+  // Organic fluid Voronoi sunlight caustics with strong liquid domain warping (no hard geometric web).
   float voronoiCaustic(vec2 p, float t) {
-    // Organic wave warp bends straight Voronoi bisectors into fluid liquid light filaments.
     vec2 warp = vec2(
-      sin(p.y * 1.55 + t * 0.65) + cos((p.x + p.y) * 0.9 - t * 0.42),
-      cos(p.x * 1.45 - t * 0.58) + sin((p.x - p.y) * 0.85 + t * 0.48)
-    ) * 0.24;
+      sin(p.y * 1.65 + t * 0.62) + cos((p.x + p.y) * 0.95 - t * 0.44),
+      cos(p.x * 1.55 - t * 0.56) + sin((p.x - p.y) * 0.90 + t * 0.50)
+    ) * 0.34;
     p += warp;
 
     vec2 n = floor(p);
@@ -114,7 +123,7 @@ const BED_FRAGMENT = /* glsl */ `
       for (int i = -1; i <= 1; i++) {
         vec2 g = vec2(float(i), float(j));
         vec2 o = hash22(n + g);
-        o = 0.5 + 0.44 * sin(t * 0.82 + 6.2831 * o);
+        o = 0.5 + 0.44 * sin(t * 0.84 + 6.2831 * o);
         vec2 r = g + o - f;
         float d = dot(r, r);
         if (d < d1) {
@@ -126,51 +135,103 @@ const BED_FRAGMENT = /* glsl */ `
       }
     }
     float ridge = clamp(sqrt(d2) - sqrt(d1), 0.0, 1.0);
-    return pow(clamp(1.0 - ridge * 3.1, 0.0, 1.0), 5.0);
+    return pow(clamp(1.0 - ridge * 2.55, 0.0, 1.0), 3.6);
+  }
+
+  // Computes convex wave-crest lensing from the live GPU ripple map at a projected UV.
+  float rippleCausticSample(vec2 uv) {
+    vec2 tx = vec2(uRippleTexel.x * 1.6, 0.0);
+    vec2 ty = vec2(0.0, uRippleTexel.y * 1.6);
+    float c = sampleRipple(uv);
+    float avg = 0.25 * (
+      sampleRipple(uv - tx) + sampleRipple(uv + tx) +
+      sampleRipple(uv - ty) + sampleRipple(uv + ty)
+    );
+    return c - avg;
   }
 
   void main() {
-    // 1. Multi-scale natural Japanese riverbed stones partially buried in dark mossy silt.
+    // 1. Multi-scale sunlit Japanese spring riverbed stones & warm mineral sand.
     vec2 stoneWarp = vec2(fbm(vWorldPos.xz * 1.1) - 0.5, fbm(vWorldPos.xz * 1.1 + vec2(5.2, 1.7)) - 0.5) * 0.35;
-    vec3 bigStones = riverPebbles(vWorldPos.xz * 1.15 + stoneWarp);
-    vec3 smallStones = riverPebbles(vWorldPos.xz * 2.85 + stoneWarp * 0.7 + vec2(4.2, -3.1));
-    float siltCover = fbm(vWorldPos.xz * 0.65);
-    float mossPatch = smoothstep(0.42, 0.78, fbm(vWorldPos.xz * 0.95 + vec2(12.4, 3.7)));
+    vec3 bigStones = riverPebbles(vWorldPos.xz * 1.25 + stoneWarp);
+    vec3 smallStones = riverPebbles(vWorldPos.xz * 3.10 + stoneWarp * 0.7 + vec2(4.2, -3.1));
+    float sandCover = fbm(vWorldPos.xz * 0.62);
+    float mossPatch = smoothstep(0.46, 0.82, fbm(vWorldPos.xz * 0.95 + vec2(12.4, 3.7)));
 
-    // Subtle organic mineral variation per stone (muted river basalt, olive slate, damp sandstone).
-    vec3 baseFloor = mix(uDeepColor * 0.78, uShallowColor * 0.84, siltCover);
-    vec3 stoneTint = mix(
-      uDeepColor * (0.95 + bigStones.y * 0.32),
-      uShallowColor * (0.85 + smallStones.y * 0.28),
-      0.45
-    );
-    // Crevices between stones are darker wet silt.
-    float pebbleBlend = mix(bigStones.z, smallStones.z, 0.42) * (0.32 + 0.50 * (1.0 - siltCover));
-    vec3 floorColor = mix(baseFloor * 0.80, stoneTint * (0.84 + 0.28 * bigStones.x), pebbleBlend);
+    // Natural mineral palette per pebble (warm river sandstone, cool slate, pale jade quartz)
+    // harmonized through clear jade-teal spring water so colorful koi pop effortlessly.
+    vec3 mineralWarm = vec3(0.22, 0.21, 0.17);
+    vec3 mineralCool = vec3(0.11, 0.19, 0.20);
+    vec3 mineralPale = vec3(0.24, 0.28, 0.26);
+    vec3 rawStone = mix(mineralCool, mineralWarm, smoothstep(0.18, 0.82, bigStones.y));
+    rawStone = mix(rawStone, mineralPale, smoothstep(0.65, 0.96, smallStones.y) * 0.42);
 
-    // Subtle olive-moss patina draped organically over stones.
-    vec3 mossColor = mix(uDeepColor, uShallowColor, 0.72) * vec3(0.88, 1.08, 0.74);
-    floorColor = mix(floorColor, mossColor * 0.82, mossPatch * 0.38);
+    // Clear water tint & sand-bed base (calm, rich, inviting depth).
+    vec3 waterTint = mix(uDeepColor, uShallowColor, 0.42 + 0.34 * sandCover);
+    vec3 sandBed = mix(waterTint * 0.74, mineralWarm * 0.36 + waterTint * 0.64, 0.40);
+    vec3 tintedStone = mix(waterTint * 0.84, rawStone * (0.38 + waterTint * 1.55), 0.64);
 
-    // Gentle radial depth shading toward shadowed pond banks.
+    float pebbleBlend = mix(bigStones.z, smallStones.z, 0.42) * (0.36 + 0.52 * (1.0 - sandCover * 0.7));
+    float domeLit = 0.78 + 0.34 * bigStones.x + 0.14 * smallStones.x;
+    vec3 floorColor = mix(sandBed * 0.78, tintedStone * domeLit, pebbleBlend);
+
+    // Subtle sunlit emerald moss nestled organically along select cobbles.
+    vec3 mossColor = mix(uDeepColor, uShallowColor, 0.65) * vec3(0.74, 1.24, 0.80);
+    floorColor = mix(floorColor, mossColor * 0.92, mossPatch * 0.30);
+
+    // Gentle radial pool-of-light shading toward the serene garden edges (never pitch black).
     vec2 normPos = vWorldPos.xz / max(uHalfSize, vec2(0.1));
-    float bankShade = smoothstep(0.58, 1.35, length(normPos));
-    floorColor *= mix(1.0, 0.56, bankShade);
+    float bankShade = smoothstep(0.55, 1.40, length(normPos));
+    floorColor *= mix(1.04, 0.66, bankShade);
 
-    // 2. Delicate dual-layer liquid Voronoi sunlight caustics (subdued in murky dark-olive depth).
-    float c1 = voronoiCaustic(vWorldPos.xz * 0.88 + vec2(uTime * 0.06, uTime * 0.04), uTime);
-    float c2 = voronoiCaustic(vWorldPos.xz * 1.28 - vec2(uTime * 0.05, -uTime * 0.06), uTime * 1.15);
-    float causticNet = (c1 * 0.58 + c2 * 0.48) * (1.0 - bankShade * 0.65);
-    vec3 causticLight = uSunColor * causticNet * uCausticStrength * 0.20;
+    // 2. Soft dappled chromatic Voronoi sunlight caustics dancing gently on the riverbed.
+    vec2 sunProj = normalize(uSunDir).xz;
+    vec2 cDisp = sunProj * 0.028;
+    vec2 cUv1 = vWorldPos.xz * 0.72 + vec2(uTime * 0.052, uTime * 0.036);
+    vec2 cUv2 = vWorldPos.xz * 1.08 - vec2(uTime * 0.042, -uTime * 0.048);
 
-    gl_FragColor = vec4(floorColor + causticLight, 1.0);
+    float c1R = voronoiCaustic(cUv1 + cDisp, uTime);
+    float c1G = voronoiCaustic(cUv1, uTime);
+    float c1B = voronoiCaustic(cUv1 - cDisp, uTime);
+    float c2G = voronoiCaustic(cUv2, uTime * 1.15);
+
+    // Dappled garden canopy sun-patches so caustics shimmer in organic pools instead of a rigid grid.
+    float dapple = 0.38 + 0.62 * smoothstep(0.28, 0.78, fbm(vWorldPos.xz * 0.36 + vec2(uTime * 0.015, -uTime * 0.012)));
+
+    vec3 ambientCaustic = vec3(
+      c1R * 0.56 + c2G * 0.44,
+      c1G * 0.56 + c2G * 0.44,
+      c1B * 0.56 + c2G * 0.44
+    ) * dapple;
+
+    // 3. LIVE interactive ripple-driven chromatic caustics projected from the surface wavefield!
+    float bedDepth = max(0.2, -vWorldPos.y);
+    vec2 surfaceXZ = vWorldPos.xz + (uSunDir.xz / max(uSunDir.y, 0.35)) * bedDepth * 0.40;
+    vec2 rUv = vec2(
+      surfaceXZ.x / max(uWaterSpan.x, 0.1) + 0.5,
+      0.5 - surfaceXZ.y / max(uWaterSpan.y, 0.1)
+    );
+    vec2 rDisp = sunProj * uRippleTexel * 2.8;
+    float lensR = rippleCausticSample(rUv + rDisp);
+    float lensG = rippleCausticSample(rUv);
+    float lensB = rippleCausticSample(rUv - rDisp);
+
+    // Convex wave crests focus bright golden-prism rings; troughs gently dim the stones below.
+    vec3 liveCaustic = max(vec3(0.0), vec3(lensR, lensG, lensB) * 18.0);
+    float liveDim = clamp(1.0 + min(0.0, lensG * 6.0), 0.84, 1.0);
+
+    float lightMask = 1.0 - bankShade * 0.45;
+    vec3 totalCaustic = (ambientCaustic * 0.15 + liveCaustic * 0.85) * uSunColor * uCausticStrength * lightMask;
+
+    gl_FragColor = vec4(floorColor * liveDim + totalCaustic, 1.0);
   }
 `;
 
 /**
- * Deep dark-olive natural Japanese garden pond bed.
- * Uses a continuous multi-scale procedural river-stone & mossy silt floor shader with
- * delicate cellular Voronoi caustics, plus softly depth-blended mossy perimeter boulders.
+ * Serene, sun-dappled Japanese spring garden pond bed.
+ * Combines a multi-scale procedural river-stone & mineral-sand shader with dappled chromatic
+ * Voronoi sunlight caustics, LIVE ripple-projected surface caustics, and organic submerged
+ * perimeter garden stones.
  */
 export class PondBed {
   public readonly group = new THREE.Group();
@@ -179,10 +240,18 @@ export class PondBed {
   private readonly bouldersMesh: THREE.InstancedMesh;
   private readonly bouldersMaterial: THREE.MeshStandardMaterial;
 
-  constructor(halfWidth: number, halfHeight: number, mood: MoodPreset) {
+  constructor(
+    halfWidth: number,
+    halfHeight: number,
+    waterSpanX: number,
+    waterSpanZ: number,
+    rippleTexture: THREE.Texture,
+    rippleEncoded: boolean,
+    mood: MoodPreset,
+  ) {
     const bedY = -POND_CONFIG.bedDepth;
 
-    // 1. Gently undulating natural dark-olive riverbed floor.
+    // 1. Gently undulating natural spring riverbed floor.
     const floorGeo = new THREE.PlaneGeometry(halfWidth * 2.9, halfHeight * 2.9, 28, 28);
     floorGeo.rotateX(-Math.PI / 2);
     const pos = floorGeo.attributes.position;
@@ -203,8 +272,18 @@ export class PondBed {
         uDeepColor: { value: new THREE.Color(mood.waterDeepColor) },
         uShallowColor: { value: new THREE.Color(mood.waterShallowColor) },
         uSunColor: { value: new THREE.Color(mood.sunColor) },
+        uSunDir: { value: new THREE.Vector3(...mood.sunDirection).normalize() },
         uCausticStrength: { value: mood.causticStrength },
         uHalfSize: { value: new THREE.Vector2(halfWidth, halfHeight) },
+        uRippleMap: { value: rippleTexture },
+        uRippleTexel: {
+          value: new THREE.Vector2(
+            1 / POND_CONFIG.ripple.resolution,
+            1 / POND_CONFIG.ripple.resolution,
+          ),
+        },
+        uRippleEncoded: { value: rippleEncoded ? 1.0 : 0.0 },
+        uWaterSpan: { value: new THREE.Vector2(waterSpanX, waterSpanZ) },
       },
     });
 
@@ -212,29 +291,42 @@ export class PondBed {
     this.floorMesh.position.y = bedY;
     this.group.add(this.floorMesh);
 
-    // 2. Soft mossy submerged perimeter garden boulders (depth-harmonized olive tones).
+    // 2. Sculpted organic submerged perimeter garden boulders nestled into the outer rim.
     const boulderCount = 16;
-    const boulderGeo = new THREE.DodecahedronGeometry(0.62, 2);
-    // Slightly flatten boulders into natural water-worn river rocks.
-    boulderGeo.scale(1.15, 0.48, 0.95);
+    const boulderGeo = new THREE.DodecahedronGeometry(0.46, 2);
+    const bPos = boulderGeo.attributes.position;
+    for (let i = 0; i < bPos.count; i++) {
+      const x = bPos.getX(i);
+      const y = bPos.getY(i);
+      const z = bPos.getZ(i);
+      const facet =
+        1.0 +
+        0.16 * Math.sin(x * 5.2 + z * 3.8) +
+        0.10 * Math.cos(y * 6.4 - x * 4.1);
+      bPos.setXYZ(i, x * 1.12 * facet, y * 0.44 * facet, z * 0.94 * facet);
+    }
+    boulderGeo.computeVertexNormals();
+
     this.bouldersMaterial = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: new THREE.Color(mood.waterDeepColor).lerp(new THREE.Color(0x52736d), 0.38),
       roughness: 0.92,
       metalness: 0.0,
       transparent: true,
-      opacity: 0.72,
+      opacity: 0.54,
     });
     this.bouldersMesh = new THREE.InstancedMesh(boulderGeo, this.bouldersMaterial, boulderCount);
     this.populateBoulders(halfWidth, halfHeight, bedY, boulderCount);
     this.group.add(this.bouldersMesh);
   }
 
-  public update(elapsedTime: number): void {
+  public update(elapsedTime: number, rippleTexture: THREE.Texture): void {
     this.floorMaterial.uniforms.uTime.value = elapsedTime;
+    this.floorMaterial.uniforms.uRippleMap.value = rippleTexture;
   }
 
-  public resize(halfWidth: number, halfHeight: number): void {
+  public resize(halfWidth: number, halfHeight: number, waterSpanX: number, waterSpanZ: number): void {
     (this.floorMaterial.uniforms.uHalfSize.value as THREE.Vector2).set(halfWidth, halfHeight);
+    (this.floorMaterial.uniforms.uWaterSpan.value as THREE.Vector2).set(waterSpanX, waterSpanZ);
   }
 
   public applyMood(mood: MoodPreset, lerpFactor = 1): void {
@@ -242,11 +334,17 @@ export class PondBed {
     (u.uDeepColor.value as THREE.Color).lerp(new THREE.Color(mood.waterDeepColor), lerpFactor);
     (u.uShallowColor.value as THREE.Color).lerp(new THREE.Color(mood.waterShallowColor), lerpFactor);
     (u.uSunColor.value as THREE.Color).lerp(new THREE.Color(mood.sunColor), lerpFactor);
+    (u.uSunDir.value as THREE.Vector3)
+      .lerp(new THREE.Vector3(...mood.sunDirection).normalize(), lerpFactor)
+      .normalize();
     u.uCausticStrength.value = THREE.MathUtils.lerp(
       u.uCausticStrength.value as number,
       mood.causticStrength,
       lerpFactor,
     );
+
+    const boulderTint = new THREE.Color(mood.waterDeepColor).lerp(new THREE.Color(0x52736d), 0.38);
+    this.bouldersMaterial.color.lerp(boulderTint, lerpFactor);
   }
 
   public dispose(): void {
@@ -264,8 +362,8 @@ export class PondBed {
   ): void {
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
-    const spanX = Math.max(halfWidth * 1.06, 3.6);
-    const spanZ = Math.max(halfHeight * 1.06, 5.2);
+    const spanX = Math.max(halfWidth * 1.12, 3.8);
+    const spanZ = Math.max(halfHeight * 1.12, 5.4);
 
     let seed = 4201;
     const rand = () => {
@@ -275,22 +373,22 @@ export class PondBed {
 
     for (let i = 0; i < count; i++) {
       const angle = (i / count) * Math.PI * 2 + (rand() - 0.5) * 0.35;
-      const radiusScale = 0.92 + rand() * 0.28;
+      const radiusScale = 0.96 + rand() * 0.24;
       const x = Math.cos(angle) * spanX * radiusScale;
       const z = Math.sin(angle) * spanZ * radiusScale;
 
-      const sx = 0.95 + rand() * 1.35;
-      const sy = 0.75 + rand() * 0.55;
-      const sz = 0.85 + rand() * 1.3;
+      const sx = 0.68 + rand() * 0.85;
+      const sy = 0.65 + rand() * 0.45;
+      const sz = 0.62 + rand() * 0.82;
 
-      dummy.position.set(x, bedY + 0.08, z);
-      dummy.rotation.set(rand() * 0.2, rand() * Math.PI * 2, rand() * 0.2);
+      dummy.position.set(x, bedY + 0.04, z);
+      dummy.rotation.set(rand() * 0.22, rand() * Math.PI * 2, rand() * 0.22);
       dummy.scale.set(sx, sy, sz);
       dummy.updateMatrix();
       this.bouldersMesh.setMatrixAt(i, dummy.matrix);
 
-      // Rich muted dark-olive mossy rock tones matching the riverbed depth.
-      color.setHex(i % 2 === 0 ? 0x1d2d1e : 0x243422).multiplyScalar(0.85 + rand() * 0.25);
+      // Natural river-stone mineral variation (multiplied with mood-tinted boulder material).
+      color.setHex(i % 2 === 0 ? 0x7a918a : 0x8b8a7c).multiplyScalar(0.75 + rand() * 0.26);
       this.bouldersMesh.setColorAt(i, color);
     }
 

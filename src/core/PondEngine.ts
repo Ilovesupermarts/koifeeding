@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { PondAudio } from '../audio/PondAudio';
 import { MOOD_PRESETS, POND_CONFIG } from '../config/pondConfig';
 import { BubbleSystem } from '../effects/BubbleSystem';
@@ -17,12 +21,12 @@ export interface PondEngineCallbacks {
 /**
  * Top-level Three.js orchestrator for the meditative top-down koi pond PWA.
  *
- * Rendering pipeline (2 passes per frame):
- * 1. `underwaterScene` -> offscreen `underwaterTarget`
- *    (PondBed + caustics + submerged stones + foliage shadows + koi + koi shadows)
- * 2. `surfaceScene` -> screen framebuffer
- *    (WaterSurface refracting `underwaterTarget` with `RippleSimulation` +
- *     floating Pellets + Lily Pads & Autumn Leaves + surface Bubbles)
+ * Rendering pipeline (Linear HDR 2-pass + selective glitter bloom):
+ * 1. `underwaterScene` -> offscreen HDR `underwaterTarget`
+ *    (PondBed + live ripple caustics + submerged boulders + foliage shadows + koi + koi shadows)
+ * 2. `surfaceScene` -> HDR `EffectComposer` (`RenderPass` -> `UnrealBloomPass` -> `OutputPass`)
+ *    (WaterSurface refracting `underwaterTarget` with `RippleSimulation` + HDR diamond glitter +
+ *     floating Pellets + Lily Pads & Autumn Leaves + surface Bubbles, tone-mapped via ACES Filmic)
  */
 export class PondEngine {
   private readonly container: HTMLElement;
@@ -32,6 +36,9 @@ export class PondEngine {
   private readonly underwaterScene = new THREE.Scene();
   private readonly surfaceScene = new THREE.Scene();
   private underwaterTarget: THREE.WebGLRenderTarget;
+  private readonly composer: EffectComposer;
+  private readonly bloomPass: UnrealBloomPass;
+  private readonly outputPass: OutputPass;
 
   private readonly underwaterAmbient: THREE.AmbientLight;
   private readonly underwaterSun: THREE.DirectionalLight;
@@ -55,8 +62,8 @@ export class PondEngine {
   private bounds: PondBounds;
   private waterSpanX: number;
   private waterSpanZ: number;
-  private activeMoodId: MoodId = 'overcast';
-  private targetMood: MoodPreset = MOOD_PRESETS.overcast;
+  private activeMoodId: MoodId = 'morning';
+  private targetMood: MoodPreset = MOOD_PRESETS.morning;
 
   private rafId = 0;
   private lastTimestamp = 0;
@@ -99,7 +106,7 @@ export class PondEngine {
     this.renderer.setSize(width, height, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = this.targetMood.exposure;
 
     const canvas = this.renderer.domElement;
     canvas.className = 'pond-canvas';
@@ -120,34 +127,45 @@ export class PondEngine {
     this.waterSpanX = this.bounds.halfWidth * 2.15;
     this.waterSpanZ = this.bounds.halfHeight * 2.15;
 
-    // Offscreen render target for the underwater pass.
-    const dpr = this.renderer.getPixelRatio();
-    this.underwaterTarget = new THREE.WebGLRenderTarget(
-      Math.max(1, Math.floor(width * dpr)),
-      Math.max(1, Math.floor(height * dpr)),
-      {
-        minFilter: THREE.LinearFilter,
-        magFilter: THREE.LinearFilter,
-        format: THREE.RGBAFormat,
-        depthBuffer: true,
-      },
-    );
+    // Initialize ripple solver first so we know whether HalfFloat FBOs are supported on this GPU.
+    this.ripples = new RippleSimulation(this.renderer);
+    const supportsHalfFloat = !this.ripples.isEncoded;
+    const hdrType = supportsHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType;
 
-    // Lighting for underwater stones & surface botanical props.
-    this.underwaterAmbient = new THREE.AmbientLight(0x88a28d, 0.78);
-    this.underwaterSun = new THREE.DirectionalLight(this.targetMood.sunColor, 1.05);
+    // Offscreen linear HDR render target for the underwater pass.
+    const dpr = this.renderer.getPixelRatio();
+    const rtWidth = Math.max(1, Math.floor(width * dpr));
+    const rtHeight = Math.max(1, Math.floor(height * dpr));
+    this.underwaterTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
+      type: hdrType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      format: THREE.RGBAFormat,
+      depthBuffer: true,
+    });
+
+    // Lighting for underwater boulders & surface botanical props.
+    this.underwaterAmbient = new THREE.AmbientLight(0xb2dcd8, 0.88);
+    this.underwaterSun = new THREE.DirectionalLight(this.targetMood.sunColor, 1.15);
     this.underwaterSun.position.set(...this.targetMood.sunDirection).multiplyScalar(10);
     this.underwaterScene.add(this.underwaterAmbient, this.underwaterSun);
     this.underwaterScene.background = new THREE.Color(this.targetMood.backgroundColor);
 
-    this.surfaceAmbient = new THREE.AmbientLight(0xc2d0c4, 0.92);
-    this.surfaceSun = new THREE.DirectionalLight(this.targetMood.sunColor, 1.35);
+    this.surfaceAmbient = new THREE.AmbientLight(0xd6ecec, 0.96);
+    this.surfaceSun = new THREE.DirectionalLight(this.targetMood.sunColor, 1.38);
     this.surfaceSun.position.set(...this.targetMood.sunDirection).multiplyScalar(10);
     this.surfaceScene.add(this.surfaceAmbient, this.surfaceSun);
 
     // Subsystems
-    this.ripples = new RippleSimulation(this.renderer);
-    this.pondBed = new PondBed(this.bounds.halfWidth, this.bounds.halfHeight, this.targetMood);
+    this.pondBed = new PondBed(
+      this.bounds.halfWidth,
+      this.bounds.halfHeight,
+      this.waterSpanX,
+      this.waterSpanZ,
+      this.ripples.texture,
+      this.ripples.isEncoded,
+      this.targetMood,
+    );
     this.koiSystem = new KoiSystem(this.bounds, this.targetMood, POND_CONFIG.koi.defaultCount);
     this.foliage = new PondFoliage(this.bounds, this.targetMood);
     this.pellets = new PelletSystem(this.targetMood);
@@ -174,6 +192,31 @@ export class PondEngine {
     this.surfaceScene.add(this.foliage.surfaceGroup);
     this.surfaceScene.add(this.pellets.mesh);
     this.surfaceScene.add(this.bubbles.mesh);
+
+    // Post-processing pipeline: linear HDR render -> selective diamond-glitter bloom -> ACES Filmic sRGB output.
+    const composerTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
+      type: hdrType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+    });
+    this.composer = new EffectComposer(this.renderer, composerTarget);
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(width, height);
+
+    const renderPass = new RenderPass(this.surfaceScene, this.camera);
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(width, height),
+      0.38 * this.targetMood.glitterStrength,
+      0.50,
+      supportsHalfFloat ? 1.06 : 0.90,
+    );
+    this.outputPass = new OutputPass();
+
+    this.composer.addPass(renderPass);
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(this.outputPass);
 
     this.bindEvents();
     this.startLoop();
@@ -249,6 +292,9 @@ export class PondEngine {
     this.foliage.dispose();
     this.bubbles.dispose();
     this.audio.dispose();
+    this.bloomPass.dispose();
+    this.outputPass.dispose();
+    this.composer.dispose();
     this.underwaterTarget.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
@@ -448,21 +494,24 @@ export class PondEngine {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
 
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, POND_CONFIG.maxPixelRatio));
+    const dpr = Math.min(window.devicePixelRatio || 1, POND_CONFIG.maxPixelRatio);
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height, false);
 
-    const dpr = this.renderer.getPixelRatio();
     this.underwaterTarget.setSize(
       Math.max(1, Math.floor(width * dpr)),
       Math.max(1, Math.floor(height * dpr)),
     );
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(width, height);
+    this.bloomPass.setSize(width, height);
 
     this.bounds = this.computePondBounds(width / height);
     this.waterSpanX = this.bounds.halfWidth * 2.15;
     this.waterSpanZ = this.bounds.halfHeight * 2.15;
     this.waterSurface.resize(this.waterSpanX, this.waterSpanZ);
     this.waterSurface.setUnderwaterTexture(this.underwaterTarget.texture);
-    this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight);
+    this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight, this.waterSpanX, this.waterSpanZ);
   };
 
   private readonly onVisibilityChange = (): void => {
@@ -512,7 +561,7 @@ export class PondEngine {
   }
 
   private stepSimulation(dt: number): void {
-    // 1. Smoothly interpolate mood uniforms and lights.
+    // 1. Smoothly interpolate mood uniforms, tone-mapping exposure, bloom, and lights.
     const moodLerp = Math.min(1, dt * 2.4);
     this.pondBed.applyMood(this.targetMood, moodLerp);
     this.koiSystem.applyMood(this.targetMood, moodLerp);
@@ -527,14 +576,26 @@ export class PondEngine {
     this.surfaceSun.color.lerp(targetSunCol, moodLerp);
     this.surfaceSun.intensity = THREE.MathUtils.lerp(
       this.surfaceSun.intensity,
-      1.35 * this.targetMood.exposure,
+      1.38 * this.targetMood.exposure,
+      moodLerp,
+    );
+    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(
+      this.renderer.toneMappingExposure,
+      this.targetMood.exposure,
+      moodLerp,
+    );
+    this.bloomPass.strength = THREE.MathUtils.lerp(
+      this.bloomPass.strength,
+      0.38 * this.targetMood.glitterStrength,
       moodLerp,
     );
 
     // 2. Step pellets (3D ballistic arcs, impact-scaled ripples, wave coupling & koi wake swirl).
     const koiPositions = this.koiSystem.getActivePositions();
-    // Match the 2D discrete wave equation's CFL speed (1/sqrt(2) texels per fixed step) in world units/s.
-    const rippleUvSpeed = Math.SQRT1_2 / (POND_CONFIG.ripple.resolution * POND_CONFIG.ripple.fixedStep);
+    // Match the 9-point isotropic Laplacian wave speed (sqrt(0.3 * waveC2) texels per fixed step).
+    const rippleUvSpeed =
+      Math.sqrt(0.3 * POND_CONFIG.ripple.waveC2) /
+      (POND_CONFIG.ripple.resolution * POND_CONFIG.ripple.fixedStep);
     const waveSpeed = ((this.waterSpanX + this.waterSpanZ) * 0.5) * rippleUvSpeed;
 
     this.pellets.update(
@@ -592,21 +653,20 @@ export class PondEngine {
       },
     );
 
-    // 4. Step botanical surface foliage, bubbles, pond bed caustics, and GPU ripple solver.
+    // 4. Step botanical surface foliage, bubbles, GPU ripple solver, live bed caustics, and water surface.
     this.foliage.update(dt, this.elapsedTime, this.bounds, koiPositions);
     this.bubbles.update(dt);
-    this.pondBed.update(this.elapsedTime);
     this.ripples.update(this.renderer, dt);
+    this.pondBed.update(this.elapsedTime, this.ripples.texture);
     this.waterSurface.update(this.elapsedTime, this.ripples.texture);
   }
 
   private renderFrame(): void {
-    // Pass 1: Render underwater pond bed, shadows, and koi to offscreen target.
+    // Pass 1: Render linear HDR underwater pond bed, live ripple caustics, shadows, and koi.
     this.renderer.setRenderTarget(this.underwaterTarget);
     this.renderer.render(this.underwaterScene, this.camera);
 
-    // Pass 2: Render refractive water surface + floating pellets, lily pads, autumn leaves, and bubbles.
-    this.renderer.setRenderTarget(null);
-    this.renderer.render(this.surfaceScene, this.camera);
+    // Pass 2: Render surface scene -> selective HDR diamond-glitter bloom -> ACES Filmic sRGB output.
+    this.composer.render();
   }
 }
