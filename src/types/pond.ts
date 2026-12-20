@@ -140,3 +140,28 @@ export interface PondBounds {
   readonly halfHeight: number;
   readonly bedDepth: number;
 }
+
+/**
+ * Live world-space geometry and water disturbance state of the corner Japanese bamboo fountain.
+ * Shared across KoiSystem, PelletSystem, and PondFoliage with zero per-frame allocations.
+ */
+export interface FountainDisturbance {
+  /** World XZ center of the corner stonework bank (for collision avoidance). */
+  stoneCenterX: number;
+  stoneCenterZ: number;
+  /** Approximate collision radius of the corner stonework cluster. */
+  stoneRadius: number;
+  /** World XZ point where the pouring water stream plunges into the pond surface (y = 0). */
+  impactX: number;
+  impactZ: number;
+  /** Unit horizontal direction the spout water flows across the pond. */
+  flowDirX: number;
+  flowDirZ: number;
+  /** Radius of noticeable water current & turbulence around the plunge point. */
+  disturbanceRadius: number;
+  /** Inner turbulent plunge zone where shallow koi veer or duck away. */
+  plungeRadius: number;
+  /** Instantaneous normalized flow intensity (~0.85..1.15) driven by organic flow pulsing. */
+  flowIntensity: number;
+}
+

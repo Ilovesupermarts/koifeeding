@@ -189,6 +189,53 @@ export class PondAudio {
     lowpass.connect(ambientGain);
     ambientGain.connect(this.masterGain);
     src.start();
+
+    // Subtle spatialized bamboo fountain water trickle (top-right corner, soft modulated babble).
+    const trickleSrc = this.ctx.createBufferSource();
+    trickleSrc.buffer = buffer;
+    trickleSrc.loop = true;
+
+    const trickleBand = this.ctx.createBiquadFilter();
+    trickleBand.type = 'bandpass';
+    trickleBand.frequency.value = 1180;
+    trickleBand.Q.value = 1.35;
+
+    const trickleHigh = this.ctx.createBiquadFilter();
+    trickleHigh.type = 'bandpass';
+    trickleHigh.frequency.value = 2650;
+    trickleHigh.Q.value = 2.1;
+
+    const trickleGain = this.ctx.createGain();
+    trickleGain.gain.value = 0.042;
+
+    // Gentle organic flow modulation so the pouring water breathes like a real garden spout.
+    const lfo = this.ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 0.42;
+    const lfoFreqGain = this.ctx.createGain();
+    lfoFreqGain.gain.value = 190;
+    lfo.connect(lfoFreqGain);
+    lfoFreqGain.connect(trickleBand.frequency);
+    lfo.start();
+
+    const lfoAmp = this.ctx.createOscillator();
+    lfoAmp.type = 'sine';
+    lfoAmp.frequency.value = 1.15;
+    const lfoAmpGain = this.ctx.createGain();
+    lfoAmpGain.gain.value = 0.009;
+    lfoAmp.connect(lfoAmpGain);
+    lfoAmpGain.connect(trickleGain.gain);
+    lfoAmp.start();
+
+    trickleSrc.connect(trickleBand);
+    trickleSrc.connect(trickleHigh);
+
+    const sparkleGain = this.ctx.createGain();
+    sparkleGain.gain.value = 0.018;
+
+    this.connectWithPan(trickleBand, trickleGain, 0.56);
+    this.connectWithPan(trickleHigh, sparkleGain, 0.56);
+    trickleSrc.start(0, 1.3);
   }
 
   private connectWithPan(source: AudioNode, gain: GainNode, panX: number): void {

@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
-import type { MoodPreset, Pellet, PelletSplashEvent, PondBounds } from '../types/pond';
+import type {
+  FountainDisturbance,
+  MoodPreset,
+  Pellet,
+  PelletSplashEvent,
+  PondBounds,
+} from '../types/pond';
 
 interface SurfaceWaveRing {
   x: number;
@@ -322,6 +328,7 @@ export class PelletSystem {
     koiPositions: ReadonlyArray<{ x: number; y: number; z: number; speed: number }>,
     lilyPads: ReadonlyArray<{ x: number; z: number; radius: number }>,
     onSplash: (event: PelletSplashEvent) => void,
+    fountain?: Readonly<FountainDisturbance>,
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
     this.lastElapsedTime = elapsedTime;
@@ -372,6 +379,24 @@ export class PelletSystem {
         p.rotation.x += p.angularVelocity.x * dt;
         p.rotation.y += p.angularVelocity.y * dt;
         p.rotation.z += p.angularVelocity.z * dt;
+
+        // Bounce off corner fountain stonework so pellets roll naturally into the open pond.
+        if (fountain && p.airHeight <= 0.34 && p.airVelocity < 0) {
+          const sdx = p.position.x - fountain.stoneCenterX;
+          const sdz = p.position.z - fountain.stoneCenterZ;
+          const sDist = Math.hypot(sdx, sdz);
+          const rockR = fountain.stoneRadius * 0.92;
+          if (sDist < rockR) {
+            const nx = sDist > 0.001 ? sdx / sDist : fountain.flowDirX;
+            const nz = sDist > 0.001 ? sdz / sDist : fountain.flowDirZ;
+            p.position.x = fountain.stoneCenterX + nx * rockR;
+            p.position.z = fountain.stoneCenterZ + nz * rockR;
+            p.airHeight = Math.max(p.airHeight, 0.22);
+            p.airVelocity = Math.max(0.95, Math.abs(p.airVelocity) * 0.38);
+            p.velocity.x = p.velocity.x * 0.35 + nx * 1.35;
+            p.velocity.y = p.velocity.y * 0.35 + nz * 1.35;
+          }
+        }
 
         // Bounce off floating lily pads so pellets roll naturally into the open water beside them.
         if (p.airHeight <= 0.04 && p.airVelocity < 0) {
@@ -461,11 +486,11 @@ export class PelletSystem {
         const pz = p.position.z;
 
         // A. Organic pond micro-current (gentle circular eddy + slow shifting breeze drift).
-        const swirlX =
+        let swirlX =
           -pz * 0.022 +
           Math.sin(pz * 0.75 + elapsedTime * 0.28) * 0.032 +
           Math.sin(elapsedTime * 0.42 + p.bobPhase) * 0.016;
-        const swirlZ =
+        let swirlZ =
           px * 0.02 +
           Math.cos(px * 0.72 - elapsedTime * 0.24) * 0.03 +
           Math.cos(elapsedTime * 0.36 + p.bobPhase) * 0.016;
@@ -479,7 +504,7 @@ export class PelletSystem {
         let slopeX = Math.cos(w1) * 0.009 + Math.cos(w2) * -0.006 + Math.cos(w3) * 0.008;
         let slopeZ = Math.cos(w1) * 0.006 + Math.cos(w2) * 0.009 + Math.cos(w3) * -0.005;
 
-        // C. Expanding surface wave rings (pellet splashes, koi gulps, finger wakes).
+        // C. Expanding surface wave rings (pellet splashes, koi gulps, finger wakes, fountain pulses).
         let ringWaveH = 0;
         let wavePushX = 0;
         let wavePushZ = 0;
@@ -521,6 +546,30 @@ export class PelletSystem {
           }
         }
 
+        // C2. Corner fountain outflow current & plunge-zone boiling turbulence.
+        if (fountain) {
+          const fdx = px - fountain.impactX;
+          const fdz = pz - fountain.impactZ;
+          const fDist = Math.hypot(fdx, fdz);
+          if (fDist < fountain.disturbanceRadius) {
+            const falloff = 1 - fDist / fountain.disturbanceRadius;
+            const smooth = falloff * falloff;
+            const nx = fDist > 0.03 ? fdx / fDist : fountain.flowDirX;
+            const nz = fDist > 0.03 ? fdz / fDist : fountain.flowDirZ;
+            const flowMag = POND_CONFIG.fountain.outflowSpeed * smooth * fountain.flowIntensity;
+            // Blend radial outflow from impact with the spout's forward momentum.
+            swirlX += (nx * 0.68 + fountain.flowDirX * 0.32) * flowMag;
+            swirlZ += (nz * 0.68 + fountain.flowDirZ * 0.32) * flowMag;
+
+            if (fDist < fountain.plungeRadius) {
+              const boil = 1 - fDist / fountain.plungeRadius;
+              p.bobVelocity +=
+                Math.sin(elapsedTime * 15.5 + p.bobPhase) * boil * 2.1 * fountain.flowIntensity * dt;
+              p.angularVelocity.y += boil * 3.2 * dt;
+            }
+          }
+        }
+
         // D. Shallow koi surface wake swirl (gently rocks & swirls pellets near passing koi flanks).
         for (const koi of koiPositions) {
           if (koi.y < -0.45) continue;
@@ -554,7 +603,7 @@ export class PelletSystem {
         p.position.x += p.velocity.x * dt;
         p.position.z += p.velocity.y * dt;
 
-        // F. Softly guide floating pellets around lily pad edges so they stay visible & edible.
+        // F. Softly guide floating pellets around lily pad edges & fountain stones so they stay edible.
         for (const pad of lilyPads) {
           const dx = p.position.x - pad.x;
           const dz = p.position.z - pad.z;
@@ -570,6 +619,24 @@ export class PelletSystem {
             if (vn < 0) {
               p.velocity.x -= nx * vn * 1.35;
               p.velocity.y -= nz * vn * 1.35;
+            }
+          }
+        }
+
+        if (fountain) {
+          const sdx = p.position.x - fountain.stoneCenterX;
+          const sdz = p.position.z - fountain.stoneCenterZ;
+          const sDist = Math.hypot(sdx, sdz);
+          const minR = fountain.stoneRadius + 0.08;
+          if (sDist < minR && sDist > 0.001) {
+            const nx = sdx / sDist;
+            const nz = sdz / sDist;
+            p.position.x = fountain.stoneCenterX + nx * minR;
+            p.position.z = fountain.stoneCenterZ + nz * minR;
+            const vn = p.velocity.x * nx + p.velocity.y * nz;
+            if (vn < 0) {
+              p.velocity.x -= nx * vn * 1.25;
+              p.velocity.y -= nz * vn * 1.25;
             }
           }
         }

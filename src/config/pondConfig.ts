@@ -203,6 +203,30 @@ export const POND_CONFIG = {
     ginkgoLeafCount: 5,
     momijiLeafCount: 6,
   },
+
+  /** Corner Japanese bamboo fountain (kakehi) water stream, splash disturbance & koi reaction settings. */
+  fountain: {
+    /** Mean interval (seconds) between primary stream-plunge ripple pulses. */
+    pulseIntervalMin: 0.32,
+    pulseIntervalMax: 0.48,
+    /** Splash source size & amplitude for the primary pouring stream impact (net-zero chirped rings). */
+    splashSizeMin: 0.68,
+    splashSizeMax: 0.90,
+    splashStrengthMin: 0.080,
+    splashStrengthMax: 0.122,
+    /** Analytical surface wave ring strength for rocking nearby floating pellets. */
+    surfaceWaveStrength: 0.24,
+    /** Outward surface current peak speed (world units / s) radiating from the plunge zone. */
+    outflowSpeed: 0.92,
+    /** Radius (world units) over which the fountain's surface current and ripples affect koi, pellets & leaves. */
+    disturbanceRadius: 2.35,
+    /** Inner turbulent plunge core radius (world units) that shallow koi instinctively veer or duck around. */
+    plungeRadius: 0.88,
+    /** Radius (world units) of the corner stone cluster that koi, pellets, and leaves steer clear of. */
+    stoneObstacleRadius: 0.92,
+    /** Number of pooled 3D airborne splash droplets ejecting around the impact crown. */
+    dropletCount: 40,
+  },
 } as const;
 
 /** Curated 10 classic Nishikigoi varieties matching the reference collection. */
