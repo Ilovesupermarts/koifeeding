@@ -83,7 +83,8 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - Always probe HalfFloat FBO completeness on startup; when unavailable, `isEncoded === true` switches `RippleSimulation`, `PondBed`, and `WaterSurface` to `[0..1]` biased UnsignedByte encoding (`raw * 2.0 - 1.0`) and falls back HDR render targets to `UnsignedByteType`.
    - Never inject impulses faster than `maxImpulsesPerStep` without batching; `worldToRippleUv` accounts for the `-PI/2` X-rotation of `WaterSurface` (`v = 0.5 - z / waterSpanZ`). Keep `PondEngine`'s analytical `PelletSystem` wave speed synced with `sqrt(0.3 * waveC2)` texels per fixed step (`× RippleSimulation.texelWorldSize`).
    - Ripples must stay round in world space on any screen shape: the ripple grid is fitted to the water plane's aspect so texels are square (`RippleSimulation.resize()` on every resize), impulse radii are measured in aspect-corrected units, and shaders read the shared `RippleSimulation.texelSize` as `uRippleTexel` (never `1 / resolution`). Because `v` runs toward world `-Z`, a world-space Z gradient is `+dh/dv`; screen-space refraction offsets must be scaled per axis (`uRefractAspect`).
-   - Splashes (pellet landings/skips, koi gulps) go through `addSplash()`: zero-sum chirped sources that radiate natural ring trains. Any new splash-type source must inject only displacement *differences* (net zero water) or it leaves a fading glassy mound. `addDrop()` is for wakes/drags (smooth dimple, no ringed profile).
+   - Splashes (pellet landings, koi gulps) go through `addSplash()`: zero-sum chirped sources that radiate natural ring trains. Any new splash-type source must inject only displacement *differences* (net zero water) or it leaves a fading glassy mound. `addDrop()` is for wakes/drags (smooth dimple, no ringed profile).
+   - Ripples need a visible cause: something touching the water (a landing pellet, the finger in a slow drag, or a koi whose snout is within `POND_CONFIG.koi.surfaceWakeDepth` of the surface). Never emit surface ripples from submerged koi.
 
 5. **Feeding Contract (`KoiSystem.ts` ↔ `PelletSystem.ts`)**
    - Koi never delete a pellet on proximity. A koi in `feed` slows under its pellet with its head tilting up (`headPitch` bends the front spine segments by `POND_CONFIG.koi.eatPitch`), then grabs it within `captureDistance` once its lips reach the surface: `pellet.capturedBy = koi.id` and the koi enters `eat`.
@@ -113,7 +114,12 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 
 This app is co-developed by **Claude Code** (reads `CLAUDE.md`) and **Gemini** (reads `GEMINI.md`). Both agents must stay in sync:
 
-1. **Start of session:** read this file, `docs/ARCHITECTURE.md`, and `docs/PROGRESS.md`; run `git status`, `git log -n 10 --oneline`, `git show --stat HEAD`, and `git fetch` to pick up the other agent's work.
-2. **Every feature/fix/refactor:** add a dated entry at the top of the Log in [docs/PROGRESS.md](./docs/PROGRESS.md) (agent, branch, what, files, contract changes, verification, follow-ups) and refresh its "Current State" snapshot — in the same commit as the code.
-3. **Contract or architecture changes:** update `docs/ARCHITECTURE.md`, and apply the same edit to **both** `CLAUDE.md` and `GEMINI.md` (they must stay content-identical apart from their title line).
+1. **Start of session:** read this file, `docs/ARCHITECTURE.md`, and `docs/PROGRESS.md` (its "Current State" and the newest Log entries are the latest development); run `git status`, `git log -n 10 --oneline`, `git show --stat HEAD`, and `git fetch` to pick up the other agent's work.
+2. **Every change updates every affected doc, in the same commit as the code** — the other agent only knows what the docs say:
+   - [docs/PROGRESS.md](./docs/PROGRESS.md): a dated entry at the top of the Log (agent, branch, what, files, contract changes, verification, follow-ups) and a refreshed "Current State" snapshot (lasting follow-ups go under "Known gaps").
+   - `docs/ARCHITECTURE.md`: any change to a module's behavior, API, constructor, shader uniforms, config values or AI states.
+   - `CLAUDE.md` **and** `GEMINI.md`: any change to the module map, contracts, commands, conventions or this protocol — the same edit in both (they must stay content-identical apart from their title line).
+   - `README.md`: any user-visible feature change.
+   - Quote numbers from `src/config/pondConfig.ts`, not from memory, and remove statements the change makes stale.
+3. **When a PR merges:** tag its Log entries `→ merged in PR #<n>, <sha>` and keep "Current State" in step with `main` (which PRs it includes).
 4. Run `npm run build` before committing and record the result in the progress entry.

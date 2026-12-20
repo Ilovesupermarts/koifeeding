@@ -4,13 +4,14 @@ A realistic, therapeutic top-down Japanese garden koi pond designed as an instal
 
 ## Features
 
-- **Deep Dark-Olive Garden Pond:** Sculpted mossy pond floor with subtle animated underwater caustics and instanced submerged river stones so luminous Nishikigoi markings pop naturally.
-- **Interactive GPU Water Ripples:** Real-time `256×256` ping-pong wave-equation heightfield driving live UV refraction, subtle chromatic dispersion, overhanging canopy Fresnel reflections, and sunlit wave glints.
-- **Calm, Lifelike Nishikigoi (6–10 Koi):** Procedurally sculpted 3D koi with silky pectoral/pelvic/dorsal/caudal fins, 8 traditional varieties (*Kohaku, Tancho, Taisho Sanke, Showa, Yamabuki Ogon, Platinum Ogon, Ki Utsuri, Asagi*), GPU traveling S-wave spine swimming, depth-based water color absorption, and depth-separated pond-bed shadows.
-- **Natural Feeding Interaction:** Tap anywhere to toss a small staggered cluster of floating pellets (or drag gently to trail feed). Koi detect nearby splashes, smoothly turn and rise toward the surface, gulp pellets with localized ripples and tiny surface bubbles, then glide back down.
-- **Botanical Surface Foliage:** Corner-framed floating lily pads (*suiren*) with water-lily blossoms plus drifting golden autumn *ichō* (ginkgo) and crimson *momiji* (Japanese maple) leaves that respond gently to taps and koi wakes.
-- **Offline Procedural Soundscape:** Synthesized Web Audio ambient garden water stillness, water-droplet pellet *plips*, and soft muffled koi *gulps* (no external audio downloads).
-- **4 Curated Atmospheres:** *Zen Overcast*, *Morning Sun*, *Autumn Gold*, and *Evening Lantern*.
+- **Sunlit Crystal Jade-Teal Garden Pond:** Clear spring pond over mineral river stones and sculpted perimeter boulders, with dappled sunlight caustics, rendered in a linear HDR pipeline with selective bloom on sun glints.
+- **Real-World GPU Water Ripples:** A GPU wave simulation (~`512²` cells, shaped to the screen so ripples stay round in portrait and landscape). Each pellet landing or koi gulp sends out a natural train of concentric rings: wide outer rings, tighter inner rings, calm centre. Ring crests refract the pond floor and focus crisp caustic light lines onto the stones. Ripples only appear where something touches the water.
+- **Calm, Lifelike Nishikigoi (6–10 Koi):** Spline-skinned 3D koi with bead eyes, an opening mouth, barbels, fan fins and a long forked tail, in 11 varieties (*Kohaku, Showa, Taisho Sanke, Tancho, Shiro Utsuri, Shiro Bekko, Yamabuki Ogon, Platinum Ogon, Asagi, Goshiki, Ki Utsuri*), with depth-based water clarity and pond-bed shadows.
+- **Natural Feeding Interaction:** Tap to toss a small cluster of pellets, **flick** to throw 4–8 pellets further across the pond (distance follows flick length), or drag slowly to trail feed. Pellets fly in 3D arcs, land with gentle, fine ripples, and float and bob on passing waves. Koi notice them, rise, tilt their heads up, suck the pellet into their mouth and swallow, then glide back down.
+- **Botanical Surface Foliage:** Floating lily pads (*suiren*) with lotus buds, plus drifting golden autumn *ichō* (ginkgo) and crimson *momiji* (Japanese maple) leaves that respond gently to splashes and koi wakes.
+- **Offline Procedural Soundscape:** Synthesized Web Audio ambient water, droplet pellet *plips*, and soft koi *gulps* (no audio downloads).
+- **4 Curated Atmospheres:** *Morning Sun* (default), *Misty Jade*, *Autumn Gold*, and *Evening Lantern*.
+- **Immersive Full Screen:** The status bar and navigation buttons hide while the pond is in use (installed PWA opens full screen; in the browser the first tap enters full screen). Can be turned off in settings.
 
 ## Quick Start
 
@@ -35,5 +36,6 @@ Open the local URL on your phone (same Wi-Fi network) or desktop browser, and ta
 
 ## Documentation
 
-- [CLAUDE.md](./CLAUDE.md) — Concise co-development reference, shader/UV contracts, and coding conventions
-- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — Detailed technical documentation of modules, functions, shaders, and AI state machine
+- [CLAUDE.md](./CLAUDE.md) / [GEMINI.md](./GEMINI.md) — Co-development guide for Claude Code and Gemini (identical content): module map, rendering/coordinate contracts, and conventions
+- [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — Detailed technical documentation of modules, functions, shaders, and the koi AI state machine
+- [docs/PROGRESS.md](./docs/PROGRESS.md) — Shared changelog and current-state snapshot
