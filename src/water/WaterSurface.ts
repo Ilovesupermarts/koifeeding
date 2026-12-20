@@ -27,6 +27,7 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform float uRippleEncoded;
   uniform float uTime;
   uniform float uRefractionStrength;
+  uniform float uRippleNormalStrength;
   uniform vec2 uRefractAspect;
   uniform float uDispersionBase;
   uniform float uDispersionRipple;
@@ -131,7 +132,7 @@ const WATER_FRAGMENT = /* glsl */ `
     float gx = (3.0 * hTL + 10.0 * hL + 3.0 * hBL) - (3.0 * hTR + 10.0 * hR + 3.0 * hBR);
     float gy = (3.0 * hTL + 10.0 * hU + 3.0 * hTR) - (3.0 * hBL + 10.0 * hD + 3.0 * hBR);
 
-    vec2 rippleGrad = clamp(vec2(gx, gy) * 0.26, vec2(-0.90), vec2(0.90));
+    vec2 rippleGrad = clamp(vec2(gx, gy) * uRippleNormalStrength, vec2(-0.6), vec2(0.6));
     vec2 mesoGrad = mesoBreezeGrad(vWorldPos.xz, uTime);
     vec2 capGrad = capillaryGrad(vWorldPos.xz, uTime);
 
@@ -165,7 +166,7 @@ const WATER_FRAGMENT = /* glsl */ `
     );
 
     // Physical optical wave-crest focusing & lensing modulation.
-    float lensing = 1.0 + clamp(waveCurv * 2.8, -0.15, 0.25);
+    float lensing = 1.0 + clamp(waveCurv * 1.6, -0.08, 0.12);
     underwater *= lensing;
 
     // 3. True 3D perspective Fresnel mirror reflection of sunlit sky, clouds & Japanese garden canopy.
@@ -187,18 +188,19 @@ const WATER_FRAGMENT = /* glsl */ `
     vec3 canopyTint = mix(uCanopyReflectColor, uSunColor * 0.52, envSample.g * 0.42);
     vec3 envColor = mix(canopyTint, skyTint, envSample.r);
 
-    // Clear glassy reflection that keeps koi vivid while mirroring bright sky cleanly along ripples.
-    float rippleMirrorBoost = smoothstep(0.015, 0.34, rippleSlope) * 0.48
-                            + smoothstep(0.020, 0.14, totalSlope) * 0.09;
+    // Clear glassy reflection. Seen from straight above, Fresnel keeps water mostly transparent;
+    // only a faint extra sky sheen rides on ripple walls (a strong boost paints rings as white tubes).
+    float rippleMirrorBoost = smoothstep(0.03, 0.40, rippleSlope) * 0.16
+                            + smoothstep(0.020, 0.14, totalSlope) * 0.05;
     float reflFactor = clamp((0.055 + fresnel * 1.40 + rippleMirrorBoost) * uReflectionStrength, 0.0, 0.46);
 
     // 4. Translucent subsurface water scatter (luminous jade/aqua glow inside backlit ripple crests).
     float canopyLightMask = 0.36 + 0.64 * envSample.r;
     vec3 sssHalf = normalize(sunDir + macroNormal * 0.52);
     float sssForward = pow(clamp(dot(viewDir, -sssHalf), 0.0, 1.0), 2.5);
-    float crestEnergy = clamp(hC * 3.0 + rippleSlope * 0.95, 0.0, 1.0);
+    float crestEnergy = clamp(hC * 1.2 + rippleSlope * 0.35, 0.0, 1.0);
     vec3 sssColor = mix(uWaterDeepColor, uWaterShallowColor, 0.80) * uSunColor;
-    vec3 subsurface = sssColor * (0.03 + sssForward * 0.18 + crestEnergy * 0.24) * canopyLightMask;
+    vec3 subsurface = sssColor * (0.03 + sssForward * 0.18 + crestEnergy * 0.07) * canopyLightMask;
 
     // 5. Continuous wave-physics GGX liquid sheen + curved wave-crest HDR sun glitter!
     //    Every glint follows real tilted capillary ridges and concentric ripple walls — never static dots.
@@ -210,7 +212,7 @@ const WATER_FRAGMENT = /* glsl */ `
     // Silky curved liquid specular ribbons hugging every concentric ripple crest and koi wake.
     float ggxRippleRibbon = ggxDistribution(ndothMicro, 0.052) * 0.024;
     float ggxSoftSheen    = ggxDistribution(ndothMacro, 0.160) * 0.014;
-    float rippleSpecGain  = 0.22 + smoothstep(0.010, 0.32, rippleSlope) * 3.20;
+    float rippleSpecGain  = 0.22 + smoothstep(0.010, 0.32, rippleSlope) * 1.60;
     vec3 liquidSpec = uSunColor * min(2.8, (ggxRippleRibbon + ggxSoftSheen) * rippleSpecGain * canopyLightMask);
 
     // Razor-sharp continuous capillary diamond glints (HDR spikes > 1.1 trigger selective optical bloom!).
@@ -222,7 +224,7 @@ const WATER_FRAGMENT = /* glsl */ `
     ) * cos(
       dot(vWorldPos.xz, vec2(-8.9, -12.1)) - uTime * 2.7
     );
-    float glitterMask = (0.28 + smoothstep(0.012, 0.28, rippleSlope) * 2.40 + smoothstep(0.03, 0.16, totalSlope) * 0.65)
+    float glitterMask = (0.28 + smoothstep(0.012, 0.28, rippleSlope) * 0.90 + smoothstep(0.03, 0.16, totalSlope) * 0.65)
                       * canopyLightMask
                       * uGlitterStrength;
     vec3 sparkleTint = mix(uSunColor, vec3(1.0, 0.99, 0.95), 0.42);
@@ -230,7 +232,7 @@ const WATER_FRAGMENT = /* glsl */ `
 
     // Subtle crisp aerated meniscus highlight on energetic splashes and feeding gulps.
     float crestMeniscus = smoothstep(0.22, 0.65, rippleSlope) * clamp(-waveCurv * 6.5 + 0.45, 0.0, 1.0);
-    vec3 meniscusRim = mix(uSkyReflectColor, uSunColor, 0.52) * crestMeniscus * 0.30 * canopyLightMask;
+    vec3 meniscusRim = mix(uSkyReflectColor, uSunColor, 0.52) * crestMeniscus * 0.08 * canopyLightMask;
 
     // 6. Final linear HDR composite (tone-mapped & gamma-encoded in OutputPass).
     vec3 color = mix(underwater + subsurface, envColor, reflFactor);
@@ -278,6 +280,7 @@ export class WaterSurface {
         uRippleEncoded: { value: rippleEncoded ? 1.0 : 0.0 },
         uTime: { value: 0 },
         uRefractionStrength: { value: POND_CONFIG.ripple.refractionStrength },
+        uRippleNormalStrength: { value: POND_CONFIG.ripple.normalStrength },
         uRefractAspect: { value: WaterSurface.refractAspect(width, height, new THREE.Vector2()) },
         uDispersionBase: { value: POND_CONFIG.ripple.dispersionBase },
         uDispersionRipple: { value: POND_CONFIG.ripple.dispersionRipple },

@@ -140,14 +140,16 @@ const BED_FRAGMENT = /* glsl */ `
 
   // Computes convex wave-crest lensing from the live GPU ripple map at a projected UV.
   float rippleCausticSample(vec2 uv) {
-    vec2 tx = vec2(uRippleTexel.x * 1.6, 0.0);
-    vec2 ty = vec2(0.0, uRippleTexel.y * 1.6);
+    // Isotropic 9-point curvature (same weights as the solver) so thin, short-wavelength
+    // rings focus into round caustic lines instead of squarish grid-aligned ones.
+    vec2 tx = vec2(uRippleTexel.x * 1.2, 0.0);
+    vec2 ty = vec2(0.0, uRippleTexel.y * 1.2);
     float c = sampleRipple(uv);
-    float avg = 0.25 * (
-      sampleRipple(uv - tx) + sampleRipple(uv + tx) +
-      sampleRipple(uv - ty) + sampleRipple(uv + ty)
-    );
-    return c - avg;
+    float axial = sampleRipple(uv - tx) + sampleRipple(uv + tx) +
+                  sampleRipple(uv - ty) + sampleRipple(uv + ty);
+    float diag = sampleRipple(uv - tx - ty) + sampleRipple(uv + tx - ty) +
+                 sampleRipple(uv - tx + ty) + sampleRipple(uv + tx + ty);
+    return c - (0.20 * axial + 0.05 * diag);
   }
 
   void main() {
@@ -212,7 +214,7 @@ const BED_FRAGMENT = /* glsl */ `
       0.5 - surfaceXZ.y / max(uWaterSpan.y, 0.1)
     );
     // Ripple UV v runs toward world -Z, so flip the sun's Z when offsetting in ripple UV.
-    vec2 rDisp = vec2(sunProj.x, -sunProj.y) * uRippleTexel * 2.8;
+    vec2 rDisp = vec2(sunProj.x, -sunProj.y) * uRippleTexel * 0.35;
     float lensR = rippleCausticSample(rUv + rDisp);
     float lensG = rippleCausticSample(rUv);
     float lensB = rippleCausticSample(rUv - rDisp);

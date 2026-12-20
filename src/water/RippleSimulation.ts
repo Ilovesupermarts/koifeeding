@@ -19,6 +19,8 @@ const WAVE_UPDATE_FRAGMENT = /* glsl */ `
   uniform vec2 uTexelSize;
   uniform vec2 uSpanNorm;
   uniform float uDamping;
+  uniform float uImpulseRadiusScale;
+  uniform float uImpulseRings;
   uniform float uWaveC2;
   uniform float uEncoded;
   uniform int uImpulseCount;
@@ -63,18 +65,21 @@ const WAVE_UPDATE_FRAGMENT = /* glsl */ `
 
     float next = (2.0 * current - previous + uWaveC2 * lap) * uDamping;
 
-    // Inject queued impulses with a ringed meniscus profile (central trough/crest + outer collar)
-    // to generate natural multi-ring capillary ripple trains on every splash and gulp.
+    // Inject queued impulses as a compact ringed packet (central dimple + thin concentric
+    // collars under a smooth envelope). Short wavelengths make each splash spread as a train
+    // of fine, thin rings, the way small drops ripple a real pond.
     for (int i = 0; i < ${MAX_IMPULSES}; i++) {
       if (i >= uImpulseCount) break;
       vec4 imp = uImpulses[i];
+      float radius = max(imp.z * uImpulseRadiusScale, 0.0001);
       // Measure in aspect-corrected units so drops are round in world space on any screen shape.
       float d = length((vUv - imp.xy) * uSpanNorm);
-      if (d < imp.z) {
-        float t = d / max(imp.z, 0.0001);
+      if (d < radius) {
+        float t = d / radius;
         float env = 0.5 + 0.5 * cos(3.14159265 * t);
-        float collar = cos(3.14159265 * 1.35 * t);
-        next += imp.w * env * collar;
+        env *= env;
+        float rings = cos(6.28318531 * uImpulseRings * t);
+        next += imp.w * env * rings;
       }
     }
 
@@ -167,6 +172,8 @@ export class RippleSimulation {
         uSpanNorm: { value: this.spanNorm },
         uDamping: { value: POND_CONFIG.ripple.damping },
         uWaveC2: { value: POND_CONFIG.ripple.waveC2 },
+        uImpulseRadiusScale: { value: POND_CONFIG.ripple.impulseRadiusScale },
+        uImpulseRings: { value: POND_CONFIG.ripple.impulseRings },
         uEncoded: { value: this.encodedMode ? 1.0 : 0.0 },
         uImpulseCount: { value: 0 },
         uImpulses: { value: this.impulseUniforms },

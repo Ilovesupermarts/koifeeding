@@ -18,9 +18,9 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 
 ## Current State (snapshot — keep this section updated)
 
-- **Last verified build:** 2026-12-20, `npm run build` ✅ (typecheck + Vite bundle + PWA `generateSW`, 14 precache entries ≈ 650 KiB).
+- **Last verified build:** 2026-12-20, `npm run build` ✅ (typecheck + Vite bundle + PWA `generateSW`, 14 precache entries ≈ 651 KiB).
 - **Deployment:** GitHub Pages via `.github/workflows/deploy-pages.yml`.
-- **Water & Moods:** Default mood is `Morning Sun` (uplifted crystal jade-teal spring pond); all 4 moods (`Morning Sun`, `Misty Jade`, `Autumn Gold`, `Evening Lantern`) render in a consistent Linear HDR pipeline (`HalfFloatType` targets + selective `UnrealBloomPass` + `OutputPass` ACES Filmic sRGB). `RippleSimulation` runs a 9-point isotropic Laplacian wave solver on an aspect-fitted grid of ~`512²` square-in-world texels (round ripples in portrait and landscape) with ringed meniscus droplet impulses; `WaterSurface` synthesizes Scharr ripple gradients + Gerstner swells + fine capillary wavelets, chromatic RGB refraction, subsurface jade crest scatter, `1024×1024` sunlit sky/canopy Fresnel reflections, and wave-crest GGX liquid glitter; `PondBed` projects live ripple-driven chromatic caustics onto sunlit river stones.
+- **Water & Moods:** Default mood is `Morning Sun` (uplifted crystal jade-teal spring pond); all 4 moods (`Morning Sun`, `Misty Jade`, `Autumn Gold`, `Evening Lantern`) render in a consistent Linear HDR pipeline (`HalfFloatType` targets + selective `UnrealBloomPass` + `OutputPass` ACES Filmic sRGB). `RippleSimulation` runs a 9-point isotropic Laplacian wave solver on an aspect-fitted grid of ~`512²` square-in-world texels (round ripples in portrait and landscape; each drop launches a train of fine, thin rings with subtle shading) with ringed meniscus droplet impulses; `WaterSurface` synthesizes Scharr ripple gradients + Gerstner swells + fine capillary wavelets, chromatic RGB refraction, subsurface jade crest scatter, `1024×1024` sunlit sky/canopy Fresnel reflections, and wave-crest GGX liquid glitter; `PondBed` projects live ripple-driven chromatic caustics onto sunlit river stones.
 - **Koi:** 10 pre-allocated (6–10 visible), `KOI_UNIT_LENGTH = 1.78` with bead eyes, opening mouth, barbels, fan fins & long forked caudal; 11 varieties in `KoiVariety` (`kohaku`, `showa`, `sanke`, `tancho`, `shiroUtsuri`, `shiroBekko`, `yamabuki`, `platinum`, `asagi`, `goshiki`, `kiUtsuri`), swimming through clear spectral Beer-Lambert water depth attenuation.
 - **Feed & gestures:** Tap (short airborne toss), **Flick** (throws 4–8 pellets further across the pond proportional to flick length with 3D ballistics, air drag, tumbling, airborne drop shadows, and occasional shallow water skips), or slow drag (finger wake + single-pellet trail). Floating pellets plunge & bob via damped spring buoyancy, skid on water entry with quadratic drag, ride passing splash/gulp/wake wave rings & capillary waves, swirl in koi wakes, deflect off lily pads, and separate softly on contact.
 - **Feeding:** `approach` → `feed` (slow, head tilts up) → `eat` (pellet sucked into the upturned mouth, then swallowed) → `dive`. Pellets are only removed once inside the mouth.
@@ -31,6 +31,18 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 ---
 
 ## Log
+
+### 2026-12-20 — Thin, realistic ripple rings  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`)
+- **What:** Ripples looked like thick, glassy white tubes with rainbow halos, not like real pond ripples. Now each pellet or koi disturbance spreads as a train of fine, thin concentric rings that show mainly as a light refraction wobble with thin sky/sun highlights, and as thin caustic lines on the pond floor.
+  - **Finer waves:** drops are smaller (`impulseRadiusScale 0.62`) and launch a ringed packet (`impulseRings 1.8` crests per radius, squared cosine envelope) instead of a wide dimple + one collar, so wavelengths are ~3× shorter. Going much shorter made rings turn squarish at the grid limit, so 1.8 was chosen over 2.2.
+  - **Subtler shading:** ripple gradient gain `0.26 → 0.21` (now `ripple.normalStrength`, tilt clamp `0.9 → 0.6`); ripple sky-sheen boost `0.48 → 0.16` (this was the main "white tube" source); ripple specular gain `3.2 → 1.6`; glitter ripple boost `2.4 → 0.9`; crest subsurface glow `0.24 → 0.07`; meniscus rim `0.30 → 0.08`; lensing `±0.15..0.25 → ±0.08..0.12`; ripple colour split `0.05 → 0.025`.
+  - **Floor caustics:** colour split `2.8 → 0.35` texels (no more rainbow halos), and curvature uses the solver's isotropic 9-point weights so fine rings focus into round lines.
+- **Files:** `src/water/RippleSimulation.ts`, `src/water/WaterSurface.ts`, `src/pond/PondBed.ts`, `src/config/pondConfig.ts`, `docs/ARCHITECTURE.md`, `docs/PROGRESS.md`.
+- **Contracts:** none changed. Config adds `ripple.impulseRadiusScale`, `ripple.impulseRings`, `ripple.normalStrength`; `addDrop` radii are multiplied by `impulseRadiusScale` in the shader (call sites unchanged).
+- **Verification:**
+  - `npm run build` ✅ (14 precache entries ≈ 651 KiB).
+  - Headless Chromium against `vite preview`: 2× close-ups 0.7 s and 1.5 s after a tap at 430×932 (before vs. after), full portrait frame, and 932×430 landscape; no page or console errors.
+- **Follow-ups:** Check on a real phone (thin rings may need `normalStrength` nudged up on small/dim screens). Koi wakes use the same finer packets; watch whether rushing wakes now read as too faint.
 
 ### 2026-12-20 — Round, undistorted ripples on any screen shape  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`)
 - **What:** Ripples looked distorted on phones: in portrait every ring was a tall oval (about 2:1), with heavy rainbow fringes and lighting that didn't match the ring shape. Causes and fixes:

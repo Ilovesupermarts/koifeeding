@@ -26,6 +26,15 @@ export const POND_CONFIG = {
     resolution: 512,
     /** Upper limit for either side of the ripple grid (very tall/wide screens). */
     maxGridSize: 1024,
+    /**
+     * Scales every drop's radius. Small drops launch short wavelengths, so splashes leave
+     * fine, thin concentric rings like real pellet ripples instead of a few fat swells.
+     */
+    impulseRadiusScale: 0.62,
+    /** Crests packed into one drop radius (each drop launches a train of thin rings). */
+    impulseRings: 1.8,
+    /** Converts the ripple height gradient into surface tilt (lower = flatter, subtler rings). */
+    normalStrength: 0.21,
     /** Wave propagation damping per simulation step (closer to 1 = longer lasting silky rings). */
     damping: 0.991,
     /** Wave speed squared factor for the 9-point isotropic Laplacian (stable < 2.5). */
@@ -38,7 +47,7 @@ export const POND_CONFIG = {
     refractionStrength: 0.028,
     /** Chromatic (rainbow) refraction split on calm water and extra split on steep ripple walls. */
     dispersionBase: 0.015,
-    dispersionRipple: 0.05,
+    dispersionRipple: 0.025,
   },
 
   /** Calm, meditative koi school settings. */
