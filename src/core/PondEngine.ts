@@ -328,6 +328,12 @@ export class PondEngine {
     this.ripples.addDrop(u, v, radius, strength);
   }
 
+  /** Starts a pulsing splash source that radiates a natural train of rings. */
+  private injectWorldSplash(worldX: number, worldZ: number, size: number, strength: number): void {
+    const { u, v } = this.worldToRippleUv(worldX, worldZ);
+    this.ripples.addSplash(u, v, size, strength);
+  }
+
   private triggerHaptic(ms: number): void {
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
       try {
@@ -616,13 +622,11 @@ export class PondEngine {
         );
 
         if (splash.isSkip) {
-          this.injectWorldRipple(splash.x, splash.z, 0.018, -0.17);
+          this.injectWorldSplash(splash.x, splash.z, 0.7, 0.17);
           this.pellets.addSurfaceWave(splash.x, splash.z, 0.28, waveSpeed);
           this.audio.playPelletSplash(pan, 0.58);
         } else {
-          const radius = 0.019 + energy * 0.007;
-          const strength = -(0.2 + energy * 0.16);
-          this.injectWorldRipple(splash.x, splash.z, radius, strength);
+          this.injectWorldSplash(splash.x, splash.z, 0.85 + energy * 0.3, 0.2 + energy * 0.16);
           this.pellets.addSurfaceWave(splash.x, splash.z, 0.36 + energy * 0.46, waveSpeed);
           this.foliage.applyTapImpulse(splash.x, splash.z, 0.25 + energy * 0.35);
           if (energy > 0.62) {
@@ -641,9 +645,12 @@ export class PondEngine {
       this.pellets.activePellets,
       (pelletId) => this.pellets.consume(pelletId),
       (wx, wz, radius, strength) => {
-        this.injectWorldRipple(wx, wz, radius, strength);
         if (Math.abs(strength) >= 0.12) {
+          // Gulps and tail flicks: a real splash with its own ring train.
+          this.injectWorldSplash(wx, wz, radius / 0.02, Math.abs(strength));
           this.pellets.addSurfaceWave(wx, wz, Math.min(Math.abs(strength) * 2.1, 0.55), waveSpeed);
+        } else {
+          this.injectWorldRipple(wx, wz, radius, strength);
         }
       },
       (gulp) => {

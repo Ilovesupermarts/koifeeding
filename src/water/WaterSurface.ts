@@ -28,6 +28,7 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform float uTime;
   uniform float uRefractionStrength;
   uniform float uRippleNormalStrength;
+  uniform float uRingGlare;
   uniform vec2 uRefractAspect;
   uniform float uDispersionBase;
   uniform float uDispersionRipple;
@@ -234,9 +235,18 @@ const WATER_FRAGMENT = /* glsl */ `
     float crestMeniscus = smoothstep(0.22, 0.65, rippleSlope) * clamp(-waveCurv * 6.5 + 0.45, 0.0, 1.0);
     vec3 meniscusRim = mix(uSkyReflectColor, uSunColor, 0.52) * crestMeniscus * 0.08 * canopyLightMask;
 
+    // Ring walls facing the bright sky (toward the sun side) catch a thin band of sky glare,
+    // the opposite walls mirror the darker canopy: rings read as smooth rounded ridges.
+    vec2 glareDir = normalize(uSunDir.xz + vec2(0.0001));
+    float wallFacing = dot(rippleGrad, glareDir);
+    float glareLight = smoothstep(0.035, 0.16, wallFacing);
+    float glareShade = smoothstep(0.035, 0.16, -wallFacing);
+    vec3 ringGlare = mix(uSkyReflectColor, uSunColor, 0.35) * glareLight * uRingGlare * canopyLightMask;
+
     // 6. Final linear HDR composite (tone-mapped & gamma-encoded in OutputPass).
     vec3 color = mix(underwater + subsurface, envColor, reflFactor);
-    color += liquidSpec + diamondGlitter + meniscusRim;
+    color *= 1.0 - glareShade * 0.22 * uRingGlare;
+    color += liquidSpec + diamondGlitter + meniscusRim + ringGlare;
 
     gl_FragColor = vec4(color, 1.0);
   }
@@ -281,6 +291,7 @@ export class WaterSurface {
         uTime: { value: 0 },
         uRefractionStrength: { value: POND_CONFIG.ripple.refractionStrength },
         uRippleNormalStrength: { value: POND_CONFIG.ripple.normalStrength },
+        uRingGlare: { value: POND_CONFIG.ripple.ringGlare },
         uRefractAspect: { value: WaterSurface.refractAspect(width, height, new THREE.Vector2()) },
         uDispersionBase: { value: POND_CONFIG.ripple.dispersionBase },
         uDispersionRipple: { value: POND_CONFIG.ripple.dispersionRipple },

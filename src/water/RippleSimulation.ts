@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
-import type { RippleImpulse } from '../types/pond';
+import type { RippleImpulse, RippleSplashSource } from '../types/pond';
 
 const MAX_IMPULSES = POND_CONFIG.ripple.maxImpulsesPerStep;
+const MAX_SOURCES = POND_CONFIG.ripple.splash.maxSources;
 
 const FULLSCREEN_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -20,7 +21,9 @@ const WAVE_UPDATE_FRAGMENT = /* glsl */ `
   uniform vec2 uSpanNorm;
   uniform float uDamping;
   uniform float uImpulseRadiusScale;
-  uniform float uImpulseRings;
+  uniform float uSourceRadius;
+  uniform int uSourceCount;
+  uniform vec4 uSources[${MAX_SOURCES}];
   uniform float uWaveC2;
   uniform float uEncoded;
   uniform int uImpulseCount;
@@ -65,9 +68,8 @@ const WAVE_UPDATE_FRAGMENT = /* glsl */ `
 
     float next = (2.0 * current - previous + uWaveC2 * lap) * uDamping;
 
-    // Inject queued impulses as a compact ringed packet (central dimple + thin concentric
-    // collars under a smooth envelope). Short wavelengths make each splash spread as a train
-    // of fine, thin rings, the way small drops ripple a real pond.
+    // Single-step drops (wakes, finger drag): a smooth dimple. Repeated along a path they
+    // build wakes; a smooth profile avoids seeding grid-scale (squarish) noise.
     for (int i = 0; i < ${MAX_IMPULSES}; i++) {
       if (i >= uImpulseCount) break;
       vec4 imp = uImpulses[i];
@@ -75,12 +77,19 @@ const WAVE_UPDATE_FRAGMENT = /* glsl */ `
       // Measure in aspect-corrected units so drops are round in world space on any screen shape.
       float d = length((vUv - imp.xy) * uSpanNorm);
       if (d < radius) {
-        float t = d / radius;
-        float env = 0.5 + 0.5 * cos(3.14159265 * t);
-        env *= env;
-        float rings = cos(6.28318531 * uImpulseRings * t);
-        next += imp.w * env * rings;
+        float env = 0.5 + 0.5 * cos(3.14159265 * d / radius);
+        next += imp.w * env * env;
       }
+    }
+
+    // Splash sources: small Gaussian pistons whose per-step amplitude (w) the CPU modulates
+    // with a chirped, zero-sum oscillation, radiating a natural train of concentric rings.
+    // Distances are in (square) grid texels.
+    for (int i = 0; i < ${MAX_SOURCES}; i++) {
+      if (i >= uSourceCount) break;
+      vec4 src = uSources[i];
+      vec2 dTex = (vUv - src.xy) / uTexelSize;
+      next += src.w * exp(-dot(dTex, dTex) / (uSourceRadius * uSourceRadius));
     }
 
     // Soft absorbing banks so waves dissipate gently around the pond perimeter.
@@ -129,6 +138,8 @@ export class RippleSimulation {
   private readonly updateMaterial: THREE.ShaderMaterial;
   private readonly impulseUniforms: THREE.Vector4[];
   private readonly impulseQueue: RippleImpulse[] = [];
+  private readonly sourceUniforms: THREE.Vector4[];
+  private readonly sources: RippleSplashSource[] = [];
   private accumulator = 0;
   /** Texel size in UV space (1 / gridWidth, 1 / gridHeight); shared by reference with the water & bed shaders. */
   private readonly texelUv = new THREE.Vector2();
@@ -158,6 +169,7 @@ export class RippleSimulation {
     ];
 
     this.impulseUniforms = Array.from({ length: MAX_IMPULSES }, () => new THREE.Vector4());
+    this.sourceUniforms = Array.from({ length: MAX_SOURCES }, () => new THREE.Vector4());
 
     this.simCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
     this.simScene = new THREE.Scene();
@@ -173,7 +185,9 @@ export class RippleSimulation {
         uDamping: { value: POND_CONFIG.ripple.damping },
         uWaveC2: { value: POND_CONFIG.ripple.waveC2 },
         uImpulseRadiusScale: { value: POND_CONFIG.ripple.impulseRadiusScale },
-        uImpulseRings: { value: POND_CONFIG.ripple.impulseRings },
+        uSourceRadius: { value: POND_CONFIG.ripple.splash.sourceRadiusTexels },
+        uSourceCount: { value: 0 },
+        uSources: { value: this.sourceUniforms },
         uEncoded: { value: this.encodedMode ? 1.0 : 0.0 },
         uImpulseCount: { value: 0 },
         uImpulses: { value: this.impulseUniforms },
@@ -217,6 +231,7 @@ export class RippleSimulation {
     this.targets[0].setSize(gridX, gridY);
     this.targets[1].setSize(gridX, gridY);
     this.impulseQueue.length = 0;
+    this.sources.length = 0;
     this.clear(renderer);
   }
 
@@ -225,7 +240,32 @@ export class RippleSimulation {
     return this.targets[this.readIndex].texture;
   }
 
-  /** Queue a ripple impulse in water-plane UV space [0..1]. */
+  /**
+   * Start a splash in water-plane UV space [0..1]: the impact point pulses briefly and sends
+   * out a natural train of concentric rings. `size` (~0.6–1.6) lengthens the splash and its
+   * wavelengths; `strength` sets the amplitude (sign is ignored). Falls back to a single drop
+   * when every splash source is busy.
+   */
+  public addSplash(u: number, v: number, size: number, strength: number): void {
+    if (u < 0 || u > 1 || v < 0 || v > 1) return;
+    const cfg = POND_CONFIG.ripple.splash;
+    const s = THREE.MathUtils.clamp(size, 0.5, 2.0);
+    if (this.sources.length >= MAX_SOURCES) {
+      this.addDrop(u, v, 0.02 * s, -Math.abs(strength));
+      return;
+    }
+    this.sources.push({
+      u,
+      v,
+      age: 0,
+      duration: Math.round(cfg.durationSteps * (0.7 + 0.3 * s)),
+      amplitude: Math.abs(strength) * cfg.gain,
+      startFrequency: cfg.startFrequency / Math.sqrt(s),
+      endFrequency: cfg.endFrequency / Math.sqrt(s),
+    });
+  }
+
+  /** Queue a single-step ripple impulse (smooth dimple) in water-plane UV space [0..1]. */
   public addDrop(u: number, v: number, radius: number, strength: number): void {
     if (u < 0 || u > 1 || v < 0 || v > 1) return;
     if (this.impulseQueue.length >= MAX_IMPULSES * 2) return;
@@ -308,6 +348,7 @@ export class RippleSimulation {
 
     this.updateMaterial.uniforms.uHeightMap.value = readTarget.texture;
     this.updateMaterial.uniforms.uImpulseCount.value = batchCount;
+    this.updateMaterial.uniforms.uSourceCount.value = this.advanceSources();
 
     const prevTarget = renderer.getRenderTarget();
     renderer.setRenderTarget(writeTarget);
@@ -315,6 +356,49 @@ export class RippleSimulation {
     renderer.setRenderTarget(prevTarget);
 
     this.readIndex = writeIndex;
+  }
+
+  /**
+   * Writes each live splash source's amplitude for this step and retires finished ones.
+   *
+   * The source displacement follows a smooth curve g(s) that starts and ends at zero: a quick
+   * impact dip, then a chirped oscillation (long waves first, shorter ones later, so the
+   * outer rings are wide-spaced and the inner ones tight, like real drop ripples). Only the
+   * per-step change g(s1) - g(s0) is injected, so a splash adds no net water: otherwise
+   * the 2D wave equation leaves a slowly fading mound (a glassy bead) at the centre.
+   * Differencing also weights each wave by its frequency, keeping the long outer rings soft.
+   */
+  private advanceSources(): number {
+    let count = 0;
+    for (let i = 0; i < this.sources.length; ) {
+      const src = this.sources[i];
+      if (src.age >= src.duration) {
+        this.sources[i] = this.sources[this.sources.length - 1];
+        this.sources.pop();
+        continue;
+      }
+      const amp =
+        this.splashDisplacement(src, (src.age + 1) / src.duration) -
+        this.splashDisplacement(src, src.age / src.duration);
+      this.sourceUniforms[count].set(src.u, src.v, 0, amp);
+      count++;
+      src.age++;
+      i++;
+    }
+    return count;
+  }
+
+  /** Source displacement at normalized splash time s in [0, 1]; zero at both ends. */
+  private splashDisplacement(src: RippleSplashSource, s: number): number {
+    const { attack, impactDip, impactTime } = POND_CONFIG.ripple.splash;
+    if (s <= 0 || s >= 1) return 0;
+    const phase =
+      2 * Math.PI * src.duration *
+      (src.startFrequency * s + 0.5 * (src.endFrequency - src.startFrequency) * s * s);
+    const env = Math.min(1, s / attack) * Math.pow(1 - s, 1.3) / Math.pow(1 - attack, 1.3);
+    // Impact: the pellet punches a dimple that springs back within the first moments.
+    const dip = s < impactTime ? Math.sin((Math.PI * s) / impactTime) * impactDip : 0;
+    return src.amplitude * (env * Math.sin(phase) - dip);
   }
 
   /** Safely checks whether HalfFloat FBO rendering is supported by the active WebGL context. */

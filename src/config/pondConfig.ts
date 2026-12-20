@@ -27,14 +27,51 @@ export const POND_CONFIG = {
     /** Upper limit for either side of the ripple grid (very tall/wide screens). */
     maxGridSize: 1024,
     /**
-     * Scales every drop's radius. Small drops launch short wavelengths, so splashes leave
-     * fine, thin concentric rings like real pellet ripples instead of a few fat swells.
+     * Scales every single-step drop's radius (wakes, finger drag). Drops use a smooth dimple
+     * profile: sharp ringed profiles seed grid-scale noise that shows as squarish centres.
      */
     impulseRadiusScale: 0.62,
-    /** Crests packed into one drop radius (each drop launches a train of thin rings). */
-    impulseRings: 1.8,
+    /**
+     * Splash sources (pellet landings, skips, koi gulps). Like a real drop, the water around
+     * the impact keeps oscillating briefly: a small source pulses with a falling wavelength,
+     * so each splash sends out a train of 4–5 rings, wide-spaced outside and tighter inside,
+     * strongest near the middle, leaving a calm centre once it settles.
+     */
+    splash: {
+      /** Simultaneous splash sources (extra splashes fall back to a single drop). */
+      maxSources: 24,
+      /** Source lifetime in fixed steps for a size-1 splash. */
+      durationSteps: 72,
+      /** Emitted wave frequency (cycles per fixed step) at the start and end of the splash. */
+      startFrequency: 0.038,
+      endFrequency: 0.105,
+      /** Gaussian source radius in grid texels. */
+      sourceRadiusTexels: 2.6,
+      /** Fraction of the lifetime over which the oscillation swells to full strength. */
+      attack: 0.3,
+      /** Depth of the initial impact dimple (relative to the oscillation) and its duration (fraction of life). */
+      impactDip: 1.4,
+      impactTime: 0.08,
+      /** Converts splash strength into source displacement. */
+      gain: 0.6,
+    },
     /** Converts the ripple height gradient into surface tilt (lower = flatter, subtler rings). */
     normalStrength: 0.21,
+    /**
+     * Floor caustics from ripples. Each ring crest is a small lens: brightness on the pond
+     * floor goes as 1 / (1 - focus · curvature), giving crisp bright lines over crests and
+     * wide, slightly dimmer gaps between them (as seen looking down into a sunlit pool).
+     */
+    causticFocus: 45,
+    /** Brightness of focused ripple caustic lines. */
+    causticGain: 0.45,
+    /** How much the defocused gaps between caustic lines darken the floor. */
+    causticDim: 0.35,
+    /**
+     * Sky glare on ring walls: the side of each ring tilted toward the bright sky reflects a
+     * thin light band, the far side reflects darker canopy, so rings read as rounded ridges.
+     */
+    ringGlare: 0.18,
     /** Wave propagation damping per simulation step (closer to 1 = longer lasting silky rings). */
     damping: 0.991,
     /** Wave speed squared factor for the 9-point isotropic Laplacian (stable < 2.5). */

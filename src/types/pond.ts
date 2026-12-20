@@ -100,6 +100,21 @@ export interface PelletSplashEvent {
   readonly isSkip: boolean;
 }
 
+/** Active splash source pulsing in the GPU wave simulation (see `POND_CONFIG.ripple.splash`). */
+export interface RippleSplashSource {
+  u: number;
+  v: number;
+  /** Fixed steps elapsed since the splash. */
+  age: number;
+  /** Lifetime in fixed steps. */
+  duration: number;
+  /** Peak source amplitude. */
+  amplitude: number;
+  /** Emitted frequency (cycles per fixed step) at birth and at the end of life. */
+  startFrequency: number;
+  endFrequency: number;
+}
+
 /** Queued ripple impulse injected into the GPU wave simulation on the next tick. */
 export interface RippleImpulse {
   /** Normalized UV X coordinate (0..1) on the pond water plane. */
