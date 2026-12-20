@@ -32,6 +32,17 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 
 ## Log
 
+### 2026-12-20 — Ripples start where pellets land  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`)
+- **What:** Ripples appeared to start beside the pellets. Two causes:
+  - **Floor caustics were projected along slanted sunlight** onto a floor ~2.65 deep, so each splash's bright floor rings (the most visible part of a ripple since the previous change) landed ~0.85 units down-left of the pellet (Morning Sun), and perspective shrank the deep floor toward the screen centre. The floor shader now samples the ripple where the camera's line of sight crosses the surface, keeping only a small sun shift (`ripple.causticSunShift = 0.03`), so floor rings sit under the surface rings and the pellet.
+  - **Pellets skidded after landing:** they kept 34% of their flight speed (cap 2.2 units/s), sliding up to ~0.57 units after a flick, away from their ring's centre. Now `entrySkidRetention 0.04` with a new `entrySkidMaxSpeed 0.3` cap (≤ ~0.15 units), as real pellets stop almost at once.
+- **Files:** `src/pond/PondBed.ts`, `src/food/PelletSystem.ts`, `src/config/pondConfig.ts`, `docs/ARCHITECTURE.md`, `docs/PROGRESS.md`.
+- **Contracts:** none. Config adds `ripple.causticSunShift`, `pellets.entrySkidMaxSpeed`; `pellets.entrySkidRetention 0.34 → 0.04`.
+- **Verification:**
+  - `npm run build` ✅ (14 precache entries ≈ 654 KiB).
+  - Headless Chromium against `vite preview` at 430×932: a flick filmed at 0.9 / 1.5 / 2.3 s before vs. after (pellets went from the edge of their rings, with floor rings offset down-left, to the ring centres), plus 2× tap close-ups at 0.7 s and 1.5 s.
+- **Follow-ups:** Pellets still drift slowly afterwards with the pond current and koi wakes (intended).
+
 ### 2026-12-20 — Ripples modelled on real reference photos  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`)
 - **What:** Reworked ripples against the user's reference photos of real drop ripples (two oblique, one top-down into a sunlit teal pool):
   - **Ring trains from splash sources:** pellet landings, skips and koi gulps now start a short-lived pulsing source instead of a single impulse. The source's wavelength falls over its life, so each splash leaves 4–5 rings: wide-spaced and soft outside, tighter and stronger inside, then a calm centre (references 1–3). Prototyped in NumPy first; the old single ringed impulse filled the centre with squarish grid noise.

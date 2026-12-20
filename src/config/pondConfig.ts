@@ -72,6 +72,13 @@ export const POND_CONFIG = {
      * thin light band, the far side reflects darker canopy, so rings read as rounded ridges.
      */
     ringGlare: 0.18,
+    /**
+     * Floor caustics are sampled where the viewer's line of sight crosses the surface, so the
+     * bright floor rings sit under the surface rings (and the pellet) on screen. This adds a
+     * small physical shift along the sunlight (fraction of depth × sun slope); the full slanted
+     * projection put the rings ~0.85 units beside the pellet that made them.
+     */
+    causticSunShift: 0.03,
     /** Wave propagation damping per simulation step (closer to 1 = longer lasting silky rings). */
     damping: 0.991,
     /** Wave speed squared factor for the 9-point isotropic Laplacian (stable < 2.5). */
@@ -134,8 +141,13 @@ export const POND_CONFIG = {
     gravity: 12.6,
     /** Linear aerodynamic drag coefficient (1/s) slowing light dry pellets in mid-air. */
     airDrag: 0.38,
-    /** Fraction of horizontal velocity retained as a brief surface skid on water entry. */
-    entrySkidRetention: 0.34,
+    /**
+     * Fraction of horizontal velocity kept as a brief surface skid on water entry. Real pellets
+     * stop almost at once; a big skid slides the pellet away from the centre of its own ripple.
+     */
+    entrySkidRetention: 0.04,
+    /** Cap on that skid speed (world units / s): at most ~0.15 units of slide. */
+    entrySkidMaxSpeed: 0.3,
     /** Buoyancy spring stiffness (1/s^2) driving plunge-and-bob oscillation after landing. */
     buoyancyStiffness: 58.0,
     /** Buoyancy spring damping (1/s) settling the splash bob smoothly. */

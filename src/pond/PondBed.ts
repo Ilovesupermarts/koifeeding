@@ -28,6 +28,7 @@ const BED_FRAGMENT = /* glsl */ `
   uniform float uCausticFocus;
   uniform float uCausticGain;
   uniform float uCausticDim;
+  uniform float uCausticSunShift;
   uniform vec2 uHalfSize;
   uniform sampler2D uRippleMap;
   uniform vec2 uRippleTexel;
@@ -210,8 +211,13 @@ const BED_FRAGMENT = /* glsl */ `
     ) * dapple;
 
     // 3. LIVE interactive ripple-driven chromatic caustics projected from the surface wavefield!
+    // Sample the ripple where the camera's line of sight to this floor point crosses the water
+    // (y = 0), so on screen the floor rings sit right under the surface rings that cause them,
+    // plus a small shift along the sunlight for a hint of physical offset.
     float bedDepth = max(0.2, -vWorldPos.y);
-    vec2 surfaceXZ = vWorldPos.xz + (uSunDir.xz / max(uSunDir.y, 0.35)) * bedDepth * 0.40;
+    float viewCross = cameraPosition.y / max(cameraPosition.y - vWorldPos.y, 0.001);
+    vec2 viewXZ = cameraPosition.xz + (vWorldPos.xz - cameraPosition.xz) * viewCross;
+    vec2 surfaceXZ = viewXZ + (uSunDir.xz / max(uSunDir.y, 0.35)) * bedDepth * uCausticSunShift;
     vec2 rUv = vec2(
       surfaceXZ.x / max(uWaterSpan.x, 0.1) + 0.5,
       0.5 - surfaceXZ.y / max(uWaterSpan.y, 0.1)
@@ -286,6 +292,7 @@ export class PondBed {
         uCausticFocus: { value: POND_CONFIG.ripple.causticFocus },
         uCausticGain: { value: POND_CONFIG.ripple.causticGain },
         uCausticDim: { value: POND_CONFIG.ripple.causticDim },
+        uCausticSunShift: { value: POND_CONFIG.ripple.causticSunShift },
         uHalfSize: { value: new THREE.Vector2(halfWidth, halfHeight) },
         uRippleMap: { value: rippleTexture },
         // Shared by reference with RippleSimulation, which updates it in place on resize.

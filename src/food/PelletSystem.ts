@@ -430,8 +430,8 @@ export class PelletSystem {
             // Residual forward skid across the meniscus before hydrodynamic drag slows it.
             p.velocity.multiplyScalar(cfg.entrySkidRetention);
             const skidSpeed = Math.hypot(p.velocity.x, p.velocity.y);
-            if (skidSpeed > 2.2) {
-              p.velocity.multiplyScalar(2.2 / skidSpeed);
+            if (skidSpeed > cfg.entrySkidMaxSpeed) {
+              p.velocity.multiplyScalar(cfg.entrySkidMaxSpeed / skidSpeed);
             }
             // Dampen tumbling to gentle water-surface spin.
             p.angularVelocity.multiplyScalar(0.28);
