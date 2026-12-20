@@ -26,7 +26,7 @@ src/
 ├── types/pond.ts                # Shared TS interfaces (MoodPreset, KoiVariety, Pellet, RippleImpulse, PondBounds)
 ├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer, raycasting, mood lerping & resize
 ├── water/
-│   ├── RippleSimulation.ts      # 512x512 9-point isotropic GPU wave solver (auto HalfFloat -> UnsignedByte fallback)
+│   ├── RippleSimulation.ts      # ~512² aspect-fitted (square-texel) 9-point isotropic GPU wave solver (auto HalfFloat -> UnsignedByte fallback)
 │   └── WaterSurface.ts          # Scharr-normal GGX refractive/glittering water plane + 1024x1024 sky/canopy dome
 ├── pond/
 │   └── PondBed.ts               # Sunlit mineral river-stone shader + dappled Voronoi & live ripple-projected caustics
@@ -81,7 +81,8 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 
 4. **Ripple Simulation Compatibility (`RippleSimulation.ts`)**
    - Always probe HalfFloat FBO completeness on startup; when unavailable, `isEncoded === true` switches `RippleSimulation`, `PondBed`, and `WaterSurface` to `[0..1]` biased UnsignedByte encoding (`raw * 2.0 - 1.0`) and falls back HDR render targets to `UnsignedByteType`.
-   - Never inject impulses faster than `maxImpulsesPerStep` without batching; `worldToRippleUv` accounts for the `-PI/2` X-rotation of `WaterSurface` (`v = 0.5 - z / waterSpanZ`). Keep `PondEngine`'s analytical `PelletSystem` wave speed synced with `sqrt(0.3 * waveC2)` texels per fixed step.
+   - Never inject impulses faster than `maxImpulsesPerStep` without batching; `worldToRippleUv` accounts for the `-PI/2` X-rotation of `WaterSurface` (`v = 0.5 - z / waterSpanZ`). Keep `PondEngine`'s analytical `PelletSystem` wave speed synced with `sqrt(0.3 * waveC2)` texels per fixed step (`× RippleSimulation.texelWorldSize`).
+   - Ripples must stay round in world space on any screen shape: the ripple grid is fitted to the water plane's aspect so texels are square (`RippleSimulation.resize()` on every resize), impulse radii are measured in aspect-corrected units, and shaders read the shared `RippleSimulation.texelSize` as `uRippleTexel` (never `1 / resolution`). Because `v` runs toward world `-Z`, a world-space Z gradient is `+dh/dv`; screen-space refraction offsets must be scaled per axis (`uRefractAspect`).
 
 5. **Feeding Contract (`KoiSystem.ts` ↔ `PelletSystem.ts`)**
    - Koi never delete a pellet on proximity. A koi in `feed` slows under its pellet with its head tilting up (`headPitch` bends the front spine segments by `POND_CONFIG.koi.eatPitch`), then grabs it within `captureDistance` once its lips reach the surface: `pellet.capturedBy = koi.id` and the koi enters `eat`.

@@ -211,7 +211,8 @@ const BED_FRAGMENT = /* glsl */ `
       surfaceXZ.x / max(uWaterSpan.x, 0.1) + 0.5,
       0.5 - surfaceXZ.y / max(uWaterSpan.y, 0.1)
     );
-    vec2 rDisp = sunProj * uRippleTexel * 2.8;
+    // Ripple UV v runs toward world -Z, so flip the sun's Z when offsetting in ripple UV.
+    vec2 rDisp = vec2(sunProj.x, -sunProj.y) * uRippleTexel * 2.8;
     float lensR = rippleCausticSample(rUv + rDisp);
     float lensG = rippleCausticSample(rUv);
     float lensB = rippleCausticSample(rUv - rDisp);
@@ -246,6 +247,7 @@ export class PondBed {
     waterSpanX: number,
     waterSpanZ: number,
     rippleTexture: THREE.Texture,
+    rippleTexel: THREE.Vector2,
     rippleEncoded: boolean,
     mood: MoodPreset,
   ) {
@@ -276,12 +278,8 @@ export class PondBed {
         uCausticStrength: { value: mood.causticStrength },
         uHalfSize: { value: new THREE.Vector2(halfWidth, halfHeight) },
         uRippleMap: { value: rippleTexture },
-        uRippleTexel: {
-          value: new THREE.Vector2(
-            1 / POND_CONFIG.ripple.resolution,
-            1 / POND_CONFIG.ripple.resolution,
-          ),
-        },
+        // Shared by reference with RippleSimulation, which updates it in place on resize.
+        uRippleTexel: { value: rippleTexel },
         uRippleEncoded: { value: rippleEncoded ? 1.0 : 0.0 },
         uWaterSpan: { value: new THREE.Vector2(waterSpanX, waterSpanZ) },
       },

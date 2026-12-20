@@ -17,6 +17,7 @@ const WAVE_UPDATE_FRAGMENT = /* glsl */ `
 
   uniform sampler2D uHeightMap;
   uniform vec2 uTexelSize;
+  uniform vec2 uSpanNorm;
   uniform float uDamping;
   uniform float uWaveC2;
   uniform float uEncoded;
@@ -67,7 +68,8 @@ const WAVE_UPDATE_FRAGMENT = /* glsl */ `
     for (int i = 0; i < ${MAX_IMPULSES}; i++) {
       if (i >= uImpulseCount) break;
       vec4 imp = uImpulses[i];
-      float d = distance(vUv, imp.xy);
+      // Measure in aspect-corrected units so drops are round in world space on any screen shape.
+      float d = length((vUv - imp.xy) * uSpanNorm);
       if (d < imp.z) {
         float t = d / max(imp.z, 0.0001);
         float env = 0.5 + 0.5 * cos(3.14159265 * t);
@@ -105,9 +107,12 @@ const CLEAR_FRAGMENT = /* glsl */ `
  * - R: current wave height
  * - G: previous wave height
  *
- * Uses a 9-point 4th-order isotropic Laplacian on a 512x512 grid so splashes and wakes
- * expand in silky, perfectly circular concentric rings. Automatically probes HalfFloat FBO
- * renderability and falls back to biased UnsignedByte encoding for wide mobile support.
+ * Uses a 9-point 4th-order isotropic Laplacian so splashes and wakes expand in circular
+ * concentric rings. The grid is sized to the water plane's aspect ratio (about
+ * `resolution²` texels in total) so every texel is square in world space; a square grid
+ * stretched over a portrait pond would turn every ring into a tall ellipse.
+ * Automatically probes HalfFloat FBO renderability and falls back to biased UnsignedByte
+ * encoding for wide mobile support.
  */
 export class RippleSimulation {
   private readonly encodedMode: boolean;
@@ -120,9 +125,15 @@ export class RippleSimulation {
   private readonly impulseUniforms: THREE.Vector4[];
   private readonly impulseQueue: RippleImpulse[] = [];
   private accumulator = 0;
+  /** Texel size in UV space (1 / gridWidth, 1 / gridHeight); shared by reference with the water & bed shaders. */
+  private readonly texelUv = new THREE.Vector2();
+  /** Water span scaled to unit geometric mean: impulse radii are fractions of sqrt(spanX * spanZ). */
+  private readonly spanNorm = new THREE.Vector2(1, 1);
+  private texelWorld = 0.01;
 
-  constructor(renderer: THREE.WebGLRenderer, resolution = POND_CONFIG.ripple.resolution) {
+  constructor(renderer: THREE.WebGLRenderer, waterSpanX: number, waterSpanZ: number) {
     this.encodedMode = !this.canRenderToHalfFloat(renderer);
+    const [gridX, gridY] = this.applyWaterSpan(waterSpanX, waterSpanZ);
 
     const textureType = this.encodedMode ? THREE.UnsignedByteType : THREE.HalfFloatType;
     const targetOptions: THREE.RenderTargetOptions = {
@@ -137,8 +148,8 @@ export class RippleSimulation {
     };
 
     this.targets = [
-      new THREE.WebGLRenderTarget(resolution, resolution, targetOptions),
-      new THREE.WebGLRenderTarget(resolution, resolution, targetOptions),
+      new THREE.WebGLRenderTarget(gridX, gridY, targetOptions),
+      new THREE.WebGLRenderTarget(gridX, gridY, targetOptions),
     ];
 
     this.impulseUniforms = Array.from({ length: MAX_IMPULSES }, () => new THREE.Vector4());
@@ -152,7 +163,8 @@ export class RippleSimulation {
       fragmentShader: WAVE_UPDATE_FRAGMENT,
       uniforms: {
         uHeightMap: { value: null },
-        uTexelSize: { value: new THREE.Vector2(1 / resolution, 1 / resolution) },
+        uTexelSize: { value: this.texelUv },
+        uSpanNorm: { value: this.spanNorm },
         uDamping: { value: POND_CONFIG.ripple.damping },
         uWaveC2: { value: POND_CONFIG.ripple.waveC2 },
         uEncoded: { value: this.encodedMode ? 1.0 : 0.0 },
@@ -172,6 +184,33 @@ export class RippleSimulation {
   /** True if the GPU heightfield uses [0..1] biased UnsignedByte encoding instead of HalfFloat. */
   public get isEncoded(): boolean {
     return this.encodedMode;
+  }
+
+  /**
+   * UV size of one grid texel. The same Vector2 instance is updated in place on resize,
+   * so shaders can hold it directly as a uniform value.
+   */
+  public get texelSize(): THREE.Vector2 {
+    return this.texelUv;
+  }
+
+  /** World-space size of one (square) grid texel. */
+  public get texelWorldSize(): number {
+    return this.texelWorld;
+  }
+
+  /**
+   * Re-fit the grid to a new water plane size (e.g. after rotating the phone).
+   * The grid is reallocated and cleared only when its texel dimensions change.
+   */
+  public resize(renderer: THREE.WebGLRenderer, waterSpanX: number, waterSpanZ: number): void {
+    const [gridX, gridY] = this.applyWaterSpan(waterSpanX, waterSpanZ);
+    const current = this.targets[0];
+    if (current.width === gridX && current.height === gridY) return;
+    this.targets[0].setSize(gridX, gridY);
+    this.targets[1].setSize(gridX, gridY);
+    this.impulseQueue.length = 0;
+    this.clear(renderer);
   }
 
   /** Latest ripple heightfield texture (R = current wave height). */
@@ -228,6 +267,22 @@ export class RippleSimulation {
     this.targets[0].dispose();
     this.targets[1].dispose();
     this.updateMaterial.dispose();
+  }
+
+  /** Picks a grid whose texels are square in world space and updates the shared uniforms. */
+  private applyWaterSpan(waterSpanX: number, waterSpanZ: number): [number, number] {
+    const spanX = Math.max(waterSpanX, 0.01);
+    const spanZ = Math.max(waterSpanZ, 0.01);
+    const { resolution, maxGridSize } = POND_CONFIG.ripple;
+    const aspectRoot = Math.sqrt(spanX / spanZ);
+    const gridX = THREE.MathUtils.clamp(Math.round(resolution * aspectRoot), 64, maxGridSize);
+    const gridY = THREE.MathUtils.clamp(Math.round(resolution / aspectRoot), 64, maxGridSize);
+
+    this.texelUv.set(1 / gridX, 1 / gridY);
+    const meanSpan = Math.sqrt(spanX * spanZ);
+    this.spanNorm.set(spanX / meanSpan, spanZ / meanSpan);
+    this.texelWorld = Math.sqrt((spanX / gridX) * (spanZ / gridY));
+    return [gridX, gridY];
   }
 
   private stepOnce(renderer: THREE.WebGLRenderer): void {

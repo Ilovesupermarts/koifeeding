@@ -31,20 +31,26 @@ Mobile battery protections:
 ## 2. Subsystem API Reference
 
 ### `RippleSimulation` (`src/water/RippleSimulation.ts`)
-GPU 2D wave-equation solver using a **9-point 4th-order isotropic Laplacian** (`lap = 0.20*(L+R+U+D) + 0.05*(TL+TR+BL+BR) - current`, `next = (2*current - previous + waveC2*lap) * damping`) across two `512×512` ping-pong render targets for perfectly circular concentric wave fronts.
-- `addDrop(u, v, radius, strength)` — Enqueues a wave impulse in water UV coordinates `[0..1]` injected with a ringed meniscus collar profile so splashes spawn natural multi-ring capillary trains. Up to `28` impulses are injected per `1/60 s` fixed step.
+GPU 2D wave-equation solver using a **9-point 4th-order isotropic Laplacian** (`lap = 0.20*(L+R+U+D) + 0.05*(TL+TR+BL+BR) - current`, `next = (2*current - previous + waveC2*lap) * damping`) across two ping-pong render targets for circular concentric wave fronts.
+- **Aspect-fitted grid:** the grid holds about `resolution²` (`512²`) texels shaped to the water plane's aspect (`gridX = round(512·√(spanX/spanZ))`, `gridY = round(512/√(spanX/spanZ))`, each clamped to `[64, maxGridSize = 1024]`), so each texel is square in world space. A square grid stretched over a portrait pond turned every ring into a tall ellipse.
+- Constructor: `new RippleSimulation(renderer, waterSpanX, waterSpanZ)`; `resize(renderer, waterSpanX, waterSpanZ)` re-fits the grid (reallocates & clears only when its texel dimensions change).
+- `texelSize` — UV size of one texel (`1/gridX, 1/gridY`). The same `Vector2` instance is updated in place and shared as `uRippleTexel` by `WaterSurface` and `PondBed`. `texelWorldSize` — world size of one texel (used for the analytical pellet wave speed).
+- `addDrop(u, v, radius, strength)` — Enqueues a wave impulse in water UV coordinates `[0..1]` injected with a ringed meniscus collar profile so splashes spawn natural multi-ring capillary trains. `radius` is a fraction of `√(spanX·spanZ)` and the distance is aspect-corrected (`uSpanNorm`), so drops are round in world space. Up to `28` impulses are injected per `1/60 s` fixed step.
 - `update(renderer, deltaSeconds)` — Advances up to 3 fixed steps per frame.
 - `clear(renderer)` — Resets both ping-pong buffers to calm water.
 - `isEncoded` — `true` if the WebGL context fell back from `HalfFloatType` to biased `UnsignedByteType`.
 
 ### `WaterSurface` (`src/water/WaterSurface.ts`)
 Full-pond linear HDR water plane at `y = 0` (`overscan = 2.15×` half-bounds to eliminate refraction edge bleed).
-- Key uniforms: `uUnderwaterMap`, `uRippleMap`, `uEnvReflectMap`, `uRippleTexel`, `uRippleEncoded`, `uRefractionStrength`, `uReflectionStrength`, `uGlitterStrength`, `uSkyReflectColor`, `uCanopyReflectColor`, `uWaterShallowColor`, `uWaterDeepColor`, `uSunColor`, `uSunDir`.
+- Constructor: `new WaterSurface(width, height, underwaterTexture, rippleTexture, rippleTexel, rippleEncoded, mood)`.
+- Ripple normals: Scharr gradient gives the world-space tilt `(-dh/dx, -dh/dz)`; since ripple `v` grows toward world `-Z`, the `+v` ("up") samples come first in the Z gradient.
+- Refraction samples the underwater pass at `vec2(-n.x, +n.z) · uRefractAspect · uRefractionStrength` (the view ray bends against the normal's tilt; screen up is world `-Z`). `uRefractAspect = (min(w,h)/w, min(w,h)/h)` keeps the shift the same world length on both screen axes. Chromatic split is `dispersionBase + dispersionRipple · smoothstep(slope)` (`0.015 + 0.05`).
+- Key uniforms: `uUnderwaterMap`, `uRippleMap`, `uEnvReflectMap`, `uRippleTexel`, `uRippleEncoded`, `uRefractionStrength`, `uRefractAspect`, `uDispersionBase`, `uDispersionRipple`, `uReflectionStrength`, `uGlitterStrength`, `uSkyReflectColor`, `uCanopyReflectColor`, `uWaterShallowColor`, `uWaterDeepColor`, `uSunColor`, `uSunDir`.
 - Uses rotationally invariant 3×3 Scharr heightfield normals + 6-wave trochoidal breeze swells + 6-wave fine capillary shimmer, chromatic RGB-dispersed underwater refraction with wave-curvature lensing, subsurface jade/aqua crest scatter, true `cameraPosition` Schlick Fresnel (`F0 = 0.0204`) reflection of a `1024×1024` sunlit sky/cloud/canopy dome, and dual-regime GGX liquid specular ribbons + HDR wave-crest sun glitter (picked up by selective `UnrealBloomPass`).
 
 ### `PondBed` (`src/pond/PondBed.ts`)
 Sculpted sun-dappled Japanese spring riverbed at `y = -POND_CONFIG.bedDepth` (`-2.65`) rendered via a multi-scale mineral river-stone & sand shader with dappled chromatic Voronoi caustics, **live GPU ripple-projected chromatic caustics** (re-evaluating wave curvature from `uRippleMap` projected along `uSunDir`), and `16` sculpted mood-harmonized submerged perimeter boulders.
-- Constructor: `new PondBed(halfWidth, halfHeight, waterSpanX, waterSpanZ, rippleTexture, rippleEncoded, mood)`.
+- Constructor: `new PondBed(halfWidth, halfHeight, waterSpanX, waterSpanZ, rippleTexture, rippleTexel, rippleEncoded, mood)`.
 - `update(elapsedTime, rippleTexture)` & `resize(halfWidth, halfHeight, waterSpanX, waterSpanZ)` keep live ripple-caustic projection synchronized with the water plane.
 
 ### `KoiGeometry`, `KoiTextureGenerator`, `KoiMaterial` (`src/koi/`)

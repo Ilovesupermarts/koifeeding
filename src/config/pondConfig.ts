@@ -19,8 +19,13 @@ export const POND_CONFIG = {
 
   /** Water GPU ripple solver settings. */
   ripple: {
-    /** High-definition square ping-pong FBO texture for crisp concentric capillary ripples. */
+    /**
+     * Ripple grid density: the grid holds about `resolution²` texels, shaped to the water
+     * plane's aspect ratio so texels stay square in world space (round rings on any screen).
+     */
     resolution: 512,
+    /** Upper limit for either side of the ripple grid (very tall/wide screens). */
+    maxGridSize: 1024,
     /** Wave propagation damping per simulation step (closer to 1 = longer lasting silky rings). */
     damping: 0.991,
     /** Wave speed squared factor for the 9-point isotropic Laplacian (stable < 2.5). */
@@ -29,8 +34,11 @@ export const POND_CONFIG = {
     fixedStep: 1 / 60,
     /** Maximum ripple impulses processed per simulation step (supports energetic multi-koi feeding churn). */
     maxImpulsesPerStep: 28,
-    /** Physically-grounded refraction UV offset on the water surface. */
+    /** Refraction UV offset on the water surface (measured along the screen's shorter side). */
     refractionStrength: 0.028,
+    /** Chromatic (rainbow) refraction split on calm water and extra split on steep ripple walls. */
+    dispersionBase: 0.015,
+    dispersionRipple: 0.05,
   },
 
   /** Calm, meditative koi school settings. */

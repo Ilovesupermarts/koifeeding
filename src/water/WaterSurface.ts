@@ -27,6 +27,9 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform float uRippleEncoded;
   uniform float uTime;
   uniform float uRefractionStrength;
+  uniform vec2 uRefractAspect;
+  uniform float uDispersionBase;
+  uniform float uDispersionRipple;
   uniform float uReflectionStrength;
   uniform float uGlitterStrength;
   uniform vec3 uSkyReflectColor;
@@ -108,7 +111,7 @@ const WATER_FRAGMENT = /* glsl */ `
   }
 
   void main() {
-    // 1. Sample 3x3 Scharr gradient from the 512x512 isotropic GPU wave solver.
+    // 1. Sample 3x3 Scharr gradient from the isotropic GPU wave solver (square texels in world space).
     vec2 tx = vec2(uRippleTexel.x, 0.0);
     vec2 ty = vec2(0.0, uRippleTexel.y);
 
@@ -122,9 +125,11 @@ const WATER_FRAGMENT = /* glsl */ `
     float hBL = sampleRipple(vUv - tx - ty);
     float hBR = sampleRipple(vUv + tx - ty);
 
-    // Rotationally invariant Scharr filter yields silky, perfectly circular concentric highlights.
+    // Rotationally invariant Scharr filter yields smooth circular concentric highlights.
+    // Gradients are the world-space normal tilt (-dh/dx, -dh/dz). Ripple UV v grows toward -Z
+    // (v = 0.5 - z / span), so -dh/dz = +dh/dv: the "up" (+v) samples come first in gy.
     float gx = (3.0 * hTL + 10.0 * hL + 3.0 * hBL) - (3.0 * hTR + 10.0 * hR + 3.0 * hBR);
-    float gy = (3.0 * hBL + 10.0 * hD + 3.0 * hBR) - (3.0 * hTL + 10.0 * hU + 3.0 * hTR);
+    float gy = (3.0 * hTL + 10.0 * hU + 3.0 * hTR) - (3.0 * hBL + 10.0 * hD + 3.0 * hBR);
 
     vec2 rippleGrad = clamp(vec2(gx, gy) * 0.26, vec2(-0.90), vec2(0.90));
     vec2 mesoGrad = mesoBreezeGrad(vWorldPos.xz, uTime);
@@ -144,9 +149,11 @@ const WATER_FRAGMENT = /* glsl */ `
     float waveCurv = (0.20 * (hL + hR + hD + hU) + 0.05 * (hTL + hTR + hBL + hBR)) - hC;
 
     // 2. Chromatic-dispersion optical refraction of the linear HDR underwater pond pass.
-    //    Calm water stays razor sharp; steep ripple crests bend R/G/B slightly like crystal glass.
-    vec2 baseRefract = macroNormal.xz * uRefractionStrength;
-    float dispersion = 0.04 + smoothstep(0.03, 0.42, rippleSlope) * 0.14;
+    //    A view ray entering a tilted surface bends against the normal's tilt, so the floor is
+    //    sampled at -normal.xz in world space. Screen up is world -Z, hence (-n.x, +n.z) on screen.
+    //    uRefractAspect keeps the shift the same world length on both screen axes (round rings).
+    vec2 baseRefract = vec2(-macroNormal.x, macroNormal.z) * uRefractAspect * uRefractionStrength;
+    float dispersion = uDispersionBase + smoothstep(0.03, 0.42, rippleSlope) * uDispersionRipple;
     vec2 uvR = clamp(vScreenUv + baseRefract * (1.0 + dispersion), 0.001, 0.999);
     vec2 uvG = clamp(vScreenUv + baseRefract, 0.001, 0.999);
     vec2 uvB = clamp(vScreenUv + baseRefract * (1.0 - dispersion), 0.001, 0.999);
@@ -250,6 +257,7 @@ export class WaterSurface {
     height: number,
     underwaterTexture: THREE.Texture,
     rippleTexture: THREE.Texture,
+    rippleTexel: THREE.Vector2,
     rippleEncoded: boolean,
     mood: MoodPreset,
   ) {
@@ -265,15 +273,14 @@ export class WaterSurface {
         uUnderwaterMap: { value: underwaterTexture },
         uRippleMap: { value: rippleTexture },
         uEnvReflectMap: { value: this.envReflectTexture },
-        uRippleTexel: {
-          value: new THREE.Vector2(
-            1 / POND_CONFIG.ripple.resolution,
-            1 / POND_CONFIG.ripple.resolution,
-          ),
-        },
+        // Shared by reference with RippleSimulation, which updates it in place on resize.
+        uRippleTexel: { value: rippleTexel },
         uRippleEncoded: { value: rippleEncoded ? 1.0 : 0.0 },
         uTime: { value: 0 },
         uRefractionStrength: { value: POND_CONFIG.ripple.refractionStrength },
+        uRefractAspect: { value: WaterSurface.refractAspect(width, height, new THREE.Vector2()) },
+        uDispersionBase: { value: POND_CONFIG.ripple.dispersionBase },
+        uDispersionRipple: { value: POND_CONFIG.ripple.dispersionRipple },
         uReflectionStrength: { value: mood.reflectionStrength },
         uGlitterStrength: { value: mood.glitterStrength },
         uSkyReflectColor: { value: new THREE.Color(mood.skyReflectColor) },
@@ -296,6 +303,16 @@ export class WaterSurface {
     const nextGeo = new THREE.PlaneGeometry(width, height, 1, 1);
     nextGeo.rotateX(-Math.PI / 2);
     this.mesh.geometry = nextGeo;
+    WaterSurface.refractAspect(width, height, this.material.uniforms.uRefractAspect.value as THREE.Vector2);
+  }
+
+  /**
+   * Screen-UV scale that turns a world-space refraction shift into equal on-screen lengths on
+   * both axes. The water plane has the screen's aspect, so its span ratio is the screen's.
+   */
+  private static refractAspect(width: number, height: number, out: THREE.Vector2): THREE.Vector2 {
+    const shorter = Math.min(width, height);
+    return out.set(shorter / Math.max(width, 0.001), shorter / Math.max(height, 0.001));
   }
 
   public setUnderwaterTexture(texture: THREE.Texture): void {

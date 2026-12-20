@@ -128,7 +128,7 @@ export class PondEngine {
     this.waterSpanZ = this.bounds.halfHeight * 2.15;
 
     // Initialize ripple solver first so we know whether HalfFloat FBOs are supported on this GPU.
-    this.ripples = new RippleSimulation(this.renderer);
+    this.ripples = new RippleSimulation(this.renderer, this.waterSpanX, this.waterSpanZ);
     const supportsHalfFloat = !this.ripples.isEncoded;
     const hdrType = supportsHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType;
 
@@ -163,6 +163,7 @@ export class PondEngine {
       this.waterSpanX,
       this.waterSpanZ,
       this.ripples.texture,
+      this.ripples.texelSize,
       this.ripples.isEncoded,
       this.targetMood,
     );
@@ -177,6 +178,7 @@ export class PondEngine {
       this.waterSpanZ,
       this.underwaterTarget.texture,
       this.ripples.texture,
+      this.ripples.texelSize,
       this.ripples.isEncoded,
       this.targetMood,
     );
@@ -509,6 +511,7 @@ export class PondEngine {
     this.bounds = this.computePondBounds(width / height);
     this.waterSpanX = this.bounds.halfWidth * 2.15;
     this.waterSpanZ = this.bounds.halfHeight * 2.15;
+    this.ripples.resize(this.renderer, this.waterSpanX, this.waterSpanZ);
     this.waterSurface.resize(this.waterSpanX, this.waterSpanZ);
     this.waterSurface.setUnderwaterTexture(this.underwaterTarget.texture);
     this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight, this.waterSpanX, this.waterSpanZ);
@@ -593,10 +596,9 @@ export class PondEngine {
     // 2. Step pellets (3D ballistic arcs, impact-scaled ripples, wave coupling & koi wake swirl).
     const koiPositions = this.koiSystem.getActivePositions();
     // Match the 9-point isotropic Laplacian wave speed (sqrt(0.3 * waveC2) texels per fixed step).
-    const rippleUvSpeed =
-      Math.sqrt(0.3 * POND_CONFIG.ripple.waveC2) /
-      (POND_CONFIG.ripple.resolution * POND_CONFIG.ripple.fixedStep);
-    const waveSpeed = ((this.waterSpanX + this.waterSpanZ) * 0.5) * rippleUvSpeed;
+    const waveSpeed =
+      (Math.sqrt(0.3 * POND_CONFIG.ripple.waveC2) * this.ripples.texelWorldSize) /
+      POND_CONFIG.ripple.fixedStep;
 
     this.pellets.update(
       dt,
