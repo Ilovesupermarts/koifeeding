@@ -18,19 +18,34 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 
 ## Current State (snapshot — keep this section updated)
 
-- **Last verified build:** 2026-12-20, `npm run build` ✅ (typecheck + Vite bundle + PWA `generateSW`, 14 precache entries ≈ 651 KiB).
+- **Last verified build:** 2026-12-20, `npm run build` ✅ (typecheck + Vite bundle + PWA `generateSW`, 14 precache entries ≈ 654 KiB). `main` includes PRs #1–#9.
 - **Deployment:** GitHub Pages via `.github/workflows/deploy-pages.yml`.
-- **Water & Moods:** Default mood is `Morning Sun` (uplifted crystal jade-teal spring pond); all 4 moods (`Morning Sun`, `Misty Jade`, `Autumn Gold`, `Evening Lantern`) render in a consistent Linear HDR pipeline (`HalfFloatType` targets + selective `UnrealBloomPass` + `OutputPass` ACES Filmic sRGB). `RippleSimulation` runs a 9-point isotropic Laplacian wave solver on an aspect-fitted grid of ~`512²` square-in-world texels (round ripples in portrait and landscape). Splashes are zero-sum chirped sources that send out real-looking ring trains (wide outer rings, tighter inner rings, calm centre); ring crests focus crisp caustic lines onto the floor. with ringed meniscus droplet impulses; `WaterSurface` synthesizes Scharr ripple gradients + Gerstner swells + fine capillary wavelets, chromatic RGB refraction, subsurface jade crest scatter, `1024×1024` sunlit sky/canopy Fresnel reflections, and wave-crest GGX liquid glitter; `PondBed` projects live ripple-driven chromatic caustics onto sunlit river stones.
-- **Koi:** 10 pre-allocated (6–10 visible), `KOI_UNIT_LENGTH = 1.78` with bead eyes, opening mouth, barbels, fan fins & long forked caudal; 11 varieties in `KoiVariety` (`kohaku`, `showa`, `sanke`, `tancho`, `shiroUtsuri`, `shiroBekko`, `yamabuki`, `platinum`, `asagi`, `goshiki`, `kiUtsuri`), swimming through clear spectral Beer-Lambert water depth attenuation.
-- **Feed & gestures:** Tap (short airborne toss), **Flick** (throws 4–8 pellets further across the pond proportional to flick length with 3D ballistics, air drag, tumbling, airborne drop shadows, and occasional shallow water skips), or slow drag (finger wake + single-pellet trail). Floating pellets plunge & bob via damped spring buoyancy, skid on water entry with quadratic drag, ride passing splash/gulp/wake wave rings & capillary waves, swirl in koi wakes, deflect off lily pads, and separate softly on contact.
+- **Water & Moods:** Default mood is `Morning Sun` (uplifted crystal jade-teal spring pond); all 4 moods (`Morning Sun`, `Misty Jade`, `Autumn Gold`, `Evening Lantern`) render in a consistent Linear HDR pipeline (`HalfFloatType` targets + selective `UnrealBloomPass` + `OutputPass` ACES Filmic sRGB). `RippleSimulation` runs a 9-point isotropic Laplacian wave solver on an aspect-fitted grid of ~`512²` square-in-world texels (round ripples in portrait and landscape). Pellet landings and koi gulps are zero-sum chirped splash sources that send out real-looking ring trains (wide outer rings, tighter inner rings, calm centre); pellet splashes are gentle and fine, gulps stronger. Wakes and finger drags are smooth single-step dimples. `WaterSurface` synthesizes subtle Scharr ripple normals + Gerstner swells + fine capillary wavelets, aspect-corrected refraction with a faint chromatic split, rounded ring glare, subsurface jade crest scatter, `1024×1024` sunlit sky/canopy Fresnel reflections, and wave-crest GGX liquid glitter. `PondBed` turns ring crests into lens-focused caustic lines, sampled along the line of sight so floor rings sit under the pellet that made them.
+- **Koi:** 10 pre-allocated (6–10 visible), `KOI_UNIT_LENGTH = 1.78` with bead eyes, opening mouth, barbels, fan fins & long forked caudal; 11 varieties in `KoiVariety` (`kohaku`, `showa`, `sanke`, `tancho`, `shiroUtsuri`, `shiroBekko`, `yamabuki`, `platinum`, `asagi`, `goshiki`, `kiUtsuri`), swimming through clear spectral Beer-Lambert water depth attenuation. Koi only disturb the surface when their snout is within `koi.surfaceWakeDepth` (`0.14`) of it.
+- **Feed & gestures:** Tap (short airborne toss), **Flick** (throws 4–8 pellets further across the pond proportional to flick length with 3D ballistics, air drag, tumbling, and airborne drop shadows; skips are off, `skipChance = 0`), or slow drag (finger wake + single-pellet trail). Pellets stop almost at once on water entry (skid ≤ `entrySkidMaxSpeed`), so each sits at the centre of its own ripple. Floating pellets plunge & bob via damped spring buoyancy, ride passing splash/gulp/wake wave rings & capillary waves, swirl in koi wakes, deflect off lily pads, and separate softly on contact.
 - **Feeding:** `approach` → `feed` (slow, head tilts up) → `eat` (pellet sucked into the upturned mouth, then swallowed) → `dive`. Pellets are only removed once inside the mouth.
 - **Pond bed:** `y = -POND_CONFIG.bedDepth` (`-2.65`).
 - **Immersive:** status bar & navigation buttons hidden while in use (manifest `display: fullscreen`; in-browser Fullscreen API on first tap, re-entered on next tap; *Full Screen* switch in the settings popover, hidden on iPhone Safari).
-- **Known gaps / ideas:** none recorded yet — add them here.
+- **Known gaps / ideas:**
+  - Nothing since PR #7 has been checked on a real phone: frame rate (bloom + the splash-source loop in the ripple solver), ripple strength (`ripple.pelletSplash`, `causticFocus`, `ringGlare`), flick feel, full screen on Android.
+  - Rotating the device clears in-flight ripples (the ripple grid is reallocated).
+  - `PondBed` floor geometry is built from the initial bounds and not rebuilt on resize.
+  - Feeding is a little slower since bites take time (`suckDuration` / `swallowHold`).
 
 ---
 
 ## Log
+
+### 2026-12-20 — Documentation audit  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`)
+- **What:** Brought all docs in line with the code after PRs #7–#9:
+  - `README.md` still described the first release (dark-olive pond, `256×256` ripples, 8 varieties, a "Zen Overcast" mood, no flick or full screen). It now matches the current app and links GEMINI.md and PROGRESS.md.
+  - Fixed this file's "Current State" snapshot: a garbled water sentence, mentions of pellet skips and entry skids, the build size, and the empty known-gaps list (now filled from open follow-ups).
+  - `docs/ARCHITECTURE.md`: corrected the ripple dispersion value (`0.025`), added missing `WaterSurface` uniforms, added a `PondBed` uniform list, repaired a broken sentence, and noted that skips are off.
+  - `CLAUDE.md` / `GEMINI.md`: dropped "skips" from the splash rule and added the "ripples need a visible cause" rule to contract 4 (kept identical apart from the title).
+- **Files:** `README.md`, `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `CLAUDE.md`, `GEMINI.md`.
+- **Contracts:** documents the existing koi surface-wake rule as an invariant (no code change).
+- **Verification:** `npm run build` ✅ (14 precache entries ≈ 654 KiB); every value quoted in the edited docs was checked against `src/config/pondConfig.ts` and the shaders.
+- **Follow-ups:** none.
 
 ### 2026-12-20 — Gentle pellet ripples, no skips, no causeless ripples  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`)
 - **What:** Three ripple problems the user reported, each confirmed by logging every ripple the simulation receives (temporary debug hook in a dev build, not committed):
