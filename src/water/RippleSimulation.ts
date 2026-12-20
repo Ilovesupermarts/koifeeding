@@ -18,6 +18,7 @@ const WAVE_UPDATE_FRAGMENT = /* glsl */ `
   uniform sampler2D uHeightMap;
   uniform vec2 uTexelSize;
   uniform float uDamping;
+  uniform float uWaveC2;
   uniform float uEncoded;
   uniform int uImpulseCount;
   uniform vec4 uImpulses[${MAX_IMPULSES}];
@@ -32,37 +33,55 @@ const WAVE_UPDATE_FRAGMENT = /* glsl */ `
     return mix(val, val * 0.5 + 0.5, uEncoded);
   }
 
+  float sampleH(vec2 offset) {
+    return decodeState(texture2D(uHeightMap, vUv + offset).rg).r;
+  }
+
   void main() {
     vec2 center = decodeState(texture2D(uHeightMap, vUv).rg);
     float current = center.r;
     float previous = center.g;
 
-    float left  = decodeState(texture2D(uHeightMap, vUv + vec2(-uTexelSize.x, 0.0)).rg).r;
-    float right = decodeState(texture2D(uHeightMap, vUv + vec2( uTexelSize.x, 0.0)).rg).r;
-    float up    = decodeState(texture2D(uHeightMap, vUv + vec2(0.0,  uTexelSize.y)).rg).r;
-    float down  = decodeState(texture2D(uHeightMap, vUv + vec2(0.0, -uTexelSize.y)).rg).r;
+    vec2 tx = vec2(uTexelSize.x, 0.0);
+    vec2 ty = vec2(0.0, uTexelSize.y);
 
-    // 2D discrete wave equation: h_next = 2*avg(neighbors) - h_prev
-    float average = (left + right + up + down) * 0.25;
-    float next = (average * 2.0 - previous) * uDamping;
+    // 9-point 4th-order isotropic Laplacian eliminates grid diamond anisotropy
+    // so every splash and wake expands in perfectly circular concentric rings.
+    float left  = sampleH(-tx);
+    float right = sampleH( tx);
+    float up    = sampleH( ty);
+    float down  = sampleH(-ty);
+    float tl    = sampleH(-tx + ty);
+    float tr    = sampleH( tx + ty);
+    float bl    = sampleH(-tx - ty);
+    float br    = sampleH( tx - ty);
 
-    // Inject queued point impulses (pellet splashes, koi wakes, surface gulps).
+    float lap = 0.20 * (left + right + up + down)
+              + 0.05 * (tl + tr + bl + br)
+              - current;
+
+    float next = (2.0 * current - previous + uWaveC2 * lap) * uDamping;
+
+    // Inject queued impulses with a ringed meniscus profile (central trough/crest + outer collar)
+    // to generate natural multi-ring capillary ripple trains on every splash and gulp.
     for (int i = 0; i < ${MAX_IMPULSES}; i++) {
       if (i >= uImpulseCount) break;
       vec4 imp = uImpulses[i];
       float d = distance(vUv, imp.xy);
       if (d < imp.z) {
-        float falloff = 0.5 + 0.5 * cos(3.14159265 * d / max(imp.z, 0.0001));
-        next += imp.w * falloff;
+        float t = d / max(imp.z, 0.0001);
+        float env = 0.5 + 0.5 * cos(3.14159265 * t);
+        float collar = cos(3.14159265 * 1.35 * t);
+        next += imp.w * env * collar;
       }
     }
 
-    // Soft absorbing edges so waves die gently against the mossy pond rim.
-    float edgeFade = smoothstep(0.0, 0.045, vUv.x)
-                   * smoothstep(1.0, 0.955, vUv.x)
-                   * smoothstep(0.0, 0.045, vUv.y)
-                   * smoothstep(1.0, 0.955, vUv.y);
-    next *= mix(0.86, 1.0, edgeFade);
+    // Soft absorbing banks so waves dissipate gently around the pond perimeter.
+    float edgeFade = smoothstep(0.0, 0.048, vUv.x)
+                   * smoothstep(1.0, 0.952, vUv.x)
+                   * smoothstep(0.0, 0.048, vUv.y)
+                   * smoothstep(1.0, 0.952, vUv.y);
+    next *= mix(0.84, 1.0, edgeFade);
     next = clamp(next, -0.95, 0.95);
 
     vec2 encoded = encodeState(vec2(next, current));
@@ -86,8 +105,9 @@ const CLEAR_FRAGMENT = /* glsl */ `
  * - R: current wave height
  * - G: previous wave height
  *
- * Automatically probes HalfFloat FBO renderability and falls back to biased UnsignedByte
- * encoding so the simulation works consistently across iOS Safari, Android Chrome, and software WebGL.
+ * Uses a 9-point 4th-order isotropic Laplacian on a 512x512 grid so splashes and wakes
+ * expand in silky, perfectly circular concentric rings. Automatically probes HalfFloat FBO
+ * renderability and falls back to biased UnsignedByte encoding for wide mobile support.
  */
 export class RippleSimulation {
   private readonly encodedMode: boolean;
@@ -134,6 +154,7 @@ export class RippleSimulation {
         uHeightMap: { value: null },
         uTexelSize: { value: new THREE.Vector2(1 / resolution, 1 / resolution) },
         uDamping: { value: POND_CONFIG.ripple.damping },
+        uWaveC2: { value: POND_CONFIG.ripple.waveC2 },
         uEncoded: { value: this.encodedMode ? 1.0 : 0.0 },
         uImpulseCount: { value: 0 },
         uImpulses: { value: this.impulseUniforms },

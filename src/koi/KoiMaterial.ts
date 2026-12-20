@@ -232,55 +232,56 @@ const KOI_FRAGMENT = /* glsl */ `
     vec3 L = normalize(uSunDir);
     vec3 V = normalize(vec3(0.0, 1.0, 0.05));
 
-    // 2. Underwater color & contrast softening (Mie scattering in algae-rich dark-olive pond water).
+    // 2. Underwater color & contrast softening (clear spring water Mie scattering).
     float luma = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
-    vec3 mutedAlbedo = mix(tex.rgb, vec3(luma * 0.90), deepMurk * 0.48);
+    vec3 mutedAlbedo = mix(tex.rgb, vec3(luma * 0.94), deepMurk * 0.30);
     // Shallow & emerging koi retain crisp, jewel-like Nishikigoi saturation!
-    vec3 skinColor = mix(mutedAlbedo, tex.rgb * (1.05 + emergence * 0.10), 1.0 - deepMurk * 0.75);
+    vec3 skinColor = mix(mutedAlbedo, tex.rgb * (1.03 + emergence * 0.08), 1.0 - deepMurk * 0.65);
 
     // Smooth plump 3D cylindrical volume shading.
     float ndotl = dot(N, L) * 0.5 + 0.5;
-    float domeWrap = pow(clamp(Nbase.y * 0.58 + 0.42, 0.16, 1.0), 0.85);
+    float domeWrap = pow(clamp(Nbase.y * 0.58 + 0.42, 0.18, 1.0), 0.85);
     float volumeShade = mix(mix(domeWrap, 0.98, finFlat), 0.92, vEye);
-    float lightTerm = mix(0.36 + 0.72 * ndotl, 0.52 + 0.54 * ndotl, finFlat);
+    float lightTerm = mix(0.38 + 0.68 * ndotl, 0.52 + 0.52 * ndotl, finFlat);
     vec3 diffuse = skinColor * lightTerm * volumeShade;
 
-    // Wet specular highlights fade quickly with depth and gleam smoothly at the surface without clipping gold!
+    // Wet specular highlights fade smoothly with depth and gleam crisply at the surface.
     vec3 H = normalize(L + V);
-    float specDepthAtten = exp(-depth * 2.8);
-    float shininess = mix(48.0, 88.0, uMetallic);
+    float specDepthAtten = exp(-depth * 2.5);
+    float shininess = mix(52.0, 92.0, uMetallic);
     float specAmt = mix(0.20, 0.36, uMetallic) * (1.0 - finFlat * 0.75) * specDepthAtten;
     vec3 spec = uSunColor * pow(max(dot(N, H), 0.0), shininess) * specAmt;
     // Wet glassy eye bead: tight bright catchlight + soft sheen.
-    spec += uSunColor * vEye * (pow(max(dot(N, H), 0.0), 140.0) * 1.4 + pow(max(dot(N, H), 0.0), 18.0) * 0.12) * exp(-depth * 1.6);
+    spec += uSunColor * vEye * (pow(max(dot(N, H), 0.0), 140.0) * 1.35 + pow(max(dot(N, H), 0.0), 18.0) * 0.12) * exp(-depth * 1.6);
 
-    // 3. Soft dancing Voronoi caustics visible primarily on mid-depth koi backs (0.12..1.35m).
-    float causticMask = smoothstep(0.06, 0.28, depth) * (1.0 - smoothstep(1.15, 1.95, depth));
+    // 3. Sunlit dancing Voronoi caustics across submerged koi backs (0.08..1.75m).
+    float causticMask = smoothstep(0.05, 0.24, depth) * (1.0 - smoothstep(1.35, 2.15, depth));
     float caust = voronoiCaustic(vWorldPos.xz * 1.15 + vec2(uTime * 0.07, uTime * 0.05), uTime);
-    vec3 causticLight = uSunColor * caust * uCausticStrength * causticMask * 0.32 * (1.0 - finFlat * 0.5);
+    vec3 causticLight = uSunColor * caust * uCausticStrength * causticMask * 0.40 * (1.0 - finFlat * 0.45);
 
     vec3 lit = (diffuse + spec + causticLight) * uExposure;
 
-    // 4. Balanced Beer-Lambert dark-olive pond turbidity falloff:
-    //    - Deep koi (depth ~ 1.5-1.9): moody smoky dark-olive silhouettes (~78-84% veiled)
-    //    - Mid koi (depth ~ 0.7-1.1): naturally submerged with recognizable markings (~50-66% veiled)
-    //    - Shallow/surface koi (depth < 0.45): crisp Nishikigoi patterns, scales & paddle fins!
-    float turbidity = clamp(1.0 - exp(-depth * 1.08), 0.0, 0.85);
+    // 4. Clear spring-water spectral Beer-Lambert attenuation & depth layering:
+    //    - Red light absorbs gently faster than jade/cyan with depth, just like crystal-clear water
+    //    - Deep koi read as graceful, sunlit-tinted silhouettes while remaining clear and inviting
+    //    - Shallow/surface koi burst into rich, jewel-like Nishikigoi patterns!
+    vec3 spectralTransmit = exp(-depth * vec3(0.42, 0.20, 0.16));
+    float turbidity = clamp(1.0 - exp(-depth * 0.54), 0.0, 0.56);
     vec3 waterVeil = mix(
-      uWaterShallowColor * 0.88,
-      uWaterDeepColor * 0.82,
-      clamp(depth * 0.65, 0.0, 1.0)
+      uWaterShallowColor * 0.94,
+      uWaterDeepColor * 0.90,
+      clamp(depth * 0.58, 0.0, 1.0)
     );
-    vec3 finalColor = mix(lit, waterVeil, turbidity);
+    vec3 finalColor = mix(lit * mix(vec3(1.0), spectralTransmit, 0.62), waterVeil, turbidity);
 
     // 5. Crisp wet surface-break sheen & meniscus rim when rising to gulp pellets.
-    float wetCrownSpec = pow(max(dot(N, H), 0.0), 115.0) * emergence * 0.36 * (1.0 - finFlat);
-    float meniscusRim = pow(1.0 - clamp(dot(Nbase, V), 0.0, 1.0), 2.8) * emergence * 0.16 * (1.0 - finFlat);
+    float wetCrownSpec = pow(max(dot(N, H), 0.0), 120.0) * emergence * 0.42 * (1.0 - finFlat);
+    float meniscusRim = pow(1.0 - clamp(dot(Nbase, V), 0.0, 1.0), 2.8) * emergence * 0.18 * (1.0 - finFlat);
     finalColor += uSunColor * (wetCrownSpec + meniscusRim);
 
-    // Slight soft body opacity fade in the deepest murky abyss & luminous translucent fin blades.
-    float bodyAlpha = mix(1.0, 0.84, smoothstep(1.15, 2.15, depth));
-    float finAlpha = tex.a * mix(0.98, 0.66, turbidity);
+    // Subtle soft body opacity blend in deepest water & luminous translucent fin blades.
+    float bodyAlpha = mix(1.0, 0.90, smoothstep(1.25, 2.25, depth));
+    float finAlpha = tex.a * mix(0.98, 0.72, turbidity);
     float alpha = mix(bodyAlpha, finAlpha, finFlat);
 
     gl_FragColor = vec4(finalColor, alpha);
@@ -319,7 +320,7 @@ const SHADOW_VERTEX = /* glsl */ `
     );
     bedPos += right * (position.x * spread);
 
-    vOpacity = clamp(0.62 - heightAboveBed * 0.14, 0.18, 0.58);
+    vOpacity = clamp(0.56 - heightAboveBed * 0.13, 0.16, 0.52);
     vSoftness = clamp(0.18 + heightAboveBed * 0.22, 0.18, 0.72);
 
     gl_Position = projectionMatrix * viewMatrix * vec4(bedPos, 1.0);
@@ -339,7 +340,7 @@ const SHADOW_FRAGMENT = /* glsl */ `
     float tipSoft = smoothstep(0.0, 0.10, vUv.y) * smoothstep(1.0, 0.80, vUv.y);
     float alpha = edgeSoft * tipSoft * vOpacity;
     if (alpha < 0.01) discard;
-    gl_FragColor = vec4(0.012, 0.028, 0.018, alpha);
+    gl_FragColor = vec4(0.014, 0.042, 0.046, alpha);
   }
 `;
 

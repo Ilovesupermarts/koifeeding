@@ -13,8 +13,8 @@ export default defineConfig({
         name: 'Koi Pond — Meditative Feeding',
         short_name: 'Koi Pond',
         description: 'A realistic, meditative top-down Japanese garden koi pond. Tap the water to feed the koi.',
-        theme_color: '#101f15',
-        background_color: '#101f15',
+        theme_color: '#0f3338',
+        background_color: '#0f3338',
         // Installed app launches without the status bar & navigation buttons.
         display: 'fullscreen',
         display_override: ['fullscreen', 'standalone'],

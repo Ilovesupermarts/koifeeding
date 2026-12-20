@@ -1,12 +1,12 @@
 :root {
-  --pond-bg: #0b1610;
-  --glass-bg: rgba(12, 22, 16, 0.56);
-  --glass-bg-hover: rgba(20, 35, 26, 0.72);
-  --glass-border: rgba(226, 236, 225, 0.14);
-  --glass-active: rgba(214, 189, 132, 0.22);
-  --text-primary: rgba(244, 246, 240, 0.92);
-  --text-muted: rgba(214, 224, 212, 0.62);
-  --accent-warm: #e2c07a;
+  --pond-bg: #0f3338;
+  --glass-bg: rgba(14, 38, 42, 0.52);
+  --glass-bg-hover: rgba(22, 56, 61, 0.68);
+  --glass-border: rgba(232, 246, 244, 0.18);
+  --glass-active: rgba(235, 206, 144, 0.24);
+  --text-primary: rgba(248, 250, 246, 0.94);
+  --text-muted: rgba(218, 234, 232, 0.68);
+  --accent-warm: #ebd08c;
 }
 
 *,

@@ -14,8 +14,8 @@ Each `requestAnimationFrame` executes two phases:
    - Steps `KoiSystem.update()`: updates koi AI, steering, depth glide, spine phase, pond-bed shadows, surface wakes, and pellet consumption (`BubbleSystem.spawnGulpBurst()` + `PelletSystem.addSurfaceWave()` + `PondAudio.playKoiGulp()`).
    - Steps `PondFoliage.update()`, `BubbleSystem.update()`, `PondBed.update()`, and fixed-timestep `RippleSimulation.update()`.
 2. **`renderFrame()`**
-   - **Pass 1:** Renders `underwaterScene` into `underwaterTarget` (`WebGLRenderTarget`).
-   - **Pass 2:** Renders `surfaceScene` to the screen framebuffer. `WaterSurface` samples `underwaterTarget.texture` displaced by live normals from `RippleSimulation.texture`, followed by `PelletSystem.shadowMesh`, `PondFoliage.surfaceGroup`, `PelletSystem.mesh`, and `BubbleSystem.mesh`.
+   - **Pass 1:** Renders `underwaterScene` into linear HDR `underwaterTarget` (`HalfFloatType` when supported, else `UnsignedByteType`).
+   - **Pass 2:** Renders `surfaceScene` through `EffectComposer` (`RenderPass` → selective HDR `UnrealBloomPass` → `OutputPass` with `ACESFilmicToneMapping` + sRGB output). `WaterSurface` refracts `underwaterTarget.texture` with chromatic RGB dispersion driven by `RippleSimulation.texture`, followed by `PelletSystem.shadowMesh`, `PondFoliage.surfaceGroup`, `PelletSystem.mesh`, and `BubbleSystem.mesh`.
 
 Pointer gestures (`PondEngine`):
 - **Tap** (`< 20 px` travel): tosses a 3–6 pellet cluster in a short natural airborne arc onto the tap spot; landing pellets generate the ripples.
@@ -31,19 +31,21 @@ Mobile battery protections:
 ## 2. Subsystem API Reference
 
 ### `RippleSimulation` (`src/water/RippleSimulation.ts`)
-GPU 2D wave-equation solver (`h_next = (2 * avg(neighbors) - h_prev) * damping`) using two `384×384` ping-pong render targets.
-- `addDrop(u, v, radius, strength)` — Enqueues a wave impulse in water UV coordinates `[0..1]`. Up to `28` impulses are injected per `1/60 s` fixed step.
+GPU 2D wave-equation solver using a **9-point 4th-order isotropic Laplacian** (`lap = 0.20*(L+R+U+D) + 0.05*(TL+TR+BL+BR) - current`, `next = (2*current - previous + waveC2*lap) * damping`) across two `512×512` ping-pong render targets for perfectly circular concentric wave fronts.
+- `addDrop(u, v, radius, strength)` — Enqueues a wave impulse in water UV coordinates `[0..1]` injected with a ringed meniscus collar profile so splashes spawn natural multi-ring capillary trains. Up to `28` impulses are injected per `1/60 s` fixed step.
 - `update(renderer, deltaSeconds)` — Advances up to 3 fixed steps per frame.
 - `clear(renderer)` — Resets both ping-pong buffers to calm water.
 - `isEncoded` — `true` if the WebGL context fell back from `HalfFloatType` to biased `UnsignedByteType`.
 
 ### `WaterSurface` (`src/water/WaterSurface.ts`)
-Full-pond plane at `y = 0` (`overscan = 2.15×` half-bounds to eliminate refraction edge bleed).
-- Key uniforms: `uUnderwaterMap`, `uRippleMap`, `uEnvReflectMap`, `uRippleTexel`, `uRippleEncoded`, `uRefractionStrength`, `uReflectionStrength`, `uSkyReflectColor`, `uCanopyReflectColor`, `uSunColor`, `uSunDir`.
-- Uses 3×3 Sobel-smoothed heightfield normals + 4-wave capillary breeze motion, subtle refractive brightness modulation on wave curvature, Schlick Fresnel mirror reflection of a procedural overhanging Japanese garden sky/canopy map (`512×512`), and canopy-masked sun glints.
+Full-pond linear HDR water plane at `y = 0` (`overscan = 2.15×` half-bounds to eliminate refraction edge bleed).
+- Key uniforms: `uUnderwaterMap`, `uRippleMap`, `uEnvReflectMap`, `uRippleTexel`, `uRippleEncoded`, `uRefractionStrength`, `uReflectionStrength`, `uGlitterStrength`, `uSkyReflectColor`, `uCanopyReflectColor`, `uWaterShallowColor`, `uWaterDeepColor`, `uSunColor`, `uSunDir`.
+- Uses rotationally invariant 3×3 Scharr heightfield normals + 6-wave trochoidal breeze swells + 6-wave fine capillary shimmer, chromatic RGB-dispersed underwater refraction with wave-curvature lensing, subsurface jade/aqua crest scatter, true `cameraPosition` Schlick Fresnel (`F0 = 0.0204`) reflection of a `1024×1024` sunlit sky/cloud/canopy dome, and dual-regime GGX liquid specular ribbons + HDR wave-crest sun glitter (picked up by selective `UnrealBloomPass`).
 
 ### `PondBed` (`src/pond/PondBed.ts`)
-Sculpted dark-olive riverbed at `y = -POND_CONFIG.bedDepth` (`-2.65`) rendered via a multi-scale Voronoi river-stone & mossy silt patina fragment shader with delicate dual-layer cellular Voronoi caustics, plus `16` softly depth-blended mossy perimeter boulders.
+Sculpted sun-dappled Japanese spring riverbed at `y = -POND_CONFIG.bedDepth` (`-2.65`) rendered via a multi-scale mineral river-stone & sand shader with dappled chromatic Voronoi caustics, **live GPU ripple-projected chromatic caustics** (re-evaluating wave curvature from `uRippleMap` projected along `uSunDir`), and `16` sculpted mood-harmonized submerged perimeter boulders.
+- Constructor: `new PondBed(halfWidth, halfHeight, waterSpanX, waterSpanZ, rippleTexture, rippleEncoded, mood)`.
+- `update(elapsedTime, rippleTexture)` & `resize(halfWidth, halfHeight, waterSpanX, waterSpanZ)` keep live ripple-caustic projection synchronized with the water plane.
 
 ### `KoiGeometry`, `KoiTextureGenerator`, `KoiMaterial` (`src/koi/`)
 - `createKoiGeometry()` — Builds one shared Nishikigoi spline-skinning `BufferGeometry` (`KOI_UNIT_LENGTH = 1.78`, body spans `aSpine 0..0.69`): 60×28 fusiform body from monotone-cubic width/height profiles (rounded protruding lips with a soft crease, broad head, full shoulders, slender peduncle) with normals computed from the true 3D surface; protruding bead eyes (12×18 spheres, painted pupil/iris patch); a mouth disc that opens into a dark "O" via `uMouthOpen`; forward-sweeping barbels; radiating-ray fan pectoral & pelvic fins; a long (≈35% of length), forked caudal fin built **upright** (upper/lower lobe in local `y`) with straight rays fanning from the peduncle, rolled about the body axis by `KOI_CAUDAL_ROLL` in the shader so it reads top-down as a narrow forked streamer, as real koi do; and a faint dorsal crest. Vertex attributes `aSpine`, `aFinMask`, `aFinSide` (part tag, see `KOI_PART`), `aFinSpan`.
@@ -51,7 +53,7 @@ Sculpted dark-olive riverbed at `y = -POND_CONFIG.bedDepth` (`-2.65`) rendered v
 - `generateKoiTexture(variety, seed)` & `createKoiScaleNormalMap()` — Deterministic `1024×1024` `CanvasTexture` generator (body, eye/mouth/barbel detail patches, translucent edge-faded fins) supporting all 11 Nishikigoi varieties (`kohaku`, `showa`, `sanke`, `tancho`, `shiroUtsuri`, `shiroBekko`, `yamabuki`, `platinum`, `asagi`, `goshiki`, `kiUtsuri`) with crisp *kiwa* markings, fine, soft aspect-compensated carp scales (faint edges + sheen, per-scale jitter; normal relief fades with on-screen size), netted *amime* dorsal blankets, clean head details, and variety-specific pectoral/caudal/pelvic/dorsal fins, plus an aligned micro-scale & fin-ray tangent-space normal map.
 - `createKoiMaterial(...)` & `createKoiShadowMaterial(...)` — Custom `ShaderMaterial`s evaluating world-space Catmull-Rom splines across `uniform vec3 uSpinePos[12]`:
   - **Vertex uniforms:** `uSpinePos[12]`, `uScale`, `uFinFold` (pectoral/pelvic fold-back, caudal lobe closing), `uFinRowPhase` (fan paddling), `uTailFlutterPhase` (caudal roll twist, lagging lateral flutter + lobe ripple), `uMouthOpen` (mouth disc scale + lip pout; `KoiSystem` drives it with breathing, rhythmic suction near food, and a gape pulse on each gulp).
-  - **Fragment depth & emergence optics:** Per-fragment water depth drives Mie-style contrast/saturation softening at depth, depth-attenuated specular highlights (`exp(-depth * 3.1)`), strong Beer-Lambert dark-olive turbidity (`1 - exp(-depth * 1.38)`, up to `89%` veiled in deep water), and a vivid wet-meniscus emergence gloss when rising above `y = -0.36`.
+  - **Fragment depth & emergence optics:** Per-fragment water depth drives clear spring-water spectral Beer-Lambert transmittance (`exp(-depth * vec3(0.42, 0.20, 0.16))`), gentler turbidity scatter (`1 - exp(-depth * 0.54)`, capped at `56%`), depth-attenuated specular highlights (`exp(-depth * 2.5)`), sunlit Voronoi caustics across submerged backs, and a vivid wet-meniscus emergence gloss when rising above `y = -0.36`.
 
 ### `KoiSystem` (`src/koi/KoiSystem.ts`)
 Pre-allocates 10 koi (6–10 visible) distributed across **3 distinct depth tiers** (deep lurkers `-1.92..-1.45`, mid-water `-1.25..-0.78`, shallow `-0.68..-0.34`). Each koi maintains a 12-joint world-space `baseSpine[0..11]` solved via distance-constrained follow-the-leader kinematics with anatomically graded vertebral stiffness, max-angle bend clamping, and gradual Y-trailing so ascending koi visibly pitch nose-first out of the murky depths. Enforces 3D vertical passing clearance and updates `mesh.renderOrder` every frame by average spine depth so koi layer cleanly over/under one another.
