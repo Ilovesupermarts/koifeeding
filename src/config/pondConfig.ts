@@ -55,6 +55,19 @@ export const POND_CONFIG = {
       /** Converts splash strength into source displacement. */
       gain: 0.6,
     },
+    /**
+     * Pellet landing splash (a light pellet: a few faint, fine rings). `energy` (0.25–1.4)
+     * grows with impact speed. Koi gulps use their own, stronger values from KoiSystem.
+     */
+    pelletSplash: {
+      size: 0.6,
+      sizePerEnergy: 0.12,
+      strength: 0.085,
+      strengthPerEnergy: 0.06,
+      /** Analytical wave ring that rocks nearby floating pellets. */
+      surfaceWave: 0.16,
+      surfaceWavePerEnergy: 0.18,
+    },
     /** Converts the ripple height gradient into surface tilt (lower = flatter, subtler rings). */
     normalStrength: 0.21,
     /**
@@ -72,6 +85,13 @@ export const POND_CONFIG = {
      * thin light band, the far side reflects darker canopy, so rings read as rounded ridges.
      */
     ringGlare: 0.18,
+    /**
+     * Floor caustics are sampled where the viewer's line of sight crosses the surface, so the
+     * bright floor rings sit under the surface rings (and the pellet) on screen. This adds a
+     * small physical shift along the sunlight (fraction of depth × sun slope); the full slanted
+     * projection put the rings ~0.85 units beside the pellet that made them.
+     */
+    causticSunShift: 0.03,
     /** Wave propagation damping per simulation step (closer to 1 = longer lasting silky rings). */
     damping: 0.991,
     /** Wave speed squared factor for the 9-point isotropic Laplacian (stable < 2.5). */
@@ -114,6 +134,12 @@ export const POND_CONFIG = {
     swallowHold: 0.32,
     /** Highest snout Y while feeding: the lips just touch the meniscus. */
     eatSnoutY: -0.012,
+    /**
+     * A koi only disturbs the surface (bow wave + tail ripples) when its snout is shallower than
+     * this. Deeper koi, even rushing ones, leave the surface still, so no ripples appear
+     * without something visibly touching the water.
+     */
+    surfaceWakeDepth: 0.14,
     /** Head-up pitch (radians) of each front spine segment (1..6) at full "looking up" to feed. */
     eatPitch: [1.0, 0.86, 0.62, 0.38, 0.18, 0.06],
     /** Soft personal space radius for natural jostling without hard clipping. */
@@ -134,8 +160,13 @@ export const POND_CONFIG = {
     gravity: 12.6,
     /** Linear aerodynamic drag coefficient (1/s) slowing light dry pellets in mid-air. */
     airDrag: 0.38,
-    /** Fraction of horizontal velocity retained as a brief surface skid on water entry. */
-    entrySkidRetention: 0.34,
+    /**
+     * Fraction of horizontal velocity kept as a brief surface skid on water entry. Real pellets
+     * stop almost at once; a big skid slides the pellet away from the centre of its own ripple.
+     */
+    entrySkidRetention: 0.04,
+    /** Cap on that skid speed (world units / s): at most ~0.15 units of slide. */
+    entrySkidMaxSpeed: 0.3,
     /** Buoyancy spring stiffness (1/s^2) driving plunge-and-bob oscillation after landing. */
     buoyancyStiffness: 58.0,
     /** Buoyancy spring damping (1/s) settling the splash bob smoothly. */
@@ -146,6 +177,11 @@ export const POND_CONFIG = {
     waterQuadraticDrag: 2.6,
     /** Minimum horizontal speed (world units / s) required for a fast flicked pellet to skip once. */
     skipMinHorizontalSpeed: 3.8,
+    /**
+     * Chance that a fast, shallow flicked pellet skips once. Off: light, porous koi pellets
+     * don't skip like stones, and a skip leaves a ring where the pellet no longer is.
+     */
+    skipChance: 0,
     /** Minimum pointer travel in CSS pixels to classify a release as a flick instead of a tap. */
     flickMinDistancePx: 20,
     /** Hold duration (ms) at low speed before a press transitions into slow finger-in-water drag. */

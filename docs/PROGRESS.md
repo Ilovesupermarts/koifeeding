@@ -32,6 +32,30 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 
 ## Log
 
+### 2026-12-20 — Gentle pellet ripples, no skips, no causeless ripples  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`)
+- **What:** Three ripple problems the user reported, each confirmed by logging every ripple the simulation receives (temporary debug hook in a dev build, not committed):
+  - **Flicked pellets' ripples away from the pellet:** fast flicked pellets skipped once 52% of the time. The ring formed at the skip point while the pellet hopped on ~0.4–0.7 units. Skips are now off (`pellets.skipChance = 0`; light pellets don't skip). The earlier skid fix holds: pellets moved ≤ 0.01 units in the 1 s after landing.
+  - **Ripples too aggressive:** pellet landings used almost koi-gulp strength (size 0.85–1.27, strength 0.2–0.42). They now use `ripple.pelletSplash` (size 0.6–0.77, strength 0.085–0.17): a few faint, fine rings. The analytical rocking wave on nearby pellets was reduced to match. Koi gulps are unchanged.
+  - **Ripples with no event:** koi shallower than 0.38 emitted surface wakes, and the shallow cruising layer sits at 0.35, so quietly cruising koi dripped ripples constantly (12 events in 20 s idle on a low-fps headless run; ~9/s per shallow koi at 60 fps). Approaching koi also fired subsurface "upwelling" drops down to 0.85 deep. Wakes now need the snout within `koi.surfaceWakeDepth = 0.14` of the surface, and the upwelling branch is removed. Idle: 0 events in 20 s. During feeding every drop came from a koi at the surface (snout ≥ −0.14, `feed`/`eat`).
+- **Files:** `src/config/pondConfig.ts`, `src/core/PondEngine.ts`, `src/food/PelletSystem.ts`, `src/koi/KoiSystem.ts`, `docs/ARCHITECTURE.md`, `docs/PROGRESS.md`.
+- **Contracts:** none. Config adds `pellets.skipChance`, `ripple.pelletSplash.*`, `koi.surfaceWakeDepth`.
+- **Verification:**
+  - `npm run build` ✅ (14 precache entries ≈ 654 KiB).
+  - Instrumented headless Chromium runs: 20 s idle and a 9 s feeding run, logging every ripple with the nearest koi's state/depth, plus pellet drift after landing.
+  - Visual: 2× tap close-ups and a flick filmed at 0.9/1.5/2.3 s. No page or console errors.
+- **Follow-ups:** If pellet ripples feel too faint on a real phone, raise `ripple.pelletSplash.strength`.
+
+### 2026-12-20 — Ripples start where pellets land  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`)
+- **What:** Ripples appeared to start beside the pellets. Two causes:
+  - **Floor caustics were projected along slanted sunlight** onto a floor ~2.65 deep, so each splash's bright floor rings (the most visible part of a ripple since the previous change) landed ~0.85 units down-left of the pellet (Morning Sun), and perspective shrank the deep floor toward the screen centre. The floor shader now samples the ripple where the camera's line of sight crosses the surface, keeping only a small sun shift (`ripple.causticSunShift = 0.03`), so floor rings sit under the surface rings and the pellet.
+  - **Pellets skidded after landing:** they kept 34% of their flight speed (cap 2.2 units/s), sliding up to ~0.57 units after a flick, away from their ring's centre. Now `entrySkidRetention 0.04` with a new `entrySkidMaxSpeed 0.3` cap (≤ ~0.15 units), as real pellets stop almost at once.
+- **Files:** `src/pond/PondBed.ts`, `src/food/PelletSystem.ts`, `src/config/pondConfig.ts`, `docs/ARCHITECTURE.md`, `docs/PROGRESS.md`.
+- **Contracts:** none. Config adds `ripple.causticSunShift`, `pellets.entrySkidMaxSpeed`; `pellets.entrySkidRetention 0.34 → 0.04`.
+- **Verification:**
+  - `npm run build` ✅ (14 precache entries ≈ 654 KiB).
+  - Headless Chromium against `vite preview` at 430×932: a flick filmed at 0.9 / 1.5 / 2.3 s before vs. after (pellets went from the edge of their rings, with floor rings offset down-left, to the ring centres), plus 2× tap close-ups at 0.7 s and 1.5 s.
+- **Follow-ups:** Pellets still drift slowly afterwards with the pond current and koi wakes (intended).
+
 ### 2026-12-20 — Ripples modelled on real reference photos  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`)
 - **What:** Reworked ripples against the user's reference photos of real drop ripples (two oblique, one top-down into a sunlit teal pool):
   - **Ring trains from splash sources:** pellet landings, skips and koi gulps now start a short-lived pulsing source instead of a single impulse. The source's wavelength falls over its life, so each splash leaves 4–5 rings: wide-spaced and soft outside, tighter and stronger inside, then a calm centre (references 1–3). Prototyped in NumPy first; the old single ringed impulse filled the centre with squarish grid noise.

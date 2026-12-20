@@ -585,9 +585,11 @@ export class KoiSystem {
         const crown = koi.renderSpine[1];
         const tail = koi.renderSpine[9];
 
-        if (snout.y > -0.38) {
-          // Near or breaking the surface: crisp thin V-wake bow wave + alternating tail ripples.
-          const proximity = THREE.MathUtils.clamp(1.0 - Math.abs(snout.y) / 0.38, 0.15, 1.0);
+        const wakeDepth = cfg.surfaceWakeDepth;
+        if (snout.y > -wakeDepth) {
+          // Back at or breaking the surface: crisp thin V-wake bow wave + alternating tail ripples.
+          // Deeper koi leave the surface still (no ripples without a visible cause).
+          const proximity = THREE.MathUtils.clamp(1.0 - Math.abs(snout.y) / wakeDepth, 0.15, 1.0);
           const rushBoost = isRushing ? 1.55 : 0.72;
           const speedFactor = Math.min(koi.speed, 1.45);
 
@@ -606,12 +608,6 @@ export class KoiSystem {
           );
 
           koi.wakeCooldown = isRushing ? 0.068 : 0.11;
-        } else if (isRushing && snout.y > -0.85) {
-          // Gentle subsurface upwelling rings as a rushing koi climbs out of the depths.
-          const subProx = 1.0 - (Math.abs(snout.y) - 0.38) / 0.47;
-          emitWake(crown.x, crown.z, 0.028, 0.036 * subProx * koi.swimEffort);
-          emitWake(tail.x, tail.z, 0.030, -0.032 * subProx * koi.swimEffort);
-          koi.wakeCooldown = 0.095;
         } else {
           koi.wakeCooldown = 0.15;
         }
