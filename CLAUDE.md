@@ -114,7 +114,12 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 
 This app is co-developed by **Claude Code** (reads `CLAUDE.md`) and **Gemini** (reads `GEMINI.md`). Both agents must stay in sync:
 
-1. **Start of session:** read this file, `docs/ARCHITECTURE.md`, and `docs/PROGRESS.md`; run `git status`, `git log -n 10 --oneline`, `git show --stat HEAD`, and `git fetch` to pick up the other agent's work.
-2. **Every feature/fix/refactor:** add a dated entry at the top of the Log in [docs/PROGRESS.md](./docs/PROGRESS.md) (agent, branch, what, files, contract changes, verification, follow-ups) and refresh its "Current State" snapshot — in the same commit as the code.
-3. **Contract or architecture changes:** update `docs/ARCHITECTURE.md`, and apply the same edit to **both** `CLAUDE.md` and `GEMINI.md` (they must stay content-identical apart from their title line).
+1. **Start of session:** read this file, `docs/ARCHITECTURE.md`, and `docs/PROGRESS.md` (its "Current State" and the newest Log entries are the latest development); run `git status`, `git log -n 10 --oneline`, `git show --stat HEAD`, and `git fetch` to pick up the other agent's work.
+2. **Every change updates every affected doc, in the same commit as the code** — the other agent only knows what the docs say:
+   - [docs/PROGRESS.md](./docs/PROGRESS.md): a dated entry at the top of the Log (agent, branch, what, files, contract changes, verification, follow-ups) and a refreshed "Current State" snapshot (lasting follow-ups go under "Known gaps").
+   - `docs/ARCHITECTURE.md`: any change to a module's behavior, API, constructor, shader uniforms, config values or AI states.
+   - `CLAUDE.md` **and** `GEMINI.md`: any change to the module map, contracts, commands, conventions or this protocol — the same edit in both (they must stay content-identical apart from their title line).
+   - `README.md`: any user-visible feature change.
+   - Quote numbers from `src/config/pondConfig.ts`, not from memory, and remove statements the change makes stale.
+3. **When a PR merges:** tag its Log entries `→ merged in PR #<n>, <sha>` and keep "Current State" in step with `main` (which PRs it includes).
 4. Run `npm run build` before committing and record the result in the progress entry.

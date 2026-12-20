@@ -6,7 +6,7 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 ## How to log an entry
 
 ```md
-### YYYY-MM-DD — <short title>  (<agent: Claude Code | Gemini | Human>, branch `<branch>`)
+### YYYY-MM-DD — <short title>  (<agent: Claude Code | Gemini | Human>, branch `<branch>`) → merged in PR #<n>, `<sha>`
 - **What:** user-visible / behavioral change.
 - **Files:** key files touched.
 - **Contracts:** any change to the invariants in CLAUDE.md / GEMINI.md / docs/ARCHITECTURE.md (or "none").
@@ -14,11 +14,13 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 - **Follow-ups:** open issues or ideas left for the next session.
 ```
 
+Add the `→ merged in PR #<n>, <sha>` tag when the PR merges (or in the PR itself once its number is known). Also add lasting follow-ups to "Known gaps" below.
+
 ---
 
 ## Current State (snapshot — keep this section updated)
 
-- **Last verified build:** 2026-12-20, `npm run build` ✅ (typecheck + Vite bundle + PWA `generateSW`, 14 precache entries ≈ 654 KiB). `main` includes PRs #1–#9.
+- **Last verified build:** 2026-12-20, `npm run build` ✅ (typecheck + Vite bundle + PWA `generateSW`, 14 precache entries ≈ 654 KiB). `main` includes PRs #1–#10.
 - **Deployment:** GitHub Pages via `.github/workflows/deploy-pages.yml`.
 - **Water & Moods:** Default mood is `Morning Sun` (uplifted crystal jade-teal spring pond); all 4 moods (`Morning Sun`, `Misty Jade`, `Autumn Gold`, `Evening Lantern`) render in a consistent Linear HDR pipeline (`HalfFloatType` targets + selective `UnrealBloomPass` + `OutputPass` ACES Filmic sRGB). `RippleSimulation` runs a 9-point isotropic Laplacian wave solver on an aspect-fitted grid of ~`512²` square-in-world texels (round ripples in portrait and landscape). Pellet landings and koi gulps are zero-sum chirped splash sources that send out real-looking ring trains (wide outer rings, tighter inner rings, calm centre); pellet splashes are gentle and fine, gulps stronger. Wakes and finger drags are smooth single-step dimples. `WaterSurface` synthesizes subtle Scharr ripple normals + Gerstner swells + fine capillary wavelets, aspect-corrected refraction with a faint chromatic split, rounded ring glare, subsurface jade crest scatter, `1024×1024` sunlit sky/canopy Fresnel reflections, and wave-crest GGX liquid glitter. `PondBed` turns ring crests into lens-focused caustic lines, sampled along the line of sight so floor rings sit under the pellet that made them.
 - **Koi:** 10 pre-allocated (6–10 visible), `KOI_UNIT_LENGTH = 1.78` with bead eyes, opening mouth, barbels, fan fins & long forked caudal; 11 varieties in `KoiVariety` (`kohaku`, `showa`, `sanke`, `tancho`, `shiroUtsuri`, `shiroBekko`, `yamabuki`, `platinum`, `asagi`, `goshiki`, `kiUtsuri`), swimming through clear spectral Beer-Lambert water depth attenuation. Koi only disturb the surface when their snout is within `koi.surfaceWakeDepth` (`0.14`) of it.
@@ -36,18 +38,19 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 
 ## Log
 
-### 2026-12-20 — Documentation audit  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`)
+### 2026-12-20 — Documentation audit & docs-always-current protocol  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`) → merged in PR #10
 - **What:** Brought all docs in line with the code after PRs #7–#9:
   - `README.md` still described the first release (dark-olive pond, `256×256` ripples, 8 varieties, a "Zen Overcast" mood, no flick or full screen). It now matches the current app and links GEMINI.md and PROGRESS.md.
   - Fixed this file's "Current State" snapshot: a garbled water sentence, mentions of pellet skips and entry skids, the build size, and the empty known-gaps list (now filled from open follow-ups).
   - `docs/ARCHITECTURE.md`: corrected the ripple dispersion value (`0.025`), added missing `WaterSurface` uniforms, added a `PondBed` uniform list, repaired a broken sentence, and noted that skips are off.
   - `CLAUDE.md` / `GEMINI.md`: dropped "skips" from the splash rule and added the "ripples need a visible cause" rule to contract 4 (kept identical apart from the title).
+  - **Protocol (user request: every change must update all docs so Gemini always knows the latest development):** the Co-Development Protocol now also requires keeping `README.md`, `docs/ARCHITECTURE.md` and both agent guides current with every change (not just contract changes), tagging each log entry with the PR/commit that merged it, and keeping "Current State" in step with `main`. All existing log entries are now tagged with their PR and merge commit.
 - **Files:** `README.md`, `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `CLAUDE.md`, `GEMINI.md`.
 - **Contracts:** documents the existing koi surface-wake rule as an invariant (no code change).
 - **Verification:** `npm run build` ✅ (14 precache entries ≈ 654 KiB); every value quoted in the edited docs was checked against `src/config/pondConfig.ts` and the shaders.
 - **Follow-ups:** none.
 
-### 2026-12-20 — Gentle pellet ripples, no skips, no causeless ripples  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`)
+### 2026-12-20 — Gentle pellet ripples, no skips, no causeless ripples  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`) → merged in PR #9, `15ae6dc`
 - **What:** Three ripple problems the user reported, each confirmed by logging every ripple the simulation receives (temporary debug hook in a dev build, not committed):
   - **Flicked pellets' ripples away from the pellet:** fast flicked pellets skipped once 52% of the time. The ring formed at the skip point while the pellet hopped on ~0.4–0.7 units. Skips are now off (`pellets.skipChance = 0`; light pellets don't skip). The earlier skid fix holds: pellets moved ≤ 0.01 units in the 1 s after landing.
   - **Ripples too aggressive:** pellet landings used almost koi-gulp strength (size 0.85–1.27, strength 0.2–0.42). They now use `ripple.pelletSplash` (size 0.6–0.77, strength 0.085–0.17): a few faint, fine rings. The analytical rocking wave on nearby pellets was reduced to match. Koi gulps are unchanged.
@@ -60,7 +63,7 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
   - Visual: 2× tap close-ups and a flick filmed at 0.9/1.5/2.3 s. No page or console errors.
 - **Follow-ups:** If pellet ripples feel too faint on a real phone, raise `ripple.pelletSplash.strength`.
 
-### 2026-12-20 — Ripples start where pellets land  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`)
+### 2026-12-20 — Ripples start where pellets land  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`) → merged in PR #9, `15ae6dc`
 - **What:** Ripples appeared to start beside the pellets. Two causes:
   - **Floor caustics were projected along slanted sunlight** onto a floor ~2.65 deep, so each splash's bright floor rings (the most visible part of a ripple since the previous change) landed ~0.85 units down-left of the pellet (Morning Sun), and perspective shrank the deep floor toward the screen centre. The floor shader now samples the ripple where the camera's line of sight crosses the surface, keeping only a small sun shift (`ripple.causticSunShift = 0.03`), so floor rings sit under the surface rings and the pellet.
   - **Pellets skidded after landing:** they kept 34% of their flight speed (cap 2.2 units/s), sliding up to ~0.57 units after a flick, away from their ring's centre. Now `entrySkidRetention 0.04` with a new `entrySkidMaxSpeed 0.3` cap (≤ ~0.15 units), as real pellets stop almost at once.
@@ -71,7 +74,7 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
   - Headless Chromium against `vite preview` at 430×932: a flick filmed at 0.9 / 1.5 / 2.3 s before vs. after (pellets went from the edge of their rings, with floor rings offset down-left, to the ring centres), plus 2× tap close-ups at 0.7 s and 1.5 s.
 - **Follow-ups:** Pellets still drift slowly afterwards with the pond current and koi wakes (intended).
 
-### 2026-12-20 — Ripples modelled on real reference photos  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`)
+### 2026-12-20 — Ripples modelled on real reference photos  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`) → merged in PR #8, `717ff53`
 - **What:** Reworked ripples against the user's reference photos of real drop ripples (two oblique, one top-down into a sunlit teal pool):
   - **Ring trains from splash sources:** pellet landings, skips and koi gulps now start a short-lived pulsing source instead of a single impulse. The source's wavelength falls over its life, so each splash leaves 4–5 rings: wide-spaced and soft outside, tighter and stronger inside, then a calm centre (references 1–3). Prototyped in NumPy first; the old single ringed impulse filled the centre with squarish grid noise.
   - **No glassy beads:** sources inject only the change of a zero-at-both-ends displacement curve, so splashes add no net water. Before this, the 2D wave equation left a slowly fading mound that rendered as a glass bead at each splash centre.
@@ -86,7 +89,7 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
   - Headless Chromium against `vite preview`: 2× close-ups 0.7 s and 1.5 s after a tap, full 430×932 portrait frames at 0.9 s and 3 s, and 932×430 landscape; no page or console errors.
 - **Follow-ups:** Verify on a real phone, including frame rate (the solver now loops over 24 source slots per texel). Tune `ripple.splash.gain`, `causticFocus` and `ringGlare` there if rings look too strong or too faint.
 
-### 2026-12-20 — Thin, realistic ripple rings  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`)
+### 2026-12-20 — Thin, realistic ripple rings  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`) → merged in PR #8, `717ff53`
 - **What:** Ripples looked like thick, glassy white tubes with rainbow halos, not like real pond ripples. Now each pellet or koi disturbance spreads as a train of fine, thin concentric rings that show mainly as a light refraction wobble with thin sky/sun highlights, and as thin caustic lines on the pond floor.
   - **Finer waves:** drops are smaller (`impulseRadiusScale 0.62`) and launch a ringed packet (`impulseRings 1.8` crests per radius, squared cosine envelope) instead of a wide dimple + one collar, so wavelengths are ~3× shorter. Going much shorter made rings turn squarish at the grid limit, so 1.8 was chosen over 2.2.
   - **Subtler shading:** ripple gradient gain `0.26 → 0.21` (now `ripple.normalStrength`, tilt clamp `0.9 → 0.6`); ripple sky-sheen boost `0.48 → 0.16` (this was the main "white tube" source); ripple specular gain `3.2 → 1.6`; glitter ripple boost `2.4 → 0.9`; crest subsurface glow `0.24 → 0.07`; meniscus rim `0.30 → 0.08`; lensing `±0.15..0.25 → ±0.08..0.12`; ripple colour split `0.05 → 0.025`.
@@ -98,7 +101,7 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
   - Headless Chromium against `vite preview`: 2× close-ups 0.7 s and 1.5 s after a tap at 430×932 (before vs. after), full portrait frame, and 932×430 landscape; no page or console errors.
 - **Follow-ups:** Check on a real phone (thin rings may need `normalStrength` nudged up on small/dim screens). Koi wakes use the same finer packets; watch whether rushing wakes now read as too faint.
 
-### 2026-12-20 — Round, undistorted ripples on any screen shape  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`)
+### 2026-12-20 — Round, undistorted ripples on any screen shape  (Claude Code, branch `claude/trusting-heisenberg-eo6dj8`) → merged in PR #8, `717ff53`
 - **What:** Ripples looked distorted on phones: in portrait every ring was a tall oval (about 2:1), with heavy rainbow fringes and lighting that didn't match the ring shape. Causes and fixes:
   - **Stretched grid:** the ripple solver used a square `512×512` grid stretched over a tall water plane, so each texel was ~2× taller than wide and waves travelled ~2× further vertically. The grid is now fitted to the water plane's aspect (≈`512²` texels total, e.g. `347×755` on a 430×932 phone) so texels are square in world space, and it is re-fitted on resize/rotation.
   - **Oval drops:** impulse radii were measured in raw UV; they are now measured in aspect-corrected units so each drop starts round.
@@ -113,7 +116,7 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
   - Headless Chromium against `vite preview`, before/after at 430×932 portrait (rings went from ~2:1 ovals to circles) and 932×430 landscape (circles); no page or console errors.
 - **Follow-ups:** Rotating the device clears in-flight ripples (the grid is reallocated). `PondBed` floor geometry is still built from the initial bounds and not rebuilt on resize (pre-existing).
 
-### 2026-12-20 — Uplifted spring pond palettes & photorealistic glittering water/ripples  (Gemini, branch `gemini/uplifted-pond-realistic-water`)
+### 2026-12-20 — Uplifted spring pond palettes & photorealistic glittering water/ripples  (Gemini, branch `gemini/uplifted-pond-realistic-water`) → merged in PR #7, `336a455`
 - **What:** Transformed the pond atmosphere from dark murky olive into a calm, sunlit, crystal-clear Japanese spring garden pond and upgraded water optics and ripple realism across the entire Three.js rendering stack:
   - **Linear HDR + Selective Bloom Pipeline (`PondEngine`):** Fixed the previous custom-shader linear-to-sRGB gamma crush (which made dark pond colors appear near-black) by moving Pass 1 (`underwaterTarget`) and Pass 2 (`EffectComposer` → `RenderPass` → `UnrealBloomPass` → `OutputPass`) into a unified Linear HDR pipeline with ACES Filmic tone mapping and mood-modulated selective bloom (`threshold: 1.06`) that makes only bright wave-crest sun glints sparkle cleanly.
   - **Uplifted Inviting Moods (`pondConfig`, `index.html`, `main.css`, `vite.config.ts`):** Switched default landing mood to **Morning Sun (`朝陽`)** in serene crystal jade-teal, and uplifted **Misty Jade (`静寂の翡翠`)**, **Autumn Gold (`秋陽`)**, and **Evening Lantern (`宵灯り`)** with matching PWA/CSS theme colors.
@@ -127,7 +130,7 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
   - Live headless browser visual inspection across clean preview origin (`960×540` & `640×360`): zero console/WebGL errors; visually verified calm Morning Sun, concentric tap/flick ripples with wave-crest liquid glitter & chromatic refraction, koi feeding wakes, Autumn Gold, and Evening Lantern golden shimmer.
 - **Follow-ups:** Check mobile GPU frame rates with `UnrealBloomPass` on mid-range Android/iOS hardware and tune bloom/glitter intensity if needed.
 
-### 2026-12-20 — Real-world feed physics & length-scaled flick throwing  (Gemini, branch `gemini/feed-physics-flick`)
+### 2026-12-20 — Real-world feed physics & length-scaled flick throwing  (Gemini, branch `gemini/feed-physics-flick`) → merged in PR #6, `43fb3f3`
 - **What:** Replaced static vertical pellet drops with physical 3D feed behavior and added a flick-to-throw gesture:
   - **Flick gesture (`PondEngine` + `PelletSystem.flick`):** Swiping and releasing (`>= 20 px`) launches 4–8 pellets along the flick direction; throw distance, arc apex, and lateral hand-toss fan scale with flick length (with a slight release-speed bonus and bank-safe clamping). Quick taps (`< 20 px`) toss a gentle 3–6 pellet cluster; slow holds (`>= 580 ms` after `>= 18 px` at low speed) still enter finger-in-water drag mode. Updated the initial Zen hint to "Tap or flick to scatter feed".
   - **Airborne 3D ballistics & drop shadows:** True 3D projectile arcs with gravity (`12.6`), horizontal aerodynamic drag (`0.38`), 3D tumbling, bank ricochets, lily-pad rim bounces, and sun-offset soft water-surface shadows (`PelletSystem.shadowMesh`) so flight height reads clearly from the top-down camera. Fast low flicked pellets occasionally skip once across the meniscus.
@@ -140,7 +143,7 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
   - Live headless browser verification against `vite preview` (1280×712): zero console/page errors; confirmed updated hint, tap scatter & dismissal, proportional throw distance from short (180 px) to long (250–500 px) flicks, concentric landing ripples, surface pellet bobbing/drifting, and koi turning to eat landed pellets.
 - **Follow-ups:** Test flick feel, throw distance gain (`flickLengthGain`), and shallow-skip frequency on a physical mobile touch screen (portrait & landscape) and tune in `POND_CONFIG.pellets` if needed.
 
-### 2026-12-20 — Hide status bar & navigation buttons while in use  (Claude Code, branch `claude/eloquent-pasteur-jeel10`)
+### 2026-12-20 — Hide status bar & navigation buttons while in use  (Claude Code, branch `claude/eloquent-pasteur-jeel10`) → merged in PR #5, `ddc31db`
 - **What:** The phone's notification bar and navigation buttons are now hidden while the pond is in use.
   - Installed PWA: the manifest uses `display: 'fullscreen'` (with `display_override: ['fullscreen', 'standalone']`), so Android launches it without system bars.
   - In the browser: the first tap (or key press) enters full screen through the Fullscreen API with `navigationUI: 'hide'`. If the user leaves full screen with the back gesture, the next tap on the pond re-enters it.
@@ -152,7 +155,7 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
   - Headless Chromium as a Pixel 7 against `vite preview`: a pond tap enters full screen; after exiting, the next tap re-enters; the switch turns it off (and taps then leave it off) and back on; no page errors.
 - **Follow-ups:** Check on a real Android device (browser and installed PWA). Already-installed copies pick up the new manifest `display` only when Chrome refreshes the WebAPK, which can take a while or need a reinstall. iOS cannot hide its status bar from a web page.
 
-### 2026-12-20 — Koi really eat: head-up suction feeding  (Claude Code, branch `claude/eager-dijkstra-30s1ue`)
+### 2026-12-20 — Koi really eat: head-up suction feeding  (Claude Code, branch `claude/eager-dijkstra-30s1ue`) → merged in PR #4, `66b28e4`
 - **What:** Pellets used to vanish as soon as a koi's snout got within ~0.28 units, even while the koi was still under water. Now a koi actually eats:
   - **Feed:** it slows down under the pellet, rises, and tilts its head up so the open mouth faces out of the water, as in the user's reference photo.
   - **Eat:** suction grabs the pellet once the lips reach the surface. Over 0.42 s the pellet is drawn into the mouth, shrinking and dipping past the lips. Then the koi swallows: gulp ripples, bubbles and sound come from the mouth, and the mouth snaps shut with a couple of chewing pulses.
@@ -167,7 +170,7 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
   - 60 s stress run with 24 pellets, including `setCount(6)` mid-feed: all pellets eaten, no koi stuck, max 0.73 s in `eat`.
 - **Follow-ups:** Feeding is a bit slower than before, because each bite now takes time. Tune `suckDuration` / `swallowHold` if it feels sluggish on device.
 
-### 2026-12-19 — Fine, soft koi scales (no more armour-plate look)  (Claude Code, branch `claude/hopeful-brown-ozm5ou`)
+### 2026-12-19 — Fine, soft koi scales (no more armour-plate look)  (Claude Code, branch `claude/hopeful-brown-ozm5ou`) → merged in PR #3, `7a3b7af`
 - **What:** The scales read like armadillo plates: large cells, thick dark outlines, strong raised domes in the normal map, and perfectly regular rows. Changes:
   - Smaller, roughly round scales (30×17 px lattice ≈ 0.026 world units, ~33 rows), sized from the body's u/v world scale.
   - Faint, soft edge shadows plus a gentle sheen on each scale, varied slightly per scale by a shared deterministic jitter so the color texture and normal map stay aligned.
@@ -180,21 +183,21 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 - **Verification:** `npm run build` ✅; headless Chromium preview close-ups (Sanke, Kohaku, Showa, Platinum, Asagi) and the full app at 430×932 (2× crop).
 - **Follow-ups:** none.
 
-### 2026-12-19 — Caudal fin rebuilt upright (correct top-down perspective)  (Claude Code, branch `claude/hopeful-brown-ozm5ou`)
+### 2026-12-19 — Caudal fin rebuilt upright (correct top-down perspective)  (Claude Code, branch `claude/hopeful-brown-ozm5ou`) → merged in PR #3, `7a3b7af`
 - **What:** The tail had been modelled as a flat horizontal fan (like a whale fluke). A koi's tail fin is upright, with an upper and a lower lobe, so from above it should read as a narrow forked streamer, as in the user's references. Rebuilt the caudal fin as an upright fin rolled about the body axis by `KOI_CAUDAL_ROLL` (0.6 rad, twisting ±0.12 rad with each stroke) so the fork shows from above. It keeps the lagging lateral flutter and the independent lobe ripple, and the lobes close slightly on fast rushes. Lobe height 0.03→0.20, fork center at 60% length. The pond-bed shadow under the tail is now a narrow streak.
 - **Files:** `src/koi/KoiGeometry.ts`, `src/koi/KoiMaterial.ts`.
 - **Contracts:** caudal vertices (`aFinSide = 0.5`) now store the signed vertical lobe height in local `y` (+ upper lobe); the shader applies the roll. New export `KOI_CAUDAL_ROLL`. ARCHITECTURE.md updated.
 - **Verification:** `npm run build` ✅; headless Chromium preview close-ups at two tail-stroke phases, plus the full app at 430×932.
 - **Follow-ups:** none.
 
-### 2026-12-19 — Reference-faithful koi anatomy: head, eyes, mouth, fins & flowing tail  (Claude Code, branch `claude/hopeful-brown-ozm5ou`)
+### 2026-12-19 — Reference-faithful koi anatomy: head, eyes, mouth, fins & flowing tail  (Claude Code, branch `claude/hopeful-brown-ozm5ou`) → merged in PR #3, `7a3b7af`
 - **What:** Reshaped the koi to match the user's reference images. Slimmer, longer body (about 4.2:1) built from monotone-cubic profiles (no flat spots in the outline), with a rounded protruding mouth that flows into a broad head. New 3D bead eyes that bulge past the head outline so they read from above (painted pupil, gold/silver iris, glossy catchlight). The mouth opens into a dark "O" with pouting lips (`uMouthOpen`), driven by breathing, rhythmic suction near food, and a gape on each gulp. Barbels now sweep forward from the lip corners. Pectoral/pelvic fins are rounded fans with radiating rays. The caudal fin is long (≈35% of length), deeply forked, with flared lobes and a lagging flutter and lobe ripple. All fins fade to sheer, see-through edges with a pale rim. The dorsal crest is now a faint ridge. The peduncle tapers into the tail root.
 - **Files:** `src/koi/KoiGeometry.ts`, `src/koi/KoiMaterial.ts`, `src/koi/KoiTextureGenerator.ts`, `src/koi/KoiSystem.ts`.
 - **Contracts:** `KOI_UNIT_LENGTH` 1.62 → 1.78; body ends at `aSpine 0.69` (was 0.775). `aFinSide` is now a part tag (`KOI_PART`: body 0, pectoral ±1, pelvic ±0.8, dorsal 0.25, caudal 0.5, mouth 2, eye 3). New `uMouthOpen` uniform. New UV detail strip `v ∈ [0.722, 0.758]`, `u < 0.25` (`KOI_DETAIL_UV`). CLAUDE.md, GEMINI.md, and ARCHITECTURE.md updated.
 - **Verification:** `npm run build` ✅. Checked with headless Chromium renders: a close-up preview of several varieties on black, plus the full app at 430×932 idle and while feeding.
 - **Follow-ups:** Mouth opening is subtle at normal phone zoom; an optional close-up/inspect mode would show the head detail better. Still not tested on a real mobile GPU.
 
-### 2026-12-19 — Co-development docs set up  (Claude Code, branch `claude/blissful-wright-8ln50c`)
+### 2026-12-19 — Co-development docs set up  (Claude Code, branch `claude/blissful-wright-8ln50c`) → merged in PR #2, `baaf510`
 - **What:** Added this shared `docs/PROGRESS.md` log and `GEMINI.md` (mirror of `CLAUDE.md`) so Claude Code and Gemini work from the same instructions and history. Added a "Co-Development Protocol" section to `CLAUDE.md`. Fixed stale facts in `docs/ARCHITECTURE.md` (pond bed depth `-2.25` → `-2.65`; variety count 10 → 11).
 - **Files:** `docs/PROGRESS.md`, `GEMINI.md`, `CLAUDE.md`, `docs/ARCHITECTURE.md`.
 - **Contracts:** none (docs only).
