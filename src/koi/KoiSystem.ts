@@ -8,11 +8,18 @@ import type {
   Pellet,
   PondBounds,
 } from '../types/pond';
-import { createKoiGeometry, createKoiShadowGeometry, KOI_UNIT_LENGTH } from './KoiGeometry';
+import {
+  createKoiGeometry,
+  createKoiShadowGeometry,
+  KOI_MOUTH_CENTER,
+  KOI_UNIT_LENGTH,
+} from './KoiGeometry';
 import { createKoiMaterial, createKoiShadowMaterial } from './KoiMaterial';
 import { createKoiScaleNormalMap, generateKoiTexture } from './KoiTextureGenerator';
 
 const SPINE_NODES = POND_CONFIG.koi.spineSegments;
+const EAT_PITCH = POND_CONFIG.koi.eatPitch;
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
 /** Distinct underwater depth tiers so the pond visibly has deep, mid, and shallow layers. */
 const DEPTH_TIER_RANGES: readonly [number, number][] = [
@@ -57,8 +64,16 @@ interface KoiAgent {
   finFold: number;
   /** Smoothed mouth opening (0 closed .. 1 wide gulp) driving `uMouthOpen`. */
   mouthOpen: number;
-  /** Extra mouth gape that spikes on each gulp and decays while diving away. */
-  gulpPulse: number;
+  /** Smoothed head-up pitch (0 level .. 1 fully "looking up" with the mouth at the surface). */
+  headPitch: number;
+  /** Pellet held in this koi's suction during the `eat` state. */
+  eatPellet: Pellet | null;
+  /** Where the pellet floated when suction grabbed it (start of its path into the mouth). */
+  readonly eatStart: THREE.Vector3;
+  /** Seconds since the pellet was grabbed. */
+  eatTimer: number;
+  /** True once the pellet is inside the mouth and the koi is closing its mouth to swallow. */
+  eatSwallowed: boolean;
 
   wanderAngle: number;
   wanderTimer: number;
@@ -86,6 +101,10 @@ export class KoiSystem {
 
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpPrevDir = new THREE.Vector3();
+  private readonly tmpMouth = new THREE.Vector3();
+  private readonly tmpFwd = new THREE.Vector3();
+  private readonly tmpRight = new THREE.Vector3();
+  private readonly tmpUp = new THREE.Vector3();
 
   constructor(bounds: PondBounds, mood: MoodPreset, initialCount = POND_CONFIG.koi.defaultCount) {
     this.sharedGeometry = createKoiGeometry();
@@ -121,6 +140,13 @@ export class KoiSystem {
     );
     for (let i = 0; i < this.agents.length; i++) {
       const visible = i < this.activeCount;
+      if (!visible && this.agents[i].active) {
+        // Hidden mid-bite: drop the bite; update() frees the pellet it was holding.
+        this.agents[i].state = 'cruise';
+        this.agents[i].targetPelletId = null;
+        this.agents[i].eatPellet = null;
+        this.agents[i].headPitch = 0;
+      }
       this.agents[i].active = visible;
       this.agents[i].mesh.visible = visible;
       this.agents[i].shadowMesh.visible = visible;
@@ -149,7 +175,17 @@ export class KoiSystem {
     const dt = Math.min(deltaSeconds, 0.05);
     const cfg = POND_CONFIG.koi;
 
-    const availablePellets = pellets.filter((p) => p.alive && p.landed);
+    // Release any pellet held by a koi that is no longer eating it (e.g. hidden by setCount).
+    for (const p of pellets) {
+      if (p.capturedBy === null) continue;
+      const holder = this.agents[p.capturedBy];
+      if (!holder || !holder.active || holder.eatPellet !== p) {
+        p.capturedBy = null;
+        p.swallow = 0;
+      }
+    }
+
+    const availablePellets = pellets.filter((p) => p.alive && p.landed && p.capturedBy === null);
     const pelletClaimCount = new Map<number, number>();
     for (const a of this.agents) {
       if (a.active && a.targetPelletId !== null) {
@@ -168,7 +204,8 @@ export class KoiSystem {
       // =====================================================================
       let targetPellet: Pellet | null = null;
       if (koi.targetPelletId !== null) {
-        targetPellet = availablePellets.find((p) => p.id === koi.targetPelletId) ?? null;
+        targetPellet =
+          availablePellets.find((p) => p.id === koi.targetPelletId && p.capturedBy === null) ?? null;
         if (!targetPellet) {
           koi.targetPelletId = null;
           if (koi.state === 'approach' || koi.state === 'feed') {
@@ -184,7 +221,7 @@ export class KoiSystem {
         }
       }
 
-      if (availablePellets.length > 0 && koi.state !== 'dive') {
+      if (availablePellets.length > 0 && koi.state !== 'dive' && koi.state !== 'eat') {
         let bestPellet: Pellet | null = targetPellet;
         let bestScore = Infinity;
 
@@ -197,6 +234,7 @@ export class KoiSystem {
 
         const senseRadius = cfg.senseRadius * (0.9 + koi.boldness * 0.35);
         for (const p of availablePellets) {
+          if (p.capturedBy !== null) continue; // grabbed by another koi earlier this frame
           const dist = Math.hypot(p.position.x - snout.x, p.position.z - snout.z);
           if (dist > senseRadius) continue;
           const claims = pelletClaimCount.get(p.id) ?? 0;
@@ -243,63 +281,130 @@ export class KoiSystem {
       let desiredSpeed = koi.baseCruiseSpeed * (koi.burstActive ? 1.18 : 0.72);
       let desiredEffort = koi.burstActive ? 0.82 : 0.34;
       const isRushing = (koi.state === 'approach' || koi.state === 'feed') && targetPellet !== null;
+      const isEating = koi.state === 'eat';
+      // Head-up "looking up" amount and how close to the meniscus the lips may rise.
+      let pitchTarget = 0;
+      let snoutCeiling: number = cfg.feedDepth;
+      // Closing in on its own pellet: this koi has right of way to the surface (no ducking under).
+      let closingOnFood = false;
       // Gentle breathing mouth motion while cruising; rhythmic suction gulps when closing on food.
       let mouthTarget = Math.pow(Math.max(0, Math.sin(elapsedTime * 1.25 + koi.id * 2.3)), 6) * 0.16;
 
-      if (isRushing && targetPellet) {
+      if (isEating) {
+        // ---- Eating: hover at the surface, head tilted up, and suck the pellet into the open mouth.
+        koi.eatTimer += dt;
+        desiredSpeed = koi.baseCruiseSpeed * 0.16;
+        desiredEffort = 0.3;
+        pitchTarget = 1;
+        snoutCeiling = cfg.eatSnoutY;
+        koi.targetDepth = cfg.eatSnoutY;
+
+        if (!koi.eatSwallowed) {
+          mouthTarget = 1.0; // wide-open "O" facing up out of the water
+          const t = Math.min(1, koi.eatTimer / cfg.suckDuration);
+          const pellet = koi.eatPellet;
+          this.computeMouthPosition(koi, this.tmpMouth);
+          if (pellet && pellet.alive) {
+            // Drawn steadily into the mouth, dipping past the lips as it disappears inside.
+            const k = t * t * (3 - 2 * t);
+            pellet.swallow = t;
+            pellet.position.x = THREE.MathUtils.lerp(koi.eatStart.x, this.tmpMouth.x, k);
+            pellet.position.z = THREE.MathUtils.lerp(koi.eatStart.z, this.tmpMouth.z, k);
+            pellet.position.y = THREE.MathUtils.lerp(
+              koi.eatStart.y,
+              Math.min(this.tmpMouth.y, 0) - 0.03,
+              t * t,
+            );
+          }
+
+          if (t >= 1) {
+            // Swallow: the pellet is inside; the mouth snaps shut with a gulp of air and water.
+            if (pellet) consumePellet(pellet.id);
+            koi.eatPellet = null;
+            koi.eatSwallowed = true;
+            const mx = this.tmpMouth.x;
+            const mz = this.tmpMouth.z;
+            onGulp({ x: mx, z: mz, intensity: 0.92 + koi.scale * 0.38 });
+
+            // 1) Gulp suction ring right at the mouth
+            emitWake(mx, mz, 0.024, -0.22 * koi.scale);
+            // 2) Small raised collar just ahead of the lips
+            emitWake(
+              mx + Math.sin(koi.heading) * 0.1,
+              mz + Math.cos(koi.heading) * 0.1,
+              0.026,
+              0.12 * koi.scale,
+            );
+            // 3) Tail flick as the koi readies to pivot away
+            const tailNode = koi.renderSpine[9];
+            emitWake(tailNode.x, tailNode.z, 0.024, -0.14 * koi.scale);
+          }
+        } else {
+          // Mouth closing after the swallow, with a couple of soft chewing pulses.
+          const since = koi.eatTimer - cfg.suckDuration;
+          mouthTarget = Math.max(0, Math.sin(since * 22)) * 0.18 * (1 - since / cfg.swallowHold);
+          if (since >= cfg.swallowHold) {
+            koi.state = 'dive';
+            koi.diveTimer = 1.6 + Math.random() * 1.8;
+            koi.targetDepth = this.sampleTierDepth(koi.depthTier);
+            koi.burstActive = true;
+            koi.burstTimer = 1.0 + Math.random() * 0.6;
+          }
+        }
+      } else if (isRushing && targetPellet) {
         const dx = targetPellet.position.x - snout.x;
         const dz = targetPellet.position.z - snout.z;
         const dist = Math.hypot(dx, dz) || 0.001;
         desiredDirX = dx / dist;
         desiredDirZ = dz / dist;
 
+        closingOnFood = dist < 0.75;
         const nearFood = 1.0 - THREE.MathUtils.smoothstep(dist, 0.3, 1.2);
         const surfaceNear = THREE.MathUtils.clamp(1.0 + snout.y / 0.5, 0, 1);
         mouthTarget = Math.max(
           mouthTarget,
           nearFood * surfaceNear * (0.55 + 0.45 * Math.sin(elapsedTime * 10.5 + koi.id)),
         );
+        // Mouth opens wide in the last moments before the bite.
+        const finalReach = 1.0 - THREE.MathUtils.smoothstep(dist, 0.16, 0.45);
+        mouthTarget = Math.max(mouthTarget, finalReach * surfaceNear * 0.95);
+        // The head tilts up toward the pellet as the koi closes in under it.
+        pitchTarget = nearFood * surfaceNear * 0.75;
+        snoutCeiling = THREE.MathUtils.lerp(cfg.feedDepth, cfg.eatSnoutY, pitchTarget);
 
-        const slowingForGulp = koi.state === 'feed' ? 0.80 : 1.0;
+        // Rush in from afar, then slow down to line the mouth up under the pellet.
+        const closeIn = THREE.MathUtils.smoothstep(dist, 0.3, 1.25);
         desiredSpeed =
-          koi.baseCruiseSpeed * (1.0 + (cfg.pursuitSpeedMultiplier - 1.0) * slowingForGulp);
-        desiredEffort = koi.state === 'feed' ? 1.05 : 1.18;
+          koi.baseCruiseSpeed *
+          (koi.state === 'feed'
+            ? THREE.MathUtils.lerp(0.5, cfg.pursuitSpeedMultiplier, closeIn)
+            : cfg.pursuitSpeedMultiplier);
+        desiredEffort = koi.state === 'feed' ? THREE.MathUtils.lerp(0.55, 1.05, closeIn) : 1.18;
 
         // Realistic progressive ascent: as the koi closes within ~2.6 units, its nose climbs steeply
         // toward the water surface so its bright head breaks through the olive murk first!
         const climbProgress = THREE.MathUtils.clamp(1.0 - (dist - 0.35) / 2.6, 0.15, 1.0);
         koi.targetDepth = THREE.MathUtils.lerp(-0.95, cfg.feedDepth, climbProgress);
 
-        // Surface suction pulls floating pellets gently toward the koi's mouth right before gulp.
+        // Surface suction pulls floating pellets gently toward the koi's mouth right before the bite.
         if (dist < 0.56 && snout.y > -0.26) {
           targetPellet.velocity.x += ((snout.x - targetPellet.position.x) / dist) * 0.55 * dt;
           targetPellet.velocity.y += ((snout.z - targetPellet.position.z) / dist) * 0.55 * dt;
         }
 
-        if (dist < cfg.gulpDistance * koi.scale && snout.y > -0.26) {
-          consumePellet(targetPellet.id);
-          onGulp({
-            x: targetPellet.position.x,
-            z: targetPellet.position.z,
-            intensity: 0.92 + koi.scale * 0.38,
-          });
-
-          // Lively yet crisp multi-point surface gulp disturbance:
-          // 1) Crisp central gulp suction ring right at the pellet
-          emitWake(targetPellet.position.x, targetPellet.position.z, 0.024, -0.24 * koi.scale);
-          // 2) Tight raised splash crest just ahead of the snout
-          const aheadX = targetPellet.position.x + Math.sin(koi.heading) * 0.14;
-          const aheadZ = targetPellet.position.z + Math.cos(koi.heading) * 0.14;
-          emitWake(aheadX, aheadZ, 0.028, 0.14 * koi.scale);
-          // 3) Crisp tail-flick vortex ring as the koi pivots away
-          const tailNode = koi.renderSpine[9];
-          emitWake(tailNode.x, tailNode.z, 0.024, -0.18 * koi.scale);
-
-          koi.gulpPulse = 1.0;
+        if (dist < cfg.captureDistance * koi.scale && snout.y > -0.11) {
+          // Grab: suction takes hold of the pellet; it is drawn into the mouth over `suckDuration`.
+          targetPellet.capturedBy = koi.id;
+          targetPellet.swallow = 0;
+          targetPellet.velocity.set(0, 0);
+          koi.eatPellet = targetPellet;
+          koi.eatStart.copy(targetPellet.position);
+          koi.eatTimer = 0;
+          koi.eatSwallowed = false;
           koi.targetPelletId = null;
-          koi.state = 'dive';
-          koi.diveTimer = 1.6 + Math.random() * 1.8;
-          koi.targetDepth = this.sampleTierDepth(koi.depthTier);
+          koi.state = 'eat';
+          // Soft suction dimple around the pellet.
+          emitWake(targetPellet.position.x, targetPellet.position.z, 0.022, -0.09 * koi.scale);
         }
       } else {
         koi.wanderTimer -= dt;
@@ -338,9 +443,11 @@ export class KoiSystem {
           const overlap = (1.25 - distXZ) / 1.25;
           // Deterministic vertical tie-breaker (shallower or lower-tier fish yields smoothly below).
           const goAbove = dy > 0.02 || (absDy <= 0.02 && koi.depthTier > other.depthTier);
-          if (!isRushing) {
+          if (isEating) {
+            // Holding position at the surface while eating: others pass around it.
+          } else if (!isRushing) {
             vertNudge += (goAbove ? 0.55 : -0.75) * overlap;
-          } else if (!goAbove) {
+          } else if (!goAbove && !closingOnFood) {
             // Even while rushing, slightly duck under a higher fish if overlapping right on top.
             vertNudge -= 0.35 * overlap;
           }
@@ -378,6 +485,12 @@ export class KoiSystem {
         desiredDirZ -= Math.sign(snout.z) * (1.1 + overflow);
       }
 
+      if (isEating) {
+        // Hold the heading steady while the pellet is drawn in (no darting or circling mid-bite).
+        desiredDirX = Math.sin(koi.heading);
+        desiredDirZ = Math.cos(koi.heading);
+      }
+
       // =====================================================================
       // 3. Heading Inertia, Progressive Rising Ascent & 12-Joint Spine Chain
       // =====================================================================
@@ -408,12 +521,17 @@ export class KoiSystem {
       const effectiveTargetY = THREE.MathUtils.clamp(
         koi.targetDepth + vertNudge * 0.45,
         -bounds.bedDepth + 0.38,
-        cfg.feedDepth,
+        snoutCeiling,
       );
 
       // Head rises decisively when rushing for food, creating an unmistakable nose-first
       // emergence out of the murky dark-olive water!
-      const depthLerp = isRushing ? 2.6 : koi.state === 'dive' ? 1.15 : 0.72;
+      const depthLerp = isEating ? 3.2 : isRushing ? 2.6 : koi.state === 'dive' ? 1.15 : 0.72;
+      koi.headPitch = THREE.MathUtils.lerp(
+        koi.headPitch,
+        pitchTarget,
+        Math.min(1, dt * (pitchTarget > koi.headPitch ? 5.0 : 2.2)),
+      );
       snout.x += Math.sin(koi.heading) * koi.speed * dt;
       snout.z += Math.cos(koi.heading) * koi.speed * dt;
       snout.y = THREE.MathUtils.lerp(snout.y, effectiveTargetY, Math.min(1, dt * depthLerp));
@@ -433,11 +551,14 @@ export class KoiSystem {
       koi.finRowPhase += (1.9 + (1.2 - Math.min(koi.speed, 1.2)) * 1.1) * dt;
 
       const speedNorm = THREE.MathUtils.clamp((koi.speed - 0.45) / 0.95, 0, 1);
-      const targetFold = THREE.MathUtils.clamp(
-        speedNorm * 0.95 - Math.abs(koi.angularVelocity) * 0.25,
-        -0.12,
-        1.0,
-      );
+      // Pectorals flare out as brakes while the koi hangs at the surface to eat.
+      const targetFold = isEating
+        ? -0.12
+        : THREE.MathUtils.clamp(
+            speedNorm * 0.95 - Math.abs(koi.angularVelocity) * 0.25,
+            -0.12,
+            1.0,
+          );
       koi.finFold = THREE.MathUtils.lerp(koi.finFold, targetFold, Math.min(1, dt * 3.8));
 
       this.applySwimmingUndulation(koi);
@@ -452,9 +573,7 @@ export class KoiSystem {
       u.uFinRowPhase.value = koi.finRowPhase;
       u.uTailFlutterPhase.value = koi.swimPhase;
 
-      koi.gulpPulse = Math.max(0, koi.gulpPulse - dt * 2.2);
-      mouthTarget = Math.max(mouthTarget, koi.gulpPulse);
-      const mouthRate = mouthTarget > koi.mouthOpen ? 14 : 6;
+      const mouthRate = mouthTarget > koi.mouthOpen ? 14 : isEating ? 18 : 6;
       koi.mouthOpen = THREE.MathUtils.lerp(koi.mouthOpen, mouthTarget, Math.min(1, dt * mouthRate));
       u.uMouthOpen.value = koi.mouthOpen;
 
@@ -546,6 +665,9 @@ export class KoiSystem {
    * Solves the distance-constrained follow-the-leader spine chain (`baseSpine[1..11]`).
    * Vertical Y trails gradually behind the head so rising koi visually pitch nose-up
    * with their bright forehead emerging first while their tail trails down into deep olive murk!
+   * While feeding, `koi.headPitch` bends the front segments steeply up (`eatPitch`) so the koi
+   * "looks up" with its open mouth facing out of the water. Segments keep their 3D length, so a
+   * pitched head is foreshortened from above.
    */
   private solveFlexibleSpineChain(koi: KoiAgent, dt: number, isRushing: boolean): void {
     const nodes = koi.baseSpine;
@@ -599,12 +721,21 @@ export class KoiSystem {
       const yFollowRate = isRushing ? 3.2 : 2.3;
       const trailedY = THREE.MathUtils.lerp(curr.y, prev.y, Math.min(1, dt * yFollowRate));
       // Keep consecutive joint vertical drop anatomically natural (~max 28° climb angle).
-      const clampedY = THREE.MathUtils.clamp(trailedY, prev.y - segLen * 0.45, prev.y + segLen * 0.35);
+      let newY = THREE.MathUtils.clamp(trailedY, prev.y - segLen * 0.45, prev.y + segLen * 0.35);
+      if (koi.headPitch > 0.001 && i - 1 < EAT_PITCH.length) {
+        const pitchedY = prev.y - Math.sin(EAT_PITCH[i - 1]) * segLen;
+        newY = THREE.MathUtils.lerp(newY, pitchedY, koi.headPitch);
+      }
+      newY = THREE.MathUtils.clamp(newY, -POND_CONFIG.bedDepth + 0.25, -0.04);
+
+      const dy = newY - prev.y;
+      const horiz = Math.sqrt(Math.max(segLen * segLen - dy * dy, segLen * segLen * 0.09));
+      const flat = Math.hypot(this.tmpDir.x, this.tmpDir.z) || 1;
 
       curr.set(
-        prev.x + this.tmpDir.x * segLen,
-        THREE.MathUtils.clamp(clampedY, -POND_CONFIG.bedDepth + 0.25, -0.04),
-        prev.z + this.tmpDir.z * segLen,
+        prev.x + (this.tmpDir.x / flat) * horiz,
+        newY,
+        prev.z + (this.tmpDir.z / flat) * horiz,
       );
     }
   }
@@ -638,6 +769,21 @@ export class KoiSystem {
 
       render[i].set(base[i].x + rightX * offset, base[i].y, base[i].z + rightZ * offset);
     }
+  }
+
+  /** World position of the mouth opening (matches the shader's spine frame at `aSpine = 0`). */
+  private computeMouthPosition(koi: KoiAgent, out: THREE.Vector3): THREE.Vector3 {
+    const n0 = koi.renderSpine[0];
+    const n1 = koi.renderSpine[1];
+    this.tmpFwd.subVectors(n0, n1);
+    if (this.tmpFwd.lengthSq() < 1e-8) this.tmpFwd.set(Math.sin(koi.heading), 0, Math.cos(koi.heading));
+    this.tmpFwd.normalize();
+    this.tmpRight.crossVectors(WORLD_UP, this.tmpFwd).normalize();
+    this.tmpUp.crossVectors(this.tmpFwd, this.tmpRight).normalize();
+    return out
+      .copy(n0)
+      .addScaledVector(this.tmpUp, KOI_MOUTH_CENTER.y * koi.scale)
+      .addScaledVector(this.tmpFwd, (KOI_MOUTH_CENTER.z + koi.mouthOpen * 0.014) * koi.scale);
   }
 
   private sampleTierDepth(tier: number): number {
@@ -747,7 +893,11 @@ export class KoiSystem {
       swimEffort: 0.65,
       finFold: 0.2,
       mouthOpen: 0,
-      gulpPulse: 0,
+      headPitch: 0,
+      eatPellet: null,
+      eatStart: new THREE.Vector3(),
+      eatTimer: 0,
+      eatSwallowed: false,
       wanderAngle: 0,
       wanderTimer: 1.0 + id * 0.5,
       diveTimer: 0,

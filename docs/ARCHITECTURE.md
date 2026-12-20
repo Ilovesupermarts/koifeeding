@@ -52,7 +52,8 @@ Sculpted dark-olive riverbed at `y = -POND_CONFIG.bedDepth` (`-2.65`) rendered v
 Pre-allocates 10 koi (6–10 visible) distributed across **3 distinct depth tiers** (deep lurkers `-1.92..-1.45`, mid-water `-1.25..-0.78`, shallow `-0.68..-0.34`). Each koi maintains a 12-joint world-space `baseSpine[0..11]` solved via distance-constrained follow-the-leader kinematics with anatomically graded vertebral stiffness, max-angle bend clamping, and gradual Y-trailing so ascending koi visibly pitch nose-first out of the murky depths. Enforces 3D vertical passing clearance and updates `mesh.renderOrder` every frame by average spine depth so koi layer cleanly over/under one another.
 - `cruise`: Alternating tranquil coasting glides and gentle tail bursts within each fish's depth tier, soft schooling, 3D separation, and organic bank turns.
 - `approach`: Detects landed pellets within `senseRadius`, folds pectorals, accelerates, progressively climbs toward the surface (emitting subsurface upwelling wakes from `y > -0.88`), and generates strong bow-wave and alternating tail-vortex surface disturbance near `y = 0`.
-- `feed`: Applies subtle surface suction to pull the pellet inward before gulping, then emits a multi-point gulp splash (crater + splash collar + tail-thrust wake) + 5–9 surface bubbles + gulp audio.
+- `feed` (within `1.25` of the pellet): slows down to line its mouth up under the pellet, tilts its head up (`headPitch` → `eatPitch` per front segment, so the open mouth faces out of the water like a real koi taking food), opens its mouth wide, and applies gentle surface suction. A koi closing on its own pellet (`< 0.75`) skips the duck-under passing nudge so it can reach the surface. When the snout is within `captureDistance × scale` and above `y = -0.11`, it grabs the pellet (`pellet.capturedBy = koi.id`).
+- `eat`: hovers almost still at the surface, head fully up, pectorals flared as brakes, heading held steady. Over `suckDuration` (`0.42 s`) the pellet is drawn into the mouth opening (`computeMouthPosition`, the same spine frame as the shader), shrinking and dipping past the lips (`pellet.swallow` 0 → 1). Then `consume()` + a multi-point gulp splash (suction ring + lip collar + tail flick) + surface bubbles + gulp audio at the mouth. The mouth snaps shut with a couple of soft chewing pulses over `swallowHold` (`0.32 s`).
 - `dive`: Graceful `1.6–3.4 s` nose-first return to the fish's preferred depth tier.
 
 Public methods: `setCount(n)`, `getActivePositions()`, `update(...)`, `applyMood(mood, lerp)`, `dispose()`.
@@ -60,7 +61,9 @@ Public methods: `setCount(n)`, `getActivePositions()`, `update(...)`, `applyMood
 ### `PelletSystem` (`src/food/PelletSystem.ts`)
 Single `InstancedMesh` (capacity `90`) for toasted-tan floating food pellets.
 - `scatter(worldX, worldZ, count?)` — Spawns 3–6 pellets (or `1` during finger drag) with staggered `airHeight` so splashes ripple sequentially over ~70–210 ms.
-- `consume(pelletId)` — Removes eaten pellet immediately.
+- `consume(pelletId)` — Removes a pellet once a koi has swallowed it.
+- Pellets with `capturedBy !== null` are held in a koi's suction: no drift, aging, or recycling; `KoiSystem` drives their position into the mouth and their `swallow` progress (render scale shrinks by `1 - 0.6·swallow²`).
+- The pellet `InstancedMesh` (and the bubble mesh) set `frustumCulled = false`, because three.js caches an instanced bounding sphere computed while the mesh is still empty.
 - Uneaten pellets drift slowly on subtle circular pond currents, soak/swell slightly, and dissolve after `42 s`.
 
 ### `PondFoliage` (`src/foliage/PondFoliage.ts`)

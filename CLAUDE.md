@@ -82,6 +82,11 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - Always probe HalfFloat FBO completeness on startup; when unavailable, `isEncoded === true` switches both `RippleSimulation` and `WaterSurface` to `[0..1]` biased UnsignedByte encoding (`raw * 2.0 - 1.0`).
    - Never inject impulses faster than `maxImpulsesPerStep` without batching; `worldToRippleUv` accounts for the `-PI/2` X-rotation of `WaterSurface` (`v = 0.5 - z / waterSpanZ`).
 
+5. **Feeding Contract (`KoiSystem.ts` ↔ `PelletSystem.ts`)**
+   - Koi never delete a pellet on proximity. A koi in `feed` slows under its pellet with its head tilting up (`headPitch` bends the front spine segments by `POND_CONFIG.koi.eatPitch`), then grabs it within `captureDistance` once its lips reach the surface: `pellet.capturedBy = koi.id` and the koi enters `eat`.
+   - While `capturedBy !== null`, `PelletSystem` does not drift, age, or recycle the pellet; `KoiSystem` moves it into the mouth (`computeMouthPosition`) and raises `pellet.swallow` from 0 to 1 (the pellet shrinks) over `suckDuration`. Only then does it call `consume()` and fire the gulp. Pellets held by a koi that stops eating are released at the start of `KoiSystem.update()`.
+   - The pellet and bubble `InstancedMesh`es use `frustumCulled = false` (their cached bounding sphere is computed while empty).
+
 ---
 
 ## Mobile Performance Guidelines
