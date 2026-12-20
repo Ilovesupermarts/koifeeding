@@ -21,7 +21,7 @@ export class BubbleSystem {
   private readonly texture: THREE.CanvasTexture;
   private readonly pool: BubbleParticle[] = [];
   private readonly dummy = new THREE.Object3D();
-  private readonly maxCount = 96;
+  private readonly maxCount = 144;
 
   constructor() {
     this.texture = this.createBubbleRingTexture();
@@ -96,6 +96,35 @@ export class BubbleSystem {
       b.age = 0;
       b.lifetime = 0.45 + Math.random() * 0.55;
       b.baseScale = (0.24 + Math.random() * 0.28) * Math.min(intensity, 1.25);
+      b.alive = true;
+      spawned++;
+      if (spawned >= count) break;
+    }
+  }
+
+  /** Spawns 1–2 fine aerated micro-bubbles drifting away from the fountain splash collar. */
+  public spawnFountainBubble(
+    worldX: number,
+    worldZ: number,
+    dirX: number,
+    dirZ: number,
+    intensity = 1,
+  ): void {
+    const count = Math.random() < 0.45 ? 2 : 1;
+    let spawned = 0;
+
+    for (const b of this.pool) {
+      if (b.alive) continue;
+      const a = Math.random() * Math.PI * 2;
+      const speed = (0.14 + Math.random() * 0.24) * intensity;
+      b.x = worldX;
+      b.z = worldZ;
+      // Blend outward radial dispersion with forward fountain outflow direction.
+      b.vx = (Math.cos(a) * 0.55 + dirX * 0.65) * speed;
+      b.vz = (Math.sin(a) * 0.55 + dirZ * 0.65) * speed;
+      b.age = 0;
+      b.lifetime = 0.65 + Math.random() * 1.15;
+      b.baseScale = (0.26 + Math.random() * 0.48) * Math.min(intensity, 1.2);
       b.alive = true;
       spawned++;
       if (spawned >= count) break;

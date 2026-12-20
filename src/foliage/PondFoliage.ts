@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
-import type { MoodPreset, PondBounds } from '../types/pond';
+import type { FountainDisturbance, MoodPreset, PondBounds } from '../types/pond';
 
 interface LilyPadItem {
   readonly mesh: THREE.Mesh;
@@ -91,12 +91,13 @@ export class PondFoliage {
     }
   }
 
-  /** Animates gentle water bobbing, current drift, koi wake nudges, and pond-bed shadow projection. */
+  /** Animates gentle water bobbing, current drift, koi wake nudges, fountain outflow, and pond-bed shadow projection. */
   public update(
     deltaSeconds: number,
     elapsedTime: number,
     bounds: PondBounds,
     koiPositions: ReadonlyArray<{ x: number; y: number; z: number; speed: number }>,
+    fountain?: Readonly<FountainDisturbance>,
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
     const bedShadowY = -bounds.bedDepth + 0.09;
@@ -115,6 +116,25 @@ export class PondFoliage {
           const nudge = (1 - dist) * 0.25 * dt;
           pad.velX += (dx / dist) * nudge;
           pad.velZ += (dz / dist) * nudge;
+        }
+      }
+
+      if (fountain) {
+        const px = pad.anchorX + pad.offsetX;
+        const pz = pad.anchorZ + pad.offsetZ;
+        const dx = px - fountain.impactX;
+        const dz = pz - fountain.impactZ;
+        const dist = Math.hypot(dx, dz);
+        const reach = fountain.disturbanceRadius * 1.15;
+        if (dist > 0.05 && dist < reach) {
+          const sway =
+            (1 - dist / reach) *
+            0.14 *
+            fountain.flowIntensity *
+            (0.65 + 0.35 * Math.sin(elapsedTime * 3.8 + pad.phase)) *
+            dt;
+          pad.velX += (dx / dist) * sway;
+          pad.velZ += (dz / dist) * sway;
         }
       }
 
@@ -168,6 +188,34 @@ export class PondFoliage {
           const push = (1 - dist / 0.95) * 0.7 * koi.speed * dt;
           leaf.velocity.x += (dx / dist) * push;
           leaf.velocity.y += (dz / dist) * push;
+        }
+      }
+
+      // Fountain outflow pushes drifting autumn leaves gracefully away from the splash & corner stones.
+      if (fountain) {
+        const fdx = leaf.position.x - fountain.impactX;
+        const fdz = leaf.position.y - fountain.impactZ;
+        const fDist = Math.hypot(fdx, fdz);
+        if (fDist < fountain.disturbanceRadius) {
+          const falloff = 1 - fDist / fountain.disturbanceRadius;
+          const push = falloff * falloff * 1.15 * fountain.flowIntensity * dt;
+          const nx = fDist > 0.04 ? fdx / fDist : fountain.flowDirX;
+          const nz = fDist > 0.04 ? fdz / fDist : fountain.flowDirZ;
+          leaf.velocity.x += (nx * 0.65 + fountain.flowDirX * 0.35) * push;
+          leaf.velocity.y += (nz * 0.65 + fountain.flowDirZ * 0.35) * push;
+        }
+
+        const sdx = leaf.position.x - fountain.stoneCenterX;
+        const sdz = leaf.position.y - fountain.stoneCenterZ;
+        const sDist = Math.hypot(sdx, sdz);
+        const minR = fountain.stoneRadius + 0.18;
+        if (sDist < minR && sDist > 0.001) {
+          const nx = sdx / sDist;
+          const nz = sdz / sDist;
+          leaf.position.x = fountain.stoneCenterX + nx * minR;
+          leaf.position.y = fountain.stoneCenterZ + nz * minR;
+          leaf.velocity.x += nx * 0.18 * dt;
+          leaf.velocity.y += nz * 0.18 * dt;
         }
       }
 
@@ -263,7 +311,7 @@ export class PondFoliage {
       { nx: 0.76, nz: 0.76, scale: 1.12, rot: 3.4, bud: true },
       { nx: 0.52, nz: 0.87, scale: 0.76, rot: 1.4 },
       { nx: 0.88, nz: 0.50, scale: 0.68, rot: -2.4 },
-      { nx: 0.82, nz: -0.74, scale: 0.86, rot: 2.6 },
+      { nx: 0.86, nz: -0.18, scale: 0.80, rot: 2.6 },
       { nx: -0.82, nz: 0.78, scale: 0.82, rot: 0.2 },
     ];
 

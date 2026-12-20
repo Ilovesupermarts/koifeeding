@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { DEFAULT_KOI_ROSTER, POND_CONFIG } from '../config/pondConfig';
 import type {
+  FountainDisturbance,
   KoiBehaviorState,
   KoiGulpEvent,
   KoiVariety,
@@ -80,6 +81,14 @@ interface KoiAgent {
   diveTimer: number;
   wakeCooldown: number;
   tailWakeSign: number;
+  /** Remaining seconds of evasive startle dart after brushing the turbulent fountain plunge core. */
+  fountainStartleTimer: number;
+  /** Remaining seconds of curious cruising along the oxygen-rich fountain ripple fringe. */
+  fountainInspectTimer: number;
+  /** Cooldown before this koi chooses to investigate the fountain edge again. */
+  fountainInspectCooldown: number;
+  /** Tangential orbit direction (+1 / -1) when gliding along the fountain edge. */
+  fountainInspectSign: number;
   active: boolean;
 }
 
@@ -171,6 +180,7 @@ export class KoiSystem {
     consumePellet: (pelletId: number) => void,
     emitWake: (worldX: number, worldZ: number, radius: number, strength: number) => void,
     onGulp: (event: KoiGulpEvent) => void,
+    fountain?: Readonly<FountainDisturbance>,
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
     const cfg = POND_CONFIG.koi;
@@ -474,6 +484,120 @@ export class KoiSystem {
       desiredDirX += sepX;
       desiredDirZ += sepZ;
 
+      // =====================================================================
+      // 2b. Corner Fountain Disturbance Reactions (Avoidance, Current, Startle & Curiosity)
+      // =====================================================================
+      let fountainDriftX = 0;
+      let fountainDriftZ = 0;
+      let fountainAgilityBoost = 1.0;
+
+      if (koi.fountainStartleTimer > 0) koi.fountainStartleTimer = Math.max(0, koi.fountainStartleTimer - dt);
+      if (koi.fountainInspectTimer > 0) koi.fountainInspectTimer = Math.max(0, koi.fountainInspectTimer - dt);
+      if (koi.fountainInspectCooldown > 0) {
+        koi.fountainInspectCooldown = Math.max(0, koi.fountainInspectCooldown - dt);
+      }
+      if (isRushing || isEating) {
+        koi.fountainInspectTimer = 0;
+      }
+
+      if (fountain) {
+        // 1) Keep clear of the corner stone bank at all depths (no rock clipping).
+        const sdx = snout.x - fountain.stoneCenterX;
+        const sdz = snout.z - fountain.stoneCenterZ;
+        const sDist = Math.hypot(sdx, sdz);
+        const stoneClearR = fountain.stoneRadius + 0.58;
+        if (sDist < stoneClearR) {
+          const nx = sDist > 0.001 ? sdx / sDist : fountain.flowDirX;
+          const nz = sDist > 0.001 ? sdz / sDist : fountain.flowDirZ;
+          const push = (1 - sDist / stoneClearR) * 3.4;
+          desiredDirX += nx * push;
+          desiredDirZ += nz * push;
+          fountainAgilityBoost = Math.max(fountainAgilityBoost, 1.45);
+        }
+
+        // 2) Hydrodynamic outflow current, turbulence & behavioral reaction around the plunge zone.
+        const fdx = snout.x - fountain.impactX;
+        const fdz = snout.z - fountain.impactZ;
+        const fDist = Math.hypot(fdx, fdz);
+        const fNx = fDist > 0.01 ? fdx / fDist : fountain.flowDirX;
+        const fNz = fDist > 0.01 ? fdz / fDist : fountain.flowDirZ;
+        // Surface splash energy is strongest near y = 0 and softens gently with depth.
+        const surfaceWeight = THREE.MathUtils.clamp(1.0 + snout.y / 1.55, 0.14, 1.0);
+
+        if (fDist < fountain.disturbanceRadius) {
+          const falloff = 1 - fDist / fountain.disturbanceRadius;
+          const smooth = falloff * falloff;
+
+          // Physical outward push from the plunging inflow current.
+          const driftMag = 0.36 * smooth * surfaceWeight * fountain.flowIntensity;
+          fountainDriftX = (fNx * 0.65 + fountain.flowDirX * 0.35) * driftMag;
+          fountainDriftZ = (fNz * 0.65 + fountain.flowDirZ * 0.35) * driftMag;
+
+          // Livelier tail bracing & gentle heading shimmer in disturbed water.
+          desiredEffort += 0.34 * falloff * surfaceWeight;
+          const buffet =
+            Math.sin(elapsedTime * 6.8 + koi.id * 2.1) * 0.22 * falloff * surfaceWeight;
+          desiredDirX += -fNz * buffet;
+          desiredDirZ += fNx * buffet;
+        }
+
+        // 3) Shallow koi brushing the turbulent plunge core startle, duck deeper, and veer away.
+        if (fDist < fountain.plungeRadius && snout.y > -0.86 && !isEating) {
+          const coreDepth = 1 - fDist / fountain.plungeRadius;
+          if (!isRushing && koi.fountainStartleTimer <= 0 && coreDepth > 0.12) {
+            koi.fountainStartleTimer = 1.05 + Math.random() * 0.55;
+            koi.fountainInspectTimer = 0;
+            koi.fountainInspectCooldown = 6.0 + Math.random() * 5.0;
+          }
+          // Repel smoothly out of the crashing jet and duck beneath the aeration.
+          const avoidGain = (isRushing ? 0.85 : 2.35) * (0.35 + coreDepth) * surfaceWeight;
+          desiredDirX += (fNx * 0.72 + fountain.flowDirX * 0.28) * avoidGain;
+          desiredDirZ += (fNz * 0.72 + fountain.flowDirZ * 0.28) * avoidGain;
+          vertNudge -= (isRushing ? 0.35 : 0.95) * (0.4 + coreDepth) * surfaceWeight;
+          fountainAgilityBoost = Math.max(fountainAgilityBoost, 1.55);
+        }
+
+        if (koi.fountainStartleTimer > 0 && !isRushing && !isEating) {
+          // Brisk evasive tail burst away from the splash while dipping slightly deeper.
+          const startleFrac = Math.min(1, koi.fountainStartleTimer / 1.1);
+          desiredDirX += (fNx * 0.65 + fountain.flowDirX * 0.35) * 1.45 * startleFrac;
+          desiredDirZ += (fNz * 0.65 + fountain.flowDirZ * 0.35) * 1.45 * startleFrac;
+          desiredSpeed = Math.max(desiredSpeed, koi.baseCruiseSpeed * (1.15 + 0.52 * startleFrac));
+          desiredEffort = Math.max(desiredEffort, 1.12);
+          vertNudge -= 0.55 * startleFrac;
+          fountainAgilityBoost = Math.max(fountainAgilityBoost, 1.65);
+        } else if (koi.state === 'cruise' && !isRushing && !isEating) {
+          // 4) Bold cruising koi occasionally glide to the oxygenated outer edge of the ripples
+          //    to feel the aerated current before meandering serenely back into the pond.
+          if (
+            koi.fountainInspectTimer <= 0 &&
+            koi.fountainInspectCooldown <= 0 &&
+            koi.boldness > 0.52 &&
+            fDist > fountain.plungeRadius + 0.25 &&
+            fDist < 3.6 &&
+            Math.random() < dt * 0.22
+          ) {
+            koi.fountainInspectTimer = 3.2 + Math.random() * 2.2;
+            koi.fountainInspectCooldown = 10.5 + Math.random() * 9.0;
+            koi.fountainInspectSign = Math.random() < 0.5 ? 1 : -1;
+          }
+
+          if (koi.fountainInspectTimer > 0) {
+            const preferredR = fountain.plungeRadius + 0.62;
+            const radialErr = fDist - preferredR;
+            // Tangential glide along the sunlit aerated ring while staying respectfully outside the plunge.
+            const tanX = -fNz * koi.fountainInspectSign;
+            const tanZ = fNx * koi.fountainInspectSign;
+            desiredDirX = tanX * 0.85 - fNx * THREE.MathUtils.clamp(radialErr * 0.9, -0.75, 0.85);
+            desiredDirZ = tanZ * 0.85 - fNz * THREE.MathUtils.clamp(radialErr * 0.9, -0.75, 0.85);
+            desiredSpeed = koi.baseCruiseSpeed * 0.92;
+            desiredEffort = Math.max(desiredEffort, 0.62);
+            // Gently rise toward mid-shallow sunlit depth to inspect the bubbles.
+            koi.targetDepth = THREE.MathUtils.lerp(koi.targetDepth, -0.62 - (1 - koi.boldness) * 0.35, dt * 1.4);
+          }
+        }
+      }
+
       const marginX = Math.max(1.05, bounds.halfWidth * 0.80);
       const marginZ = Math.max(1.45, bounds.halfHeight * 0.80);
       if (Math.abs(snout.x) > marginX) {
@@ -500,7 +624,7 @@ export class KoiSystem {
       while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
 
       const maxTurnRate =
-        koi.turnAgility * (isRushing ? 1.95 : 1.15);
+        koi.turnAgility * (isRushing ? 1.95 : 1.15) * fountainAgilityBoost;
       const desiredAngVel = THREE.MathUtils.clamp(angleDiff * 2.7, -maxTurnRate, maxTurnRate);
       koi.angularVelocity = THREE.MathUtils.lerp(
         koi.angularVelocity,
@@ -526,15 +650,36 @@ export class KoiSystem {
 
       // Head rises decisively when rushing for food, creating an unmistakable nose-first
       // emergence out of the murky dark-olive water!
-      const depthLerp = isEating ? 3.2 : isRushing ? 2.6 : koi.state === 'dive' ? 1.15 : 0.72;
+      const depthLerp =
+        isEating
+          ? 3.2
+          : isRushing
+            ? 2.6
+            : koi.fountainStartleTimer > 0
+              ? 2.1
+              : koi.state === 'dive'
+                ? 1.15
+                : 0.72;
       koi.headPitch = THREE.MathUtils.lerp(
         koi.headPitch,
         pitchTarget,
         Math.min(1, dt * (pitchTarget > koi.headPitch ? 5.0 : 2.2)),
       );
-      snout.x += Math.sin(koi.heading) * koi.speed * dt;
-      snout.z += Math.cos(koi.heading) * koi.speed * dt;
+      snout.x += (Math.sin(koi.heading) * koi.speed + fountainDriftX) * dt;
+      snout.z += (Math.cos(koi.heading) * koi.speed + fountainDriftZ) * dt;
       snout.y = THREE.MathUtils.lerp(snout.y, effectiveTargetY, Math.min(1, dt * depthLerp));
+
+      // Hard cushion around corner fountain stonework so a snout never penetrates the rocks.
+      if (fountain) {
+        const sdx = snout.x - fountain.stoneCenterX;
+        const sdz = snout.z - fountain.stoneCenterZ;
+        const sDist = Math.hypot(sdx, sdz);
+        const minRockDist = fountain.stoneRadius + 0.14;
+        if (sDist < minRockDist && sDist > 0.001) {
+          snout.x = fountain.stoneCenterX + (sdx / sDist) * minRockDist;
+          snout.z = fountain.stoneCenterZ + (sdz / sDist) * minRockDist;
+        }
+      }
 
       const hardX = bounds.halfWidth + 1.5;
       const hardZ = bounds.halfHeight + 1.5;
@@ -899,6 +1044,10 @@ export class KoiSystem {
       diveTimer: 0,
       wakeCooldown: 0,
       tailWakeSign: id % 2 === 0 ? 1 : -1,
+      fountainStartleTimer: 0,
+      fountainInspectTimer: 0,
+      fountainInspectCooldown: 2.5 + (id % 5) * 1.8,
+      fountainInspectSign: id % 2 === 0 ? 1 : -1,
       active,
     };
   }

@@ -1,7 +1,7 @@
 # CLAUDE.md — Co-Development Guide
 
 This repository is a meditative, top-down **Japanese Koi Feeding PWA** built with **Three.js + TypeScript + Vite (`vite-plugin-pwa`)**.
-It is designed for **mobile-first portrait & landscape play**: calm sunlit crystal jade-teal Japanese garden pond, 6–10 serene Nishikigoi koi, floating lily pads, drifting autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves, GPU water ripples with photorealistic sunlight glitter & live riverbed caustics, and procedural Web Audio.
+It is designed for **mobile-first portrait & landscape play**: calm sunlit crystal jade-teal Japanese garden pond, 6–10 serene Nishikigoi koi, a corner mossy-stone & bamboo *kakehi* fountain with pouring water and splash disturbances, floating lily pads, drifting autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves, GPU water ripples with photorealistic sunlight glitter & live riverbed caustics, and procedural Web Audio.
 
 ---
 
@@ -23,26 +23,28 @@ npm run preview    # Preview built PWA locally
 src/
 ├── main.ts                      # Entry point: mounts PondEngine + ImmersiveMode + HudOverlay + Vite HMR disposal
 ├── config/pondConfig.ts         # Single source of truth for all tunable constants & MoodPreset palettes
-├── types/pond.ts                # Shared TS interfaces (MoodPreset, KoiVariety, Pellet, RippleImpulse, PondBounds)
+├── types/pond.ts                # Shared TS interfaces (MoodPreset, KoiVariety, Pellet, RippleImpulse, FountainDisturbance, PondBounds)
 ├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer, raycasting, mood lerping & resize
 ├── water/
 │   ├── RippleSimulation.ts      # ~512² aspect-fitted (square-texel) 9-point isotropic GPU wave solver (auto HalfFloat -> UnsignedByte fallback)
 │   └── WaterSurface.ts          # Scharr-normal GGX refractive/glittering water plane + 1024x1024 sky/canopy dome
 ├── pond/
 │   └── PondBed.ts               # Sunlit mineral river-stone shader + dappled Voronoi & live ripple-projected caustics
+├── fountain/
+│   └── JapaneseFountain.ts      # Top-right corner bamboo kakehi fountain, water-worn mossy stones, HDR pouring stream, foam crown & 3D splash droplets
 ├── koi/
 │   ├── KoiGeometry.ts           # Spline-skinned 3D koi mesh (body, gossamer fins, barbels) + curved shadow ribbon
 │   ├── KoiTextureGenerator.ts   # Crisp 1024x1024 Nishikigoi painter (10 reference varieties) + aligned scale normal map
 │   ├── KoiMaterial.ts           # 12-joint Catmull-Rom world-space spine shader, scale normals, spectral clarity & shadows
-│   └── KoiSystem.ts             # Follow-the-leader 12-joint spine kinematics, burst-and-glide swimming & calm AI
+│   └── KoiSystem.ts             # Follow-the-leader 12-joint spine kinematics, burst-and-glide swimming, fountain reactions & calm AI
 ├── food/
-│   └── PelletSystem.ts          # Instanced tap/flick/drag koi-esa pellets with 3D ballistics, buoyancy, wave coupling & shadows
+│   └── PelletSystem.ts          # Instanced tap/flick/drag koi-esa pellets with 3D ballistics, buoyancy, fountain outflow, wave coupling & shadows
 ├── foliage/
 │   └── PondFoliage.ts           # Mottled lily pads (+ lotus buds) & drifting autumn ginkgo/momiji + shadows
 ├── effects/
-│   └── BubbleSystem.ts          # Pooled translucent surface gulp & splash micro-bubbles (InstancedMesh)
+│   └── BubbleSystem.ts          # Pooled translucent surface gulp, splash & fountain micro-bubbles (InstancedMesh)
 ├── audio/
-│   └── PondAudio.ts             # Zero-asset procedural Web Audio (ambient water hush, pellet plips, koi gulps)
+│   └── PondAudio.ts             # Zero-asset procedural Web Audio (ambient water hush, spatialized fountain trickle, pellet plips, koi gulps)
 ├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (fade-away hint, sound toggle, atmosphere, count & full-screen popover)
 ├── ui/ImmersiveMode.ts          # Hides status bar & nav buttons: manifest `fullscreen` + gesture-driven Fullscreen API
 └── styles/main.css              # Mobile-first safe-area CSS, touch-action locks, matte dark-glass HUD
@@ -61,8 +63,8 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - Visible pond bounds (`PondBounds`) are computed dynamically from `aspect` on init and resize.
 
 2. **Linear HDR Two-Pass + Selective Bloom Pipeline (`PondEngine.renderFrame`)**
-   - **Pass 1 (`underwaterScene` -> linear HDR `underwaterTarget`):** `PondBed` (with live `uRippleMap` caustics), `PondFoliage.shadowGroup`, `KoiSystem.group`.
-   - **Pass 2 (`surfaceScene` -> `EffectComposer`: `RenderPass` -> `UnrealBloomPass` -> `OutputPass`):** `WaterSurface` (refracts `underwaterTarget` with chromatic RGB dispersion, GGX specular, and HDR wave-crest glitter using `RippleSimulation.texture` + `uEnvReflectMap`), `PelletSystem.shadowMesh`, then `PondFoliage.surfaceGroup`, `PelletSystem.mesh`, `BubbleSystem.mesh`. `OutputPass` performs single-pass `ACESFilmicToneMapping` + linear-to-sRGB encoding.
+   - **Pass 1 (`underwaterScene` -> linear HDR `underwaterTarget`):** `PondBed` (with live `uRippleMap` caustics), `JapaneseFountain.underwaterGroup` (submerged stone footings & pond-bed shadows), `PondFoliage.shadowGroup`, `KoiSystem.group`.
+   - **Pass 2 (`surfaceScene` -> `EffectComposer`: `RenderPass` -> `UnrealBloomPass` -> `OutputPass`):** `WaterSurface` (refracts `underwaterTarget` with chromatic RGB dispersion, GGX specular, and HDR wave-crest glitter using `RippleSimulation.texture` + `uEnvReflectMap`), `PelletSystem.shadowMesh`, then `PondFoliage.surfaceGroup`, `JapaneseFountain.surfaceGroup` (mossy stones, bamboo *kakehi*, Linear HDR pouring stream, foam crown & 3D splash droplets), `PelletSystem.mesh`, `BubbleSystem.mesh`. `OutputPass` performs single-pass `ACESFilmicToneMapping` + linear-to-sRGB encoding.
    - *Rule:* Anything **under** water (or shadows cast on the pond floor) goes into `underwaterScene`. Anything floating **on top** of water goes into `surfaceScene` (`y > 0`) so water refraction doesn't distort dry floating leaves/pellets. Custom fragment shaders in both passes output linear HDR values (do not manually gamma-encode).
 
 3. **Koi 12-Joint Spine Skinning, Depth Layering & Texture Contract**
@@ -83,13 +85,13 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - Always probe HalfFloat FBO completeness on startup; when unavailable, `isEncoded === true` switches `RippleSimulation`, `PondBed`, and `WaterSurface` to `[0..1]` biased UnsignedByte encoding (`raw * 2.0 - 1.0`) and falls back HDR render targets to `UnsignedByteType`.
    - Never inject impulses faster than `maxImpulsesPerStep` without batching; `worldToRippleUv` accounts for the `-PI/2` X-rotation of `WaterSurface` (`v = 0.5 - z / waterSpanZ`). Keep `PondEngine`'s analytical `PelletSystem` wave speed synced with `sqrt(0.3 * waveC2)` texels per fixed step (`× RippleSimulation.texelWorldSize`).
    - Ripples must stay round in world space on any screen shape: the ripple grid is fitted to the water plane's aspect so texels are square (`RippleSimulation.resize()` on every resize), impulse radii are measured in aspect-corrected units, and shaders read the shared `RippleSimulation.texelSize` as `uRippleTexel` (never `1 / resolution`). Because `v` runs toward world `-Z`, a world-space Z gradient is `+dh/dv`; screen-space refraction offsets must be scaled per axis (`uRefractAspect`).
-   - Splashes (pellet landings, koi gulps) go through `addSplash()`: zero-sum chirped sources that radiate natural ring trains. Any new splash-type source must inject only displacement *differences* (net zero water) or it leaves a fading glassy mound. `addDrop()` is for wakes/drags (smooth dimple, no ringed profile).
-   - Ripples need a visible cause: something touching the water (a landing pellet, the finger in a slow drag, or a koi whose snout is within `POND_CONFIG.koi.surfaceWakeDepth` of the surface). Never emit surface ripples from submerged koi.
+   - Splashes (pellet landings, koi gulps, fountain stream plunge pulses & droplets) go through `addSplash()`: zero-sum chirped sources that radiate natural ring trains. Any new splash-type source must inject only displacement *differences* (net zero water) or it leaves a fading glassy mound. `addDrop()` is for wakes/drags (smooth dimple, no ringed profile).
+   - Ripples need a visible cause: something touching the water (the pouring bamboo fountain stream & splash droplets, a landing pellet, the finger in a slow drag, or a koi whose snout is within `POND_CONFIG.koi.surfaceWakeDepth` of the surface). Never emit surface ripples from submerged koi.
 
 5. **Feeding Contract (`KoiSystem.ts` ↔ `PelletSystem.ts`)**
    - Koi never delete a pellet on proximity. A koi in `feed` slows under its pellet with its head tilting up (`headPitch` bends the front spine segments by `POND_CONFIG.koi.eatPitch`), then grabs it within `captureDistance` once its lips reach the surface: `pellet.capturedBy = koi.id` and the koi enters `eat`.
    - While `capturedBy !== null`, `PelletSystem` does not drift, age, or recycle the pellet; `KoiSystem` moves it into the mouth (`computeMouthPosition`) and raises `pellet.swallow` from 0 to 1 (the pellet shrinks) over `suckDuration`. Only then does it call `consume()` and fire the gulp. Pellets held by a koi that stops eating are released at the start of `KoiSystem.update()`.
-   - The pellet (`mesh` & `shadowMesh`) and bubble `InstancedMesh`es use `frustumCulled = false` (their cached bounding sphere is computed while empty).
+   - The pellet (`mesh` & `shadowMesh`), bubble, and fountain droplet `InstancedMesh`es use `frustumCulled = false` (their cached bounding sphere is computed while empty).
 
 ---
 

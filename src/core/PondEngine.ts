@@ -8,6 +8,7 @@ import { MOOD_PRESETS, POND_CONFIG } from '../config/pondConfig';
 import { BubbleSystem } from '../effects/BubbleSystem';
 import { PondFoliage } from '../foliage/PondFoliage';
 import { PelletSystem } from '../food/PelletSystem';
+import { JapaneseFountain } from '../fountain/JapaneseFountain';
 import { KoiSystem } from '../koi/KoiSystem';
 import { PondBed } from '../pond/PondBed';
 import type { MoodId, MoodPreset, PondBounds } from '../types/pond';
@@ -23,10 +24,10 @@ export interface PondEngineCallbacks {
  *
  * Rendering pipeline (Linear HDR 2-pass + selective glitter bloom):
  * 1. `underwaterScene` -> offscreen HDR `underwaterTarget`
- *    (PondBed + live ripple caustics + submerged boulders + foliage shadows + koi + koi shadows)
+ *    (PondBed + live ripple caustics + submerged boulders + fountain footings/shadows + foliage shadows + koi + koi shadows)
  * 2. `surfaceScene` -> HDR `EffectComposer` (`RenderPass` -> `UnrealBloomPass` -> `OutputPass`)
  *    (WaterSurface refracting `underwaterTarget` with `RippleSimulation` + HDR diamond glitter +
- *     floating Pellets + Lily Pads & Autumn Leaves + surface Bubbles, tone-mapped via ACES Filmic)
+ *     floating Pellets + Lily Pads & Autumn Leaves + Japanese bamboo fountain + surface Bubbles, tone-mapped via ACES Filmic)
  */
 export class PondEngine {
   private readonly container: HTMLElement;
@@ -51,6 +52,7 @@ export class PondEngine {
   private readonly waterSurface: WaterSurface;
   private readonly pellets: PelletSystem;
   private readonly foliage: PondFoliage;
+  private readonly fountain: JapaneseFountain;
   private readonly bubbles: BubbleSystem;
   private readonly audio: PondAudio;
 
@@ -169,6 +171,7 @@ export class PondEngine {
     );
     this.koiSystem = new KoiSystem(this.bounds, this.targetMood, POND_CONFIG.koi.defaultCount);
     this.foliage = new PondFoliage(this.bounds, this.targetMood);
+    this.fountain = new JapaneseFountain(this.bounds, this.targetMood);
     this.pellets = new PelletSystem(this.targetMood);
     this.bubbles = new BubbleSystem();
     this.audio = new PondAudio();
@@ -185,6 +188,7 @@ export class PondEngine {
 
     // Compose Underwater Scene (Pass 1)
     this.underwaterScene.add(this.pondBed.group);
+    this.underwaterScene.add(this.fountain.underwaterGroup);
     this.underwaterScene.add(this.foliage.shadowGroup);
     this.underwaterScene.add(this.koiSystem.group);
 
@@ -192,6 +196,7 @@ export class PondEngine {
     this.surfaceScene.add(this.waterSurface.mesh);
     this.surfaceScene.add(this.pellets.shadowMesh);
     this.surfaceScene.add(this.foliage.surfaceGroup);
+    this.surfaceScene.add(this.fountain.surfaceGroup);
     this.surfaceScene.add(this.pellets.mesh);
     this.surfaceScene.add(this.bubbles.mesh);
 
@@ -292,6 +297,7 @@ export class PondEngine {
     this.waterSurface.dispose();
     this.pellets.dispose();
     this.foliage.dispose();
+    this.fountain.dispose();
     this.bubbles.dispose();
     this.audio.dispose();
     this.bloomPass.dispose();
@@ -521,6 +527,7 @@ export class PondEngine {
     this.waterSurface.resize(this.waterSpanX, this.waterSpanZ);
     this.waterSurface.setUnderwaterTexture(this.underwaterTarget.texture);
     this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight, this.waterSpanX, this.waterSpanZ);
+    this.fountain.resize(this.bounds);
   };
 
   private readonly onVisibilityChange = (): void => {
@@ -575,6 +582,7 @@ export class PondEngine {
     this.pondBed.applyMood(this.targetMood, moodLerp);
     this.koiSystem.applyMood(this.targetMood, moodLerp);
     this.waterSurface.applyMood(this.targetMood, moodLerp);
+    this.fountain.applyMood(this.targetMood, moodLerp);
 
     const targetBg = new THREE.Color(this.targetMood.backgroundColor);
     if (this.underwaterScene.background instanceof THREE.Color) {
@@ -599,13 +607,32 @@ export class PondEngine {
       moodLerp,
     );
 
-    // 2. Step pellets (3D ballistic arcs, impact-scaled ripples, wave coupling & koi wake swirl).
+    // 2. Step corner Japanese fountain (pouring stream, droplets, continuous splash ripples & bubbles).
     const koiPositions = this.koiSystem.getActivePositions();
     // Match the 9-point isotropic Laplacian wave speed (sqrt(0.3 * waveC2) texels per fixed step).
     const waveSpeed =
       (Math.sqrt(0.3 * POND_CONFIG.ripple.waveC2) * this.ripples.texelWorldSize) /
       POND_CONFIG.ripple.fixedStep;
 
+    this.fountain.update(dt, this.elapsedTime, {
+      onSplashPulse: (wx, wz, size, strength, isDroplet) => {
+        this.injectWorldSplash(wx, wz, size, strength);
+        if (!isDroplet) {
+          this.pellets.addSurfaceWave(
+            wx,
+            wz,
+            POND_CONFIG.fountain.surfaceWaveStrength * (strength / 0.12),
+            waveSpeed,
+          );
+        }
+      },
+      onBubbleSpawn: (wx, wz, dirX, dirZ, intensity) => {
+        this.bubbles.spawnFountainBubble(wx, wz, dirX, dirZ, intensity);
+      },
+    });
+    const fountainState = this.fountain.getState();
+
+    // 3. Step pellets (3D ballistic arcs, impact-scaled ripples, wave coupling, fountain outflow & koi wake swirl).
     this.pellets.update(
       dt,
       this.elapsedTime,
@@ -646,9 +673,10 @@ export class PondEngine {
           this.audio.playPelletSplash(pan, 0.72 + energy * 0.52);
         }
       },
+      fountainState,
     );
 
-    // 3. Step koi school AI, steering, wakes, and surface gulps.
+    // 4. Step koi school AI, steering, fountain reactions, wakes, and surface gulps.
     this.koiSystem.update(
       dt,
       this.elapsedTime,
@@ -671,10 +699,11 @@ export class PondEngine {
         const pan = THREE.MathUtils.clamp(gulp.x / Math.max(this.bounds.halfWidth, 1), -0.85, 0.85);
         this.audio.playKoiGulp(pan, gulp.intensity);
       },
+      fountainState,
     );
 
-    // 4. Step botanical surface foliage, bubbles, GPU ripple solver, live bed caustics, and water surface.
-    this.foliage.update(dt, this.elapsedTime, this.bounds, koiPositions);
+    // 5. Step botanical surface foliage, bubbles, GPU ripple solver, live bed caustics, and water surface.
+    this.foliage.update(dt, this.elapsedTime, this.bounds, koiPositions, fountainState);
     this.bubbles.update(dt);
     this.ripples.update(this.renderer, dt);
     this.pondBed.update(this.elapsedTime, this.ripples.texture);
