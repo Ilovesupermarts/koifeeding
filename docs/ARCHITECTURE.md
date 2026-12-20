@@ -75,6 +75,13 @@ Splits rendering into `surfaceGroup` (Pass 2, crisp on top of water) and `shadow
 - `BubbleSystem.spawnGulpBurst(x, z, intensity)` — Spawns 3–6 pooled translucent ring bubbles that swell and pop in `0.75–1.9 s`.
 - `PondAudio` — Web Audio synthesizer unlocked on first pointer gesture (`unlock()`). Generates looping pink-noise ambient garden water hush, upward-chirp water droplet *plips* (`playPelletSplash`), and resonant bubble-cavity + filtered splash *gulps* (`playKoiGulp`) with stereo panning based on pond X coordinate.
 
+### `ImmersiveMode` (`src/ui/ImmersiveMode.ts`)
+Hides the phone's status (notification) bar and system navigation buttons while the pond is in use.
+- **Installed PWA:** the manifest (`vite.config.ts`) declares `display: 'fullscreen'` with `display_override: ['fullscreen', 'standalone']`, so Android launches the app without system bars; `isActive` reports this via `(display-mode: fullscreen)` and no request is made.
+- **In the browser:** the Fullscreen API needs transient user activation. Capture-phase listeners on `pointerdown`, `pointerup`, `touchend`, `click` and `keydown` call `documentElement.requestFullscreen({ navigationUI: 'hide' })` only while `navigator.userActivation.isActive` (engines grant activation on different events), guarded against duplicate in-flight requests. `Escape`/`F11` never re-request.
+- **Leaving full screen** (back gesture / Esc): the next tap on the pond re-enters it, unless the user switched it off with the HUD's *Full Screen* switch (`setEnabled(false)`, persisted in `localStorage['koi-pond:immersive']`). Elements marked `data-immersive-toggle` are ignored by the gesture listener.
+- **iPhone Safari** has no element Fullscreen API: `isSupported === false` and the HUD hides the switch (Add to Home Screen gives the standalone, bar-light view).
+
 ---
 
 ## 3. Extending the App (Common Tasks)

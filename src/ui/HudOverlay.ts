@@ -1,6 +1,7 @@
 import { MOOD_ORDER, MOOD_PRESETS, POND_CONFIG } from '../config/pondConfig';
 import type { PondEngine } from '../core/PondEngine';
 import type { MoodId } from '../types/pond';
+import type { ImmersiveMode } from './ImmersiveMode';
 
 /**
  * Minimalist, Zen-inspired HUD overlay keeping 98%+ of the screen pure unobstructed pond water.
@@ -8,6 +9,7 @@ import type { MoodId } from '../types/pond';
  * Includes:
  * - A gentle first-load prompt that dissolves permanently after the first tap on the water
  * - Two subtle matte-glass corner controls: audio mute toggle + atmosphere/pond-size popover
+ * - A "Full screen" switch in the popover (hidden where the browser has no Fullscreen API)
  */
 export class HudOverlay {
   private readonly root: HTMLElement;
@@ -17,9 +19,14 @@ export class HudOverlay {
   private readonly panelEl: HTMLElement;
   private readonly countValueEl: HTMLElement;
   private readonly moodButtons = new Map<MoodId, HTMLButtonElement>();
+  private readonly immersiveBtn: HTMLButtonElement | null = null;
+  private readonly unsubscribeImmersive: (() => void) | null = null;
   private menuOpen = false;
 
-  constructor(private readonly engine: PondEngine) {
+  constructor(
+    private readonly engine: PondEngine,
+    private readonly immersive: ImmersiveMode,
+  ) {
     this.root = document.createElement('div');
     this.root.className = 'hud-root';
 
@@ -140,6 +147,35 @@ export class HudOverlay {
     koiRow.append(koiLabel, stepper);
 
     this.panelEl.append(moodTitle, moodGrid, koiRow);
+
+    // 4. Immersive full screen switch (hides the status bar & navigation buttons).
+    if (this.immersive.isSupported) {
+      const fsRow = document.createElement('div');
+      fsRow.className = 'hud-koi-row hud-fs-row';
+
+      const fsLabel = document.createElement('span');
+      fsLabel.className = 'hud-panel__label';
+      fsLabel.textContent = 'Full Screen';
+
+      const fsBtn = document.createElement('button');
+      fsBtn.id = 'btn-fullscreen';
+      fsBtn.type = 'button';
+      fsBtn.className = 'hud-switch';
+      fsBtn.dataset.immersiveToggle = '';
+      fsBtn.setAttribute('role', 'switch');
+      fsBtn.setAttribute('aria-label', 'Hide status bar and navigation buttons');
+      fsBtn.innerHTML = '<span class="hud-switch__thumb" aria-hidden="true"></span>';
+      fsBtn.addEventListener('click', () => {
+        this.immersive.setEnabled(!this.immersive.isEnabled);
+        this.renderImmersiveSwitch();
+      });
+
+      fsRow.append(fsLabel, fsBtn);
+      this.panelEl.appendChild(fsRow);
+      this.immersiveBtn = fsBtn;
+      this.unsubscribeImmersive = this.immersive.onChange(() => this.renderImmersiveSwitch());
+      this.renderImmersiveSwitch();
+    }
     this.root.append(this.hintEl, this.panelEl, controls);
     document.body.appendChild(this.root);
 
@@ -156,6 +192,7 @@ export class HudOverlay {
 
   public dispose(): void {
     window.removeEventListener('pointerdown', this.onOutsidePointerDown);
+    this.unsubscribeImmersive?.();
     this.root.remove();
   }
 
@@ -175,6 +212,13 @@ export class HudOverlay {
     this.panelEl.hidden = !open;
     this.menuBtn.setAttribute('aria-expanded', String(open));
     this.menuBtn.classList.toggle('hud-icon-btn--active', open);
+  }
+
+  private renderImmersiveSwitch(): void {
+    if (!this.immersiveBtn) return;
+    const on = this.immersive.isEnabled;
+    this.immersiveBtn.setAttribute('aria-checked', String(on));
+    this.immersiveBtn.classList.toggle('hud-switch--on', on);
   }
 
   private syncActiveMood(activeId: MoodId): void {
