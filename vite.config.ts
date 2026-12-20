@@ -15,7 +15,9 @@ export default defineConfig({
         description: 'A realistic, meditative top-down Japanese garden koi pond. Tap the water to feed the koi.',
         theme_color: '#101f15',
         background_color: '#101f15',
-        display: 'standalone',
+        // Installed app launches without the status bar & navigation buttons.
+        display: 'fullscreen',
+        display_override: ['fullscreen', 'standalone'],
         orientation: 'any',
         start_url: base,
         scope: base,

@@ -21,7 +21,7 @@ npm run preview    # Preview built PWA locally
 
 ```text
 src/
-├── main.ts                      # Entry point: mounts PondEngine + HudOverlay + Vite HMR disposal
+├── main.ts                      # Entry point: mounts PondEngine + ImmersiveMode + HudOverlay + Vite HMR disposal
 ├── config/pondConfig.ts         # Single source of truth for all tunable constants & MoodPreset palettes
 ├── types/pond.ts                # Shared TS interfaces (MoodPreset, KoiVariety, Pellet, RippleImpulse, PondBounds)
 ├── core/PondEngine.ts           # 2-pass renderer, pointer raycasting, mood lerping, resize & visibility pause
@@ -43,7 +43,8 @@ src/
 │   └── BubbleSystem.ts          # Pooled translucent surface gulp bubbles (InstancedMesh)
 ├── audio/
 │   └── PondAudio.ts             # Zero-asset procedural Web Audio (ambient water hush, pellet plips, koi gulps)
-├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (fade-away hint, sound toggle, atmosphere & count popover)
+├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (fade-away hint, sound toggle, atmosphere, count & full-screen popover)
+├── ui/ImmersiveMode.ts          # Hides status bar & nav buttons: manifest `fullscreen` + gesture-driven Fullscreen API
 └── styles/main.css              # Mobile-first safe-area CSS, touch-action locks, matte dark-glass HUD
 ```
 

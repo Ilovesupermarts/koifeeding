@@ -18,16 +18,29 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 
 ## Current State (snapshot — keep this section updated)
 
-- **Last verified build:** 2026-12-20, `npm run build` ✅ (typecheck + Vite bundle + PWA `generateSW`, 14 precache entries ≈ 603 KiB).
+- **Last verified build:** 2026-12-20, `npm run build` ✅ (typecheck + Vite bundle + PWA `generateSW`, 14 precache entries ≈ 607 KiB).
 - **Deployment:** GitHub Pages via `.github/workflows/deploy-pages.yml`.
 - **Koi:** 10 pre-allocated (6–10 visible), `KOI_UNIT_LENGTH = 1.78` with bead eyes, opening mouth, barbels, fan fins & long forked caudal; 11 varieties in `KoiVariety` (`kohaku`, `showa`, `sanke`, `tancho`, `shiroUtsuri`, `shiroBekko`, `yamabuki`, `platinum`, `asagi`, `goshiki`, `kiUtsuri`).
 - **Feeding:** `approach` → `feed` (slow, head tilts up) → `eat` (pellet sucked into the upturned mouth, then swallowed) → `dive`. Pellets are only removed once inside the mouth.
 - **Pond bed:** `y = -POND_CONFIG.bedDepth` (`-2.65`).
+- **Immersive:** status bar & navigation buttons hidden while in use (manifest `display: fullscreen`; in-browser Fullscreen API on first tap, re-entered on next tap; *Full Screen* switch in the settings popover, hidden on iPhone Safari).
 - **Known gaps / ideas:** none recorded yet — add them here.
 
 ---
 
 ## Log
+
+### 2026-12-20 — Hide status bar & navigation buttons while in use  (Claude Code, branch `claude/eloquent-pasteur-jeel10`)
+- **What:** The phone's notification bar and navigation buttons are now hidden while the pond is in use.
+  - Installed PWA: the manifest uses `display: 'fullscreen'` (with `display_override: ['fullscreen', 'standalone']`), so Android launches it without system bars.
+  - In the browser: the first tap (or key press) enters full screen through the Fullscreen API with `navigationUI: 'hide'`. If the user leaves full screen with the back gesture, the next tap on the pond re-enters it.
+  - A new *Full Screen* on/off switch in the settings popover turns this off (remembered in `localStorage`). It is hidden where the browser has no element Fullscreen API (iPhone Safari).
+- **Files:** `src/ui/ImmersiveMode.ts` (new), `src/ui/HudOverlay.ts`, `src/main.ts`, `src/styles/main.css`, `vite.config.ts`, `docs/ARCHITECTURE.md`, `CLAUDE.md`, `GEMINI.md`.
+- **Contracts:** `HudOverlay` constructor now takes `(engine, immersive)`. Manifest `display` changed from `standalone` to `fullscreen`. Module map updated in CLAUDE.md/GEMINI.md.
+- **Verification:**
+  - `npm run build` ✅ (14 precache entries ≈ 607 KiB); manifest contains `display: fullscreen` and `display_override`.
+  - Headless Chromium as a Pixel 7 against `vite preview`: a pond tap enters full screen; after exiting, the next tap re-enters; the switch turns it off (and taps then leave it off) and back on; no page errors.
+- **Follow-ups:** Check on a real Android device (browser and installed PWA). Already-installed copies pick up the new manifest `display` only when Chrome refreshes the WebAPK, which can take a while or need a reinstall. iOS cannot hide its status bar from a web page.
 
 ### 2026-12-20 — Koi really eat: head-up suction feeding  (Claude Code, branch `claude/eager-dijkstra-30s1ue`)
 - **What:** Pellets used to vanish as soon as a koi's snout got within ~0.28 units, even while the koi was still under water. Now a koi actually eats:

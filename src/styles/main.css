@@ -256,3 +256,41 @@ body {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
+
+.hud-fs-row {
+  margin-top: 0.65rem;
+}
+
+/* Small on/off switch (Full Screen) */
+.hud-switch {
+  position: relative;
+  width: 40px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.06);
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.hud-switch__thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  transition: transform 0.2s ease, background-color 0.2s ease;
+}
+
+.hud-switch--on {
+  background: var(--glass-active);
+  border-color: rgba(226, 192, 122, 0.45);
+}
+
+.hud-switch--on .hud-switch__thumb {
+  transform: translateX(18px);
+  background: var(--accent-warm);
+}
