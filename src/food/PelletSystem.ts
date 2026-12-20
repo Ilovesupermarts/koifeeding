@@ -404,7 +404,7 @@ export class PelletSystem {
             p.skips === 0 &&
             horizSpeed >= cfg.skipMinHorizontalSpeed &&
             impactSpeed < horizSpeed * 1.18 &&
-            Math.random() < 0.52;
+            Math.random() < cfg.skipChance;
 
           if (shouldSkip) {
             p.skips++;

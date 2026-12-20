@@ -626,8 +626,19 @@ export class PondEngine {
           this.pellets.addSurfaceWave(splash.x, splash.z, 0.28, waveSpeed);
           this.audio.playPelletSplash(pan, 0.58);
         } else {
-          this.injectWorldSplash(splash.x, splash.z, 0.85 + energy * 0.3, 0.2 + energy * 0.16);
-          this.pellets.addSurfaceWave(splash.x, splash.z, 0.36 + energy * 0.46, waveSpeed);
+          const ps = POND_CONFIG.ripple.pelletSplash;
+          this.injectWorldSplash(
+            splash.x,
+            splash.z,
+            ps.size + energy * ps.sizePerEnergy,
+            ps.strength + energy * ps.strengthPerEnergy,
+          );
+          this.pellets.addSurfaceWave(
+            splash.x,
+            splash.z,
+            ps.surfaceWave + energy * ps.surfaceWavePerEnergy,
+            waveSpeed,
+          );
           this.foliage.applyTapImpulse(splash.x, splash.z, 0.25 + energy * 0.35);
           if (energy > 0.62) {
             this.bubbles.spawnSplashMicro(splash.x, splash.z, energy);

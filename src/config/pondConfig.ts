@@ -55,6 +55,19 @@ export const POND_CONFIG = {
       /** Converts splash strength into source displacement. */
       gain: 0.6,
     },
+    /**
+     * Pellet landing splash (a light pellet: a few faint, fine rings). `energy` (0.25–1.4)
+     * grows with impact speed. Koi gulps use their own, stronger values from KoiSystem.
+     */
+    pelletSplash: {
+      size: 0.6,
+      sizePerEnergy: 0.12,
+      strength: 0.085,
+      strengthPerEnergy: 0.06,
+      /** Analytical wave ring that rocks nearby floating pellets. */
+      surfaceWave: 0.16,
+      surfaceWavePerEnergy: 0.18,
+    },
     /** Converts the ripple height gradient into surface tilt (lower = flatter, subtler rings). */
     normalStrength: 0.21,
     /**
@@ -121,6 +134,12 @@ export const POND_CONFIG = {
     swallowHold: 0.32,
     /** Highest snout Y while feeding: the lips just touch the meniscus. */
     eatSnoutY: -0.012,
+    /**
+     * A koi only disturbs the surface (bow wave + tail ripples) when its snout is shallower than
+     * this. Deeper koi, even rushing ones, leave the surface still, so no ripples appear
+     * without something visibly touching the water.
+     */
+    surfaceWakeDepth: 0.14,
     /** Head-up pitch (radians) of each front spine segment (1..6) at full "looking up" to feed. */
     eatPitch: [1.0, 0.86, 0.62, 0.38, 0.18, 0.06],
     /** Soft personal space radius for natural jostling without hard clipping. */
@@ -158,6 +177,11 @@ export const POND_CONFIG = {
     waterQuadraticDrag: 2.6,
     /** Minimum horizontal speed (world units / s) required for a fast flicked pellet to skip once. */
     skipMinHorizontalSpeed: 3.8,
+    /**
+     * Chance that a fast, shallow flicked pellet skips once. Off: light, porous koi pellets
+     * don't skip like stones, and a skip leaves a ring where the pellet no longer is.
+     */
+    skipChance: 0,
     /** Minimum pointer travel in CSS pixels to classify a release as a flick instead of a tap. */
     flickMinDistancePx: 20,
     /** Hold duration (ms) at low speed before a press transitions into slow finger-in-water drag. */
