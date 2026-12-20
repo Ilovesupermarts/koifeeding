@@ -128,7 +128,7 @@ export class PondEngine {
     this.waterSpanZ = this.bounds.halfHeight * 2.15;
 
     // Initialize ripple solver first so we know whether HalfFloat FBOs are supported on this GPU.
-    this.ripples = new RippleSimulation(this.renderer);
+    this.ripples = new RippleSimulation(this.renderer, this.waterSpanX, this.waterSpanZ);
     const supportsHalfFloat = !this.ripples.isEncoded;
     const hdrType = supportsHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType;
 
@@ -163,6 +163,7 @@ export class PondEngine {
       this.waterSpanX,
       this.waterSpanZ,
       this.ripples.texture,
+      this.ripples.texelSize,
       this.ripples.isEncoded,
       this.targetMood,
     );
@@ -177,6 +178,7 @@ export class PondEngine {
       this.waterSpanZ,
       this.underwaterTarget.texture,
       this.ripples.texture,
+      this.ripples.texelSize,
       this.ripples.isEncoded,
       this.targetMood,
     );
@@ -324,6 +326,12 @@ export class PondEngine {
   private injectWorldRipple(worldX: number, worldZ: number, radius: number, strength: number): void {
     const { u, v } = this.worldToRippleUv(worldX, worldZ);
     this.ripples.addDrop(u, v, radius, strength);
+  }
+
+  /** Starts a pulsing splash source that radiates a natural train of rings. */
+  private injectWorldSplash(worldX: number, worldZ: number, size: number, strength: number): void {
+    const { u, v } = this.worldToRippleUv(worldX, worldZ);
+    this.ripples.addSplash(u, v, size, strength);
   }
 
   private triggerHaptic(ms: number): void {
@@ -509,6 +517,7 @@ export class PondEngine {
     this.bounds = this.computePondBounds(width / height);
     this.waterSpanX = this.bounds.halfWidth * 2.15;
     this.waterSpanZ = this.bounds.halfHeight * 2.15;
+    this.ripples.resize(this.renderer, this.waterSpanX, this.waterSpanZ);
     this.waterSurface.resize(this.waterSpanX, this.waterSpanZ);
     this.waterSurface.setUnderwaterTexture(this.underwaterTarget.texture);
     this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight, this.waterSpanX, this.waterSpanZ);
@@ -593,10 +602,9 @@ export class PondEngine {
     // 2. Step pellets (3D ballistic arcs, impact-scaled ripples, wave coupling & koi wake swirl).
     const koiPositions = this.koiSystem.getActivePositions();
     // Match the 9-point isotropic Laplacian wave speed (sqrt(0.3 * waveC2) texels per fixed step).
-    const rippleUvSpeed =
-      Math.sqrt(0.3 * POND_CONFIG.ripple.waveC2) /
-      (POND_CONFIG.ripple.resolution * POND_CONFIG.ripple.fixedStep);
-    const waveSpeed = ((this.waterSpanX + this.waterSpanZ) * 0.5) * rippleUvSpeed;
+    const waveSpeed =
+      (Math.sqrt(0.3 * POND_CONFIG.ripple.waveC2) * this.ripples.texelWorldSize) /
+      POND_CONFIG.ripple.fixedStep;
 
     this.pellets.update(
       dt,
@@ -614,13 +622,11 @@ export class PondEngine {
         );
 
         if (splash.isSkip) {
-          this.injectWorldRipple(splash.x, splash.z, 0.018, -0.17);
+          this.injectWorldSplash(splash.x, splash.z, 0.7, 0.17);
           this.pellets.addSurfaceWave(splash.x, splash.z, 0.28, waveSpeed);
           this.audio.playPelletSplash(pan, 0.58);
         } else {
-          const radius = 0.019 + energy * 0.007;
-          const strength = -(0.2 + energy * 0.16);
-          this.injectWorldRipple(splash.x, splash.z, radius, strength);
+          this.injectWorldSplash(splash.x, splash.z, 0.85 + energy * 0.3, 0.2 + energy * 0.16);
           this.pellets.addSurfaceWave(splash.x, splash.z, 0.36 + energy * 0.46, waveSpeed);
           this.foliage.applyTapImpulse(splash.x, splash.z, 0.25 + energy * 0.35);
           if (energy > 0.62) {
@@ -639,9 +645,12 @@ export class PondEngine {
       this.pellets.activePellets,
       (pelletId) => this.pellets.consume(pelletId),
       (wx, wz, radius, strength) => {
-        this.injectWorldRipple(wx, wz, radius, strength);
         if (Math.abs(strength) >= 0.12) {
+          // Gulps and tail flicks: a real splash with its own ring train.
+          this.injectWorldSplash(wx, wz, radius / 0.02, Math.abs(strength));
           this.pellets.addSurfaceWave(wx, wz, Math.min(Math.abs(strength) * 2.1, 0.55), waveSpeed);
+        } else {
+          this.injectWorldRipple(wx, wz, radius, strength);
         }
       },
       (gulp) => {

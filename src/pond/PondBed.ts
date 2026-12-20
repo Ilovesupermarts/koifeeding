@@ -25,6 +25,9 @@ const BED_FRAGMENT = /* glsl */ `
   uniform vec3 uSunColor;
   uniform vec3 uSunDir;
   uniform float uCausticStrength;
+  uniform float uCausticFocus;
+  uniform float uCausticGain;
+  uniform float uCausticDim;
   uniform vec2 uHalfSize;
   uniform sampler2D uRippleMap;
   uniform vec2 uRippleTexel;
@@ -140,14 +143,16 @@ const BED_FRAGMENT = /* glsl */ `
 
   // Computes convex wave-crest lensing from the live GPU ripple map at a projected UV.
   float rippleCausticSample(vec2 uv) {
-    vec2 tx = vec2(uRippleTexel.x * 1.6, 0.0);
-    vec2 ty = vec2(0.0, uRippleTexel.y * 1.6);
+    // Isotropic 9-point curvature (same weights as the solver) so thin, short-wavelength
+    // rings focus into round caustic lines instead of squarish grid-aligned ones.
+    vec2 tx = vec2(uRippleTexel.x * 1.2, 0.0);
+    vec2 ty = vec2(0.0, uRippleTexel.y * 1.2);
     float c = sampleRipple(uv);
-    float avg = 0.25 * (
-      sampleRipple(uv - tx) + sampleRipple(uv + tx) +
-      sampleRipple(uv - ty) + sampleRipple(uv + ty)
-    );
-    return c - avg;
+    float axial = sampleRipple(uv - tx) + sampleRipple(uv + tx) +
+                  sampleRipple(uv - ty) + sampleRipple(uv + ty);
+    float diag = sampleRipple(uv - tx - ty) + sampleRipple(uv + tx - ty) +
+                 sampleRipple(uv - tx + ty) + sampleRipple(uv + tx + ty);
+    return c - (0.20 * axial + 0.05 * diag);
   }
 
   void main() {
@@ -211,14 +216,17 @@ const BED_FRAGMENT = /* glsl */ `
       surfaceXZ.x / max(uWaterSpan.x, 0.1) + 0.5,
       0.5 - surfaceXZ.y / max(uWaterSpan.y, 0.1)
     );
-    vec2 rDisp = sunProj * uRippleTexel * 2.8;
+    // Ripple UV v runs toward world -Z, so flip the sun's Z when offsetting in ripple UV.
+    vec2 rDisp = vec2(sunProj.x, -sunProj.y) * uRippleTexel * 0.35;
     float lensR = rippleCausticSample(rUv + rDisp);
     float lensG = rippleCausticSample(rUv);
     float lensB = rippleCausticSample(rUv - rDisp);
 
-    // Convex wave crests focus bright golden-prism rings; troughs gently dim the stones below.
-    vec3 liveCaustic = max(vec3(0.0), vec3(lensR, lensG, lensB) * 18.0);
-    float liveDim = clamp(1.0 + min(0.0, lensG * 6.0), 0.84, 1.0);
+    // Lens focusing: convex crests concentrate sunlight into crisp bright lines on the stones;
+    // the light they gather leaves the wider gaps between them slightly dimmer.
+    vec3 focusGain = 1.0 / max(1.0 - vec3(lensR, lensG, lensB) * uCausticFocus, vec3(0.12)) - 1.0;
+    vec3 liveCaustic = clamp(focusGain, 0.0, 3.0) * uCausticGain;
+    float liveDim = 1.0 - clamp(-focusGain.g, 0.0, 1.0) * uCausticDim;
 
     float lightMask = 1.0 - bankShade * 0.45;
     vec3 totalCaustic = (ambientCaustic * 0.15 + liveCaustic * 0.85) * uSunColor * uCausticStrength * lightMask;
@@ -246,6 +254,7 @@ export class PondBed {
     waterSpanX: number,
     waterSpanZ: number,
     rippleTexture: THREE.Texture,
+    rippleTexel: THREE.Vector2,
     rippleEncoded: boolean,
     mood: MoodPreset,
   ) {
@@ -274,14 +283,13 @@ export class PondBed {
         uSunColor: { value: new THREE.Color(mood.sunColor) },
         uSunDir: { value: new THREE.Vector3(...mood.sunDirection).normalize() },
         uCausticStrength: { value: mood.causticStrength },
+        uCausticFocus: { value: POND_CONFIG.ripple.causticFocus },
+        uCausticGain: { value: POND_CONFIG.ripple.causticGain },
+        uCausticDim: { value: POND_CONFIG.ripple.causticDim },
         uHalfSize: { value: new THREE.Vector2(halfWidth, halfHeight) },
         uRippleMap: { value: rippleTexture },
-        uRippleTexel: {
-          value: new THREE.Vector2(
-            1 / POND_CONFIG.ripple.resolution,
-            1 / POND_CONFIG.ripple.resolution,
-          ),
-        },
+        // Shared by reference with RippleSimulation, which updates it in place on resize.
+        uRippleTexel: { value: rippleTexel },
         uRippleEncoded: { value: rippleEncoded ? 1.0 : 0.0 },
         uWaterSpan: { value: new THREE.Vector2(waterSpanX, waterSpanZ) },
       },

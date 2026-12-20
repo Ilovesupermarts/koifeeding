@@ -27,6 +27,11 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform float uRippleEncoded;
   uniform float uTime;
   uniform float uRefractionStrength;
+  uniform float uRippleNormalStrength;
+  uniform float uRingGlare;
+  uniform vec2 uRefractAspect;
+  uniform float uDispersionBase;
+  uniform float uDispersionRipple;
   uniform float uReflectionStrength;
   uniform float uGlitterStrength;
   uniform vec3 uSkyReflectColor;
@@ -108,7 +113,7 @@ const WATER_FRAGMENT = /* glsl */ `
   }
 
   void main() {
-    // 1. Sample 3x3 Scharr gradient from the 512x512 isotropic GPU wave solver.
+    // 1. Sample 3x3 Scharr gradient from the isotropic GPU wave solver (square texels in world space).
     vec2 tx = vec2(uRippleTexel.x, 0.0);
     vec2 ty = vec2(0.0, uRippleTexel.y);
 
@@ -122,11 +127,13 @@ const WATER_FRAGMENT = /* glsl */ `
     float hBL = sampleRipple(vUv - tx - ty);
     float hBR = sampleRipple(vUv + tx - ty);
 
-    // Rotationally invariant Scharr filter yields silky, perfectly circular concentric highlights.
+    // Rotationally invariant Scharr filter yields smooth circular concentric highlights.
+    // Gradients are the world-space normal tilt (-dh/dx, -dh/dz). Ripple UV v grows toward -Z
+    // (v = 0.5 - z / span), so -dh/dz = +dh/dv: the "up" (+v) samples come first in gy.
     float gx = (3.0 * hTL + 10.0 * hL + 3.0 * hBL) - (3.0 * hTR + 10.0 * hR + 3.0 * hBR);
-    float gy = (3.0 * hBL + 10.0 * hD + 3.0 * hBR) - (3.0 * hTL + 10.0 * hU + 3.0 * hTR);
+    float gy = (3.0 * hTL + 10.0 * hU + 3.0 * hTR) - (3.0 * hBL + 10.0 * hD + 3.0 * hBR);
 
-    vec2 rippleGrad = clamp(vec2(gx, gy) * 0.26, vec2(-0.90), vec2(0.90));
+    vec2 rippleGrad = clamp(vec2(gx, gy) * uRippleNormalStrength, vec2(-0.6), vec2(0.6));
     vec2 mesoGrad = mesoBreezeGrad(vWorldPos.xz, uTime);
     vec2 capGrad = capillaryGrad(vWorldPos.xz, uTime);
 
@@ -144,9 +151,11 @@ const WATER_FRAGMENT = /* glsl */ `
     float waveCurv = (0.20 * (hL + hR + hD + hU) + 0.05 * (hTL + hTR + hBL + hBR)) - hC;
 
     // 2. Chromatic-dispersion optical refraction of the linear HDR underwater pond pass.
-    //    Calm water stays razor sharp; steep ripple crests bend R/G/B slightly like crystal glass.
-    vec2 baseRefract = macroNormal.xz * uRefractionStrength;
-    float dispersion = 0.04 + smoothstep(0.03, 0.42, rippleSlope) * 0.14;
+    //    A view ray entering a tilted surface bends against the normal's tilt, so the floor is
+    //    sampled at -normal.xz in world space. Screen up is world -Z, hence (-n.x, +n.z) on screen.
+    //    uRefractAspect keeps the shift the same world length on both screen axes (round rings).
+    vec2 baseRefract = vec2(-macroNormal.x, macroNormal.z) * uRefractAspect * uRefractionStrength;
+    float dispersion = uDispersionBase + smoothstep(0.03, 0.42, rippleSlope) * uDispersionRipple;
     vec2 uvR = clamp(vScreenUv + baseRefract * (1.0 + dispersion), 0.001, 0.999);
     vec2 uvG = clamp(vScreenUv + baseRefract, 0.001, 0.999);
     vec2 uvB = clamp(vScreenUv + baseRefract * (1.0 - dispersion), 0.001, 0.999);
@@ -158,7 +167,7 @@ const WATER_FRAGMENT = /* glsl */ `
     );
 
     // Physical optical wave-crest focusing & lensing modulation.
-    float lensing = 1.0 + clamp(waveCurv * 2.8, -0.15, 0.25);
+    float lensing = 1.0 + clamp(waveCurv * 1.6, -0.08, 0.12);
     underwater *= lensing;
 
     // 3. True 3D perspective Fresnel mirror reflection of sunlit sky, clouds & Japanese garden canopy.
@@ -180,18 +189,19 @@ const WATER_FRAGMENT = /* glsl */ `
     vec3 canopyTint = mix(uCanopyReflectColor, uSunColor * 0.52, envSample.g * 0.42);
     vec3 envColor = mix(canopyTint, skyTint, envSample.r);
 
-    // Clear glassy reflection that keeps koi vivid while mirroring bright sky cleanly along ripples.
-    float rippleMirrorBoost = smoothstep(0.015, 0.34, rippleSlope) * 0.48
-                            + smoothstep(0.020, 0.14, totalSlope) * 0.09;
+    // Clear glassy reflection. Seen from straight above, Fresnel keeps water mostly transparent;
+    // only a faint extra sky sheen rides on ripple walls (a strong boost paints rings as white tubes).
+    float rippleMirrorBoost = smoothstep(0.03, 0.40, rippleSlope) * 0.16
+                            + smoothstep(0.020, 0.14, totalSlope) * 0.05;
     float reflFactor = clamp((0.055 + fresnel * 1.40 + rippleMirrorBoost) * uReflectionStrength, 0.0, 0.46);
 
     // 4. Translucent subsurface water scatter (luminous jade/aqua glow inside backlit ripple crests).
     float canopyLightMask = 0.36 + 0.64 * envSample.r;
     vec3 sssHalf = normalize(sunDir + macroNormal * 0.52);
     float sssForward = pow(clamp(dot(viewDir, -sssHalf), 0.0, 1.0), 2.5);
-    float crestEnergy = clamp(hC * 3.0 + rippleSlope * 0.95, 0.0, 1.0);
+    float crestEnergy = clamp(hC * 1.2 + rippleSlope * 0.35, 0.0, 1.0);
     vec3 sssColor = mix(uWaterDeepColor, uWaterShallowColor, 0.80) * uSunColor;
-    vec3 subsurface = sssColor * (0.03 + sssForward * 0.18 + crestEnergy * 0.24) * canopyLightMask;
+    vec3 subsurface = sssColor * (0.03 + sssForward * 0.18 + crestEnergy * 0.07) * canopyLightMask;
 
     // 5. Continuous wave-physics GGX liquid sheen + curved wave-crest HDR sun glitter!
     //    Every glint follows real tilted capillary ridges and concentric ripple walls — never static dots.
@@ -203,7 +213,7 @@ const WATER_FRAGMENT = /* glsl */ `
     // Silky curved liquid specular ribbons hugging every concentric ripple crest and koi wake.
     float ggxRippleRibbon = ggxDistribution(ndothMicro, 0.052) * 0.024;
     float ggxSoftSheen    = ggxDistribution(ndothMacro, 0.160) * 0.014;
-    float rippleSpecGain  = 0.22 + smoothstep(0.010, 0.32, rippleSlope) * 3.20;
+    float rippleSpecGain  = 0.22 + smoothstep(0.010, 0.32, rippleSlope) * 1.60;
     vec3 liquidSpec = uSunColor * min(2.8, (ggxRippleRibbon + ggxSoftSheen) * rippleSpecGain * canopyLightMask);
 
     // Razor-sharp continuous capillary diamond glints (HDR spikes > 1.1 trigger selective optical bloom!).
@@ -215,7 +225,7 @@ const WATER_FRAGMENT = /* glsl */ `
     ) * cos(
       dot(vWorldPos.xz, vec2(-8.9, -12.1)) - uTime * 2.7
     );
-    float glitterMask = (0.28 + smoothstep(0.012, 0.28, rippleSlope) * 2.40 + smoothstep(0.03, 0.16, totalSlope) * 0.65)
+    float glitterMask = (0.28 + smoothstep(0.012, 0.28, rippleSlope) * 0.90 + smoothstep(0.03, 0.16, totalSlope) * 0.65)
                       * canopyLightMask
                       * uGlitterStrength;
     vec3 sparkleTint = mix(uSunColor, vec3(1.0, 0.99, 0.95), 0.42);
@@ -223,11 +233,20 @@ const WATER_FRAGMENT = /* glsl */ `
 
     // Subtle crisp aerated meniscus highlight on energetic splashes and feeding gulps.
     float crestMeniscus = smoothstep(0.22, 0.65, rippleSlope) * clamp(-waveCurv * 6.5 + 0.45, 0.0, 1.0);
-    vec3 meniscusRim = mix(uSkyReflectColor, uSunColor, 0.52) * crestMeniscus * 0.30 * canopyLightMask;
+    vec3 meniscusRim = mix(uSkyReflectColor, uSunColor, 0.52) * crestMeniscus * 0.08 * canopyLightMask;
+
+    // Ring walls facing the bright sky (toward the sun side) catch a thin band of sky glare,
+    // the opposite walls mirror the darker canopy: rings read as smooth rounded ridges.
+    vec2 glareDir = normalize(uSunDir.xz + vec2(0.0001));
+    float wallFacing = dot(rippleGrad, glareDir);
+    float glareLight = smoothstep(0.035, 0.16, wallFacing);
+    float glareShade = smoothstep(0.035, 0.16, -wallFacing);
+    vec3 ringGlare = mix(uSkyReflectColor, uSunColor, 0.35) * glareLight * uRingGlare * canopyLightMask;
 
     // 6. Final linear HDR composite (tone-mapped & gamma-encoded in OutputPass).
     vec3 color = mix(underwater + subsurface, envColor, reflFactor);
-    color += liquidSpec + diamondGlitter + meniscusRim;
+    color *= 1.0 - glareShade * 0.22 * uRingGlare;
+    color += liquidSpec + diamondGlitter + meniscusRim + ringGlare;
 
     gl_FragColor = vec4(color, 1.0);
   }
@@ -250,6 +269,7 @@ export class WaterSurface {
     height: number,
     underwaterTexture: THREE.Texture,
     rippleTexture: THREE.Texture,
+    rippleTexel: THREE.Vector2,
     rippleEncoded: boolean,
     mood: MoodPreset,
   ) {
@@ -265,15 +285,16 @@ export class WaterSurface {
         uUnderwaterMap: { value: underwaterTexture },
         uRippleMap: { value: rippleTexture },
         uEnvReflectMap: { value: this.envReflectTexture },
-        uRippleTexel: {
-          value: new THREE.Vector2(
-            1 / POND_CONFIG.ripple.resolution,
-            1 / POND_CONFIG.ripple.resolution,
-          ),
-        },
+        // Shared by reference with RippleSimulation, which updates it in place on resize.
+        uRippleTexel: { value: rippleTexel },
         uRippleEncoded: { value: rippleEncoded ? 1.0 : 0.0 },
         uTime: { value: 0 },
         uRefractionStrength: { value: POND_CONFIG.ripple.refractionStrength },
+        uRippleNormalStrength: { value: POND_CONFIG.ripple.normalStrength },
+        uRingGlare: { value: POND_CONFIG.ripple.ringGlare },
+        uRefractAspect: { value: WaterSurface.refractAspect(width, height, new THREE.Vector2()) },
+        uDispersionBase: { value: POND_CONFIG.ripple.dispersionBase },
+        uDispersionRipple: { value: POND_CONFIG.ripple.dispersionRipple },
         uReflectionStrength: { value: mood.reflectionStrength },
         uGlitterStrength: { value: mood.glitterStrength },
         uSkyReflectColor: { value: new THREE.Color(mood.skyReflectColor) },
@@ -296,6 +317,16 @@ export class WaterSurface {
     const nextGeo = new THREE.PlaneGeometry(width, height, 1, 1);
     nextGeo.rotateX(-Math.PI / 2);
     this.mesh.geometry = nextGeo;
+    WaterSurface.refractAspect(width, height, this.material.uniforms.uRefractAspect.value as THREE.Vector2);
+  }
+
+  /**
+   * Screen-UV scale that turns a world-space refraction shift into equal on-screen lengths on
+   * both axes. The water plane has the screen's aspect, so its span ratio is the screen's.
+   */
+  private static refractAspect(width: number, height: number, out: THREE.Vector2): THREE.Vector2 {
+    const shorter = Math.min(width, height);
+    return out.set(shorter / Math.max(width, 0.001), shorter / Math.max(height, 0.001));
   }
 
   public setUnderwaterTexture(texture: THREE.Texture): void {
