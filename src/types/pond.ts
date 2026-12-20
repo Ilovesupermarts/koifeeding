@@ -60,6 +60,16 @@ export interface Pellet {
   airHeight: number;
   /** Vertical speed while airborne. */
   airVelocity: number;
+  /** Vertical offset from equilibrium surface height for damped buoyancy bobbing. */
+  bobOffset: number;
+  /** Vertical velocity for damped spring buoyancy after water entry. */
+  bobVelocity: number;
+  /** Number of shallow water skips already performed during a fast flick throw. */
+  skips: number;
+  /** 3D orientation (pitch, yaw, roll) for airborne tumbling and surface wave rocking. */
+  rotation: THREE.Vector3;
+  /** 3D angular velocity (rad/s) for airborne tumbling and surface spin. */
+  angularVelocity: THREE.Vector3;
   /** True once pellet has splashed onto the water surface. */
   landed: boolean;
   /** Seconds elapsed since landing. */
@@ -74,6 +84,18 @@ export interface Pellet {
   capturedBy: number | null;
   /** Suction progress 0 (floating) -> 1 (inside the mouth); the pellet shrinks and dips as it rises. */
   swallow: number;
+}
+
+/** Event emitted whenever an airborne pellet strikes or skips on the water surface. */
+export interface PelletSplashEvent {
+  readonly x: number;
+  readonly z: number;
+  /** Vertical impact speed (world units / sec). */
+  readonly impactSpeed: number;
+  /** Horizontal speed at impact (world units / sec). */
+  readonly horizontalSpeed: number;
+  /** True if the pellet skipped lightly across the meniscus instead of settling immediately. */
+  readonly isSkip: boolean;
 }
 
 /** Queued ripple impulse injected into the GPU wave simulation on the next tick. */

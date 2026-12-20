@@ -10,12 +10,17 @@ Each `requestAnimationFrame` executes two phases:
 
 1. **`stepSimulation(dt)`**
    - Smoothly interpolates active lighting `MoodPreset` across `PondBed`, `KoiSystem`, `WaterSurface`, and Three.js lights.
-   - Steps `PelletSystem.update()`: integrates airborne drops; on landing (`airHeight <= 0`), triggers a ripple impulse (`-0.22`) and `PondAudio.playPelletSplash()`.
-   - Steps `KoiSystem.update()`: updates koi AI, steering, depth glide, spine phase, pond-bed shadows, surface wakes, and pellet consumption (`BubbleSystem.spawnGulpBurst()` + `PondAudio.playKoiGulp()`).
+   - Steps `PelletSystem.update()`: integrates 3D ballistic arcs (gravity, air drag, tumbling, lily-pad ricochets, shallow skips), damped buoyancy springs, capillary & expanding surface-wave coupling, koi wake swirl, and pairwise pellet collisions/meniscus clustering. On water impact or skip, injects impact-scaled ripples into `RippleSimulation`, registers expanding surface wave rings, spawns occasional splash micro-bubbles, nudges nearby foliage, and plays impact-scaled `PondAudio.playPelletSplash()`.
+   - Steps `KoiSystem.update()`: updates koi AI, steering, depth glide, spine phase, pond-bed shadows, surface wakes, and pellet consumption (`BubbleSystem.spawnGulpBurst()` + `PelletSystem.addSurfaceWave()` + `PondAudio.playKoiGulp()`).
    - Steps `PondFoliage.update()`, `BubbleSystem.update()`, `PondBed.update()`, and fixed-timestep `RippleSimulation.update()`.
 2. **`renderFrame()`**
    - **Pass 1:** Renders `underwaterScene` into `underwaterTarget` (`WebGLRenderTarget`).
-   - **Pass 2:** Renders `surfaceScene` to the screen framebuffer. `WaterSurface` samples `underwaterTarget.texture` displaced by live normals from `RippleSimulation.texture`.
+   - **Pass 2:** Renders `surfaceScene` to the screen framebuffer. `WaterSurface` samples `underwaterTarget.texture` displaced by live normals from `RippleSimulation.texture`, followed by `PelletSystem.shadowMesh`, `PondFoliage.surfaceGroup`, `PelletSystem.mesh`, and `BubbleSystem.mesh`.
+
+Pointer gestures (`PondEngine`):
+- **Tap** (`< 20 px` travel): tosses a 3–6 pellet cluster in a short natural airborne arc onto the tap spot; landing pellets generate the ripples.
+- **Flick** (`>= 20 px` travel released before slow-drag mode): calls `flickFeed(...)` to launch 4–8 pellets further across the pond in the flick direction, scaling throw distance, arc height, and scatter fan with flick length (plus a slight release-speed bonus).
+- **Slow drag** (held `>= 580 ms` while moving slowly `< 240 px/s` after `>= 18 px`): trails gentle finger wakes and drops single pellets along the path.
 
 Mobile battery protections:
 - Pixel ratio capped at `POND_CONFIG.maxPixelRatio` (`2.0`).
@@ -27,7 +32,7 @@ Mobile battery protections:
 
 ### `RippleSimulation` (`src/water/RippleSimulation.ts`)
 GPU 2D wave-equation solver (`h_next = (2 * avg(neighbors) - h_prev) * damping`) using two `384×384` ping-pong render targets.
-- `addDrop(u, v, radius, strength)` — Enqueues a wave impulse in water UV coordinates `[0..1]`. Up to `20` impulses are injected per `1/60 s` fixed step.
+- `addDrop(u, v, radius, strength)` — Enqueues a wave impulse in water UV coordinates `[0..1]`. Up to `28` impulses are injected per `1/60 s` fixed step.
 - `update(renderer, deltaSeconds)` — Advances up to 3 fixed steps per frame.
 - `clear(renderer)` — Resets both ping-pong buffers to calm water.
 - `isEncoded` — `true` if the WebGL context fell back from `HalfFloatType` to biased `UnsignedByteType`.
@@ -59,21 +64,24 @@ Pre-allocates 10 koi (6–10 visible) distributed across **3 distinct depth tier
 Public methods: `setCount(n)`, `getActivePositions()`, `update(...)`, `applyMood(mood, lerp)`, `dispose()`.
 
 ### `PelletSystem` (`src/food/PelletSystem.ts`)
-Single `InstancedMesh` (capacity `90`) for toasted-tan floating food pellets.
-- `scatter(worldX, worldZ, count?)` — Spawns 3–6 pellets (or `1` during finger drag) with staggered `airHeight` so splashes ripple sequentially over ~70–210 ms.
+Paired `InstancedMesh`es (capacity `90`): toasted-tan floating food pellets (`mesh`, `renderOrder = 14`) and sun-offset soft water-surface shadows (`shadowMesh`, `renderOrder = 11`, custom instanced alpha shader so airborne height reads cleanly from above). Constructed with `new PelletSystem(mood)`.
+- `scatter(worldX, worldZ, count?)` — Spawns 3–6 pellets (or `1` during slow drag) with short 3D ballistic arcs and tumbling.
+- `flick(startX, startZ, releaseX, releaseZ, releaseSpeedWorld, bounds, count?)` — Launches 4–8 pellets along the flick direction; throw distance, arc apex, and lateral fan scale with flick length (with analytical air-drag targeting, bank-safe clamping, and occasional shallow water skips on fast low throws).
+- `addSurfaceWave(worldX, worldZ, strength, speed?)` — Registers an expanding analytical wave ring (24-slot pool synced to GPU ripple CFL speed) so passing splash/gulp/wake ripples lift, tilt, and push nearby floating pellets.
+- `update(dt, elapsedTime, bounds, waveSpeed, koiPositions, lilyPads, onSplash)` — Steps 3D ballistics, lily-pad rim ricochets/deflection, water-entry plunge & damped spring buoyancy, horizontal surface skid with linear+quadratic drag, capillary breeze + ring wave coupling, koi flank wake swirl, and pairwise soft collisions + delicate meniscus clustering; emits `PelletSplashEvent` on each skip/landing.
 - `consume(pelletId)` — Removes a pellet once a koi has swallowed it.
-- Pellets with `capturedBy !== null` are held in a koi's suction: no drift, aging, or recycling; `KoiSystem` drives their position into the mouth and their `swallow` progress (render scale shrinks by `1 - 0.6·swallow²`).
-- The pellet `InstancedMesh` (and the bubble mesh) set `frustumCulled = false`, because three.js caches an instanced bounding sphere computed while the mesh is still empty.
-- Uneaten pellets drift slowly on subtle circular pond currents, soak/swell slightly, and dissolve after `42 s`.
+- Pellets with `capturedBy !== null` are held in a koi's suction: no drift, aging, or recycling; `KoiSystem` drives their position into the mouth and their `swallow` progress (render scale shrinks by `1 - 0.6·swallow²`, shadow fades out).
+- Both pellet `InstancedMesh`es (and the bubble mesh) set `frustumCulled = false`, because three.js caches an instanced bounding sphere computed while the mesh is still empty.
+- Uneaten pellets drift on shifting pond currents, soak/swell slightly, and dissolve after `42 s`.
 
 ### `PondFoliage` (`src/foliage/PondFoliage.ts`)
 Splits rendering into `surfaceGroup` (Pass 2, crisp on top of water) and `shadowGroup` (Pass 1, refracted on pond bed):
-- **Lily pads (`8`):** Edge-clustered with cupped rims, procedural V-notch radial venation textures, two water-lily flowers, and damped spring stem tethers.
-- **Autumn leaves (`5` ginkgo + `6` momiji):** Procedurally painted fan-shaped golden ginkgo and 7-lobed crimson/amber maple leaves drifting along slow toroidal pond eddies and nudged by taps/koi wakes.
+- **Lily pads (`8`):** Edge-clustered with cupped rims, procedural V-notch radial venation textures, two water-lily flowers, damped spring stem tethers, and zero-allocation `getLilyPadColliders()` for pellet rim deflection.
+- **Autumn leaves (`5` ginkgo + `6` momiji):** Procedurally painted fan-shaped golden ginkgo and 7-lobed crimson/amber maple leaves drifting along slow toroidal pond eddies and nudged by taps, splashes (`applyTapImpulse(x, z, intensity)`), and koi wakes.
 
 ### `BubbleSystem` (`src/effects/BubbleSystem.ts`) & `PondAudio` (`src/audio/PondAudio.ts`)
-- `BubbleSystem.spawnGulpBurst(x, z, intensity)` — Spawns 3–6 pooled translucent ring bubbles that swell and pop in `0.75–1.9 s`.
-- `PondAudio` — Web Audio synthesizer unlocked on first pointer gesture (`unlock()`). Generates looping pink-noise ambient garden water hush, upward-chirp water droplet *plips* (`playPelletSplash`), and resonant bubble-cavity + filtered splash *gulps* (`playKoiGulp`) with stereo panning based on pond X coordinate.
+- `BubbleSystem.spawnGulpBurst(x, z, intensity)` — Spawns 5–9 pooled translucent ring bubbles on koi gulps; `spawnSplashMicro(x, z, intensity)` adds 1–2 fleeting micro-bubbles on energetic flick landings.
+- `PondAudio` — Web Audio synthesizer unlocked on first pointer gesture (`unlock()`). Generates looping pink-noise ambient garden water hush, impact-scaled upward-chirp water droplet *plips* (`playPelletSplash(panX, intensity)`), and resonant bubble-cavity + filtered splash *gulps* (`playKoiGulp`) with stereo panning based on pond X coordinate.
 
 ### `ImmersiveMode` (`src/ui/ImmersiveMode.ts`)
 Hides the phone's status (notification) bar and system navigation buttons while the pond is in use.

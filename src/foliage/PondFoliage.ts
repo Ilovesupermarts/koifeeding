@@ -44,6 +44,7 @@ export class PondFoliage {
   public readonly shadowGroup = new THREE.Group();
 
   private readonly lilyPads: LilyPadItem[] = [];
+  private readonly lilyPadColliders: Array<{ x: number; z: number; radius: number }> = [];
   private readonly leaves: DriftingLeafItem[] = [];
   private readonly disposableTextures: THREE.Texture[] = [];
   private readonly disposableMaterials: THREE.Material[] = [];
@@ -58,14 +59,19 @@ export class PondFoliage {
     this.buildAutumnLeaves(bounds);
   }
 
-  /** Gently nudges nearby drifting leaves and rocks lily pads when the user taps the water. */
-  public applyTapImpulse(worldX: number, worldZ: number): void {
+  /** Zero-allocation read-only positions and radii of floating lily pads for pellet deflection. */
+  public getLilyPadColliders(): ReadonlyArray<{ x: number; z: number; radius: number }> {
+    return this.lilyPadColliders;
+  }
+
+  /** Gently nudges nearby drifting leaves and rocks lily pads when water is disturbed. */
+  public applyTapImpulse(worldX: number, worldZ: number, intensity = 1): void {
     for (const leaf of this.leaves) {
       const dx = leaf.position.x - worldX;
       const dz = leaf.position.y - worldZ;
       const dist = Math.hypot(dx, dz);
       if (dist > 0.05 && dist < 1.8) {
-        const strength = (1 - dist / 1.8) * 0.42;
+        const strength = (1 - dist / 1.8) * 0.42 * intensity;
         leaf.velocity.x += (dx / dist) * strength;
         leaf.velocity.y += (dz / dist) * strength;
       }
@@ -78,7 +84,7 @@ export class PondFoliage {
       const dz = pz - worldZ;
       const dist = Math.hypot(dx, dz);
       if (dist > 0.05 && dist < 1.6) {
-        const push = (1 - dist / 1.6) * 0.16;
+        const push = (1 - dist / 1.6) * 0.16 * intensity;
         pad.velX += (dx / dist) * push;
         pad.velZ += (dz / dist) * push;
       }
@@ -96,7 +102,8 @@ export class PondFoliage {
     const bedShadowY = -bounds.bedDepth + 0.09;
 
     // 1. Update tethered floating lily pads (spring back gently to their submerged stem anchor).
-    for (const pad of this.lilyPads) {
+    for (let idx = 0; idx < this.lilyPads.length; idx++) {
+      const pad = this.lilyPads[idx];
       for (const koi of koiPositions) {
         if (koi.y < -0.55) continue;
         const px = pad.anchorX + pad.offsetX;
@@ -125,6 +132,11 @@ export class PondFoliage {
       pad.mesh.rotation.y = pad.baseRotation + Math.sin(elapsedTime * 0.32 + pad.phase) * 0.05;
       pad.mesh.rotation.x = Math.sin(elapsedTime * 1.1 + pad.phase) * 0.025 + pad.velZ * 0.14;
       pad.mesh.rotation.z = Math.cos(elapsedTime * 0.95 + pad.phase) * 0.025 - pad.velX * 0.14;
+
+      if (this.lilyPadColliders[idx]) {
+        this.lilyPadColliders[idx].x = x;
+        this.lilyPadColliders[idx].z = z;
+      }
 
       pad.shadowMesh.position.set(
         x + this.sunOffsetX * bounds.bedDepth * 0.36,
@@ -291,6 +303,11 @@ export class PondFoliage {
         offsetZ: 0,
         velX: 0,
         velZ: 0,
+      });
+      this.lilyPadColliders.push({
+        x: anchorX,
+        z: anchorZ,
+        radius: 0.54 * c.scale,
       });
     }
   }

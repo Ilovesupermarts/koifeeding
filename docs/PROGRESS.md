@@ -18,9 +18,10 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 
 ## Current State (snapshot — keep this section updated)
 
-- **Last verified build:** 2026-12-20, `npm run build` ✅ (typecheck + Vite bundle + PWA `generateSW`, 14 precache entries ≈ 607 KiB).
+- **Last verified build:** 2026-12-20, `npm run build` ✅ (typecheck + Vite bundle + PWA `generateSW`, 14 precache entries ≈ 619 KiB).
 - **Deployment:** GitHub Pages via `.github/workflows/deploy-pages.yml`.
 - **Koi:** 10 pre-allocated (6–10 visible), `KOI_UNIT_LENGTH = 1.78` with bead eyes, opening mouth, barbels, fan fins & long forked caudal; 11 varieties in `KoiVariety` (`kohaku`, `showa`, `sanke`, `tancho`, `shiroUtsuri`, `shiroBekko`, `yamabuki`, `platinum`, `asagi`, `goshiki`, `kiUtsuri`).
+- **Feed & gestures:** Tap (short airborne toss), **Flick** (throws 4–8 pellets further across the pond proportional to flick length with 3D ballistics, air drag, tumbling, airborne drop shadows, and occasional shallow water skips), or slow drag (finger wake + single-pellet trail). Floating pellets plunge & bob via damped spring buoyancy, skid on water entry with quadratic drag, ride passing splash/gulp/wake wave rings & capillary waves, swirl in koi wakes, deflect off lily pads, and separate softly on contact.
 - **Feeding:** `approach` → `feed` (slow, head tilts up) → `eat` (pellet sucked into the upturned mouth, then swallowed) → `dive`. Pellets are only removed once inside the mouth.
 - **Pond bed:** `y = -POND_CONFIG.bedDepth` (`-2.65`).
 - **Immersive:** status bar & navigation buttons hidden while in use (manifest `display: fullscreen`; in-browser Fullscreen API on first tap, re-entered on next tap; *Full Screen* switch in the settings popover, hidden on iPhone Safari).
@@ -29,6 +30,19 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 ---
 
 ## Log
+
+### 2026-12-20 — Real-world feed physics & length-scaled flick throwing  (Gemini, branch `gemini/feed-physics-flick`)
+- **What:** Replaced static vertical pellet drops with physical 3D feed behavior and added a flick-to-throw gesture:
+  - **Flick gesture (`PondEngine` + `PelletSystem.flick`):** Swiping and releasing (`>= 20 px`) launches 4–8 pellets along the flick direction; throw distance, arc apex, and lateral hand-toss fan scale with flick length (with a slight release-speed bonus and bank-safe clamping). Quick taps (`< 20 px`) toss a gentle 3–6 pellet cluster; slow holds (`>= 580 ms` after `>= 18 px` at low speed) still enter finger-in-water drag mode. Updated the initial Zen hint to "Tap or flick to scatter feed".
+  - **Airborne 3D ballistics & drop shadows:** True 3D projectile arcs with gravity (`12.6`), horizontal aerodynamic drag (`0.38`), 3D tumbling, bank ricochets, lily-pad rim bounces, and sun-offset soft water-surface shadows (`PelletSystem.shadowMesh`) so flight height reads clearly from the top-down camera. Fast low flicked pellets occasionally skip once across the meniscus.
+  - **Landing ripples & splash response:** Every pellet landing or skip injects a crisp impact-scaled concentric ripple into `RippleSimulation`, emits an expanding analytical surface wave ring, nudges nearby foliage, spawns fleeting micro-bubbles on energetic impacts, and plays impact-scaled droplet plips (`PondAudio.playPelletSplash`).
+  - **Living floating physics:** Water entry now plunges and settles via a damped buoyancy spring plus residual forward skid with linear + quadratic hydrodynamic drag. Floating pellets bob and rock on capillary breeze waves and GPU-speed-matched expanding wave rings (from splashes, koi gulps, and surface wakes), swirl gently in shallow koi wakes, slide around lily pads, softly bounce apart on collision, and exhibit subtle Cheerios-effect meniscus clustering on calm water.
+- **Files:** `src/food/PelletSystem.ts`, `src/core/PondEngine.ts`, `src/config/pondConfig.ts`, `src/types/pond.ts`, `src/foliage/PondFoliage.ts`, `src/effects/BubbleSystem.ts`, `src/audio/PondAudio.ts`, `src/ui/HudOverlay.ts`, `docs/ARCHITECTURE.md`, `CLAUDE.md`, `GEMINI.md`, `docs/PROGRESS.md`.
+- **Contracts:** `PelletSystem` constructor now takes `(mood: MoodPreset)`, exposes `shadowMesh` (`renderOrder = 11`, mounted in Pass 2 `surfaceScene`, `frustumCulled = false`), adds `flick()` and `addSurfaceWave()`, and updates `update()` signature to emit `PelletSplashEvent` with wave/koi/lily-pad inputs. `Pellet` adds `bobOffset`, `bobVelocity`, `skips`, `rotation`, `angularVelocity`; new `PelletSplashEvent` type. `PondEngine` adds `flickFeed()`. `PondFoliage` exposes `getLilyPadColliders()` and intensity-scaled `applyTapImpulse()`. `BubbleSystem` adds `spawnSplashMicro()`. `PondAudio.playPelletSplash()` accepts optional `intensity`. Updated `docs/ARCHITECTURE.md`, `GEMINI.md`, and `CLAUDE.md`.
+- **Verification:**
+  - `npm run build` ✅ (strict `tsc --noEmit` + Vite production bundle + PWA `generateSW`, 14 precache entries ≈ 619 KiB).
+  - Live headless browser verification against `vite preview` (1280×712): zero console/page errors; confirmed updated hint, tap scatter & dismissal, proportional throw distance from short (180 px) to long (250–500 px) flicks, concentric landing ripples, surface pellet bobbing/drifting, and koi turning to eat landed pellets.
+- **Follow-ups:** Test flick feel, throw distance gain (`flickLengthGain`), and shallow-skip frequency on a physical mobile touch screen (portrait & landscape) and tune in `POND_CONFIG.pellets` if needed.
 
 ### 2026-12-20 — Hide status bar & navigation buttons while in use  (Claude Code, branch `claude/eloquent-pasteur-jeel10`)
 - **What:** The phone's notification bar and navigation buttons are now hidden while the pond is in use.

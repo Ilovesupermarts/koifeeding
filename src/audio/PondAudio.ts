@@ -62,26 +62,29 @@ export class PondAudio {
   }
 
   /** Soft water droplet "plip" when a pellet hits the pond surface. */
-  public playPelletSplash(panX = 0): void {
+  public playPelletSplash(panX = 0, intensity = 1): void {
     if (this.muted || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
 
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
+    const clamped = Math.max(0.45, Math.min(intensity, 1.55));
 
     // Upward resonant chirp simulates the air cavity collapse of a tiny water drop.
-    const startFreq = 460 + Math.random() * 260;
+    // Faster impacts create a slightly deeper, fuller air cavity; tiny skips sound crisp and high.
+    const startFreq = (480 + Math.random() * 240) / (0.85 + clamped * 0.18);
     osc.type = 'sine';
     osc.frequency.setValueAtTime(startFreq, now);
-    osc.frequency.exponentialRampToValueAtTime(startFreq * 2.15, now + 0.055);
+    osc.frequency.exponentialRampToValueAtTime(startFreq * (2.05 + clamped * 0.12), now + 0.058);
 
+    const peakGain = 0.068 * clamped;
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.075, now + 0.006);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.085);
+    gain.gain.linearRampToValueAtTime(peakGain, now + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08 + clamped * 0.015);
 
     this.connectWithPan(osc, gain, panX);
     osc.start(now);
-    osc.stop(now + 0.09);
+    osc.stop(now + 0.11);
   }
 
   /** Warm, resonant muffled water "bloop / gulp" when a koi eats at the surface. */
