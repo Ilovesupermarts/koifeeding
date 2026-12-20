@@ -55,6 +55,10 @@ interface KoiAgent {
   burstActive: boolean;
   swimEffort: number;
   finFold: number;
+  /** Smoothed mouth opening (0 closed .. 1 wide gulp) driving `uMouthOpen`. */
+  mouthOpen: number;
+  /** Extra mouth gape that spikes on each gulp and decays while diving away. */
+  gulpPulse: number;
 
   wanderAngle: number;
   wanderTimer: number;
@@ -239,6 +243,8 @@ export class KoiSystem {
       let desiredSpeed = koi.baseCruiseSpeed * (koi.burstActive ? 1.18 : 0.72);
       let desiredEffort = koi.burstActive ? 0.82 : 0.34;
       const isRushing = (koi.state === 'approach' || koi.state === 'feed') && targetPellet !== null;
+      // Gentle breathing mouth motion while cruising; rhythmic suction gulps when closing on food.
+      let mouthTarget = Math.pow(Math.max(0, Math.sin(elapsedTime * 1.25 + koi.id * 2.3)), 6) * 0.16;
 
       if (isRushing && targetPellet) {
         const dx = targetPellet.position.x - snout.x;
@@ -246,6 +252,13 @@ export class KoiSystem {
         const dist = Math.hypot(dx, dz) || 0.001;
         desiredDirX = dx / dist;
         desiredDirZ = dz / dist;
+
+        const nearFood = 1.0 - THREE.MathUtils.smoothstep(dist, 0.3, 1.2);
+        const surfaceNear = THREE.MathUtils.clamp(1.0 + snout.y / 0.5, 0, 1);
+        mouthTarget = Math.max(
+          mouthTarget,
+          nearFood * surfaceNear * (0.55 + 0.45 * Math.sin(elapsedTime * 10.5 + koi.id)),
+        );
 
         const slowingForGulp = koi.state === 'feed' ? 0.80 : 1.0;
         desiredSpeed =
@@ -282,6 +295,7 @@ export class KoiSystem {
           const tailNode = koi.renderSpine[9];
           emitWake(tailNode.x, tailNode.z, 0.024, -0.18 * koi.scale);
 
+          koi.gulpPulse = 1.0;
           koi.targetPelletId = null;
           koi.state = 'dive';
           koi.diveTimer = 1.6 + Math.random() * 1.8;
@@ -437,6 +451,12 @@ export class KoiSystem {
       u.uFinFold.value = koi.finFold;
       u.uFinRowPhase.value = koi.finRowPhase;
       u.uTailFlutterPhase.value = koi.swimPhase;
+
+      koi.gulpPulse = Math.max(0, koi.gulpPulse - dt * 2.2);
+      mouthTarget = Math.max(mouthTarget, koi.gulpPulse);
+      const mouthRate = mouthTarget > koi.mouthOpen ? 14 : 6;
+      koi.mouthOpen = THREE.MathUtils.lerp(koi.mouthOpen, mouthTarget, Math.min(1, dt * mouthRate));
+      u.uMouthOpen.value = koi.mouthOpen;
 
       // =====================================================================
       // 5. Crisp, Lively Water Surface Disturbance When Rushing & Feeding
@@ -726,6 +746,8 @@ export class KoiSystem {
       burstActive: id % 2 === 0,
       swimEffort: 0.65,
       finFold: 0.2,
+      mouthOpen: 0,
+      gulpPulse: 0,
       wanderAngle: 0,
       wanderTimer: 1.0 + id * 0.5,
       diveTimer: 0,

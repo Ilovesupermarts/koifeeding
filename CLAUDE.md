@@ -71,11 +71,12 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - Custom vertex attributes required by `KoiMaterial.ts`:
      - `aSpine`: `0.0` (snout) -> `1.0` (caudal tail tip)
      - `aFinMask`: `0.0` (opaque body) -> `1.0` (gossamer translucent fin)
-     - `aFinSide`: `-1.0` (left), `+1.0` (right), `0.0` (midline)
-     - `aFinSpan`: `0.0` (fin root) -> `1.0` (outer edge; drives dynamic braking flare & folding via `uFinFold`)
+     - `aFinSide` (part tag, `KOI_PART` in `KoiGeometry.ts`): `0.0` body/barbels, `±1.0` pectoral fans, `±0.8` pelvic fans (sign = side), `0.25` dorsal crest, `0.5` caudal fin, `2.0` mouth disc (scaled by `uMouthOpen`), `3.0` eyes
+     - `aFinSpan`: `0.0` (fin root) -> `1.0` (outer edge; drives dynamic braking flare & folding via `uFinFold`; caudal stores actual ray length fraction)
    - UV layout shared by `KoiGeometry.ts` & `KoiTextureGenerator.ts` (`flipY = false`):
      - `v ∈ [0.03, 0.72]`: body dorsal/flanks (`u = 0.5` is dorsal spine; seam hidden under belly).
-     - `v ∈ [0.76, 0.99]`: fin band (`0.76` root -> `0.99` gossamer edge).
+     - `v ∈ [0.722, 0.758]`, `u < 0.25`: eye / mouth-interior / barbel detail patches (`KOI_DETAIL_UV`).
+     - `v ∈ [0.76, 0.99]`: fin band (`0.768` root -> `0.982` gossamer edge, alpha fades toward the edge).
 
 4. **Ripple Simulation Compatibility (`RippleSimulation.ts`)**
    - Always probe HalfFloat FBO completeness on startup; when unavailable, `isEncoded === true` switches both `RippleSimulation` and `WaterSurface` to `[0..1]` biased UnsignedByte encoding (`raw * 2.0 - 1.0`).
