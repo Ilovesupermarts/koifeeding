@@ -197,31 +197,25 @@ export const POND_CONFIG = {
     flickCountMax: 8,
   },
 
-  /** Botanical surface elements (lily pads, ginkgo, momiji) and floating collision physics. */
+  /** Botanical surface elements (lily pads, ginkgo, momiji) and realistic water-damped leaf physics. */
   foliage: {
     lilyPadCount: 8,
     ginkgoLeafCount: 5,
     momijiLeafCount: 6,
-    /** Contact radius (× scale) matching the visual golden fan extent of a ginkgo leaf. */
-    ginkgoCollisionRadius: 0.205,
-    /** Contact radius (× scale) matching the visual 7-lobe envelope of a momiji leaf. */
-    momijiCollisionRadius: 0.195,
-    /** Contact radius (× baseScale) matching the physical rim of a floating lily pad. */
-    lilyPadCollisionRadius: 0.52,
-    /** Soft water-cushioned restitution coefficient for leaf-to-leaf collisions. */
-    leafRestitution: 0.48,
-    /** Minimum glancing separation impulse (world units / s) so slow leaves clearly part ways. */
-    leafDeflectionImpulse: 0.055,
-    /** How strongly a collision redirects a leaf's persistent drift heading (0..1). */
-    leafCourseBlend: 0.85,
-    /** Rotational yaw torque gain imparted by off-center grazing leaf collisions. */
-    leafSpinFromCollision: 1.65,
-    /** Hydrodynamic velocity relaxation rate (1/s) toward ambient pond current + leaf course. */
-    leafWaterDrag: 0.85,
-    /** Hydrodynamic yaw damping rate (1/s) settling post-collision leaf spin back to calm drift. */
-    leafAngularDrag: 1.6,
-    /** Positional relaxation iterations per frame to guarantee zero overlap in multi-leaf contacts. */
-    leafCollisionIterations: 3,
+    /** Contact radius (× baseScale) matching the painted rim of a floating lily pad. */
+    lilyPadCollisionRadius: 0.505,
+    /** Near-inelastic water-cushioned restitution for wet leaf contact (real leaves do not bounce). */
+    leafRestitution: 0.08,
+    /** Light wet-surface tangential friction so touching leaves gently pivot and glide past each other. */
+    leafContactFriction: 0.22,
+    /** Gentle drift-heading adaptation after a physical edge contact or wake nudge (0..1). */
+    leafCourseBlend: 0.45,
+    /** Hydrodynamic linear drag rate (1/s) relaxing floating leaves toward the pond surface current. */
+    leafWaterDrag: 1.35,
+    /** Hydrodynamic yaw damping rate (1/s) settling post-contact leaf rotation smoothly on water. */
+    leafAngularDrag: 2.6,
+    /** Positional relaxation iterations per frame for exact multi-lobe non-overlapping contact. */
+    leafCollisionIterations: 4,
   },
 
   /** Corner Japanese bamboo fountain (kakehi) water stream, splash disturbance & koi reaction settings. */

@@ -2,6 +2,66 @@ import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { FountainDisturbance, MoodPreset, PondBounds } from '../types/pond';
 
+interface LocalCircle {
+  readonly x: number;
+  readonly z: number;
+  readonly r: number;
+}
+
+interface WorldCircle {
+  x: number;
+  z: number;
+  r: number;
+}
+
+/**
+ * Unscaled local-space sub-circles fitting strictly inside the painted golden ginkgo fan blade
+ * on the 0.46×0.46 plane (canvas top -> -z, canvas bottom -> +z). Prevents invisible-gap repulsion.
+ */
+const GINKGO_SHAPE: readonly LocalCircle[] = [
+  { x: 0.0, z: 0.068, r: 0.032 }, // Fan base near petiole
+  { x: -0.062, z: -0.024, r: 0.054 }, // Left inner fan lobe
+  { x: 0.062, z: -0.024, r: 0.054 }, // Right inner fan lobe
+  { x: -0.126, z: -0.028, r: 0.038 }, // Left upper-outer fan lobe
+  { x: 0.126, z: -0.028, r: 0.038 }, // Right upper-outer fan lobe
+  { x: -0.158, z: -0.004, r: 0.026 }, // Left outer wing corner
+  { x: 0.158, z: -0.004, r: 0.026 }, // Right outer wing corner
+];
+
+/**
+ * Unscaled local-space sub-circles fitting strictly inside the painted 7-lobed Japanese maple (momiji)
+ * leaf contour on the 0.46×0.46 plane so leaves only interact when actual lobes make physical contact.
+ */
+const MOMIJI_SHAPE: readonly LocalCircle[] = [
+  { x: 0.0, z: 0.026, r: 0.042 }, // Central palm hub
+  { x: 0.0, z: -0.049, r: 0.032 }, // Center lobe belly
+  { x: 0.0, z: -0.112, r: 0.022 }, // Center lobe mid
+  { x: 0.0, z: -0.155, r: 0.011 }, // Center lobe tip
+  { x: -0.047, z: -0.032, r: 0.029 }, // Upper-left lobe belly
+  { x: 0.047, z: -0.032, r: 0.029 }, // Upper-right lobe belly
+  { x: -0.081, z: -0.089, r: 0.017 }, // Upper-left lobe tip
+  { x: 0.081, z: -0.089, r: 0.017 }, // Upper-right lobe tip
+  { x: -0.070, z: 0.012, r: 0.024 }, // Mid-left lobe belly
+  { x: 0.070, z: 0.012, r: 0.024 }, // Mid-right lobe belly
+  { x: -0.116, z: -0.010, r: 0.014 }, // Mid-left lobe tip
+  { x: 0.116, z: -0.010, r: 0.014 }, // Mid-right lobe tip
+  { x: -0.058, z: 0.057, r: 0.017 }, // Lower-left lobe
+  { x: 0.058, z: 0.057, r: 0.017 }, // Lower-right lobe
+];
+
+function computeShapeBoundRadius(shape: readonly LocalCircle[]): number {
+  let maxR = 0;
+  for (let i = 0; i < shape.length; i++) {
+    const c = shape[i];
+    const d = Math.hypot(c.x, c.z) + c.r;
+    if (d > maxR) maxR = d;
+  }
+  return maxR;
+}
+
+const GINKGO_BOUND_RADIUS = computeShapeBoundRadius(GINKGO_SHAPE);
+const MOMIJI_BOUND_RADIUS = computeShapeBoundRadius(MOMIJI_SHAPE);
+
 interface LilyPadItem {
   readonly mesh: THREE.Mesh;
   readonly shadowMesh: THREE.Mesh;
@@ -26,8 +86,11 @@ interface DriftingLeafItem {
   readonly kind: 'ginkgo' | 'momiji';
   readonly phase: number;
   readonly spinSpeed: number;
-  readonly radius: number;
-  readonly mass: number;
+  readonly localCircles: readonly LocalCircle[];
+  readonly worldCircles: WorldCircle[];
+  readonly boundRadius: number;
+  readonly invMass: number;
+  readonly invInertia: number;
   readonly courseSpeed: number;
   courseAngle: number;
   angularVelocity: number;
@@ -43,8 +106,9 @@ interface DriftingLeafItem {
  * - Drifting autumn ginkgo (Ichō) fan leaves in luminous gold
  * - Drifting autumn Japanese maple (Momiji) 7-lobed leaves in crimson, vermilion, and amber
  *
- * Floating leaves collide elastically with water-cushioned deflection, grazing spin, and persistent
- * course changes against one another, lily pad rims, and the corner fountain stonework.
+ * Floating leaves ride a coherent pond surface current and use exact rotated multi-circle silhouettes
+ * with water-damped, near-inelastic 2D rigid-body contact so touching lobes/edges gently pivot,
+ * nudge, and glide past one another, lily pad rims, and fountain stonework as real floating leaves do.
  *
  * Surface foliage meshes belong to `surfaceGroup` (rendered crisp on top of water at y > 0),
  * while their depth-offset soft shadows belong to `shadowGroup` (rendered on the pond bed underneath
@@ -77,19 +141,19 @@ export class PondFoliage {
 
   /** Gently nudges nearby drifting leaves and rocks lily pads when water is disturbed. */
   public applyTapImpulse(worldX: number, worldZ: number, intensity = 1): void {
-    const courseBlend = Math.min(0.42, 0.24 * intensity);
+    const courseBlend = Math.min(0.32, 0.18 * intensity);
     for (const leaf of this.leaves) {
       const dx = leaf.position.x - worldX;
       const dz = leaf.position.y - worldZ;
       const dist = Math.hypot(dx, dz);
       if (dist > 0.05 && dist < 1.8) {
-        const strength = (1 - dist / 1.8) * 0.42 * intensity;
+        const strength = (1 - dist / 1.8) * 0.36 * intensity;
         leaf.velocity.x += (dx / dist) * strength;
         leaf.velocity.y += (dz / dist) * strength;
         leaf.angularVelocity = THREE.MathUtils.clamp(
-          leaf.angularVelocity + Math.sin(leaf.phase * 3.1) * strength * 0.85,
-          -2.2,
-          2.2,
+          leaf.angularVelocity + Math.sin(leaf.phase * 3.1) * strength * 0.65,
+          -1.6,
+          1.6,
         );
         this.redirectCourse(leaf, courseBlend);
       }
@@ -110,8 +174,8 @@ export class PondFoliage {
   }
 
   /**
-   * Animates gentle water bobbing, current drift, koi wake nudges, fountain outflow,
-   * floating leaf & lily-pad collisions with course deflection, and pond-bed shadow projection.
+   * Animates gentle water bobbing, coherent pond current drift, koi wake nudges, fountain outflow,
+   * exact-silhouette water-damped leaf & lily-pad contact, and pond-bed shadow projection.
    */
   public update(
     deltaSeconds: number,
@@ -170,7 +234,7 @@ export class PondFoliage {
       pad.worldZ = pad.anchorZ + pad.offsetZ + Math.cos(elapsedTime * 0.38 + pad.phase) * 0.025;
     }
 
-    // 1b. Resolve soft lily-pad-to-lily-pad rim contacts so cluster pads bump instead of clipping.
+    // 1b. Resolve soft lily-pad-to-lily-pad rim contacts so cluster pads cushion against each other.
     const padCount = this.lilyPads.length;
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < padCount; i++) {
@@ -218,7 +282,7 @@ export class PondFoliage {
           if (pass === 0) {
             const relVn = (b.velX - a.velX) * nx + (b.velZ - a.velZ) * nz;
             if (relVn < 0) {
-              const jn = (-(1 + 0.35) * relVn) / invSum;
+              const jn = (-(1 + 0.12) * relVn) / invSum;
               a.velX -= nx * jn * invA;
               a.velZ -= nz * jn * invA;
               b.velX += nx * jn * invB;
@@ -229,186 +293,315 @@ export class PondFoliage {
       }
     }
 
-    // 2. Integrate freely drifting autumn ginkgo & momiji leaves along currents & persistent courses.
+    // 2. Integrate drifting autumn ginkgo & momiji leaves riding a coherent pond surface current.
     const wrapX = bounds.halfWidth + 0.95;
     const wrapZ = bounds.halfHeight + 0.95;
     const dragAlpha = 1 - Math.exp(-cfg.leafWaterDrag * dt);
     const angularDragAlpha = 1 - Math.exp(-cfg.leafAngularDrag * dt);
 
     for (const leaf of this.leaves) {
-      // Gentle slow meander on each leaf's individual drift heading.
-      leaf.courseAngle += Math.sin(elapsedTime * 0.18 + leaf.phase) * 0.12 * dt;
+      // Very slow natural meander of subtle individual wind-catch / curl drift.
+      leaf.courseAngle += Math.sin(elapsedTime * 0.14 + leaf.phase) * 0.08 * dt;
 
-      // Ambient pond swirl + leaf's persistent course vector (which turns on collisions).
-      const eddyX = -leaf.position.y * 0.014;
-      const eddyZ = leaf.position.x * 0.012;
-      const targetVx = eddyX + Math.cos(leaf.courseAngle) * leaf.courseSpeed;
-      const targetVz = eddyZ + Math.sin(leaf.courseAngle) * leaf.courseSpeed;
+      // Coherent spatially-smooth pond water flow so nearby leaves share the water skin organically.
+      const lx = leaf.position.x;
+      const lz = leaf.position.y;
+      const flowX =
+        -lz * 0.015 +
+        Math.sin(lz * 0.55 + elapsedTime * 0.14) * 0.028 +
+        Math.cos(lx * 0.42 - elapsedTime * 0.11) * 0.014;
+      const flowZ =
+        lx * 0.013 +
+        Math.cos(lx * 0.52 - elapsedTime * 0.13) * 0.026 +
+        Math.sin(lz * 0.46 + elapsedTime * 0.10) * 0.014;
+
+      const targetVx = flowX + Math.cos(leaf.courseAngle) * leaf.courseSpeed;
+      const targetVz = flowZ + Math.sin(leaf.courseAngle) * leaf.courseSpeed;
 
       leaf.velocity.x += (targetVx - leaf.velocity.x) * dragAlpha;
       leaf.velocity.y += (targetVz - leaf.velocity.y) * dragAlpha;
 
-      // Surface koi wakes gently push autumn leaves aside and subtly alter their course.
+      // Surface koi wakes gently push autumn leaves aside and subtly alter their drift.
       for (const koi of koiPositions) {
         if (koi.y < -0.45) continue;
         const dx = leaf.position.x - koi.x;
         const dz = leaf.position.y - koi.z;
         const dist = Math.hypot(dx, dz);
         if (dist > 0.04 && dist < 0.95) {
-          const push = (1 - dist / 0.95) * 0.7 * koi.speed * dt;
+          const push = (1 - dist / 0.95) * 0.65 * koi.speed * dt;
           const nx = dx / dist;
           const nz = dz / dist;
           leaf.velocity.x += (nx * 0.78 - nz * 0.22) * push;
           leaf.velocity.y += (nz * 0.78 + nx * 0.22) * push;
           leaf.angularVelocity = THREE.MathUtils.clamp(
-            leaf.angularVelocity + push * 1.15 * (leaf.phase > Math.PI ? 1 : -1),
-            -2.2,
-            2.2,
+            leaf.angularVelocity + push * 0.9 * (leaf.phase > Math.PI ? 1 : -1),
+            -1.6,
+            1.6,
           );
-          this.redirectCourse(leaf, Math.min(0.35, push * 1.4));
+          this.redirectCourse(leaf, Math.min(0.25, push * 1.1));
         }
       }
 
-      // Fountain outflow pushes drifting autumn leaves gracefully away from the splash zone.
+      // Fountain outflow carries drifting leaves gracefully away from the splash zone.
       if (fountain) {
         const fdx = leaf.position.x - fountain.impactX;
         const fdz = leaf.position.y - fountain.impactZ;
         const fDist = Math.hypot(fdx, fdz);
         if (fDist < fountain.disturbanceRadius) {
           const falloff = 1 - fDist / fountain.disturbanceRadius;
-          const push = falloff * falloff * 1.15 * fountain.flowIntensity * dt;
+          const push = falloff * falloff * 1.05 * fountain.flowIntensity * dt;
           const nx = fDist > 0.04 ? fdx / fDist : fountain.flowDirX;
           const nz = fDist > 0.04 ? fdz / fDist : fountain.flowDirZ;
           leaf.velocity.x += (nx * 0.65 + fountain.flowDirX * 0.35) * push;
           leaf.velocity.y += (nz * 0.65 + fountain.flowDirZ * 0.35) * push;
-          this.redirectCourse(leaf, Math.min(0.45, falloff * dt * 1.8));
+          this.redirectCourse(leaf, Math.min(0.35, falloff * dt * 1.4));
         }
       }
 
       leaf.position.x += leaf.velocity.x * dt;
       leaf.position.y += leaf.velocity.y * dt;
 
-      // Damped rotational spin settles organically back toward ambient drift rotation.
+      // Damped rotational velocity settles naturally back toward calm ambient rotation.
       leaf.angularVelocity += (leaf.spinSpeed - leaf.angularVelocity) * angularDragAlpha;
-      leaf.rotation += (leaf.angularVelocity + (leaf.velocity.x - leaf.velocity.y) * 0.14) * dt;
+      leaf.rotation += leaf.angularVelocity * dt;
 
       // Soft toroidal wrap off-screen so autumn leaves drift endlessly across the pond.
-      if (leaf.position.x > wrapX) leaf.position.x = -wrapX + 0.1;
-      if (leaf.position.x < -wrapX) leaf.position.x = wrapX - 0.1;
-      if (leaf.position.y > wrapZ) leaf.position.y = -wrapZ + 0.1;
-      if (leaf.position.y < -wrapZ) leaf.position.y = wrapZ - 0.1;
-    }
-
-    // 3. Resolve floating leaf-to-leaf, leaf-to-lily-pad, and leaf-to-fountain-stone collisions.
-    //    Impulses, grazing spin, and course changes apply on pass 0; remaining passes guarantee zero overlap.
-    const leafCount = this.leaves.length;
-    const iterations = cfg.leafCollisionIterations;
-
-    for (let iter = 0; iter < iterations; iter++) {
-      // 3a. Pairwise drifting leaf ↔ drifting leaf collisions.
-      for (let i = 0; i < leafCount; i++) {
-        const a = this.leaves[i];
-        for (let j = i + 1; j < leafCount; j++) {
-          const b = this.leaves[j];
-          const dx = b.position.x - a.position.x;
-          const dz = b.position.y - a.position.y;
-          const minDist = a.radius + b.radius;
-          const distSq = dx * dx + dz * dz;
-          if (distSq >= minDist * minDist) continue;
-
-          const dist = Math.sqrt(distSq);
-          let nx: number;
-          let nz: number;
-          if (dist > 1e-5) {
-            nx = dx / dist;
-            nz = dz / dist;
-          } else {
-            nx = Math.cos(a.phase);
-            nz = Math.sin(a.phase);
-          }
-
-          const overlap = minDist - dist;
-          const invA = 1 / a.mass;
-          const invB = 1 / b.mass;
-          const invSum = invA + invB;
-
-          a.position.x -= nx * overlap * (invA / invSum);
-          a.position.y -= nz * overlap * (invA / invSum);
-          b.position.x += nx * overlap * (invB / invSum);
-          b.position.y += nz * overlap * (invB / invSum);
-
-          if (iter === 0) {
-            const tx = -nz;
-            const tz = nx;
-            const rvx = b.velocity.x - a.velocity.x;
-            const rvz = b.velocity.y - a.velocity.y;
-            const vn = rvx * nx + rvz * nz;
-            const vt = rvx * tx + rvz * tz;
-
-            if (vn < 0.025) {
-              const sepSpeed = Math.max(-(1 + cfg.leafRestitution) * vn, cfg.leafDeflectionImpulse);
-              const jn = sepSpeed / invSum;
-              a.velocity.x -= nx * jn * invA;
-              a.velocity.y -= nz * jn * invA;
-              b.velocity.x += nx * jn * invB;
-              b.velocity.y += nz * jn * invB;
-
-              // Glancing side-slip ensures even head-on drifting leaves swing smoothly past each other.
-              const glanceSign =
-                Math.abs(vt) > 0.008 ? Math.sign(vt) : a.phase >= b.phase ? 1 : -1;
-              const jt = (cfg.leafDeflectionImpulse * 0.55 * glanceSign) / invSum;
-              a.velocity.x -= tx * jt * invA;
-              a.velocity.y -= tz * jt * invA;
-              b.velocity.x += tx * jt * invB;
-              b.velocity.y += tz * jt * invB;
-
-              // Right-handed Y-axis torque: grazing contact spins both leaves naturally as they brush past.
-              const spinKick =
-                -(vt * 0.95 + glanceSign * cfg.leafDeflectionImpulse * 0.55) *
-                cfg.leafSpinFromCollision;
-              a.angularVelocity = THREE.MathUtils.clamp(
-                a.angularVelocity + spinKick * (invA / invSum),
-                -2.2,
-                2.2,
+      let wrapped = false;
+      if (leaf.position.x > wrapX) {
+        leaf.position.x = -wrapX + 0.1;
+        wrapped = true;
+      } else if (leaf.position.x < -wrapX) {
+        leaf.position.x = wrapX - 0.1;
+        wrapped = true;
+      }
+      if (leaf.position.y > wrapZ) {
+        leaf.position.y = -wrapZ + 0.1;
+        wrapped = true;
+      } else if (leaf.position.y < -wrapZ) {
+        leaf.position.y = wrapZ - 0.1;
+        wrapped = true;
+      }
+      if (wrapped) {
+        for (let k = 0; k < this.leaves.length; k++) {
+          const other = this.leaves[k];
+          if (other === leaf) continue;
+          const minClear = leaf.boundRadius + other.boundRadius + 0.05;
+          if (Math.hypot(leaf.position.x - other.position.x, leaf.position.y - other.position.y) < minClear) {
+            if (Math.abs(leaf.position.x) > bounds.halfWidth) {
+              leaf.position.y = THREE.MathUtils.clamp(
+                leaf.position.y + (leaf.position.y >= 0 ? -minClear : minClear),
+                -wrapZ + 0.2,
+                wrapZ - 0.2,
               );
-              b.angularVelocity = THREE.MathUtils.clamp(
-                b.angularVelocity + spinKick * (invB / invSum),
-                -2.2,
-                2.2,
+            } else {
+              leaf.position.x = THREE.MathUtils.clamp(
+                leaf.position.x + (leaf.position.x >= 0 ? -minClear : minClear),
+                -wrapX + 0.2,
+                wrapX - 0.2,
               );
-
-              this.redirectCourse(a, cfg.leafCourseBlend);
-              this.redirectCourse(b, cfg.leafCourseBlend);
             }
           }
         }
       }
 
-      // 3b. Drifting leaf ↔ floating lily pad rim collisions.
-      for (let i = 0; i < leafCount; i++) {
-        const leaf = this.leaves[i];
-        for (let pIdx = 0; pIdx < padCount; pIdx++) {
-          const pad = this.lilyPads[pIdx];
-          const dx = leaf.position.x - pad.worldX;
-          const dz = leaf.position.y - pad.worldZ;
-          const minDist = leaf.radius + pad.radius;
-          const distSq = dx * dx + dz * dz;
-          if (distSq >= minDist * minDist) continue;
+      this.updateLeafWorldCircles(leaf);
+    }
 
-          const dist = Math.sqrt(distSq);
-          let nx: number;
-          let nz: number;
-          if (dist > 1e-5) {
-            nx = dx / dist;
-            nz = dz / dist;
-          } else {
-            nx = Math.cos(leaf.phase);
-            nz = Math.sin(leaf.phase);
+    // 3. Exact rotated-silhouette, water-damped rigid-body contact resolution.
+    //    Leaves only interact when their actual painted lobes/wings touch; zero artificial repulsion.
+    const leafCount = this.leaves.length;
+    const iterations = cfg.leafCollisionIterations;
+
+    for (let iter = 0; iter < iterations; iter++) {
+      // 3a. Pairwise drifting leaf ↔ drifting leaf exact lobe/wing contact.
+      for (let i = 0; i < leafCount; i++) {
+        const a = this.leaves[i];
+        for (let j = i + 1; j < leafCount; j++) {
+          const b = this.leaves[j];
+
+          // Fast broadphase reject using tight silhouette bounding radii.
+          const bdx = b.position.x - a.position.x;
+          const bdz = b.position.y - a.position.y;
+          const maxBroad = a.boundRadius + b.boundRadius;
+          if (bdx * bdx + bdz * bdz >= maxBroad * maxBroad) continue;
+
+          // Find deepest exact sub-circle contact between rotated leaf silhouettes.
+          let bestOverlap = 0;
+          let bestNx = 1;
+          let bestNz = 0;
+          let bestCx = 0;
+          let bestCz = 0;
+
+          const circlesA = a.worldCircles;
+          const circlesB = b.worldCircles;
+          for (let ca = 0; ca < circlesA.length; ca++) {
+            const cA = circlesA[ca];
+            for (let cb = 0; cb < circlesB.length; cb++) {
+              const cB = circlesB[cb];
+              const dx = cB.x - cA.x;
+              const dz = cB.z - cA.z;
+              const sumR = cA.r + cB.r;
+              const distSq = dx * dx + dz * dz;
+              if (distSq >= sumR * sumR) continue;
+
+              const dist = Math.sqrt(distSq);
+              const overlap = sumR - dist;
+              if (overlap > bestOverlap) {
+                bestOverlap = overlap;
+                if (dist > 1e-5) {
+                  bestNx = dx / dist;
+                  bestNz = dz / dist;
+                } else {
+                  bestNx = Math.cos(a.phase);
+                  bestNz = Math.sin(a.phase);
+                }
+                const contactOffset = cA.r - overlap * 0.5;
+                bestCx = cA.x + bestNx * contactOffset;
+                bestCz = cA.z + bestNz * contactOffset;
+              }
+            }
           }
 
-          const overlap = minDist - dist;
-          const nextPadOffsetX = THREE.MathUtils.clamp(pad.offsetX - nx * overlap * 0.08, -0.35, 0.35);
-          const nextPadOffsetZ = THREE.MathUtils.clamp(pad.offsetZ - nz * overlap * 0.08, -0.35, 0.35);
+          if (bestOverlap <= 0) continue;
+
+          const invA = a.invMass;
+          const invB = b.invMass;
+          const invSum = invA + invB;
+          const shiftA = bestOverlap * (invA / invSum);
+          const shiftB = bestOverlap * (invB / invSum);
+
+          a.position.x -= bestNx * shiftA;
+          a.position.y -= bestNz * shiftA;
+          b.position.x += bestNx * shiftB;
+          b.position.y += bestNz * shiftB;
+          this.shiftLeafWorldCircles(a, -bestNx * shiftA, -bestNz * shiftA);
+          this.shiftLeafWorldCircles(b, bestNx * shiftB, bestNz * shiftB);
+
+          if (iter === 0) {
+            // True 2D rigid-body contact impulse at the exact touching lobe/wing point.
+            const rAx = bestCx - a.position.x;
+            const rAz = bestCz - a.position.y;
+            const rBx = bestCx - b.position.x;
+            const rBz = bestCz - b.position.y;
+
+            // Point velocities in right-handed +Y-up XZ: v_rot = (+ω * rz, -ω * rx).
+            const vAx = a.velocity.x + a.angularVelocity * rAz;
+            const vAz = a.velocity.y - a.angularVelocity * rAx;
+            const vBx = b.velocity.x + b.angularVelocity * rBz;
+            const vBz = b.velocity.y - b.angularVelocity * rBx;
+
+            const rvx = vBx - vAx;
+            const rvz = vBz - vAz;
+            const vn = rvx * bestNx + rvz * bestNz;
+
+            // Only apply impulse when touching edges are actually closing together (never repel!).
+            if (vn < 0) {
+              const raCrossN = rAz * bestNx - rAx * bestNz;
+              const rbCrossN = rBz * bestNx - rBx * bestNz;
+              const denomN =
+                invSum +
+                raCrossN * raCrossN * a.invInertia +
+                rbCrossN * rbCrossN * b.invInertia;
+              const jn = (-(1 + cfg.leafRestitution) * vn) / denomN;
+
+              const tx = -bestNz;
+              const tz = bestNx;
+              const vt = rvx * tx + rvz * tz;
+              const raCrossT = rAz * tx - rAx * tz;
+              const rbCrossT = rBz * tx - rBx * tz;
+              const denomT =
+                invSum +
+                raCrossT * raCrossT * a.invInertia +
+                rbCrossT * rbCrossT * b.invInertia;
+              const jt = THREE.MathUtils.clamp(
+                -vt / denomT,
+                -cfg.leafContactFriction * jn,
+                cfg.leafContactFriction * jn,
+              );
+
+              const jx = jn * bestNx + jt * tx;
+              const jz = jn * bestNz + jt * tz;
+
+              a.velocity.x -= jx * invA;
+              a.velocity.y -= jz * invA;
+              b.velocity.x += jx * invB;
+              b.velocity.y += jz * invB;
+
+              // Physical off-center torque τ_y = r_z * J_x - r_x * J_z pivots leaves naturally around contact.
+              a.angularVelocity = THREE.MathUtils.clamp(
+                a.angularVelocity - (rAz * jx - rAx * jz) * a.invInertia,
+                -1.6,
+                1.6,
+              );
+              b.angularVelocity = THREE.MathUtils.clamp(
+                b.angularVelocity + (rBz * jx - rBx * jz) * b.invInertia,
+                -1.6,
+                1.6,
+              );
+
+              if (vn < -0.004) {
+                this.redirectCourse(a, cfg.leafCourseBlend);
+                this.redirectCourse(b, cfg.leafCourseBlend);
+              }
+            }
+          }
+        }
+      }
+
+      // 3b. Drifting leaf ↔ floating lily pad exact rim contact.
+      for (let i = 0; i < leafCount; i++) {
+        const leaf = this.leaves[i];
+        const circles = leaf.worldCircles;
+        for (let pIdx = 0; pIdx < padCount; pIdx++) {
+          const pad = this.lilyPads[pIdx];
+          const bdx = leaf.position.x - pad.worldX;
+          const bdz = leaf.position.y - pad.worldZ;
+          const maxBroad = leaf.boundRadius + pad.radius;
+          if (bdx * bdx + bdz * bdz >= maxBroad * maxBroad) continue;
+
+          let bestOverlap = 0;
+          let bestNx = 1;
+          let bestNz = 0;
+          let bestCx = 0;
+          let bestCz = 0;
+
+          for (let cIdx = 0; cIdx < circles.length; cIdx++) {
+            const c = circles[cIdx];
+            const dx = c.x - pad.worldX;
+            const dz = c.z - pad.worldZ;
+            const sumR = c.r + pad.radius;
+            const distSq = dx * dx + dz * dz;
+            if (distSq >= sumR * sumR) continue;
+
+            const dist = Math.sqrt(distSq);
+            const overlap = sumR - dist;
+            if (overlap > bestOverlap) {
+              bestOverlap = overlap;
+              if (dist > 1e-5) {
+                bestNx = dx / dist;
+                bestNz = dz / dist;
+              } else {
+                bestNx = Math.cos(leaf.phase);
+                bestNz = Math.sin(leaf.phase);
+              }
+              const contactOffset = pad.radius - overlap * 0.5;
+              bestCx = pad.worldX + bestNx * contactOffset;
+              bestCz = pad.worldZ + bestNz * contactOffset;
+            }
+          }
+
+          if (bestOverlap <= 0) continue;
+
+          const nextPadOffsetX = THREE.MathUtils.clamp(
+            pad.offsetX - bestNx * bestOverlap * 0.08,
+            -0.35,
+            0.35,
+          );
+          const nextPadOffsetZ = THREE.MathUtils.clamp(
+            pad.offsetZ - bestNz * bestOverlap * 0.08,
+            -0.35,
+            0.35,
+          );
           const padShiftX = nextPadOffsetX - pad.offsetX;
           const padShiftZ = nextPadOffsetZ - pad.offsetZ;
           pad.worldX += padShiftX;
@@ -416,78 +609,148 @@ export class PondFoliage {
           pad.offsetX = nextPadOffsetX;
           pad.offsetZ = nextPadOffsetZ;
 
-          leaf.position.x += nx * overlap + padShiftX;
-          leaf.position.y += nz * overlap + padShiftZ;
+          const leafShiftX = bestNx * bestOverlap + padShiftX;
+          const leafShiftZ = bestNz * bestOverlap + padShiftZ;
+          leaf.position.x += leafShiftX;
+          leaf.position.y += leafShiftZ;
+          this.shiftLeafWorldCircles(leaf, leafShiftX, leafShiftZ);
 
           if (iter === 0) {
-            const tx = -nz;
-            const tz = nx;
-            const rvx = leaf.velocity.x - pad.velX;
-            const rvz = leaf.velocity.y - pad.velZ;
-            const vn = rvx * nx + rvz * nz;
-            const vt = rvx * tx + rvz * tz;
+            const rx = bestCx - leaf.position.x;
+            const rz = bestCz - leaf.position.y;
+            const vLeafX = leaf.velocity.x + leaf.angularVelocity * rz;
+            const vLeafZ = leaf.velocity.y - leaf.angularVelocity * rx;
+            const rvx = vLeafX - pad.velX;
+            const rvz = vLeafZ - pad.velZ;
+            const vn = rvx * bestNx + rvz * bestNz;
 
-            if (vn < 0.025) {
-              const bounce = Math.max(
-                -(1 + cfg.leafRestitution * 0.88) * vn,
-                cfg.leafDeflectionImpulse * 0.9,
+            if (vn < 0) {
+              const padInvMass = 0.08 / pad.mass;
+              const rCrossN = rz * bestNx - rx * bestNz;
+              const denomN = leaf.invMass + padInvMass + rCrossN * rCrossN * leaf.invInertia;
+              const jn = (-(1 + cfg.leafRestitution) * vn) / denomN;
+
+              const tx = -bestNz;
+              const tz = bestNx;
+              const vt = rvx * tx + rvz * tz;
+              const rCrossT = rz * tx - rx * tz;
+              const denomT = leaf.invMass + padInvMass + rCrossT * rCrossT * leaf.invInertia;
+              const jt = THREE.MathUtils.clamp(
+                -vt / denomT,
+                -cfg.leafContactFriction * jn,
+                cfg.leafContactFriction * jn,
               );
-              const glanceSign =
-                Math.abs(vt) > 0.008 ? Math.sign(vt) : leaf.phase >= pad.phase ? 1 : -1;
-              const slide = cfg.leafDeflectionImpulse * 0.65 * glanceSign;
 
-              leaf.velocity.x += nx * bounce + tx * slide;
-              leaf.velocity.y += nz * bounce + tz * slide;
+              const jx = jn * bestNx + jt * tx;
+              const jz = jn * bestNz + jt * tz;
 
-              // Gently sway the tethered lily pad on leaf contact.
-              pad.velX -= nx * bounce * 0.12;
-              pad.velZ -= nz * bounce * 0.12;
+              leaf.velocity.x += jx * leaf.invMass;
+              leaf.velocity.y += jz * leaf.invMass;
+              leaf.angularVelocity = THREE.MathUtils.clamp(
+                leaf.angularVelocity + (rz * jx - rx * jz) * leaf.invInertia,
+                -1.6,
+                1.6,
+              );
 
-              // Grazing rim spin on the drifting leaf.
-              const spinKick =
-                -(vt * 0.85 + glanceSign * cfg.leafDeflectionImpulse * 0.45) *
-                cfg.leafSpinFromCollision *
-                0.85;
-              leaf.angularVelocity = THREE.MathUtils.clamp(leaf.angularVelocity + spinKick, -2.2, 2.2);
+              // Subtle reciprocal sway on the tethered lily pad.
+              pad.velX -= jx * padInvMass;
+              pad.velZ -= jz * padInvMass;
 
-              this.redirectCourse(leaf, cfg.leafCourseBlend);
+              if (vn < -0.004) {
+                this.redirectCourse(leaf, cfg.leafCourseBlend);
+              }
             }
           }
         }
       }
 
-      // 3c. Drifting leaf ↔ corner fountain stone collisions.
+      // 3c. Drifting leaf ↔ corner fountain stone exact rim contact.
       if (fountain) {
+        const stoneR = fountain.stoneRadius + 0.02;
         for (let i = 0; i < leafCount; i++) {
           const leaf = this.leaves[i];
-          const sdx = leaf.position.x - fountain.stoneCenterX;
-          const sdz = leaf.position.y - fountain.stoneCenterZ;
-          const minR = fountain.stoneRadius + leaf.radius + 0.04;
-          const sDistSq = sdx * sdx + sdz * sdz;
-          if (sDistSq >= minR * minR) continue;
+          const bdx = leaf.position.x - fountain.stoneCenterX;
+          const bdz = leaf.position.y - fountain.stoneCenterZ;
+          const maxBroad = leaf.boundRadius + stoneR;
+          if (bdx * bdx + bdz * bdz >= maxBroad * maxBroad) continue;
 
-          const sDist = Math.sqrt(sDistSq);
-          const nx = sDist > 1e-5 ? sdx / sDist : fountain.flowDirX;
-          const nz = sDist > 1e-5 ? sdz / sDist : fountain.flowDirZ;
-          leaf.position.x = fountain.stoneCenterX + nx * minR;
-          leaf.position.y = fountain.stoneCenterZ + nz * minR;
+          let bestOverlap = 0;
+          let bestNx = fountain.flowDirX;
+          let bestNz = fountain.flowDirZ;
+          let bestCx = 0;
+          let bestCz = 0;
+
+          const circles = leaf.worldCircles;
+          for (let cIdx = 0; cIdx < circles.length; cIdx++) {
+            const c = circles[cIdx];
+            const dx = c.x - fountain.stoneCenterX;
+            const dz = c.z - fountain.stoneCenterZ;
+            const sumR = c.r + stoneR;
+            const distSq = dx * dx + dz * dz;
+            if (distSq >= sumR * sumR) continue;
+
+            const dist = Math.sqrt(distSq);
+            const overlap = sumR - dist;
+            if (overlap > bestOverlap) {
+              bestOverlap = overlap;
+              if (dist > 1e-5) {
+                bestNx = dx / dist;
+                bestNz = dz / dist;
+              } else {
+                bestNx = fountain.flowDirX;
+                bestNz = fountain.flowDirZ;
+              }
+              const contactOffset = stoneR - overlap * 0.5;
+              bestCx = fountain.stoneCenterX + bestNx * contactOffset;
+              bestCz = fountain.stoneCenterZ + bestNz * contactOffset;
+            }
+          }
+
+          if (bestOverlap <= 0) continue;
+
+          const shiftX = bestNx * bestOverlap;
+          const shiftZ = bestNz * bestOverlap;
+          leaf.position.x += shiftX;
+          leaf.position.y += shiftZ;
+          this.shiftLeafWorldCircles(leaf, shiftX, shiftZ);
 
           if (iter === 0) {
-            const tx = -nz;
-            const tz = nx;
-            const vn = leaf.velocity.x * nx + leaf.velocity.y * nz;
-            const vt = leaf.velocity.x * tx + leaf.velocity.y * tz;
-            if (vn < 0.025) {
-              const bounce = Math.max(-(1 + 0.4) * vn, cfg.leafDeflectionImpulse);
-              const glanceSign = Math.abs(vt) > 0.008 ? Math.sign(vt) : 1;
-              leaf.velocity.x += nx * bounce + tx * (cfg.leafDeflectionImpulse * 0.55 * glanceSign);
-              leaf.velocity.y += nz * bounce + tz * (cfg.leafDeflectionImpulse * 0.55 * glanceSign);
-              leaf.angularVelocity = THREE.MathUtils.clamp(
-                leaf.angularVelocity - vt * cfg.leafSpinFromCollision * 0.75,
-                -2.2,
-                2.2,
+            const rx = bestCx - leaf.position.x;
+            const rz = bestCz - leaf.position.y;
+            const vLeafX = leaf.velocity.x + leaf.angularVelocity * rz;
+            const vLeafZ = leaf.velocity.y - leaf.angularVelocity * rx;
+            const vn = vLeafX * bestNx + vLeafZ * bestNz;
+
+            if (vn < 0) {
+              const rCrossN = rz * bestNx - rx * bestNz;
+              const denomN = leaf.invMass + rCrossN * rCrossN * leaf.invInertia;
+              const jn = (-(1 + cfg.leafRestitution) * vn) / denomN;
+
+              const tx = -bestNz;
+              const tz = bestNx;
+              const vt = vLeafX * tx + vLeafZ * tz;
+              const rCrossT = rz * tx - rx * tz;
+              const denomT = leaf.invMass + rCrossT * rCrossT * leaf.invInertia;
+              const jt = THREE.MathUtils.clamp(
+                -vt / denomT,
+                -cfg.leafContactFriction * jn,
+                cfg.leafContactFriction * jn,
               );
-              this.redirectCourse(leaf, cfg.leafCourseBlend);
+
+              const jx = jn * bestNx + jt * tx;
+              const jz = jn * bestNz + jt * tz;
+
+              leaf.velocity.x += jx * leaf.invMass;
+              leaf.velocity.y += jz * leaf.invMass;
+              leaf.angularVelocity = THREE.MathUtils.clamp(
+                leaf.angularVelocity + (rz * jx - rx * jz) * leaf.invInertia,
+                -1.6,
+                1.6,
+              );
+
+              if (vn < -0.004) {
+                this.redirectCourse(leaf, cfg.leafCourseBlend);
+              }
             }
           }
         }
@@ -524,10 +787,10 @@ export class PondFoliage {
       leaf.mesh.rotation.y = leaf.rotation;
       leaf.mesh.rotation.x =
         Math.sin(elapsedTime * 1.4 + leaf.phase) * 0.04 +
-        THREE.MathUtils.clamp(leaf.velocity.y * 0.18, -0.09, 0.09);
+        THREE.MathUtils.clamp(leaf.velocity.y * 0.16, -0.08, 0.08);
       leaf.mesh.rotation.z =
         Math.cos(elapsedTime * 1.2 + leaf.phase) * 0.04 -
-        THREE.MathUtils.clamp(leaf.velocity.x * 0.18, -0.09, 0.09);
+        THREE.MathUtils.clamp(leaf.velocity.x * 0.16, -0.08, 0.08);
 
       leaf.shadowMesh.position.set(
         leaf.position.x + this.sunOffsetX * bounds.bedDepth * 0.36,
@@ -548,10 +811,39 @@ export class PondFoliage {
     for (const g of this.disposableGeometries) g.dispose();
   }
 
-  /** Smoothly turns a leaf's persistent drift heading toward its current post-collision velocity. */
+  /** Transforms a leaf's local silhouette sub-circles into world XZ coordinates without allocations. */
+  private updateLeafWorldCircles(leaf: DriftingLeafItem): void {
+    const cosR = Math.cos(leaf.rotation);
+    const sinR = Math.sin(leaf.rotation);
+    const px = leaf.position.x;
+    const pz = leaf.position.y;
+    const s = leaf.scale;
+    const locals = leaf.localCircles;
+    const worlds = leaf.worldCircles;
+    for (let k = 0; k < locals.length; k++) {
+      const lc = locals[k];
+      const wc = worlds[k];
+      const lx = lc.x * s;
+      const lz = lc.z * s;
+      wc.x = px + lx * cosR + lz * sinR;
+      wc.z = pz - lx * sinR + lz * cosR;
+      wc.r = lc.r * s;
+    }
+  }
+
+  /** Translates a leaf's cached world-space sub-circles in place after positional separation. */
+  private shiftLeafWorldCircles(leaf: DriftingLeafItem, dx: number, dz: number): void {
+    const worlds = leaf.worldCircles;
+    for (let k = 0; k < worlds.length; k++) {
+      worlds[k].x += dx;
+      worlds[k].z += dz;
+    }
+  }
+
+  /** Gently adapts a leaf's subtle drift heading toward its post-contact or wake-deflected motion. */
   private redirectCourse(leaf: DriftingLeafItem, blend: number): void {
     const speed = Math.hypot(leaf.velocity.x, leaf.velocity.y);
-    if (speed < 0.012) return;
+    if (speed < 0.015) return;
     const targetAngle = Math.atan2(leaf.velocity.y, leaf.velocity.x);
     const diff = Math.atan2(
       Math.sin(targetAngle - leaf.courseAngle),
@@ -826,17 +1118,20 @@ export class PondFoliage {
     const approxFountainZ = -bounds.halfHeight + 0.55;
     const approxFountainR = POND_CONFIG.fountain.stoneObstacleRadius + 0.35;
 
-    const isClearSpawn = (cx: number, cz: number, radius: number, margin: number): boolean => {
-      if (Math.hypot(cx - approxFountainX, cz - approxFountainZ) < approxFountainR + radius + margin) {
+    const isClearSpawn = (cx: number, cz: number, boundRadius: number, margin: number): boolean => {
+      if (Math.hypot(cx - approxFountainX, cz - approxFountainZ) < approxFountainR + boundRadius + margin) {
         return false;
       }
       for (const pad of this.lilyPads) {
-        if (Math.hypot(cx - pad.anchorX, cz - pad.anchorZ) < pad.radius + radius + margin) {
+        if (Math.hypot(cx - pad.anchorX, cz - pad.anchorZ) < pad.radius + boundRadius + margin) {
           return false;
         }
       }
       for (const other of this.leaves) {
-        if (Math.hypot(cx - other.position.x, cz - other.position.y) < other.radius + radius + margin) {
+        if (
+          Math.hypot(cx - other.position.x, cz - other.position.y) <
+          other.boundRadius + boundRadius + margin
+        ) {
           return false;
         }
       }
@@ -849,8 +1144,8 @@ export class PondFoliage {
           ? ginkgoMats[index % ginkgoMats.length]
           : momijiMats[index % momijiMats.length];
       const scale = kind === 'ginkgo' ? 0.78 + rand() * 0.34 : 0.85 + rand() * 0.38;
-      const radius =
-        (kind === 'ginkgo' ? cfg.ginkgoCollisionRadius : cfg.momijiCollisionRadius) * scale;
+      const localCircles = kind === 'ginkgo' ? GINKGO_SHAPE : MOMIJI_SHAPE;
+      const boundRadius = (kind === 'ginkgo' ? GINKGO_BOUND_RADIUS : MOMIJI_BOUND_RADIUS) * scale;
 
       const mesh = new THREE.Mesh(leafGeo, mat);
       mesh.scale.setScalar(scale);
@@ -868,25 +1163,37 @@ export class PondFoliage {
       for (let attempt = 0; attempt < 48; attempt++) {
         const candX = (rand() * 2 - 1) * bounds.halfWidth * 0.92;
         const candZ = (rand() * 2 - 1) * bounds.halfHeight * 0.92;
-        if (isClearSpawn(candX, candZ, radius, attempt < 28 ? 0.14 : 0.03)) {
+        if (isClearSpawn(candX, candZ, boundRadius, attempt < 28 ? 0.14 : 0.03)) {
           x = candX;
           z = candZ;
           break;
         }
       }
 
-      const spinSpeed = (rand() - 0.5) * 0.12;
+      const spinSpeed = (rand() - 0.5) * 0.08;
       const courseAngle = rand() * Math.PI * 2;
-      const courseSpeed = 0.056 + rand() * 0.026;
+      const courseSpeed = 0.02 + rand() * 0.016;
+      const mass = scale * scale;
+      // Flat floating leaf rotational inertia (gyration radius 0.105*scale incl. added water inertia).
+      const gyration = 0.105 * scale;
+      const inertia = mass * gyration * gyration;
+      const worldCircles: WorldCircle[] = localCircles.map((c) => ({
+        x: x + c.x * scale,
+        z: z + c.z * scale,
+        r: c.r * scale,
+      }));
 
-      this.leaves.push({
+      const leaf: DriftingLeafItem = {
         mesh,
         shadowMesh,
         kind,
         phase: rand() * Math.PI * 2,
         spinSpeed,
-        radius,
-        mass: scale * scale,
+        localCircles,
+        worldCircles,
+        boundRadius,
+        invMass: 1 / mass,
+        invInertia: 1 / inertia,
         courseSpeed,
         courseAngle,
         angularVelocity: spinSpeed,
@@ -897,7 +1204,9 @@ export class PondFoliage {
         ),
         rotation: rand() * Math.PI * 2,
         scale,
-      });
+      };
+      this.updateLeafWorldCircles(leaf);
+      this.leaves.push(leaf);
     };
 
     for (let i = 0; i < cfg.ginkgoLeafCount; i++) {
