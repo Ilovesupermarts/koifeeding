@@ -36,11 +36,11 @@ src/
 │   ├── KoiMaterial.ts           # 12-joint Catmull-Rom world-space spine shader, scale normals, turbidity & curved shadows
 │   └── KoiSystem.ts             # Follow-the-leader 12-joint spine kinematics, burst-and-glide swimming & calm AI
 ├── food/
-│   └── PelletSystem.ts          # Instanced tap/drag-scattered floating koi-esa pellets with airborne drop arcs
+│   └── PelletSystem.ts          # Instanced tap/flick/drag koi-esa pellets with 3D ballistics, buoyancy, wave coupling & shadows
 ├── foliage/
 │   └── PondFoliage.ts           # Mottled lily pads (+ lotus buds) & drifting autumn ginkgo/momiji + shadows
 ├── effects/
-│   └── BubbleSystem.ts          # Pooled translucent surface gulp bubbles (InstancedMesh)
+│   └── BubbleSystem.ts          # Pooled translucent surface gulp & splash micro-bubbles (InstancedMesh)
 ├── audio/
 │   └── PondAudio.ts             # Zero-asset procedural Web Audio (ambient water hush, pellet plips, koi gulps)
 ├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (fade-away hint, sound toggle, atmosphere, count & full-screen popover)
@@ -62,7 +62,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 
 2. **Two-Pass Render Pipeline (`PondEngine.renderFrame`)**
    - **Pass 1 (`underwaterScene` -> `underwaterTarget`):** `PondBed`, `PondFoliage.shadowGroup`, `KoiSystem.group`.
-   - **Pass 2 (`surfaceScene` -> screen):** `WaterSurface` (refracts `underwaterTarget` using `RippleSimulation.texture` + `uEnvReflectMap`), then `PondFoliage.surfaceGroup`, `PelletSystem.mesh`, `BubbleSystem.mesh`.
+   - **Pass 2 (`surfaceScene` -> screen):** `WaterSurface` (refracts `underwaterTarget` using `RippleSimulation.texture` + `uEnvReflectMap`), `PelletSystem.shadowMesh`, then `PondFoliage.surfaceGroup`, `PelletSystem.mesh`, `BubbleSystem.mesh`.
    - *Rule:* Anything **under** water (or shadows cast on the pond floor) goes into `underwaterScene`. Anything floating **on top** of water goes into `surfaceScene` (`y > 0`) so water refraction doesn't distort dry floating leaves/pellets.
 
 3. **Koi 12-Joint Spine Skinning, Depth Layering & Texture Contract**
@@ -86,7 +86,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 5. **Feeding Contract (`KoiSystem.ts` ↔ `PelletSystem.ts`)**
    - Koi never delete a pellet on proximity. A koi in `feed` slows under its pellet with its head tilting up (`headPitch` bends the front spine segments by `POND_CONFIG.koi.eatPitch`), then grabs it within `captureDistance` once its lips reach the surface: `pellet.capturedBy = koi.id` and the koi enters `eat`.
    - While `capturedBy !== null`, `PelletSystem` does not drift, age, or recycle the pellet; `KoiSystem` moves it into the mouth (`computeMouthPosition`) and raises `pellet.swallow` from 0 to 1 (the pellet shrinks) over `suckDuration`. Only then does it call `consume()` and fire the gulp. Pellets held by a koi that stops eating are released at the start of `KoiSystem.update()`.
-   - The pellet and bubble `InstancedMesh`es use `frustumCulled = false` (their cached bounding sphere is computed while empty).
+   - The pellet (`mesh` & `shadowMesh`) and bubble `InstancedMesh`es use `frustumCulled = false` (their cached bounding sphere is computed while empty).
 
 ---
 

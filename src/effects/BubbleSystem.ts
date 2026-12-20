@@ -80,6 +80,28 @@ export class BubbleSystem {
     }
   }
 
+  /** Spawns 1–2 tiny fleeting meniscus bubbles when a fast flicked pellet plunges into the water. */
+  public spawnSplashMicro(worldX: number, worldZ: number, intensity = 1): void {
+    const count = intensity > 1.0 ? 2 : 1;
+    let spawned = 0;
+
+    for (const b of this.pool) {
+      if (b.alive) continue;
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.random() * 0.06;
+      b.x = worldX + Math.cos(a) * r;
+      b.z = worldZ + Math.sin(a) * r;
+      b.vx = Math.cos(a) * (0.08 + Math.random() * 0.14) * intensity;
+      b.vz = Math.sin(a) * (0.08 + Math.random() * 0.14) * intensity;
+      b.age = 0;
+      b.lifetime = 0.45 + Math.random() * 0.55;
+      b.baseScale = (0.24 + Math.random() * 0.28) * Math.min(intensity, 1.25);
+      b.alive = true;
+      spawned++;
+      if (spawned >= count) break;
+    }
+  }
+
   public update(deltaSeconds: number): void {
     const dt = Math.min(deltaSeconds, 0.05);
     let visibleCount = 0;

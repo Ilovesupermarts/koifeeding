@@ -64,16 +64,45 @@ export const POND_CONFIG = {
     separationRadius: 0.96,
   },
 
-  /** Food pellet scatter & floating physics settings. */
+  /** Food pellet scatter, ballistic flight, flick throw, and floating physics settings. */
   pellets: {
     maxActive: 90,
     tapScatterMin: 3,
     tapScatterMax: 6,
-    tapSpreadRadius: 0.58,
+    tapSpreadRadius: 0.56,
     /** Lifetime in seconds before an uneaten pellet gently softens and sinks. */
     maxAgeSeconds: 42,
-    /** Minimum time (ms) between drag-scatter spawns while finger slides. */
-    dragSpawnIntervalMs: 145,
+    /** Minimum time (ms) between drag-scatter spawns while finger slides slowly in water. */
+    dragSpawnIntervalMs: 155,
+    /** Downward gravitational acceleration (world units / s^2) for airborne arcs. */
+    gravity: 12.6,
+    /** Linear aerodynamic drag coefficient (1/s) slowing light dry pellets in mid-air. */
+    airDrag: 0.38,
+    /** Fraction of horizontal velocity retained as a brief surface skid on water entry. */
+    entrySkidRetention: 0.34,
+    /** Buoyancy spring stiffness (1/s^2) driving plunge-and-bob oscillation after landing. */
+    buoyancyStiffness: 58.0,
+    /** Buoyancy spring damping (1/s) settling the splash bob smoothly. */
+    buoyancyDamping: 5.4,
+    /** Linear hydrodynamic drag coefficient (1/s) on floating pellets. */
+    waterLinearDrag: 1.55,
+    /** Quadratic hydrodynamic drag coefficient slowing fast skidding pellets rapidly. */
+    waterQuadraticDrag: 2.6,
+    /** Minimum horizontal speed (world units / s) required for a fast flicked pellet to skip once. */
+    skipMinHorizontalSpeed: 3.8,
+    /** Minimum pointer travel in CSS pixels to classify a release as a flick instead of a tap. */
+    flickMinDistancePx: 20,
+    /** Hold duration (ms) at low speed before a press transitions into slow finger-in-water drag. */
+    slowDragHoldMs: 580,
+    /** Speed threshold (CSS px/s) below which a long hold enters slow finger-in-water drag. */
+    slowDragMaxSpeedPx: 240,
+    /** Base extra throw distance (world units) added beyond the flick release point. */
+    flickBaseThrow: 0.48,
+    /** Multiplier converting world-space flick length into additional throw distance. */
+    flickLengthGain: 1.4,
+    /** Minimum and maximum pellet count launched in a single flick (scales with flick length). */
+    flickCountMin: 4,
+    flickCountMax: 8,
   },
 
   /** Botanical surface elements (lily pads, ginkgo, momiji). */

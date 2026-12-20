@@ -35,8 +35,8 @@ export class HudOverlay {
     this.hintEl.className = 'pond-hint';
     this.hintEl.setAttribute('aria-live', 'polite');
     this.hintEl.innerHTML = `
-      <span class="pond-hint__jp">水面に触れて餌をまく</span>
-      <span class="pond-hint__en">Tap the water to scatter feed</span>
+      <span class="pond-hint__jp">タップやフリックで餌をまく</span>
+      <span class="pond-hint__en">Tap or flick to scatter feed</span>
     `;
 
     // 2. Subtle frosted-glass corner controls.

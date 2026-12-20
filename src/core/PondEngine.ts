@@ -66,7 +66,21 @@ export class PondEngine {
 
   private isPointerDown = false;
   private activePointerId: number | null = null;
+  private isSlowDragging = false;
+  private pointerDownTime = 0;
+  private pointerStartClientX = 0;
+  private pointerStartClientY = 0;
+  private pointerStartWorldX = 0;
+  private pointerStartWorldZ = 0;
+  private pointerLastClientX = 0;
+  private pointerLastClientY = 0;
+  private pointerLastWorldX = 0;
+  private pointerLastWorldZ = 0;
+  private pointerLastMoveTime = 0;
+  private pointerRecentSpeedPx = 0;
+  private pointerRecentSpeedWorld = 0;
   private lastDragSpawnTime = 0;
+  private lastDragWaveTime = 0;
   private readonly callbacks: PondEngineCallbacks;
 
   constructor(container: HTMLElement, callbacks: PondEngineCallbacks = {}) {
@@ -136,7 +150,7 @@ export class PondEngine {
     this.pondBed = new PondBed(this.bounds.halfWidth, this.bounds.halfHeight, this.targetMood);
     this.koiSystem = new KoiSystem(this.bounds, this.targetMood, POND_CONFIG.koi.defaultCount);
     this.foliage = new PondFoliage(this.bounds, this.targetMood);
-    this.pellets = new PelletSystem();
+    this.pellets = new PelletSystem(this.targetMood);
     this.bubbles = new BubbleSystem();
     this.audio = new PondAudio();
 
@@ -156,6 +170,7 @@ export class PondEngine {
 
     // Compose Surface Scene (Pass 2)
     this.surfaceScene.add(this.waterSurface.mesh);
+    this.surfaceScene.add(this.pellets.shadowMesh);
     this.surfaceScene.add(this.foliage.surfaceGroup);
     this.surfaceScene.add(this.pellets.mesh);
     this.surfaceScene.add(this.bubbles.mesh);
@@ -181,6 +196,7 @@ export class PondEngine {
     this.activeMoodId = moodId;
     this.targetMood = MOOD_PRESETS[moodId];
     this.foliage.applyMood(this.targetMood);
+    this.pellets.applyMood(this.targetMood);
 
     // Sync browser / PWA status bar theme color.
     const metaTheme = document.querySelector('meta[name="theme-color"]');
@@ -205,8 +221,21 @@ export class PondEngine {
   /** Programmatically scatters food at a world (x, z) point (useful for demos or testing). */
   public scatterAt(worldX: number, worldZ: number, count?: number): void {
     this.pellets.scatter(worldX, worldZ, count);
-    this.foliage.applyTapImpulse(worldX, worldZ);
-    this.injectWorldRipple(worldX, worldZ, 0.026, -0.14);
+  }
+
+  /**
+   * Programmatically throws a handful of feed pellets along a flick vector in world space.
+   * Longer flicks throw the feed further out across the pond.
+   */
+  public flickFeed(
+    startX: number,
+    startZ: number,
+    releaseX: number,
+    releaseZ: number,
+    releaseSpeedWorld = 4.0,
+    count?: number,
+  ): void {
+    this.pellets.flick(startX, startZ, releaseX, releaseZ, releaseSpeedWorld, this.bounds, count);
   }
 
   public dispose(): void {
@@ -251,6 +280,16 @@ export class PondEngine {
     this.ripples.addDrop(u, v, radius, strength);
   }
 
+  private triggerHaptic(ms: number): void {
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+      try {
+        navigator.vibrate(ms);
+      } catch {
+        // Ignore blocked haptics.
+      }
+    }
+  }
+
   private screenToWaterWorld(clientX: number, clientY: number): THREE.Vector3 | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
@@ -274,23 +313,30 @@ export class PondEngine {
       this.callbacks.onFirstInteract?.();
     }
 
-    this.isPointerDown = true;
-    this.activePointerId = e.pointerId;
-    this.lastDragSpawnTime = performance.now();
-
     const hit = this.screenToWaterWorld(e.clientX, e.clientY);
     if (!hit) return;
 
-    this.scatterAt(hit.x, hit.z);
+    const now = performance.now();
+    this.isPointerDown = true;
+    this.activePointerId = e.pointerId;
+    this.isSlowDragging = false;
+    this.pointerDownTime = now;
+    this.pointerLastMoveTime = now;
+    this.lastDragSpawnTime = now;
+    this.lastDragWaveTime = now;
 
-    // Subtle tactile feedback on supported mobile devices.
-    if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
-      try {
-        navigator.vibrate(8);
-      } catch {
-        // Ignore blocked haptics.
-      }
-    }
+    this.pointerStartClientX = e.clientX;
+    this.pointerStartClientY = e.clientY;
+    this.pointerLastClientX = e.clientX;
+    this.pointerLastClientY = e.clientY;
+
+    this.pointerStartWorldX = hit.x;
+    this.pointerStartWorldZ = hit.z;
+    this.pointerLastWorldX = hit.x;
+    this.pointerLastWorldZ = hit.z;
+
+    this.pointerRecentSpeedPx = 0;
+    this.pointerRecentSpeedWorld = 0;
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
@@ -298,21 +344,100 @@ export class PondEngine {
     const hit = this.screenToWaterWorld(e.clientX, e.clientY);
     if (!hit) return;
 
-    // Gentle finger wake across the water surface.
-    this.injectWorldRipple(hit.x, hit.z, 0.022, -0.09);
-
     const now = performance.now();
-    if (now - this.lastDragSpawnTime >= POND_CONFIG.pellets.dragSpawnIntervalMs) {
-      this.lastDragSpawnTime = now;
-      this.pellets.scatter(hit.x, hit.z, 1);
-      this.foliage.applyTapImpulse(hit.x, hit.z);
+    const dtSec = Math.max((now - this.pointerLastMoveTime) / 1000, 0.004);
+    const stepPx = Math.hypot(e.clientX - this.pointerLastClientX, e.clientY - this.pointerLastClientY);
+    const stepWorld = Math.hypot(hit.x - this.pointerLastWorldX, hit.z - this.pointerLastWorldZ);
+
+    const instSpeedPx = stepPx / dtSec;
+    const instSpeedWorld = stepWorld / dtSec;
+    this.pointerRecentSpeedPx = THREE.MathUtils.lerp(this.pointerRecentSpeedPx, instSpeedPx, 0.45);
+    this.pointerRecentSpeedWorld = THREE.MathUtils.lerp(
+      this.pointerRecentSpeedWorld,
+      instSpeedWorld,
+      0.45,
+    );
+
+    this.pointerLastClientX = e.clientX;
+    this.pointerLastClientY = e.clientY;
+    this.pointerLastWorldX = hit.x;
+    this.pointerLastWorldZ = hit.z;
+    this.pointerLastMoveTime = now;
+
+    const cfg = POND_CONFIG.pellets;
+    if (!this.isSlowDragging) {
+      const heldMs = now - this.pointerDownTime;
+      const movedPx = Math.hypot(
+        e.clientX - this.pointerStartClientX,
+        e.clientY - this.pointerStartClientY,
+      );
+      if (
+        heldMs >= cfg.slowDragHoldMs &&
+        this.pointerRecentSpeedPx < cfg.slowDragMaxSpeedPx &&
+        movedPx >= 18
+      ) {
+        this.isSlowDragging = true;
+        this.lastDragSpawnTime = now;
+      }
+    }
+
+    if (this.isSlowDragging) {
+      // Gentle finger wake across the water surface during a slow meditative drag.
+      this.injectWorldRipple(hit.x, hit.z, 0.022, -0.09);
+      if (now - this.lastDragWaveTime >= 110) {
+        this.lastDragWaveTime = now;
+        this.pellets.addSurfaceWave(hit.x, hit.z, 0.24);
+      }
+
+      if (now - this.lastDragSpawnTime >= cfg.dragSpawnIntervalMs) {
+        this.lastDragSpawnTime = now;
+        this.pellets.scatter(hit.x, hit.z, 1);
+        this.foliage.applyTapImpulse(hit.x, hit.z, 0.45);
+      }
     }
   };
 
   private readonly onPointerUp = (e: PointerEvent): void => {
-    if (e.pointerId === this.activePointerId) {
-      this.isPointerDown = false;
-      this.activePointerId = null;
+    if (e.pointerId !== this.activePointerId) return;
+
+    const wasSlowDragging = this.isSlowDragging;
+    this.isPointerDown = false;
+    this.activePointerId = null;
+    this.isSlowDragging = false;
+
+    if (e.type === 'pointercancel' || wasSlowDragging) return;
+
+    const hit = this.screenToWaterWorld(e.clientX, e.clientY);
+    const endX = hit ? hit.x : this.pointerLastWorldX;
+    const endZ = hit ? hit.z : this.pointerLastWorldZ;
+
+    const distPx = Math.hypot(
+      e.clientX - this.pointerStartClientX,
+      e.clientY - this.pointerStartClientY,
+    );
+
+    if (distPx >= POND_CONFIG.pellets.flickMinDistancePx) {
+      const durationSec = Math.max((performance.now() - this.pointerDownTime) / 1000, 0.035);
+      const flickWorldDist = Math.hypot(
+        endX - this.pointerStartWorldX,
+        endZ - this.pointerStartWorldZ,
+      );
+      const releaseSpeedWorld = Math.max(
+        this.pointerRecentSpeedWorld,
+        flickWorldDist / durationSec,
+      );
+
+      this.flickFeed(
+        this.pointerStartWorldX,
+        this.pointerStartWorldZ,
+        endX,
+        endZ,
+        releaseSpeedWorld,
+      );
+      this.triggerHaptic(12);
+    } else {
+      this.scatterAt(endX, endZ);
+      this.triggerHaptic(8);
     }
   };
 
@@ -406,12 +531,44 @@ export class PondEngine {
       moodLerp,
     );
 
-    // 2. Step pellets (airborne drops trigger crisp ripples + soft droplet plips).
-    this.pellets.update(dt, this.elapsedTime, this.bounds, (wx, wz) => {
-      this.injectWorldRipple(wx, wz, 0.032, -0.15);
-      const pan = THREE.MathUtils.clamp(wx / Math.max(this.bounds.halfWidth, 1), -0.85, 0.85);
-      this.audio.playPelletSplash(pan);
-    });
+    // 2. Step pellets (3D ballistic arcs, impact-scaled ripples, wave coupling & koi wake swirl).
+    const koiPositions = this.koiSystem.getActivePositions();
+    // Match the 2D discrete wave equation's CFL speed (1/sqrt(2) texels per fixed step) in world units/s.
+    const rippleUvSpeed = Math.SQRT1_2 / (POND_CONFIG.ripple.resolution * POND_CONFIG.ripple.fixedStep);
+    const waveSpeed = ((this.waterSpanX + this.waterSpanZ) * 0.5) * rippleUvSpeed;
+
+    this.pellets.update(
+      dt,
+      this.elapsedTime,
+      this.bounds,
+      waveSpeed,
+      koiPositions,
+      this.foliage.getLilyPadColliders(),
+      (splash) => {
+        const energy = THREE.MathUtils.clamp((splash.impactSpeed - 1.8) / 4.2, 0.25, 1.4);
+        const pan = THREE.MathUtils.clamp(
+          splash.x / Math.max(this.bounds.halfWidth, 1),
+          -0.85,
+          0.85,
+        );
+
+        if (splash.isSkip) {
+          this.injectWorldRipple(splash.x, splash.z, 0.018, -0.17);
+          this.pellets.addSurfaceWave(splash.x, splash.z, 0.28, waveSpeed);
+          this.audio.playPelletSplash(pan, 0.58);
+        } else {
+          const radius = 0.019 + energy * 0.007;
+          const strength = -(0.2 + energy * 0.16);
+          this.injectWorldRipple(splash.x, splash.z, radius, strength);
+          this.pellets.addSurfaceWave(splash.x, splash.z, 0.36 + energy * 0.46, waveSpeed);
+          this.foliage.applyTapImpulse(splash.x, splash.z, 0.25 + energy * 0.35);
+          if (energy > 0.62) {
+            this.bubbles.spawnSplashMicro(splash.x, splash.z, energy);
+          }
+          this.audio.playPelletSplash(pan, 0.72 + energy * 0.52);
+        }
+      },
+    );
 
     // 3. Step koi school AI, steering, wakes, and surface gulps.
     this.koiSystem.update(
@@ -420,17 +577,23 @@ export class PondEngine {
       this.bounds,
       this.pellets.activePellets,
       (pelletId) => this.pellets.consume(pelletId),
-      (wx, wz, radius, strength) => this.injectWorldRipple(wx, wz, radius, strength),
+      (wx, wz, radius, strength) => {
+        this.injectWorldRipple(wx, wz, radius, strength);
+        if (Math.abs(strength) >= 0.12) {
+          this.pellets.addSurfaceWave(wx, wz, Math.min(Math.abs(strength) * 2.1, 0.55), waveSpeed);
+        }
+      },
       (gulp) => {
         this.bubbles.spawnGulpBurst(gulp.x, gulp.z, gulp.intensity);
         this.foliage.applyTapImpulse(gulp.x, gulp.z);
+        this.pellets.addSurfaceWave(gulp.x, gulp.z, 0.68 * gulp.intensity, waveSpeed);
         const pan = THREE.MathUtils.clamp(gulp.x / Math.max(this.bounds.halfWidth, 1), -0.85, 0.85);
         this.audio.playKoiGulp(pan, gulp.intensity);
       },
     );
 
     // 4. Step botanical surface foliage, bubbles, pond bed caustics, and GPU ripple solver.
-    this.foliage.update(dt, this.elapsedTime, this.bounds, this.koiSystem.getActivePositions());
+    this.foliage.update(dt, this.elapsedTime, this.bounds, koiPositions);
     this.bubbles.update(dt);
     this.pondBed.update(this.elapsedTime);
     this.ripples.update(this.renderer, dt);
