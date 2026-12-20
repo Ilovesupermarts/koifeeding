@@ -45,7 +45,11 @@ export type KoiVariety =
   | 'kiUtsuri';
 
 /** High-level behavioral state of an individual koi. */
-export type KoiBehaviorState = 'cruise' | 'approach' | 'feed' | 'dive';
+/**
+ * Koi AI states. `feed` = slowing in under a pellet with the head tilting up; `eat` = the pellet is
+ * held in the koi's suction and is being drawn into its open, upturned mouth before the swallow.
+ */
+export type KoiBehaviorState = 'cruise' | 'approach' | 'feed' | 'eat' | 'dive';
 
 /** Runtime simulation state of a single floating food pellet. */
 export interface Pellet {
@@ -66,6 +70,10 @@ export interface Pellet {
   alive: boolean;
   /** Random bobbing phase. */
   bobPhase: number;
+  /** Id of the koi currently sucking this pellet into its mouth (`null` while floating free). */
+  capturedBy: number | null;
+  /** Suction progress 0 (floating) -> 1 (inside the mouth); the pellet shrinks and dips as it rises. */
+  swallow: number;
 }
 
 /** Queued ripple impulse injected into the GPU wave simulation on the next tick. */

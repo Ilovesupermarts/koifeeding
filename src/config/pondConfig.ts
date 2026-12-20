@@ -50,8 +50,16 @@ export const POND_CONFIG = {
     pursuitSpeedMultiplier: 2.05,
     /** Sensory distance at which a koi notices floating pellets. */
     senseRadius: 5.4,
-    /** Distance from pellet where the koi triggers a surface gulp. */
-    gulpDistance: 0.28,
+    /** Horizontal mouth-to-pellet distance (× koi scale) at which suction grabs a floating pellet. */
+    captureDistance: 0.2,
+    /** Seconds the suction takes to draw a captured pellet into the open mouth. */
+    suckDuration: 0.42,
+    /** Seconds the koi keeps its head up, mouth closing, after swallowing before diving away. */
+    swallowHold: 0.32,
+    /** Highest snout Y while feeding: the lips just touch the meniscus. */
+    eatSnoutY: -0.012,
+    /** Head-up pitch (radians) of each front spine segment (1..6) at full "looking up" to feed. */
+    eatPitch: [1.0, 0.86, 0.62, 0.38, 0.18, 0.06],
     /** Soft personal space radius for natural jostling without hard clipping. */
     separationRadius: 0.96,
   },

@@ -40,6 +40,9 @@ export class BubbleSystem {
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.count = 0;
     this.mesh.renderOrder = 15;
+    // Instances move every frame; the lazily cached bounding sphere (computed while empty) would
+    // otherwise cull them whenever the pond centre nears a frustum plane.
+    this.mesh.frustumCulled = false;
 
     for (let i = 0; i < this.maxCount; i++) {
       this.pool.push({

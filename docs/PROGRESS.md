@@ -18,15 +18,31 @@ Newest entries go **at the top** of the log. Every feature, fix, or refactor mus
 
 ## Current State (snapshot — keep this section updated)
 
-- **Last verified build:** 2026-12-19, `npm run build` ✅ (typecheck + Vite bundle + PWA `generateSW`, 14 precache entries ≈ 600 KiB).
+- **Last verified build:** 2026-12-20, `npm run build` ✅ (typecheck + Vite bundle + PWA `generateSW`, 14 precache entries ≈ 603 KiB).
 - **Deployment:** GitHub Pages via `.github/workflows/deploy-pages.yml`.
 - **Koi:** 10 pre-allocated (6–10 visible), `KOI_UNIT_LENGTH = 1.78` with bead eyes, opening mouth, barbels, fan fins & long forked caudal; 11 varieties in `KoiVariety` (`kohaku`, `showa`, `sanke`, `tancho`, `shiroUtsuri`, `shiroBekko`, `yamabuki`, `platinum`, `asagi`, `goshiki`, `kiUtsuri`).
+- **Feeding:** `approach` → `feed` (slow, head tilts up) → `eat` (pellet sucked into the upturned mouth, then swallowed) → `dive`. Pellets are only removed once inside the mouth.
 - **Pond bed:** `y = -POND_CONFIG.bedDepth` (`-2.65`).
 - **Known gaps / ideas:** none recorded yet — add them here.
 
 ---
 
 ## Log
+
+### 2026-12-20 — Koi really eat: head-up suction feeding  (Claude Code, branch `claude/eager-dijkstra-30s1ue`)
+- **What:** Pellets used to vanish as soon as a koi's snout got within ~0.28 units, even while the koi was still under water. Now a koi actually eats:
+  - **Feed:** it slows down under the pellet, rises, and tilts its head up so the open mouth faces out of the water, as in the user's reference photo.
+  - **Eat:** suction grabs the pellet once the lips reach the surface. Over 0.42 s the pellet is drawn into the mouth, shrinking and dipping past the lips. Then the koi swallows: gulp ripples, bubbles and sound come from the mouth, and the mouth snaps shut with a couple of chewing pulses.
+  - **Dive:** it holds its head up briefly, then dives away.
+  - **Crowding fix:** a koi closing in on its own pellet no longer ducks under neighbors, so crowded koi still reach the surface.
+  - **Culling fix:** pellets and bubbles no longer get frustum-culled when the pond centre nears a frustum plane (stale empty instanced bounding sphere). This was latent at the default camera.
+- **Files:** `src/koi/KoiSystem.ts`, `src/food/PelletSystem.ts`, `src/effects/BubbleSystem.ts`, `src/types/pond.ts`, `src/config/pondConfig.ts`, `docs/ARCHITECTURE.md`, `CLAUDE.md`, `GEMINI.md`.
+- **Contracts:** new `eat` koi state. `Pellet` gains `capturedBy` and `swallow`, and `PelletSystem` leaves captured pellets to `KoiSystem`. The spine solver applies `headPitch` × `eatPitch` to the front segments and now keeps each segment's 3D length (a pitched head is foreshortened from above). Config: `gulpDistance` replaced by `captureDistance`, `suckDuration`, `swallowHold`, `eatSnoutY`, `eatPitch`. New "Feeding Contract" section in CLAUDE.md/GEMINI.md.
+- **Verification:**
+  - `npm run build` ✅.
+  - Headless Chromium, stepping the simulation frame by frame: close-ups of the full sequence (approach → head up and mouth open → pellet drawn into the mouth → swallow and bubbles), plus the default 430×932 camera.
+  - 60 s stress run with 24 pellets, including `setCount(6)` mid-feed: all pellets eaten, no koi stuck, max 0.73 s in `eat`.
+- **Follow-ups:** Feeding is a bit slower than before, because each bite now takes time. Tune `suckDuration` / `swallowHold` if it feels sluggish on device.
 
 ### 2026-12-19 — Fine, soft koi scales (no more armour-plate look)  (Claude Code, branch `claude/hopeful-brown-ozm5ou`)
 - **What:** The scales read like armadillo plates: large cells, thick dark outlines, strong raised domes in the normal map, and perfectly regular rows. Changes:

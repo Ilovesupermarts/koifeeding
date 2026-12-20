@@ -31,6 +31,9 @@ export class PelletSystem {
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.count = 0;
     this.mesh.renderOrder = 14;
+    // Instances move every frame; the lazily cached bounding sphere (computed while empty) would
+    // otherwise cull them whenever the pond centre nears a frustum plane.
+    this.mesh.frustumCulled = false;
   }
 
   /** Read-only view of all active pellets for the Koi AI. */
@@ -52,9 +55,12 @@ export class PelletSystem {
       cfg.tapScatterMin + Math.floor(Math.random() * (cfg.tapScatterMax - cfg.tapScatterMin + 1));
 
     for (let i = 0; i < spawnCount; i++) {
-      // Recycle oldest pellet if cap is reached.
+      // Recycle the oldest free-floating pellet if the cap is reached (never one a koi is eating).
       if (this.pellets.length >= cfg.maxActive) {
-        this.pellets.shift();
+        const oldest = this.pellets.findIndex((p) => p.capturedBy === null);
+        if (oldest === -1) break;
+        this.pellets[oldest].alive = false;
+        this.pellets.splice(oldest, 1);
       }
 
       const angle = Math.random() * Math.PI * 2;
@@ -75,12 +81,14 @@ export class PelletSystem {
         radius: 0.85 + Math.random() * 0.32,
         alive: true,
         bobPhase: Math.random() * Math.PI * 2,
+        capturedBy: null,
+        swallow: 0,
       };
       this.pellets.push(pellet);
     }
   }
 
-  /** Marks a pellet as eaten by a koi. */
+  /** Removes a pellet once a koi has swallowed it (call when it is fully inside the mouth). */
   public consume(pelletId: number): void {
     const idx = this.pellets.findIndex((p) => p.id === pelletId);
     if (idx !== -1) {
@@ -119,6 +127,9 @@ export class PelletSystem {
           p.position.y = 0.012;
           onSplash(p.position.x, p.position.z);
         }
+      } else if (p.capturedBy !== null) {
+        // Held in a koi's suction: KoiSystem drives its position into the mouth; no drift or aging.
+        continue;
       } else {
         p.age += dt;
         if (p.age >= maxAge) {
@@ -159,7 +170,9 @@ export class PelletSystem {
       const p = this.pellets[i];
       // Pellets swell slightly as they absorb water.
       const soakScale = p.landed ? 1 + Math.min(p.age * 0.015, 0.22) : 0.92;
-      const s = p.radius * soakScale;
+      // Drawn into the mouth: shrinks as it disappears past the lips.
+      const suckScale = 1 - p.swallow * p.swallow * 0.6;
+      const s = p.radius * soakScale * suckScale;
 
       this.dummy.position.copy(p.position);
       this.dummy.rotation.set(p.bobPhase * 0.2, p.bobPhase + p.age * 0.3, 0);
