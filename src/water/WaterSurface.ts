@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { MoodPreset } from '../types/pond';
+import { NIGHT_LIGHTING_GLSL, glslFloat as f } from '../utils/nightLightingGlsl';
+
+const NL = POND_CONFIG.nightLighting;
 
 const WATER_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -50,9 +53,7 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform vec2 uWaveAdvect;
   uniform float uWavePhase;
   uniform float uLightningFlash;
-  uniform float uUnderwaterLightIntensity;
-  uniform vec3 uUnderwaterLightColor;
-  uniform vec3 uUnderwaterLightPos[3];
+  ${NIGHT_LIGHTING_GLSL}
   uniform vec3 uSkyReflectColor;
   uniform vec3 uCanopyReflectColor;
   uniform vec3 uWaterShallowColor;
@@ -271,26 +272,27 @@ const WATER_FRAGMENT = /* glsl */ `
     vec3 sssColor = mix(uWaterDeepColor, uWaterShallowColor, 0.80) * uSunColor;
     vec3 subsurface = sssColor * (0.03 + sssForward * 0.18 + crestEnergy * 0.07) * canopyLightMask * (0.35 + 0.65 * uDirectLightStrength);
 
-    // 4b. Evening & night UPWARD underwater pond illumination shining up through the meniscus!
-    //     Creates intimate glowing warm-jade pools through the dark night surface and backlights ripples.
+    // 4b. Designed evening/night lighting (POND_CONFIG.nightLighting): the perimeter wall beams
+    //     make the water near the walls faintly luminous (in-scatter, turning aqua with distance)
+    //     and ripple crests crossing a beam catch fine glints. No bright pools in open water.
     vec3 upGlow = vec3(0.0);
     if (uUnderwaterLightIntensity > 0.005) {
-      vec3 lampTint = mix(uUnderwaterLightColor * 0.85, uWaterShallowColor * 1.85, 0.36);
-      for (int i = 0; i < 3; i++) {
-        vec3 toSurf = vWorldPos - uUnderwaterLightPos[i];
-        // Refracted shimmer warps the underwater lamp halo gently across moving ripples.
-        vec2 horiz = toSurf.xz + macroNormal.xz * 0.38;
-        float hSq = dot(horiz, horiz);
-        float pool = exp(-hSq * 0.46);
-        float coreHalo = exp(-hSq * 1.85);
-        // Ripples directly over a submerged lamp catch golden upward refraction glints!
-        vec3 upRay = normalize(vec3(-horiz.x, 1.75, -horiz.y));
-        float crestTransmission = 0.45 + 0.95 * clamp(rippleSlope * 2.6 + max(0.0, hC * 4.5), 0.0, 1.4);
-        float lampGlint = pow(max(dot(microNormal, upRay), 0.0), 26.0) * (0.22 + rippleSlope * 2.5);
-        upGlow += mix(lampTint, uUnderwaterLightColor * 1.15, coreHalo * 0.55)
-                * (pool * 0.095 * crestTransmission + coreHalo * 0.11 + lampGlint * 0.16 * pool);
+      vec3 scatterPos = vec3(vWorldPos.x + macroNormal.x * 0.3, -0.55, vWorldPos.z + macroNormal.z * 0.3);
+      vec3 scatter = vec3(0.0);
+      float beamGlint = 0.0;
+      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
+        vec3 toLamp;
+        vec3 beam = nightFixtureBeam(scatterPos, uUnderwaterLightPos[i], toLamp);
+        // Squared falloff keeps the glow hugging the lit walls instead of hazing open water.
+        scatter += beam * beam.g * beam.g * 4.0;
+        vec3 outRay = normalize(vec3(-toLamp.x, 1.2, -toLamp.z));
+        beamGlint += dot(beam, vec3(0.3333)) * pow(max(dot(microNormal, outRay), 0.0), 24.0);
       }
-      upGlow *= uUnderwaterLightIntensity;
+      float crest = clamp(rippleSlope * 2.6 + max(0.0, hC * 4.5), 0.0, 1.4);
+      vec3 scatterTint = NIGHT_RIM_TINT * vec3(0.45, 0.9, 0.95);
+      upGlow = uUnderwaterLightColor * uUnderwaterLightIntensity
+             * (scatterTint * scatter * ${f(NL.waterScatterGain)} * (0.8 + 0.6 * crest)
+                + beamGlint * crest * ${f(NL.waterGlintGain)});
     }
 
     // 5. Time- & weather-responsive water glare (GGX specular ribbon + sun/moon diamond glitter).
@@ -369,7 +371,7 @@ const WATER_FRAGMENT = /* glsl */ `
  * Photorealistic interactive water surface mesh at y = 0.
  * Combines Scharr-filtered normals from `RippleSimulation`, wind-driven Gerstner breeze swells,
  * high-frequency capillary shimmer, chromatic-dispersion refraction, subsurface jade scatter,
- * evening/night underwater lamp up-glow, Schlick Fresnel reflection of a seamlessly tileable
+ * evening/night lit-wall water glow, Schlick Fresnel reflection of a seamlessly tileable
  * 1024x1024 sky/cloud dome + perimeter garden canopy framing, weather/time-responsive GGX
  * specular glare, and HDR micro-facet diamond sun/moon glitter.
  */
@@ -435,7 +437,7 @@ export class WaterSurface {
         uWavePhase: { value: 0 },
         uLightningFlash: { value: 0.0 },
         uUnderwaterLightIntensity: { value: 0.0 },
-        uUnderwaterLightColor: { value: new THREE.Color(0xffb85e) },
+        uUnderwaterLightColor: { value: new THREE.Color(POND_CONFIG.nightLighting.colorDusk) },
         uUnderwaterLightPos: { value: underwaterLightPositions },
         uSkyReflectColor: { value: new THREE.Color(mood.skyReflectColor) },
         uCanopyReflectColor: { value: new THREE.Color(mood.canopyReflectColor) },

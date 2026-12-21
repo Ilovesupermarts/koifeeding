@@ -24,23 +24,24 @@ src/
 ├── main.ts                      # Entry point: mounts PondEngine + ImmersiveMode + HudOverlay + Vite HMR disposal
 ├── config/pondConfig.ts         # Single source of truth for all tunable constants, WEATHER_OPTIONS, TIME_PRESETS & MoodPreset palettes
 ├── types/pond.ts                # Shared TS interfaces (MoodPreset, AtmosphereState, WeatherCondition, LiveLocationWeather, EnvironmentSettings, KoiVariety, Pellet, RippleImpulse, FountainDisturbance, PondBounds)
-├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer (MSAA HDR targets), 60 fps frame cap & adaptive resolution, live weather/time orchestration, underwater uplights, raycasting & resize
+├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer (MSAA HDR targets), 60 fps frame cap & adaptive resolution, live weather/time orchestration, perimeter night-lighting fixtures, raycasting & resize
 ├── utils/noiseTexture.ts        # Shared 256x256 RGBA seamless periodic C² quintic noise DataTexture (eliminates mobile GPU GLSL hash cutoff seams)
+├── utils/nightLightingGlsl.ts   # Shared GLSL for the designed night koi-show lighting (`uUnderwaterLight*` uniforms, `NIGHT_LIGHT_COUNT`, `nightFixtureBeam()`)
 ├── weather/
 │   ├── WeatherService.ts        # Live geolocation (GPS -> GeoJS/ipwho.is IP -> timezone fallback) + Open-Meteo weather fetcher & localStorage cache
-│   ├── PondAtmosphere.ts        # Continuous 24-hour solar/lunar + weather glare, cloud shadow, wind, rain, mist & underwater illumination evaluator + critically damped AtmosphereBlender (smooth time/weather transitions)
+│   ├── PondAtmosphere.ts        # Continuous 24-hour solar/lunar + weather glare, cloud shadow, wind, rain, mist & night-lighting level/colour evaluator + critically damped AtmosphereBlender (smooth time/weather transitions)
 │   └── WeatherEffects.ts        # Instanced 3D falling raindrop streaks, impact splash crowns, rain-curtain haze, drifting pond mist & thunderstorm lightning (density, streaks, rings & haze all scale with rain strength)
 ├── water/
 │   ├── RippleSimulation.ts      # ~512² aspect-fitted (square-texel) 9-point isotropic GPU wave solver (64 splash slots w/ 12 reserved interactive, HalfFloat -> UnsignedByte fallback, grid-res derivative texture, wave field kept across resize)
-│   └── WaterSurface.ts          # Scharr-normal GGX refractive/glittering water plane (dynamic time/weather glare, cloud cover, wind chop & underwater lamp up-glow) + 1024x1024 sky/canopy dome
+│   └── WaterSurface.ts          # Scharr-normal GGX refractive/glittering water plane (dynamic time/weather glare, cloud cover, wind chop & lit-wall night water glow) + 1024x1024 sky/canopy dome
 ├── pond/
-│   └── PondBed.ts               # Sunlit mineral river-stone shader + dappled Voronoi, live ripple-projected caustics, cloud shadows & 3 submerged evening/night pond uplights
+│   └── PondBed.ts               # Sunlit mineral river-stone shader + dappled Voronoi, live ripple-projected caustics, cloud shadows & perimeter night-lighting wall wash
 ├── fountain/
-│   └── JapaneseFountain.ts      # Top-right corner bamboo kakehi fountain, water-worn mossy stones, HDR pouring stream, foam crown & 3D splash droplets (with underwater uplight glow)
+│   └── JapaneseFountain.ts      # Top-right corner bamboo kakehi fountain, water-worn mossy stones, HDR pouring stream, foam crown & 3D splash droplets (lit by the night fixtures)
 ├── koi/
 │   ├── KoiGeometry.ts           # Spline-skinned 3D koi mesh (body, gossamer fins, barbels) + curved shadow ribbon
 │   ├── KoiTextureGenerator.ts   # Crisp 1024x1024 Nishikigoi painter (11 varieties) + aligned scale normal map
-│   ├── KoiMaterial.ts           # 12-joint Catmull-Rom world-space spine shader, scale normals, spectral clarity, evening underwater underlighting & shadows
+│   ├── KoiMaterial.ts           # 12-joint Catmull-Rom world-space spine shader, scale normals, spectral clarity, night koi-show lighting (neutral key, wet sheen, perimeter rim light, vibrance) & shadows
 │   └── KoiSystem.ts             # Follow-the-leader 12-joint spine kinematics, burst-and-glide swimming, natural rest/hover pauses (longer & deeper at night), fountain reactions, rain depth bias & calm AI
 ├── food/
 │   └── PelletSystem.ts          # Instanced tap/flick/drag koi-esa pellets with 3D ballistics, buoyancy, fountain outflow, wind drift, wave coupling & shadows
@@ -68,8 +69,8 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - Visible pond bounds (`PondBounds`) are computed dynamically from `aspect` on init and resize.
 
 2. **Linear HDR Two-Pass + Selective Bloom Pipeline (`PondEngine.renderFrame`)**
-   - **Pass 1 (`underwaterScene` -> linear HDR `underwaterTarget`):** `PondBed` (with live `uRippleMap` caustics, drifting cloud shadows & 3 submerged evening/night uplights), `JapaneseFountain.underwaterGroup` (submerged stone footings & pond-bed shadows), `PondFoliage.shadowGroup`, `KoiSystem.group` (with evening underwater uplight glow), plus 3 submerged warm `PointLight`s.
-   - **Pass 2 (`surfaceScene` -> `EffectComposer`: `RenderPass` -> `UnrealBloomPass` -> `OutputPass`):** `WaterSurface` (refracts `underwaterTarget` with chromatic RGB dispersion, time/weather-responsive GGX specular glare, cloud cover, wind chop, underwater lamp upward glow through the meniscus, and HDR wave-crest glitter using `RippleSimulation.texture` + `uEnvReflectMap`), `PelletSystem.shadowMesh`, then `PondFoliage.surfaceGroup`, `JapaneseFountain.surfaceGroup` (mossy stones, bamboo *kakehi*, Linear HDR pouring stream, foam crown & 3D splash droplets), `PelletSystem.mesh`, `BubbleSystem.mesh`, `WeatherEffects.group` (3D falling raindrops, impact splash crowns, drifting mist veil), plus 3 warm upward-bounce `PointLight`s illuminating above-water foliage & stonework at evening/night. `OutputPass` performs single-pass `ACESFilmicToneMapping` + linear-to-sRGB encoding.
+   - **Pass 1 (`underwaterScene` -> linear HDR `underwaterTarget`):** `PondBed` (with live `uRippleMap` caustics, drifting cloud shadows & the perimeter night-lighting wall wash), `JapaneseFountain.underwaterGroup` (submerged stone footings & pond-bed shadows), `PondFoliage.shadowGroup`, `KoiSystem.group` (with the night koi-show lighting), plus one submerged `PointLight` per night fixture.
+   - **Pass 2 (`surfaceScene` -> `EffectComposer`: `RenderPass` -> `UnrealBloomPass` -> `OutputPass`):** `WaterSurface` (refracts `underwaterTarget` with chromatic RGB dispersion, time/weather-responsive GGX specular glare, cloud cover, wind chop, faint night in-scatter glow along the lit walls, and HDR wave-crest glitter using `RippleSimulation.texture` + `uEnvReflectMap`), `PelletSystem.shadowMesh`, then `PondFoliage.surfaceGroup`, `JapaneseFountain.surfaceGroup` (mossy stones, bamboo *kakehi*, Linear HDR pouring stream, foam crown & 3D splash droplets), `PelletSystem.mesh`, `BubbleSystem.mesh`, `WeatherEffects.group` (3D falling raindrops, impact splash crowns, drifting mist veil), plus one `PointLight` per night fixture illuminating above-water foliage & stonework at evening/night. `OutputPass` performs single-pass `ACESFilmicToneMapping` + linear-to-sRGB encoding.
    - *Rule:* Anything **under** water (or shadows cast on the pond floor) goes into `underwaterScene`. Anything floating **on top** of water (or falling/drifting in air above `y = 0`) goes into `surfaceScene` (`y > 0`) so water refraction doesn't distort dry floating leaves/pellets/rain. Custom fragment shaders in both passes output linear HDR values (do not manually gamma-encode).
 
 3. **Koi 12-Joint Spine Skinning, Depth Layering & Texture Contract**
@@ -104,6 +105,10 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - **Continuous noise / FBM:** Sample the shared `256×256` RGBA periodic C² quintic `DataTexture` (`createSeamlessNoiseTexture()`, bound as `uNoiseTex` with `RepeatWrapping` + `LinearFilter`, owned & disposed by `PondEngine`) instead of GLSL value-noise loops.
    - **Voronoi cell hashes (`PondBed`, `KoiMaterial`):** Use only bit-exact power-of-2 integer-polynomial `mod256` hashes (`0.00390625 = 2^-8`, intermediates exact integers `<< 2^24`).
    - **Drift offsets & texture tiling:** Wrap `dt`-integrated UV drift offsets (`envDriftOffset`, `cloudDriftOffset`, `uMistOffset1/2`) modulo `1.0`, use strictly integer multipliers on wrapped offsets in GLSL, and never wrap `RepeatWrapping` textures with shader `fract()` (preserves hardware mipmap derivatives).
+
+7. **Night Lighting (`POND_CONFIG.nightLighting`, `src/utils/nightLightingGlsl.ts`)**
+   - Evening/night light is a designed koi-show scheme, not lamp pools: a neutral-white overhead key lights the koi wherever they swim, and recessed fixtures in the pond walls (`fixtureAnchors`, aimed at the centre, `fixtureDepth` below the surface) wash inward. Keep the pond bed and open water darker than the koi so their colours stand out, and keep the light colour near neutral white (amber muddies whites and blues).
+   - Every shader that reacts to the night light includes `NIGHT_LIGHTING_GLSL` (declares `uUnderwaterLightIntensity`, `uUnderwaterLightColor`, `uUnderwaterLightPos[NIGHT_LIGHT_COUNT]` and `nightFixtureBeam()`) and loops to `NIGHT_LIGHT_COUNT`, never a hard-coded count. At night values are tiny, so even a `0.02` additive term over the whole pond reads as haze: confine added light to the walls or the koi.
 
 ---
 

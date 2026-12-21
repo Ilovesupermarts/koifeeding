@@ -121,7 +121,7 @@ const STREAM_FRAGMENT = /* glsl */ `
     vec3 baseColor = mix(waterCore, skyGlass, clamp(0.16 + fresnel * 0.78, 0.0, 0.86));
     baseColor = mix(baseColor, aeratedTint, clamp(streakRibbon + impactFoam * 0.42, 0.0, 0.82));
 
-    // Evening/night underwater pond lamp shines warmly up along the plunging water column!
+    // Evening/night: the fountain-side wall fixture lights the plunging water column.
     float lowerGlow = smoothstep(0.20, 1.0, vUv.y);
     vec3 upLampGlow = uUnderwaterLightColor * uUnderwaterLightIntensity * (0.16 + lowerGlow * 0.48 + filaments * 0.22);
 
@@ -200,7 +200,7 @@ const FOAM_FRAGMENT = /* glsl */ `
     if (alpha < 0.01) discard;
 
     // Luminous sunlit foam crown harmonizing with the active mood's sky & water tint,
-    // plus warm golden back-illumination from the submerged fountain pond lamp at evening/night!
+    // plus back-illumination from the fountain-side night fixture at evening/night.
     vec3 jadeFoam = mix(uWaterShallowColor * 1.55, uSkyReflectColor, 0.62);
     vec3 brightFoam = mix(jadeFoam, mix(uSunColor, vec3(1.0, 0.99, 0.97), 0.50), 0.55);
     float crownSparkle = pow(max(0.0, boil2 * (core + collar)), 2.8) * 1.15 * uGlitterStrength;
@@ -361,7 +361,7 @@ export class JapaneseFountain {
         uWaterShallowColor: { value: new THREE.Color(mood.waterShallowColor) },
         uWaterDeepColor: { value: new THREE.Color(mood.waterDeepColor) },
         uUnderwaterLightIntensity: { value: 0.0 },
-        uUnderwaterLightColor: { value: new THREE.Color(0xffb85e) },
+        uUnderwaterLightColor: { value: new THREE.Color(POND_CONFIG.nightLighting.colorDusk) },
         uLightningFlash: { value: 0.0 },
       },
       transparent: true,
@@ -381,7 +381,7 @@ export class JapaneseFountain {
         uSkyReflectColor: { value: new THREE.Color(mood.skyReflectColor) },
         uWaterShallowColor: { value: new THREE.Color(mood.waterShallowColor) },
         uUnderwaterLightIntensity: { value: 0.0 },
-        uUnderwaterLightColor: { value: new THREE.Color(0xffb85e) },
+        uUnderwaterLightColor: { value: new THREE.Color(POND_CONFIG.nightLighting.colorDusk) },
         uLightningFlash: { value: 0.0 },
       },
       transparent: true,
@@ -397,7 +397,7 @@ export class JapaneseFountain {
         uSkyReflectColor: { value: new THREE.Color(mood.skyReflectColor) },
         uGlitterStrength: { value: mood.glitterStrength },
         uUnderwaterLightIntensity: { value: 0.0 },
-        uUnderwaterLightColor: { value: new THREE.Color(0xffb85e) },
+        uUnderwaterLightColor: { value: new THREE.Color(POND_CONFIG.nightLighting.colorDusk) },
         uLightningFlash: { value: 0.0 },
       },
       transparent: true,

@@ -1,9 +1,11 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { MoodPreset } from '../types/pond';
+import { NIGHT_LIGHTING_GLSL, glslFloat as f } from '../utils/nightLightingGlsl';
 import { KOI_CAUDAL_ROLL, KOI_MOUTH_CENTER } from './KoiGeometry';
 
 const SPINE_NODES = POND_CONFIG.koi.spineSegments;
+const NL = POND_CONFIG.nightLighting;
 
 /**
  * Shared GLSL spline evaluator sampling the live 12-node world-space spine chain
@@ -164,10 +166,9 @@ const KOI_FRAGMENT = /* glsl */ `
   uniform float uCausticStrength;
   uniform float uExposure;
   uniform float uMetallic;
-  uniform float uUnderwaterLightIntensity;
-  uniform vec3 uUnderwaterLightColor;
-  uniform vec3 uUnderwaterLightPos[3];
   uniform float uLightningFlash;
+
+  ${NIGHT_LIGHTING_GLSL}
 
   varying vec2 vUv;
   varying vec3 vNormal;
@@ -274,29 +275,53 @@ const KOI_FRAGMENT = /* glsl */ `
     float caust = voronoiCaustic(vWorldPos.xz * 1.15 + vec2(uTime * 0.07, uTime * 0.05), uTime);
     vec3 causticLight = uSunColor * caust * uCausticStrength * causticMask * 0.40 * (1.0 - finFlat * 0.45);
 
-    // 3b. Evening & night warm underwater pond lamps illuminating koi from beneath!
-    //     Bathes koi gliding over the 3 light pools with warm flank & translucent fin glow.
-    vec3 underGlow = vec3(0.0);
+    // 3b. Designed evening/night koi-show lighting (POND_CONFIG.nightLighting):
+    //     a neutral-white overhead key renders each koi's true colours wherever it swims, with a
+    //     wet sheen across the scales (brighter on metallic ogon/platinum skin); the recessed
+    //     perimeter wall fixtures add aqua-white rim light along the flank facing them; fins glow
+    //     as the light passes through them. Dim light desaturates colour, so night skin gets a
+    //     vibrance lift to keep kohaku reds and yamabuki golds rich.
+    float nightOn = clamp(uUnderwaterLightIntensity, 0.0, 1.0);
+    vec3 showLight = vec3(0.0);
     if (uUnderwaterLightIntensity > 0.005) {
-      float sideRim = pow(1.0 - clamp(abs(Nbase.y), 0.0, 1.0), 1.6);
-      for (int i = 0; i < 3; i++) {
-        vec3 toFish = vWorldPos - uUnderwaterLightPos[i];
-        float horizSq = dot(toFish.xz, toFish.xz);
-        float atten = exp(-horizSq * 0.34) * (1.0 / (0.85 + abs(toFish.y) * 0.32));
-        vec3 lightDir = normalize(-toFish);
-        float wrap = clamp(dot(N, lightDir) * 0.55 + 0.55, 0.0, 1.0);
-        // Translucent fins and curved flanks catch warm upward light brightly.
-        float finBacklit = finFlat * 0.72 + sideRim * 0.52 + 0.28;
-        underGlow += skinColor * uUnderwaterLightColor * atten * wrap * finBacklit * 0.58;
+      float skinLuma = dot(skinColor, vec3(0.299, 0.587, 0.114));
+      vec3 vivid = max(mix(vec3(skinLuma), skinColor, 1.0 + ${f(NL.koiVibrance)} * nightOn), 0.0);
+
+      vec3 K = normalize(NIGHT_KEY_DIR);
+      float keyDepth = exp(-depth * ${f(NL.koiKeyDepthAbsorb)});
+      float keyWrap = clamp(dot(N, K) * 0.72 + 0.28, 0.0, 1.0);
+      float keyDiffuse = mix(keyWrap * volumeShade, 0.82, finFlat * 0.5);
+      vec3 keyLight = vivid * keyDiffuse * ${f(NL.koiKeyGain)};
+
+      vec3 Hk = normalize(K + V);
+      float nhk = max(dot(N, Hk), 0.0);
+      float sheen = (pow(nhk, mix(16.0, 28.0, uMetallic)) * 0.32 + pow(nhk, 96.0) * 0.85)
+                  * mix(0.55, 1.2, uMetallic) * (1.0 - finFlat * 0.75);
+      // Metallic skin reflects in its own hue; matte skin gives a clear white wet sheen.
+      vec3 sheenTint = mix(vec3(1.0), vivid * 1.4 + 0.25, uMetallic * 0.6);
+      vec3 sheenLight = sheenTint * sheen * ${f(NL.koiSheenGain)};
+
+      vec3 rim = vec3(0.0);
+      float flankEdge = pow(1.0 - clamp(abs(Nbase.y), 0.0, 1.0), 1.3);
+      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
+        vec3 toLamp;
+        vec3 beam = nightFixtureBeam(vWorldPos, uUnderwaterLightPos[i], toLamp);
+        float facing = clamp(dot(N, toLamp), 0.0, 1.0);
+        float through = abs(dot(Nbase, toLamp));
+        rim += beam * mix(facing * (0.3 + flankEdge * 0.95), 0.3 + 0.45 * through, finFlat);
       }
-      // Subtle ambient underwater scatter so koi outside the pools remain serenely visible at night.
-      underGlow += skinColor * mix(uWaterShallowColor * 2.0, uUnderwaterLightColor, 0.45) * (0.09 + finFlat * 0.09);
-      underGlow *= uUnderwaterLightIntensity;
+      vec3 rimLight = vivid * NIGHT_RIM_TINT * rim * ${f(NL.koiRimGain)};
+      vec3 finGlow = vivid * finFlat * ${f(NL.koiFinGlow)};
+
+      showLight = ((keyLight + sheenLight + finGlow) * keyDepth + rimLight)
+                * uUnderwaterLightColor * uUnderwaterLightIntensity;
     }
 
     vec3 lightningKoi = (skinColor * 0.35 + vec3(0.24, 0.34, 0.46) * specDepthAtten) * uLightningFlash * 0.55;
 
-    vec3 lit = (diffuse + spec + causticLight) * uExposure + underGlow + lightningKoi;
+    // At night the daylight base shading fades to a dim moonlit remainder; the designed light leads.
+    vec3 lit = (diffuse * mix(1.0, ${f(NL.koiNightBase)}, nightOn) + spec + causticLight) * uExposure
+             + showLight + lightningKoi;
 
     // 4. Clear spring-water spectral Beer-Lambert attenuation & depth layering:
     //    - Red light absorbs gently faster than jade/cyan with depth, just like crystal-clear water
@@ -309,8 +334,12 @@ const KOI_FRAGMENT = /* glsl */ `
       uWaterDeepColor * 0.90,
       clamp(depth * 0.58, 0.0, 1.0)
     );
-    // Underwater pond lights slightly reduce night turbidity veil so illuminated koi shine cleanly.
-    vec3 finalColor = mix(lit * mix(vec3(1.0), spectralTransmit, 0.62), waterVeil, turbidity * (1.0 - uUnderwaterLightIntensity * 0.22));
+    // Lit koi keep their colours clear down to mid-depth at night (less veil, less red loss).
+    vec3 finalColor = mix(
+      lit * mix(vec3(1.0), spectralTransmit, mix(0.62, 0.42, nightOn)),
+      waterVeil,
+      turbidity * (1.0 - nightOn * ${f(NL.koiVeilClear)})
+    );
 
     // 5. Crisp wet surface-break sheen & meniscus rim when rising to gulp pellets.
     float wetCrownSpec = pow(max(dot(N, H), 0.0), 120.0) * emergence * 0.42 * (1.0 - finFlat);
@@ -416,7 +445,7 @@ export function createKoiMaterial(
       uExposure: { value: mood.exposure },
       uMetallic: { value: metallic },
       uUnderwaterLightIntensity: { value: 0.0 },
-      uUnderwaterLightColor: { value: new THREE.Color(0xffb85e) },
+      uUnderwaterLightColor: { value: new THREE.Color(NL.colorDusk) },
       uUnderwaterLightPos: { value: underwaterLightPositions },
       uLightningFlash: { value: 0.0 },
     },

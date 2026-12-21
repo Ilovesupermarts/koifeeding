@@ -347,7 +347,64 @@ export const POND_CONFIG = {
     dropletSplashDurationScale: 0.45,
   },
 
-  /** Weather effects (3D falling raindrops, splash crowns, mist, wind, lightning) and underwater lamps. */
+  /**
+   * Designed evening/night koi-show lighting (replaces the old three warm uplight pools).
+   * Like a professionally lit koi pond: a broad neutral-white "moonlight" key from garden
+   * fixtures high above renders the koi's true colours from wherever they swim, and recessed
+   * perimeter fixtures in the pond walls wash inward across the water, grazing the stones near
+   * the walls and catching koi flanks and fins as aqua-white rim light. The pond bed stays a
+   * deep, dark backdrop so the lit koi glow like jewels against it.
+   */
+  nightLighting: {
+    /**
+     * Recessed wall fixtures: normalized XZ on the pond rim (fraction of halfWidth / halfHeight),
+     * each aimed horizontally at the pond centre. Staggered so no two face each other head-on.
+     * The first sits beside the corner fountain and also uplights its stream.
+     */
+    fixtureAnchors: [
+      [0.80, -0.90],  // Beside the top-right bamboo fountain footing
+      [-0.97, -0.46], // Left wall, upper
+      [-0.97, 0.44],  // Left wall, lower
+      [0.97, 0.06],   // Right wall, middle
+      [0.36, 0.97],   // Bottom wall
+      [-0.30, -0.97], // Top wall
+    ] as readonly (readonly [number, number])[],
+    /** Fixture depth below the surface (world units): mid-water so beams cross the koi's level. */
+    fixtureDepth: 0.95,
+    /** Lamp colour at dusk (≈ 3500 K warm white) gliding to deep night (≈ 4300 K neutral white). */
+    colorDusk: 0xffe6c8,
+    colorNight: 0xfff4e8,
+    /** Cool aqua-white tint the perimeter beams pick up as rim light (warm koi against cool edges). */
+    rimTint: [0.78, 0.94, 1.0] as readonly [number, number, number],
+    /** Beam shape: horizontal flood width (lobe = smoothstep(beamEdge, beamCore, cos angle to aim)). */
+    beamEdge: -0.35,
+    beamCore: 0.6,
+    /** Beam inverse-square falloff (1 / (1 + d² · falloff)) and per-channel water absorption per unit. */
+    beamFalloff: 0.6,
+    beamAbsorb: [0.16, 0.055, 0.045] as readonly [number, number, number],
+    /** Direction toward the overhead garden key light (normalized in the shader). */
+    keyDirection: [-0.32, 1.0, 0.42] as readonly [number, number, number],
+    /** Koi: key light gain, how much of the daylight base shading remains at full night, rim, sheen, fin glow. */
+    koiKeyGain: 0.82,
+    koiNightBase: 0.32,
+    koiRimGain: 1.5,
+    koiSheenGain: 0.55,
+    koiFinGlow: 0.32,
+    /** Night colour vibrance boost (restores the saturation dim light loses: kohaku reds, yamabuki gold). */
+    koiVibrance: 0.28,
+    /** Fraction of the night water veil removed from lit koi (their colours stay clear down to mid-depth). */
+    koiVeilClear: 0.5,
+    /** Key light absorption with koi depth (surface koi brightest; deep koi still clearly coloured). */
+    koiKeyDepthAbsorb: 0.32,
+    /** Pond bed: perimeter wash gain and the faint key fill that keeps stones readable but dark. */
+    bedWashGain: 2.4,
+    bedKeyFill: 0.05,
+    /** Water surface: luminous in-scatter haze along the lit walls and beam glints on ripple crests. */
+    waterScatterGain: 0.02,
+    waterGlintGain: 0.12,
+  },
+
+  /** Weather effects (3D falling raindrops, splash crowns, mist, wind, lightning). */
   weather: {
     /** Refresh interval (ms) for live location & weather polling when in Live mode. */
     refreshIntervalMs: 15 * 60 * 1000,
@@ -416,12 +473,6 @@ export const POND_CONFIG = {
     /** Thunderstorm lightning flash interval bounds (seconds). */
     lightningIntervalMin: 8.5,
     lightningIntervalMax: 18.0,
-    /** Normalized XZ anchors (fraction of pond halfWidth / halfHeight) for the 3 submerged evening/night pond uplights. */
-    underwaterLightAnchors: [
-      [0.54, -0.52],  // Near the corner bamboo fountain stone footing — uplights the pouring stream & aeration
-      [-0.58, 0.14],  // Left garden bank stone ledge
-      [0.24, 0.62],   // Lower-right cove illuminating deep cruisers
-    ] as readonly (readonly [number, number])[],
     /** Critically damped spring smooth times (seconds) for meditative time & weather transitions. */
     transition: {
       /** Serene glide smooth time when switching time presets or Live sync (~2.5 s to settle). */
