@@ -447,6 +447,93 @@ export const POND_CONFIG = {
     leafAngularDrag: 2.6,
     /** Positional relaxation iterations per frame for exact multi-lobe non-overlapping contact. */
     leafCollisionIterations: 4,
+
+    /**
+     * Leaves shed by the trees above: they fall past the viewer (blurred by a real lens blur
+     * while close to the screen), flutter down, land, float, and finally get waterlogged & sink.
+     */
+    falling: {
+      /** Leaves in the air at the same time (each one has its own blur material). */
+      maxAirborne: 5,
+      /** Seconds before the first leaf after the app opens. */
+      firstDelay: 2.5,
+      /** Random pause between falls: exponential around the mean, clamped (shorter in wind). */
+      intervalMean: 8,
+      intervalMin: 1.6,
+      intervalMax: 17,
+      /** Extra fall rate per unit of weather wind strength above calm. */
+      windRateGain: 1.5,
+      /** Chance (+ per unit of wind) that a gust shakes several leaves loose at once. */
+      gustChance: 0.24,
+      gustChanceWind: 0.35,
+      gustLeavesMax: 4,
+      /** Seconds between the leaves of one gust. */
+      gustStaggerMin: 0.25,
+      gustStaggerMax: 1.5,
+      /** Share of leaves that start right in front of the viewer (the rest blow in from the side). */
+      nearLensShare: 0.62,
+      /** Start height ranges (the camera is at `cameraHeight`). */
+      nearStartYMin: 9.1,
+      nearStartYMax: 9.7,
+      sideStartYMin: 5.2,
+      sideStartYMax: 8.0,
+
+      /** Lens blur: radius of the blur disc at the camera (world units), shrinking to 0 at the water. */
+      lensAperture: 0.062,
+      /** Height above the water below which a leaf is fully sharp. */
+      focusDepth: 0.35,
+      /** Distances from the camera between which a leaf fades in (right against the lens). */
+      nearFadeStart: 0.75,
+      nearFadeEnd: 1.7,
+
+      /**
+       * Flight: a light plate with strong drag across its face, little along it, and a centre of
+       * pressure ahead of its middle. Swaying, stalling, gliding and spiralling come out of that.
+       */
+      gravity: 3.2,
+      /** Steady falling speed lying flat (world units/s; edge-on dives are faster). */
+      flatFallSpeed: 1.25,
+      /** Drag along the leaf's face, as a fraction of the drag across it. */
+      edgeDragRatio: 0.04,
+      /** Centre-of-pressure lead (world units): larger = quicker, tighter sway. */
+      pressureLead: 0.025,
+      /** Squared gyration radius (world units²) of the leaf about an axis in its face. */
+      gyrationSq: 0.012,
+      /** Tilt damping (1/s): below ≈ 3 the leaf flutters; random per leaf. */
+      tiltDampingMin: 1.8,
+      tiltDampingMax: 3.4,
+      /** Peak spiralling spin (rad/s) from a leaf's own twist, random per leaf and direction. */
+      spinRateMax: 2.4,
+      /** Breeze up in the air (world units/s) per unit of weather wind strength, and random gust swirl. */
+      windGain: 1.1,
+      gustSwirl: 0.35,
+      /** Strongest breeze (world units/s) guiding a leaf toward its landing spot. */
+      guideSpeedMax: 1.1,
+      /** Height over which the air cushion above the water levels a landing leaf. */
+      cushionHeight: 1.3,
+      cushionLeveling: 50,
+
+      /** Seconds for a landed leaf to flop flat onto the water. */
+      settleTime: 0.45,
+      /** Share per second of an overlap worked off when a leaf lands on a pad or another leaf. */
+      landingSlideRate: 1.4,
+      /** Landing ring: a dry leaf weighs almost nothing, one faint short ring. */
+      splashSize: 0.46,
+      splashStrength: 0.016,
+      splashDurationScale: 0.5,
+
+      /**
+       * Beyond this many floating leaves the longest-floating one gets waterlogged and sinks
+       * (new falls pause at `maxFloating + maxAirborne`).
+       */
+      maxFloating: 18,
+      maxSinking: 4,
+      /** Seconds for a waterlogged leaf to slip under, its sinking speed, and fade depths. */
+      submergeTime: 2.2,
+      sinkSpeed: 0.2,
+      sinkFadeStart: 0.7,
+      sinkFadeEnd: 2.0,
+    },
   },
 
   /** Corner Japanese bamboo fountain (kakehi) water stream, splash disturbance & koi reaction settings. */
