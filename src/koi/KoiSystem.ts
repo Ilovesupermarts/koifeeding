@@ -778,15 +778,21 @@ export class KoiSystem {
     }
   }
 
+  private static readonly TMP_SUN_COLOR = new THREE.Color();
+  private static readonly TMP_DEEP_COLOR = new THREE.Color();
+  private static readonly TMP_SHALLOW_COLOR = new THREE.Color();
+  private static readonly TMP_UNDER_COLOR = new THREE.Color();
+  private static readonly TMP_SUN_DIR = new THREE.Vector3();
+
   public applyMood(mood: MoodPreset, lerpFactor = 1): void {
-    this.updateSunShadowOffset(mood);
-    const sunColor = new THREE.Color(mood.sunColor);
-    const sunDir = new THREE.Vector3(...mood.sunDirection).normalize();
-    const deepColor = new THREE.Color(mood.waterDeepColor);
-    const shallowColor = new THREE.Color(mood.waterShallowColor);
+    this.updateSunShadowOffset(mood, lerpFactor);
+    const sunColor = KoiSystem.TMP_SUN_COLOR.setHex(mood.sunColor);
+    const sunDir = KoiSystem.TMP_SUN_DIR.set(...mood.sunDirection).normalize();
+    const deepColor = KoiSystem.TMP_DEEP_COLOR.setHex(mood.waterDeepColor);
+    const shallowColor = KoiSystem.TMP_SHALLOW_COLOR.setHex(mood.waterShallowColor);
     const hasAtm = 'underwaterLightIntensity' in mood;
     const atm = hasAtm ? (mood as import('../types/pond').AtmosphereState) : null;
-    const underColor = atm ? new THREE.Color(atm.underwaterLightColor) : null;
+    const underColor = atm ? KoiSystem.TMP_UNDER_COLOR.setHex(atm.underwaterLightColor) : null;
 
     if (atm) {
       this.weatherDepthBias = THREE.MathUtils.lerp(
@@ -1095,9 +1101,10 @@ export class KoiSystem {
     };
   }
 
-  private updateSunShadowOffset(mood: MoodPreset): void {
+  private updateSunShadowOffset(mood: MoodPreset, lerpFactor = 1): void {
     const [sx, sy, sz] = mood.sunDirection;
     const invY = 1 / Math.max(Math.abs(sy), 0.25);
-    this.sunOffset.set(-sx * invY, -sz * invY);
+    this.sunOffset.x = THREE.MathUtils.lerp(this.sunOffset.x, -sx * invY, lerpFactor);
+    this.sunOffset.y = THREE.MathUtils.lerp(this.sunOffset.y, -sz * invY, lerpFactor);
   }
 }

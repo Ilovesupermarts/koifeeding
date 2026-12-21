@@ -40,6 +40,10 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform float uCloudShadowStrength;
   uniform float uWindStrength;
   uniform vec2 uWindDir;
+  uniform vec2 uEnvOffset;
+  uniform vec2 uCloudOffset;
+  uniform vec2 uWaveAdvect;
+  uniform float uWavePhase;
   uniform float uLightningFlash;
   uniform float uUnderwaterLightIntensity;
   uniform vec3 uUnderwaterLightColor;
@@ -80,9 +84,9 @@ const WATER_FRAGMENT = /* glsl */ `
   }
 
   // Soft large-scale drifting overhead cloud patches (0 = cloud shadow, 1 = sunlit opening).
-  float cloudLightMask(vec2 p, float t) {
-    vec2 drift = uWindDir * t * (0.14 + uWindStrength * 0.22);
-    vec2 q = p * 0.17 - drift;
+  // Uses continuously dt-integrated uCloudOffset so weather transitions never cause phase jumps.
+  float cloudLightMask(vec2 p) {
+    vec2 q = p * 0.17 - uCloudOffset;
     float n1 = valueNoise(q);
     float n2 = valueNoise(q * 2.1 + vec2(4.7, -2.3));
     float cloud = n1 * 0.68 + n2 * 0.32;
@@ -90,24 +94,23 @@ const WATER_FRAGMENT = /* glsl */ `
     return mix(1.0, 0.36 + 0.64 * openSky, uCloudShadowStrength);
   }
 
-  // Mesoscale organic Gerstner-like pond breeze swells (scaled & advected by live wind).
-  vec2 mesoBreezeGrad(vec2 p, float t) {
+  // Mesoscale organic Gerstner-like pond breeze swells (scaled & smoothly advected by live wind).
+  vec2 mesoBreezeGrad(vec2 p, float phase) {
     float windAmp = 0.78 + uWindStrength * 1.45;
-    float speed = 0.85 + uWindStrength * 0.95;
-    vec2 adv = p - uWindDir * t * (0.16 + uWindStrength * 0.42);
+    vec2 adv = p - uWaveAdvect * 0.85;
     vec2 warp = vec2(
-      sin(adv.y * 0.62 + t * 0.28 * speed),
-      cos(adv.x * 0.56 - t * 0.24 * speed)
+      sin(adv.y * 0.62 + phase * 0.28),
+      cos(adv.x * 0.56 - phase * 0.24)
     ) * 0.34;
     vec2 q = adv + warp;
 
     vec2 g = vec2(0.0);
-    float w1 = dot(q, vec2(1.55, 1.05)) + t * 0.72 * speed;
-    float w2 = dot(q, vec2(-1.28, 2.05)) - t * 0.58 * speed;
-    float w3 = dot(q, vec2(2.85, -1.75)) + t * 0.96 * speed;
-    float w4 = dot(q, vec2(-2.40, -2.55)) + t * 0.82 * speed;
-    float w5 = dot(q, vec2(4.10, 2.20)) - t * 1.18 * speed;
-    float w6 = dot(q, vec2(-3.75, 3.30)) + t * 1.05 * speed;
+    float w1 = dot(q, vec2(1.55, 1.05)) + phase * 0.72;
+    float w2 = dot(q, vec2(-1.28, 2.05)) - phase * 0.58;
+    float w3 = dot(q, vec2(2.85, -1.75)) + phase * 0.96;
+    float w4 = dot(q, vec2(-2.40, -2.55)) + phase * 0.82;
+    float w5 = dot(q, vec2(4.10, 2.20)) - phase * 1.18;
+    float w6 = dot(q, vec2(-3.75, 3.30)) + phase * 1.05;
 
     // Subtle trochoidal crest sharpening + directional wind wave train.
     g += vec2(1.55, 1.05) * (cos(w1) + 0.20 * cos(2.0 * w1)) * 0.0062;
@@ -118,30 +121,29 @@ const WATER_FRAGMENT = /* glsl */ `
     g += vec2(-3.75, 3.30) * cos(w6) * 0.0019;
 
     // Directional wind gusts add coherent cross-pond swells when breezy/stormy.
-    float wWind = dot(p, uWindDir * 3.4) - t * (1.8 + uWindStrength * 2.4);
+    float wWind = dot(p - uWaveAdvect * 1.6, uWindDir * 3.4) - phase * 1.9;
     g += uWindDir * (cos(wWind) + 0.25 * cos(2.0 * wWind)) * (0.011 * uWindStrength);
 
     return g * windAmp;
   }
 
   // Fine continuous capillary wavelets (multi-directional interference creates organic liquid glints).
-  vec2 capillaryGrad(vec2 p, float t) {
+  vec2 capillaryGrad(vec2 p, float phase) {
     float capAmp = 0.80 + uWindStrength * 1.55;
-    float speed = 0.90 + uWindStrength * 0.85;
-    vec2 adv = p - uWindDir * t * (0.24 + uWindStrength * 0.58);
+    vec2 adv = p - uWaveAdvect * 1.25;
     vec2 warp = vec2(
-      sin(adv.x * 1.9 - adv.y * 1.4 + t * 0.55 * speed),
-      cos(adv.x * 1.5 + adv.y * 2.1 - t * 0.48 * speed)
+      sin(adv.x * 1.9 - adv.y * 1.4 + phase * 0.55),
+      cos(adv.x * 1.5 + adv.y * 2.1 - phase * 0.48)
     ) * 0.16;
     vec2 q = adv + warp;
 
     vec2 g = vec2(0.0);
-    float c1 = dot(q, vec2(6.8, 4.9)) + t * 1.65 * speed;
-    float c2 = dot(q, vec2(-5.7, 7.8)) - t * 1.42 * speed;
-    float c3 = dot(q, vec2(10.6, -8.1)) + t * 2.05 * speed;
-    float c4 = dot(q, vec2(-9.4, -10.8)) - t * 1.84 * speed;
-    float c5 = dot(q, vec2(15.2, 11.4)) + t * 2.45 * speed;
-    float c6 = dot(q, vec2(-14.1, 13.6)) - t * 2.22 * speed;
+    float c1 = dot(q, vec2(6.8, 4.9)) + phase * 1.65;
+    float c2 = dot(q, vec2(-5.7, 7.8)) - phase * 1.42;
+    float c3 = dot(q, vec2(10.6, -8.1)) + phase * 2.05;
+    float c4 = dot(q, vec2(-9.4, -10.8)) - phase * 1.84;
+    float c5 = dot(q, vec2(15.2, 11.4)) + phase * 2.45;
+    float c6 = dot(q, vec2(-14.1, 13.6)) - phase * 2.22;
 
     g += vec2(6.8, 4.9) * cos(c1) * 0.0036;
     g += vec2(-5.7, 7.8) * cos(c2) * 0.0032;
@@ -182,8 +184,8 @@ const WATER_FRAGMENT = /* glsl */ `
     float gy = (3.0 * hTL + 10.0 * hU + 3.0 * hTR) - (3.0 * hBL + 10.0 * hD + 3.0 * hBR);
 
     vec2 rippleGrad = clamp(vec2(gx, gy) * uRippleNormalStrength, vec2(-0.6), vec2(0.6));
-    vec2 mesoGrad = mesoBreezeGrad(vWorldPos.xz, uTime);
-    vec2 capGrad = capillaryGrad(vWorldPos.xz, uTime);
+    vec2 mesoGrad = mesoBreezeGrad(vWorldPos.xz, uWavePhase);
+    vec2 capGrad = capillaryGrad(vWorldPos.xz, uWavePhase);
 
     vec2 macroGrad = rippleGrad + mesoGrad;
     vec2 microGrad = macroGrad + capGrad;
@@ -227,22 +229,30 @@ const WATER_FRAGMENT = /* glsl */ `
     // Physical water Schlick Fresnel (IOR = 1.333 -> F0 = 0.0204).
     float fresnel = 0.0204 + 0.9796 * pow(1.0 - ndotv, 5.0);
 
-    vec2 envDrift = uWindDir * uTime * (0.0045 + uWindStrength * 0.0085);
+    // Sample the 100% seamlessly tileable sky/cloud dome using hardware RepeatWrapping (never fract()
+    // in shader, which breaks mipmap derivatives and creates a 1px seam line on wrap boundaries).
     vec2 envUv = vScreenUv * 0.78 + vec2(0.11)
       + reflectDir.xz * 0.34
-      - envDrift;
-    vec4 envSample = texture2D(uEnvReflectMap, fract(envUv));
+      - uEnvOffset;
+    vec4 envSample = texture2D(uEnvReflectMap, envUv);
 
-    // Sky openness (R), sunlit warm canopy dapple (G), fluffy bright cloud radiance (B).
+    // Soft overhanging garden canopy framing anchored organically around the pond perimeter
+    // (swaying gently with the breeze rather than sliding across the center of the water).
+    vec2 edgeCoord = (vScreenUv - 0.5) * 2.0 + reflectDir.xz * 0.18;
+    float edgeNoise = valueNoise(edgeCoord * 2.4 + vec2(sin(uTime * 0.18) * 0.18, cos(uTime * 0.15) * 0.18));
+    float perimeterCanopy = smoothstep(0.68, 1.32, length(edgeCoord) + (edgeNoise - 0.5) * 0.38) * 0.56;
+    float skyOpen = clamp(envSample.r * (1.0 - perimeterCanopy), 0.0, 1.0);
+
+    // Sky openness (skyOpen), sunlit warm canopy dapple (G), fluffy bright cloud radiance (B).
     // Higher cloud cover flattens blue-sky/cloud contrast into a smooth diffused overcast sheet.
-    float cloudUniform = mix(0.72 + 0.46 * envSample.b, 0.96, uCloudCover * 0.85);
+    float cloudUniform = mix(0.74 + 0.44 * envSample.b, 0.96, uCloudCover * 0.85);
     vec3 skyTint = uSkyReflectColor * cloudUniform;
     vec3 canopyTint = mix(uCanopyReflectColor, uSunColor * 0.48, envSample.g * 0.42 * (1.0 - uCloudCover * 0.72));
-    vec3 envColor = mix(canopyTint, skyTint, envSample.r);
+    vec3 envColor = mix(canopyTint, skyTint, skyOpen);
 
     // Distant thunderstorm sheet-lightning briefly illuminates the reflected sky dome.
     vec3 lightningTint = vec3(0.76, 0.86, 1.08);
-    envColor += lightningTint * uLightningFlash * (0.55 + 0.85 * envSample.r);
+    envColor += lightningTint * uLightningFlash * (0.55 + 0.85 * skyOpen);
 
     // Clear glassy reflection. Seen from straight above, Fresnel keeps water mostly transparent;
     // only a faint extra sky sheen rides on ripple walls (a strong boost paints rings as white tubes).
@@ -251,8 +261,8 @@ const WATER_FRAGMENT = /* glsl */ `
     float reflFactor = clamp((0.055 + fresnel * 1.40 + rippleMirrorBoost) * uReflectionStrength, 0.0, 0.48);
 
     // 4. Translucent subsurface water scatter (luminous jade/aqua glow inside backlit ripple crests).
-    float cloudMask = cloudLightMask(vWorldPos.xz, uTime);
-    float canopyLightMask = (0.36 + 0.64 * envSample.r) * cloudMask;
+    float cloudMask = cloudLightMask(vWorldPos.xz);
+    float canopyLightMask = (0.36 + 0.64 * skyOpen) * cloudMask;
     vec3 sssHalf = normalize(sunDir + macroNormal * 0.52);
     float sssForward = pow(clamp(dot(viewDir, -sssHalf), 0.0, 1.0), 2.5);
     float crestEnergy = clamp(hC * 1.2 + rippleSlope * 0.35, 0.0, 1.0);
@@ -306,7 +316,7 @@ const WATER_FRAGMENT = /* glsl */ `
     float diffusedGlare = smoothstep(0.015, 0.24, rippleSlope + totalSlope * 0.35)
                         * uCloudCover
                         * (0.11 + fresnel * 0.42);
-    liquidSpec += uSkyReflectColor * diffusedGlare * (0.55 + 0.45 * envSample.r);
+    liquidSpec += uSkyReflectColor * diffusedGlare * (0.55 + 0.45 * skyOpen);
 
     // Lightning flash sharp water-crest glare!
     if (uLightningFlash > 0.005) {
@@ -357,8 +367,9 @@ const WATER_FRAGMENT = /* glsl */ `
  * Photorealistic interactive water surface mesh at y = 0.
  * Combines Scharr-filtered normals from `RippleSimulation`, wind-driven Gerstner breeze swells,
  * high-frequency capillary shimmer, chromatic-dispersion refraction, subsurface jade scatter,
- * evening/night underwater lamp up-glow, Schlick Fresnel reflection of a 1024x1024 garden sky dome,
- * weather/time-responsive GGX specular glare, and HDR micro-facet diamond sun/moon glitter.
+ * evening/night underwater lamp up-glow, Schlick Fresnel reflection of a seamlessly tileable
+ * 1024x1024 sky/cloud dome + perimeter garden canopy framing, weather/time-responsive GGX
+ * specular glare, and HDR micro-facet diamond sun/moon glitter.
  */
 export class WaterSurface {
   public readonly mesh: THREE.Mesh;
@@ -376,6 +387,9 @@ export class WaterSurface {
     rippleEncoded: boolean,
     mood: MoodPreset,
     underwaterLightPositions: readonly THREE.Vector3[],
+    sharedCloudOffset: THREE.Vector2 = new THREE.Vector2(),
+    sharedEnvOffset: THREE.Vector2 = new THREE.Vector2(),
+    sharedWaveAdvect: THREE.Vector2 = new THREE.Vector2(),
   ) {
     const geometry = new THREE.PlaneGeometry(width, height, 1, 1);
     geometry.rotateX(-Math.PI / 2);
@@ -407,6 +421,12 @@ export class WaterSurface {
         uCloudShadowStrength: { value: 0.15 },
         uWindStrength: { value: 0.2 },
         uWindDir: { value: new THREE.Vector2(0.7, 0.7) },
+        // Continuously dt-integrated drift offsets (shared with PondEngine / PondBed) so
+        // changing wind/weather never causes UV/phase jumps or seams.
+        uEnvOffset: { value: sharedEnvOffset },
+        uCloudOffset: { value: sharedCloudOffset },
+        uWaveAdvect: { value: sharedWaveAdvect },
+        uWavePhase: { value: 0 },
         uLightningFlash: { value: 0.0 },
         uUnderwaterLightIntensity: { value: 0.0 },
         uUnderwaterLightColor: { value: new THREE.Color(0xffb85e) },
@@ -447,10 +467,16 @@ export class WaterSurface {
     this.material.uniforms.uUnderwaterMap.value = texture;
   }
 
-  public update(elapsedTime: number, rippleTexture: THREE.Texture, lightningFlash = 0): void {
+  public update(
+    elapsedTime: number,
+    rippleTexture: THREE.Texture,
+    lightningFlash = 0,
+    wavePhase = elapsedTime,
+  ): void {
     this.material.uniforms.uTime.value = elapsedTime;
     this.material.uniforms.uRippleMap.value = rippleTexture;
     this.material.uniforms.uLightningFlash.value = lightningFlash;
+    this.material.uniforms.uWavePhase.value = wavePhase;
   }
 
   public applyMood(mood: MoodPreset, lerpFactor = 1): void {
@@ -526,12 +552,17 @@ export class WaterSurface {
   }
 
   /**
-   * Generates a lush 1024x1024 reflection dome of bright sunlit sky, soft drifting cumulus clouds,
-   * and delicate overhanging Japanese maple/bamboo branches framing the perimeter.
+   * Generates a **100% seamlessly tileable** 1024x1024 sky, drifting cumulus cloud, and subtle
+   * sun-dappled canopy reflection texture.
+   *
+   * Every soft radial-gradient puff is stamped across all 3x3 periodic toroidal offsets
+   * (`-size, 0, +size`) with zero `ctx.filter` edge clamping, so opposite edges match pixel-for-pixel
+   * and `RepeatWrapping` never produces vertical or horizontal cutoff seams at any wind offset.
+   *
    * Channels:
-   * - R: open sunlit sky (1 = open sky, 0 = shaded overhanging foliage)
+   * - R: open sky (1 = open sky, lower = soft dappled canopy shade)
    * - G: warm sun-dappled translucent leaf canopy accents
-   * - B: soft cloud & sky-zenith luminance variation
+   * - B: soft cumulus cloud & sky-zenith luminance variation
    */
   private createGardenCanopyReflectionMap(): THREE.CanvasTexture {
     const size = 1024;
@@ -540,19 +571,8 @@ export class WaterSurface {
     canvas.height = size;
     const ctx = canvas.getContext('2d')!;
 
-    // Bright, inviting open sky zenith gradient.
-    const skyGrad = ctx.createRadialGradient(
-      size * 0.56,
-      size * 0.42,
-      size * 0.04,
-      size * 0.5,
-      size * 0.5,
-      size * 0.68,
-    );
-    skyGrad.addColorStop(0, 'rgb(255, 34, 245)');
-    skyGrad.addColorStop(0.45, 'rgb(244, 24, 210)');
-    skyGrad.addColorStop(1, 'rgb(218, 18, 170)');
-    ctx.fillStyle = skyGrad;
+    // Uniform periodic open-sky base (zero edge gradient discontinuity).
+    ctx.fillStyle = 'rgb(246, 22, 202)';
     ctx.fillRect(0, 0, size, size);
 
     let seed = 9021;
@@ -561,55 +581,55 @@ export class WaterSurface {
       return (seed - 1) / 2147483646;
     };
 
-    // Soft luminous cumulus cloud puffs drifting across the open sky.
-    for (let i = 0; i < 34; i++) {
+    const stampRadialPeriodic = (
+      cx: number,
+      cy: number,
+      r: number,
+      stops: readonly (readonly [number, string])[],
+    ) => {
+      for (let oy = -1; oy <= 1; oy++) {
+        const py = cy + oy * size;
+        if (py + r < 0 || py - r > size) continue;
+        for (let ox = -1; ox <= 1; ox++) {
+          const px = cx + ox * size;
+          if (px + r < 0 || px - r > size) continue;
+          const g = ctx.createRadialGradient(px, py, 0, px, py, r);
+          for (const [offset, color] of stops) {
+            g.addColorStop(offset, color);
+          }
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(px, py, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    };
+
+    // 1. Soft luminous cumulus cloud puffs drifting seamlessly across the open sky.
+    for (let i = 0; i < 42; i++) {
       const cx = rand() * size;
       const cy = rand() * size;
-      const r = 110 + rand() * 195;
-      const g = ctx.createRadialGradient(cx, cy, 10, cx, cy, r);
-      g.addColorStop(0, 'rgba(255, 24, 255, 0.36)');
-      g.addColorStop(0.55, 'rgba(255, 20, 242, 0.16)');
-      g.addColorStop(1, 'rgba(255, 18, 230, 0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, size, size);
+      const r = 115 + rand() * 195;
+      const peak = 0.24 + rand() * 0.16;
+      stampRadialPeriodic(cx, cy, r, [
+        [0, `rgba(255, 24, 255, ${peak.toFixed(3)})`],
+        [0.52, `rgba(255, 20, 242, ${(peak * 0.44).toFixed(3)})`],
+        [1, 'rgba(255, 18, 228, 0)'],
+      ]);
     }
 
-    // Airy overhanging Japanese garden foliage framing the outer edge (leaving a wide sunlit sky opening).
-    ctx.filter = 'blur(14px)';
-    for (let i = 0; i < 58; i++) {
-      const edgeBias = rand() < 0.84;
-      let cx = rand() * size;
-      let cy = rand() * size;
-      if (edgeBias) {
-        const angle = rand() * Math.PI * 2;
-        const dist = size * (0.39 + rand() * 0.22);
-        cx = size * 0.5 + Math.cos(angle) * dist;
-        cy = size * 0.5 + Math.sin(angle) * dist;
-      }
-      const rx = 38 + rand() * 78;
-      const ry = 28 + rand() * 64;
-      const warmAccent = rand() < 0.45 ? 195 : 42;
-
-      ctx.fillStyle = `rgba(28, ${warmAccent}, 62, ${0.34 + rand() * 0.36})`;
-      ctx.beginPath();
-      ctx.ellipse(cx, cy, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Delicate silhouetted garden boughs reaching gently from the perimeter.
-    ctx.filter = 'blur(7px)';
-    ctx.strokeStyle = 'rgba(24, 28, 42, 0.48)';
-    for (let b = 0; b < 10; b++) {
-      const startEdge = b % 4;
-      const sx = startEdge === 0 ? 0 : startEdge === 1 ? size : rand() * size;
-      const sy = startEdge === 2 ? 0 : startEdge === 3 ? size : rand() * size;
-      const ex = size * (0.22 + rand() * 0.56);
-      const ey = size * (0.22 + rand() * 0.56);
-      ctx.lineWidth = 6 + rand() * 11;
-      ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.quadraticCurveTo((sx + ex) * 0.5 + (rand() - 0.5) * 160, (sy + ey) * 0.5, ex, ey);
-      ctx.stroke();
+    // 2. Delicate, airy dappled sky-depth pockets & subtle high canopy dappling (no hard seams).
+    for (let i = 0; i < 28; i++) {
+      const cx = rand() * size;
+      const cy = rand() * size;
+      const r = 68 + rand() * 115;
+      const warmAccent = rand() < 0.48 ? 196 : 44;
+      const alpha = 0.14 + rand() * 0.16;
+      stampRadialPeriodic(cx, cy, r, [
+        [0, `rgba(52, ${warmAccent}, 84, ${alpha.toFixed(3)})`],
+        [0.55, `rgba(74, ${warmAccent}, 102, ${(alpha * 0.42).toFixed(3)})`],
+        [1, `rgba(74, ${warmAccent}, 102, 0)`],
+      ]);
     }
 
     const tex = new THREE.CanvasTexture(canvas);

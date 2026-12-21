@@ -184,7 +184,7 @@ export class HudOverlay {
     this.timeSliderEl.step = '0.25';
     this.timeSliderEl.setAttribute('aria-label', 'Customize time of day');
     this.timeSliderEl.addEventListener('input', () => {
-      this.engine.setCustomTime(Number(this.timeSliderEl.value));
+      this.engine.setCustomTime(Number(this.timeSliderEl.value), 'scrub');
     });
 
     const timePresetGrid = document.createElement('div');
@@ -197,7 +197,7 @@ export class HudOverlay {
       btn.className = 'hud-chip-btn';
       btn.innerHTML = `<span class="hud-chip-btn__title">${preset.label}</span>`;
       btn.addEventListener('click', () => {
-        this.engine.setCustomTime(preset.hours);
+        this.engine.setCustomTime(preset.hours, 'preset');
       });
       this.timePresetButtons.set(preset.hours, btn);
       timePresetGrid.appendChild(btn);

@@ -334,6 +334,14 @@ export class JapaneseFountain {
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3(0, 1, 0);
   private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpSunCol = new THREE.Color();
+  private readonly tmpSkyCol = new THREE.Color();
+  private readonly tmpShallowCol = new THREE.Color();
+  private readonly tmpDeepCol = new THREE.Color();
+  private readonly tmpUnderCol = new THREE.Color();
+  private readonly tmpSubStoneCol = new THREE.Color();
+  private readonly tmpSunDir = new THREE.Vector3();
+  private static readonly SUB_STONE_TINT = new THREE.Color(0x4a6660);
 
   /** Local +Z distance from the corner anchor to the exact plunge impact point on y = 0. */
   private readonly localImpactZ = 1.37;
@@ -585,11 +593,11 @@ export class JapaneseFountain {
 
   /** Smoothly synchronizes stream, foam, droplet, and underwater stone lighting with the active mood. */
   public applyMood(mood: MoodPreset, lerpFactor = 1): void {
-    const sunCol = new THREE.Color(mood.sunColor);
-    const sunDir = new THREE.Vector3(...mood.sunDirection).normalize();
-    const skyCol = new THREE.Color(mood.skyReflectColor);
-    const shallowCol = new THREE.Color(mood.waterShallowColor);
-    const deepCol = new THREE.Color(mood.waterDeepColor);
+    const sunCol = this.tmpSunCol.setHex(mood.sunColor);
+    const sunDir = this.tmpSunDir.set(...mood.sunDirection).normalize();
+    const skyCol = this.tmpSkyCol.setHex(mood.skyReflectColor);
+    const shallowCol = this.tmpShallowCol.setHex(mood.waterShallowColor);
+    const deepCol = this.tmpDeepCol.setHex(mood.waterDeepColor);
 
     const su = this.streamMaterial.uniforms;
     (su.uSunColor.value as THREE.Color).lerp(sunCol, lerpFactor);
@@ -625,7 +633,7 @@ export class JapaneseFountain {
 
     if ('underwaterLightIntensity' in mood) {
       const atm = mood as import('../types/pond').AtmosphereState;
-      const underCol = new THREE.Color(atm.underwaterLightColor);
+      const underCol = this.tmpUnderCol.setHex(atm.underwaterLightColor);
       for (const uniforms of [su, fu, du]) {
         uniforms.uUnderwaterLightIntensity.value = THREE.MathUtils.lerp(
           uniforms.uUnderwaterLightIntensity.value as number,
@@ -636,10 +644,12 @@ export class JapaneseFountain {
       }
     }
 
-    const subStoneTint = deepCol.clone().lerp(new THREE.Color(0x4a6660), 0.35);
+    const subStoneTint = this.tmpSubStoneCol
+      .copy(deepCol)
+      .lerp(JapaneseFountain.SUB_STONE_TINT, 0.35);
     this.underwaterStoneMaterial.color.lerp(subStoneTint, lerpFactor);
 
-    this.updateSunOffset(mood);
+    this.updateSunOffset(mood, lerpFactor);
     this.syncShadowTransform();
   }
 
@@ -1100,11 +1110,11 @@ export class JapaneseFountain {
     this.shadowGroup.rotation.y = this.yaw;
   }
 
-  private updateSunOffset(mood: MoodPreset): void {
+  private updateSunOffset(mood: MoodPreset, lerpFactor = 1): void {
     const [sx, sy, sz] = mood.sunDirection;
     const invY = 1 / Math.max(Math.abs(sy), 0.25);
-    this.sunOffsetX = -sx * invY;
-    this.sunOffsetZ = -sz * invY;
+    this.sunOffsetX = THREE.MathUtils.lerp(this.sunOffsetX, -sx * invY, lerpFactor);
+    this.sunOffsetZ = THREE.MathUtils.lerp(this.sunOffsetZ, -sz * invY, lerpFactor);
   }
 
   // =========================================================================
