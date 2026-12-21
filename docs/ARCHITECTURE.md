@@ -181,16 +181,16 @@ All tuning lives in `POND_CONFIG.foliage.falling`.
   - `setBackgrounded(hidden)` suspends the `AudioContext` (and cancels pending thunder) while the app is hidden and resumes it on return (if the browser refuses without a gesture, the next tap's `unlock()` resumes it).
   - No per-sound buffer synthesis on the main thread: a 12 s brown-noise bed (`THUNDER_NOISE_SECONDS`) is shared by every thunder roll — each roll plays a random stretch of it through the same dual-peak roll envelope × swell/decay, applied as one 512-point `setValueCurveAtTime` gain curve — and 4 decaying gulp-noise bursts are pre-built. Both are built during idle time after the first tap (`requestIdleCallback`, else a 1.5 s timeout).
 
-### `HudOverlay` (`src/ui/HudOverlay.ts`) & `ImmersiveMode` (`src/ui/ImmersiveMode.ts`)
-- `HudOverlay` mounts:
+### `HudOverlay` (`src/ui/HudOverlay.ts`)
+- `new HudOverlay(engine)` mounts:
   - Top-left frosted-glass **Location & Weather badge** (`#btn-location-weather`): location pin icon, city/area name, dynamic day/night weather SVG icon, temperature (when live) + weather label, and live/custom status dot. Clicking opens settings.
   - Bottom-center fade-away feeding hint (automatically suppressed while settings panel is open). On screens ≤ `480px` wide it sits above the bottom-right buttons instead of overlapping them.
-  - Bottom-right audio mute button + settings popover (`#pond-settings-panel`) with **Live Local Time & Weather** sync + refresh button, **24-hour Time of Day** slider (`00:00–23:45`) & 6 presets (`Dawn`, `Morning`, `Noon`, `Sunset`, `Evening`, `Night`), 9 **Weather** chips (`Clear`, `Cloudy`, `Overcast`, `Mist`, `Windy`, `Drizzle`, `Rain`, `Downpour`, `Storm` — snow excluded), **Koi School** stepper (`6–10`), and **Full Screen** switch.
+  - Bottom-right audio mute button + settings popover (`#pond-settings-panel`) with **Live Local Time & Weather** sync + refresh button, **24-hour Time of Day** slider (`00:00–23:45`) & 6 presets (`Dawn`, `Morning`, `Noon`, `Sunset`, `Evening`, `Night`), 9 **Weather** chips (`Clear`, `Cloudy`, `Overcast`, `Mist`, `Windy`, `Drizzle`, `Rain`, `Downpour`, `Storm` — snow excluded), and **Koi School** stepper (`6–10`).
   - User custom/live selections persist in `localStorage['koi-pond:environment-v1']`.
   - `isMenuOpen` (used by `PondEngine` so the closing tap doesn't feed); `Escape` closes the panel (returning focus to the settings button if focus was inside); the koi stepper's `−`/`+` are disabled at `6`/`10`.
-  - Panel layout: its `max-height` keeps it below the top-left badge and inside the safe areas. On short landscape screens (`orientation: landscape` and `max-height: 540px`) it becomes a two-column grid (live + time | weather, koi | full screen) beside the corner buttons, so everything fits without scrolling.
+  - Panel layout: its `max-height` keeps it below the top-left badge and inside the safe areas. On short landscape screens (`orientation: landscape` and `max-height: 540px`) it becomes a two-column grid (live + time | weather, koi count across both columns below) beside the corner buttons, so everything fits without scrolling.
   - Badge: the place name never shrinks (up to `112px`); the weather label truncates first on narrow screens.
-- `ImmersiveMode` hides system status/navigation bars via manifest `display: 'fullscreen'` + gesture-driven Fullscreen API (`localStorage['koi-pond:immersive']`).
+- Full screen (no status/navigation bars) comes only from the manifest's `display: 'fullscreen'` when the app is installed. The Fullscreen API is never called: it makes the browser show its own "to exit full screen…" notice, which a page cannot suppress. In a browser tab the browser's bars stay visible.
 
 ---
 
