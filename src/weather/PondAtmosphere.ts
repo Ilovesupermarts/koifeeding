@@ -954,6 +954,11 @@ export class AtmosphereBlender {
   private readonly targetWeather: ContinuousWeatherState = { ...tmpInstantWeather };
   private readonly currentWeather: ContinuousWeatherState = { ...tmpInstantWeather };
   private readonly output: MutableAtmosphereState = createEmptyAtmosphere();
+  /** Every spring, for the at-rest check. */
+  private readonly springs: DampedScalar[];
+  private wasAtRest = false;
+  private lastWeather: WeatherCondition | null = null;
+  private changedLastStep = true;
 
   constructor(initialInputs: AtmosphereInputs) {
     buildWeatherTarget(initialInputs, this.targetWeather);
@@ -985,6 +990,14 @@ export class AtmosphereBlender {
     this.windStrength = makeDamped(w.windStrength);
     this.thunderStrength = makeDamped(w.thunderStrength);
     this.koiDepthBias = makeDamped(w.koiDepthBias);
+    this.springs = [
+      this.timeHours, this.sunriseHour, this.sunsetHour, this.windAngleRad,
+      this.cloudCover, this.cloudShadow, this.directMult, this.glitterMult, this.causticMult,
+      this.reflectionMult, this.glareRoughness, this.exposureMult, this.skyDesat,
+      this.skyTintR, this.skyTintG, this.skyTintB, this.skyTintWeight, this.waterDarken,
+      this.rainStrength, this.mistStrength, this.windStrength, this.thunderStrength,
+      this.koiDepthBias,
+    ];
 
     evaluateInto(
       this.timeHours.value,
@@ -1000,6 +1013,14 @@ export class AtmosphereBlender {
 
   public get current(): AtmosphereState {
     return this.output;
+  }
+
+  /**
+   * False when the last `step()` returned exactly the same atmosphere as the step before
+   * (every spring at rest on its target, same weather): callers can skip re-applying it.
+   */
+  public get changed(): boolean {
+    return this.changedLastStep;
   }
 
   public step(
@@ -1065,6 +1086,24 @@ export class AtmosphereBlender {
       0,
       1,
     );
+
+    // Every spring snaps exactly onto its target (velocity 0) once it is within 1e-5, so two
+    // consecutive at-rest steps with the same weather evaluate to an identical atmosphere.
+    let atRest = true;
+    for (let i = 0; i < this.springs.length; i++) {
+      if (this.springs[i].velocity !== 0) {
+        atRest = false;
+        break;
+      }
+    }
+    const sameWeather = targetInputs.weather === this.lastWeather;
+    if (atRest && this.wasAtRest && sameWeather) {
+      this.changedLastStep = false;
+      return this.output;
+    }
+    this.wasAtRest = atRest;
+    this.lastWeather = targetInputs.weather;
+    this.changedLastStep = true;
 
     return evaluateInto(
       curHour,

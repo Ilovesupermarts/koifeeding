@@ -105,6 +105,9 @@ export class KoiSystem {
   private readonly sharedShadowGeometry: THREE.BufferGeometry;
   private readonly sharedScaleNormalMap: THREE.CanvasTexture;
   private readonly agents: KoiAgent[] = [];
+  private readonly activePositions: Array<{ x: number; y: number; z: number; speed: number }> = [];
+  private readonly positionPool: Array<{ x: number; y: number; z: number; speed: number }> = [];
+  private readonly availablePellets: Pellet[] = [];
   private activeCount: number;
   private readonly sunOffset = new THREE.Vector2(-0.35, 0.35);
 
@@ -120,7 +123,7 @@ export class KoiSystem {
   constructor(
     bounds: PondBounds,
     mood: MoodPreset,
-    initialCount = POND_CONFIG.koi.defaultCount,
+    initialCount: number = POND_CONFIG.koi.defaultCount,
     underwaterLightPositions: readonly THREE.Vector3[] = [
       new THREE.Vector3(),
       new THREE.Vector3(),
@@ -174,12 +177,23 @@ export class KoiSystem {
     }
   }
 
+  /**
+   * Active koi body positions for this frame. The returned array and its entries are reused
+   * every call (zero per-frame allocation): read them during the frame, don't keep them.
+   */
   public getActivePositions(): ReadonlyArray<{ x: number; y: number; z: number; speed: number }> {
-    const out: Array<{ x: number; y: number; z: number; speed: number }> = [];
-    for (const a of this.agents) {
+    const out = this.activePositions;
+    out.length = 0;
+    for (let i = 0; i < this.agents.length; i++) {
+      const a = this.agents[i];
       if (!a.active) continue;
       const body = a.renderSpine[3];
-      out.push({ x: body.x, y: body.y, z: body.z, speed: a.speed });
+      const slot = this.positionPool[i] ?? (this.positionPool[i] = { x: 0, y: 0, z: 0, speed: 0 });
+      slot.x = body.x;
+      slot.y = body.y;
+      slot.z = body.z;
+      slot.speed = a.speed;
+      out.push(slot);
     }
     return out;
   }
@@ -207,7 +221,13 @@ export class KoiSystem {
       }
     }
 
-    const availablePellets = pellets.filter((p) => p.alive && p.landed && p.capturedBy === null);
+    // Reused scratch list (zero per-frame allocation).
+    const availablePellets = this.availablePellets;
+    availablePellets.length = 0;
+    for (let i = 0; i < pellets.length; i++) {
+      const p = pellets[i];
+      if (p.alive && p.landed && p.capturedBy === null) availablePellets.push(p);
+    }
     const pelletClaimCount = new Map<number, number>();
     for (const a of this.agents) {
       if (a.active && a.targetPelletId !== null) {

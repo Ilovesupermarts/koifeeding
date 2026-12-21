@@ -33,6 +33,15 @@ import { WeatherEffects } from '../weather/WeatherEffects';
 import { getLocalDecimalHours, WeatherService } from '../weather/WeatherService';
 
 const ENV_STORAGE_KEY = 'koi-pond:environment-v1';
+const PREFS_STORAGE_KEY = 'koi-pond:prefs-v1';
+
+/** Remembered between visits: sound on/off and koi school size. */
+interface PondPrefs {
+  muted: boolean;
+  koiCount: number;
+}
+
+type RippleImpactHandler = (wx: number, wz: number, size: number, strength: number, isHeavy: boolean) => void;
 
 export interface PondEnvironmentSnapshot {
   readonly settings: EnvironmentSettings;
@@ -42,6 +51,11 @@ export interface PondEnvironmentSnapshot {
 
 export interface PondEngineCallbacks {
   onFirstInteract?: () => void;
+  /**
+   * Return true to ignore a tap on the water (no feeding), e.g. while the settings panel is
+   * open: that tap only closes the panel.
+   */
+  shouldIgnorePointer?: () => boolean;
 }
 
 /**
@@ -128,6 +142,33 @@ export class PondEngine {
   private paused = false;
   private hasInteracted = false;
 
+  // Frame pacing (POND_CONFIG.performance.maxFrameRate).
+  private lastRafTime = 0;
+  private rafIntervalEma = 1000 / 60;
+  private rafSkipCount = 0;
+
+  // Adaptive resolution.
+  private readonly maxPixelRatio: number;
+  private readonly minPixelRatio: number;
+  private pixelRatio: number;
+  private statsWindowStart = 0;
+  private statsFrames = 0;
+  private slowWindows = 0;
+  private fastWindows = 0;
+  private adaptHoldUntil = 0;
+  private raiseHoldUntil = 0;
+  private pendingDropCheck = false;
+  private pixelRatioBeforeDrop = 0;
+  private avgFrameMsBeforeDrop = 0;
+
+  // Resize coalescing & atmosphere application.
+  private resizePending = false;
+  private lastResizeKey = '';
+  private atmosphereDirty = true;
+  /** Wave speed (world units/s) matching the ripple solver; refreshed every frame. */
+  private waveSpeed = 0;
+  private prefs: PondPrefs;
+
   private isPointerDown = false;
   private activePointerId: number | null = null;
   private isSlowDragging = false;
@@ -157,16 +198,26 @@ export class PondEngine {
     this.targetAtmosphereInputs = this.buildAtmosphereInputs();
     this.targetAtmosphere = evaluateAtmosphere(this.targetAtmosphereInputs);
     this.atmosphereBlender = new AtmosphereBlender(this.targetAtmosphereInputs);
+    this.prefs = this.loadPrefs();
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
 
+    // No default-framebuffer MSAA: every frame is drawn into offscreen HDR targets and only a
+    // full-screen quad reaches the canvas, so canvas antialiasing smoothed nothing. Edges are
+    // anti-aliased with multisampled offscreen targets instead (see msaaSamples below).
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: false,
       alpha: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, POND_CONFIG.maxPixelRatio));
+    this.maxPixelRatio = Math.min(window.devicePixelRatio || 1, POND_CONFIG.maxPixelRatio);
+    this.minPixelRatio = Math.min(
+      this.maxPixelRatio,
+      Math.max(1, POND_CONFIG.maxPixelRatio * POND_CONFIG.performance.minPixelRatioFraction),
+    );
+    this.pixelRatio = this.maxPixelRatio;
+    this.renderer.setPixelRatio(this.pixelRatio);
     this.renderer.setSize(width, height, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -201,6 +252,11 @@ export class PondEngine {
     this.ripples = new RippleSimulation(this.renderer, this.waterSpanX, this.waterSpanZ);
     const supportsHalfFloat = !this.ripples.isEncoded;
     const hdrType = supportsHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType;
+    const perf = POND_CONFIG.performance;
+    const msaaSamples =
+      this.maxPixelRatio < perf.msaaMaxPixelRatio
+        ? PondEngine.probeMsaaSamples(this.renderer, hdrType, perf.msaaSamples)
+        : 0;
 
     // Offscreen linear HDR render target for the underwater pass.
     const dpr = this.renderer.getPixelRatio();
@@ -212,6 +268,7 @@ export class PondEngine {
       magFilter: THREE.LinearFilter,
       format: THREE.RGBAFormat,
       depthBuffer: true,
+      samples: msaaSamples,
     });
 
     // Lighting for underwater boulders & surface botanical props.
@@ -282,7 +339,7 @@ export class PondEngine {
     this.koiSystem = new KoiSystem(
       this.bounds,
       this.targetAtmosphere,
-      POND_CONFIG.koi.defaultCount,
+      this.prefs.koiCount,
       this.underwaterLightPositions,
     );
     this.foliage = new PondFoliage(this.bounds, this.targetAtmosphere);
@@ -297,6 +354,7 @@ export class PondEngine {
       this.noiseTexture,
     );
     this.audio = new PondAudio();
+    this.audio.setMuted(this.prefs.muted);
 
     this.waterSurface = new WaterSurface(
       this.waterSpanX,
@@ -312,6 +370,11 @@ export class PondEngine {
       this.envDriftOffset,
       this.waveAdvectOffset,
     );
+    // HalfFloat mode: the water reads grid-resolution ripple slopes (1 fetch instead of 9 per pixel).
+    const rippleDeriv = this.ripples.derivativeTexture;
+    if (rippleDeriv) {
+      this.waterSurface.useRippleDerivatives(rippleDeriv);
+    }
 
     // Apply initial continuous atmosphere immediately (zero startup flash).
     this.pondBed.applyMood(this.targetAtmosphere, 1);
@@ -353,6 +416,7 @@ export class PondEngine {
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: true,
+      samples: msaaSamples,
     });
     this.composer = new EffectComposer(this.renderer, composerTarget);
     this.composer.setPixelRatio(dpr);
@@ -366,10 +430,16 @@ export class PondEngine {
       supportsHalfFloat ? 1.04 : 0.88,
     );
     this.outputPass = new OutputPass();
+    // RenderPass and bloom draw in place (needsSwap = false) and OutputPass draws to the canvas,
+    // so a swap after it only alternated the composer's two HDR buffers frame to frame. Without
+    // it the composer's second (cloned) buffer is never used, so it is never allocated.
+    this.outputPass.needsSwap = false;
 
     this.composer.addPass(renderPass);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(this.outputPass);
+
+    this.lastResizeKey = this.resizeKey();
 
     this.unsubscribeWeather = this.weatherService.subscribe((live) => {
       this.liveWeather = live;
@@ -500,11 +570,17 @@ export class PondEngine {
   /** Adjusts active koi count (clamped to calm meditative 6–10 range). */
   public setKoiCount(count: number): void {
     this.koiSystem.setCount(count);
+    this.atmosphereDirty = true;
+    this.prefs.koiCount = this.koiSystem.count;
+    this.savePrefs();
   }
 
   /** Toggles soundscape mute state and returns the new muted status. */
   public toggleMute(): boolean {
-    return this.audio.toggleMute();
+    const muted = this.audio.toggleMute();
+    this.prefs.muted = muted;
+    this.savePrefs();
+    return muted;
   }
 
   /** Programmatically scatters food at a world (x, z) point (useful for demos or testing). */
@@ -622,6 +698,8 @@ export class PondEngine {
       this.hasInteracted = true;
       this.callbacks.onFirstInteract?.();
     }
+    // e.g. the settings panel is open: this tap only closes it.
+    if (this.callbacks.shouldIgnorePointer?.()) return;
 
     const hit = this.screenToWaterWorld(e.clientX, e.clientY);
     if (!hit) return;
@@ -751,24 +829,28 @@ export class PondEngine {
     }
   };
 
+  /** Resize events can fire several times per frame (browser bars, rotation): apply once, next frame. */
   private readonly onResize = (): void => {
+    this.resizePending = true;
+  };
+
+  private resizeKey(): string {
+    return `${this.container.clientWidth}x${this.container.clientHeight}@${window.devicePixelRatio || 1}`;
+  }
+
+  private applyResize(): void {
+    this.resizePending = false;
+    const key = this.resizeKey();
+    if (key === this.lastResizeKey) return;
+    this.lastResizeKey = key;
+
     const width = Math.max(this.container.clientWidth, 1);
     const height = Math.max(this.container.clientHeight, 1);
 
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
 
-    const dpr = Math.min(window.devicePixelRatio || 1, POND_CONFIG.maxPixelRatio);
-    this.renderer.setPixelRatio(dpr);
-    this.renderer.setSize(width, height, false);
-
-    this.underwaterTarget.setSize(
-      Math.max(1, Math.floor(width * dpr)),
-      Math.max(1, Math.floor(height * dpr)),
-    );
-    this.composer.setPixelRatio(dpr);
-    this.composer.setSize(width, height);
-    this.bloomPass.setSize(width, height);
+    this.applyRenderSize(width, height);
 
     this.bounds = this.computePondBounds(width / height);
     this.waterSpanX = this.bounds.halfWidth * 2.15;
@@ -780,12 +862,36 @@ export class PondEngine {
     this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight, this.waterSpanX, this.waterSpanZ);
     this.fountain.resize(this.bounds);
     this.weatherEffects.resize(this.waterSpanX, this.waterSpanZ);
-  };
+    this.atmosphereDirty = true;
+    this.resetFrameStats(performance.now());
+  }
+
+  /**
+   * Sizes the canvas and every offscreen target at the current pixel ratio. The composer sizes
+   * its passes (bloom included) at device pixels, so bloom looks the same before and after a
+   * resize (it used to drop to CSS-pixel resolution after the first resize).
+   */
+  private applyRenderSize(width: number, height: number): void {
+    const dpr = this.pixelRatio;
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(width, height, false);
+    this.underwaterTarget.setSize(
+      Math.max(1, Math.floor(width * dpr)),
+      Math.max(1, Math.floor(height * dpr)),
+    );
+    this.composer.setPixelRatio(dpr);
+    this.composer.setSize(width, height);
+  }
 
   private readonly onVisibilityChange = (): void => {
     this.paused = document.hidden;
+    // Silence the pond while the app is in the background (Android keeps Web Audio running).
+    this.audio.setBackgrounded(document.hidden);
     if (!this.paused) {
-      this.lastTimestamp = performance.now();
+      const now = performance.now();
+      this.lastTimestamp = now;
+      this.lastRafTime = now;
+      this.resetFrameStats(now);
     }
   };
 
@@ -813,10 +919,29 @@ export class PondEngine {
   // Main Loop
   // =========================================================================
   private startLoop(): void {
-    this.lastTimestamp = performance.now();
+    const start = performance.now();
+    this.lastTimestamp = start;
+    this.lastRafTime = start;
+    this.resetFrameStats(start);
+    const minFrameMs = 1000 / POND_CONFIG.performance.maxFrameRate;
     const tick = (now: number) => {
       this.rafId = requestAnimationFrame(tick);
       if (this.paused) return;
+
+      // Frame cap: estimate the display refresh interval and render every Nth callback, with
+      // N = floor(target interval / refresh interval + 0.1): 60 & 90 Hz render every frame,
+      // 120 Hz -> 60 fps, 144 Hz -> 72 fps, 165 Hz -> 82 fps. A whole-frame divisor keeps
+      // pacing even. When frames are already slow, the interval grows and N falls back to 1.
+      const rafDelta = now - this.lastRafTime;
+      this.lastRafTime = now;
+      if (rafDelta > 0 && rafDelta < 50) {
+        this.rafIntervalEma += (rafDelta - this.rafIntervalEma) * 0.1;
+      }
+      const divisor = Math.max(1, Math.floor(minFrameMs / this.rafIntervalEma + 0.1));
+      if (++this.rafSkipCount < divisor) return;
+      this.rafSkipCount = 0;
+
+      if (this.resizePending) this.applyResize();
 
       const dt = Math.min((now - this.lastTimestamp) / 1000, 0.05);
       this.lastTimestamp = now;
@@ -824,8 +949,114 @@ export class PondEngine {
 
       this.stepSimulation(dt);
       this.renderFrame();
+      this.trackFramePacing(now);
     };
     this.rafId = requestAnimationFrame(tick);
+  }
+
+  private resetFrameStats(now: number): void {
+    this.statsWindowStart = now;
+    this.statsFrames = 0;
+  }
+
+  /**
+   * Adaptive resolution. Measures the average rendered-frame interval over short windows; only
+   * sustained slow frames lower the pixel ratio (one step at a time, with a floor), and a drop
+   * that does not actually speed frames up (a browser power-saving frame cap) is undone.
+   */
+  private trackFramePacing(now: number): void {
+    const perf = POND_CONFIG.performance;
+    if (!perf.adaptiveResolution || this.maxPixelRatio <= this.minPixelRatio) return;
+    if (this.elapsedTime < perf.warmupSec) {
+      this.resetFrameStats(now);
+      return;
+    }
+    this.statsFrames++;
+    const windowMs = now - this.statsWindowStart;
+    if (windowMs < perf.statsWindowSec * 1000) return;
+
+    const avgMs = windowMs / Math.max(this.statsFrames, 1);
+    this.resetFrameStats(now);
+    const targetMs = 1000 / perf.maxFrameRate;
+
+    if (this.pendingDropCheck) {
+      this.pendingDropCheck = false;
+      if (avgMs > this.avgFrameMsBeforeDrop * 0.9) {
+        // Lower resolution didn't help: frames are capped elsewhere. Restore full quality.
+        this.setPixelRatio(this.pixelRatioBeforeDrop);
+        this.adaptHoldUntil = now + perf.ineffectiveHoldSec * 1000;
+      } else {
+        this.raiseHoldUntil = now + perf.raiseHoldSec * 1000;
+      }
+      return;
+    }
+    if (now < this.adaptHoldUntil) return;
+
+    if (avgMs > targetMs * perf.slowFrameRatio) {
+      this.fastWindows = 0;
+      this.slowWindows++;
+      if (this.slowWindows >= perf.slowWindowsToDrop && this.pixelRatio > this.minPixelRatio) {
+        this.slowWindows = 0;
+        this.pixelRatioBeforeDrop = this.pixelRatio;
+        this.avgFrameMsBeforeDrop = avgMs;
+        this.pendingDropCheck = true;
+        this.setPixelRatio(Math.max(this.minPixelRatio, this.pixelRatio - perf.pixelRatioStep));
+      }
+    } else if (avgMs < targetMs * perf.fastFrameRatio) {
+      this.slowWindows = 0;
+      this.fastWindows++;
+      if (
+        this.fastWindows >= perf.fastWindowsToRaise &&
+        this.pixelRatio < this.maxPixelRatio &&
+        now >= this.raiseHoldUntil
+      ) {
+        this.fastWindows = 0;
+        this.setPixelRatio(Math.min(this.maxPixelRatio, this.pixelRatio + perf.pixelRatioStep));
+      }
+    } else {
+      this.slowWindows = 0;
+      this.fastWindows = 0;
+    }
+  }
+
+  private setPixelRatio(dpr: number): void {
+    if (Math.abs(dpr - this.pixelRatio) < 1e-3) return;
+    this.pixelRatio = dpr;
+    this.applyRenderSize(
+      Math.max(this.container.clientWidth, 1),
+      Math.max(this.container.clientHeight, 1),
+    );
+    this.resetFrameStats(performance.now());
+  }
+
+  /** Largest supported MSAA sample count (≤ wanted) for a HalfFloat/UnsignedByte HDR target, or 0. */
+  private static probeMsaaSamples(
+    renderer: THREE.WebGLRenderer,
+    type: THREE.TextureDataType,
+    wanted: number,
+  ): number {
+    if (wanted <= 0 || !renderer.capabilities.isWebGL2) return 0;
+    const samples = Math.min(wanted, renderer.capabilities.maxSamples);
+    if (samples <= 0) return 0;
+    const gl = renderer.getContext();
+    const probe = new THREE.WebGLRenderTarget(4, 4, {
+      type,
+      format: THREE.RGBAFormat,
+      depthBuffer: true,
+      samples,
+    });
+    const prev = renderer.getRenderTarget();
+    let ok = false;
+    try {
+      renderer.setRenderTarget(probe);
+      ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+      while (gl.getError() !== gl.NO_ERROR) ok = false;
+    } catch {
+      ok = false;
+    }
+    renderer.setRenderTarget(prev);
+    probe.dispose();
+    return ok ? samples : 0;
   }
 
   private stepSimulation(dt: number): void {
@@ -841,15 +1072,19 @@ export class PondEngine {
       this.targetAtmosphereInputs,
       this.timeTransitionMode,
     );
-    this.pondBed.applyMood(atm, 1);
-    this.koiSystem.applyMood(atm, 1);
-    this.waterSurface.applyMood(atm, 1);
-    this.fountain.applyMood(atm, 1);
-    this.foliage.applyMood(atm);
-    this.foliage.setWind(atm.windStrength, atm.windDirX, atm.windDirZ);
-    this.pellets.applyMood(atm);
-    this.pellets.setWind(atm.windStrength, atm.windDirX, atm.windDirZ);
-    this.weatherEffects.applyAtmosphere(atm, 1);
+    // Once a transition has settled the blended atmosphere is constant: skip re-applying it.
+    if (this.atmosphereBlender.changed || this.atmosphereDirty) {
+      this.atmosphereDirty = false;
+      this.pondBed.applyMood(atm, 1);
+      this.koiSystem.applyMood(atm, 1);
+      this.waterSurface.applyMood(atm, 1);
+      this.fountain.applyMood(atm, 1);
+      this.foliage.applyMood(atm);
+      this.foliage.setWind(atm.windStrength, atm.windDirX, atm.windDirZ);
+      this.pellets.applyMood(atm);
+      this.pellets.setWind(atm.windStrength, atm.windDirX, atm.windDirZ);
+      this.weatherEffects.applyAtmosphere(atm, 1);
+    }
 
     if (this.underwaterScene.background instanceof THREE.Color) {
       this.underwaterScene.background.setHex(atm.backgroundColor);
@@ -869,30 +1104,11 @@ export class PondEngine {
 
     // 1b. Update weather effects (3D falling raindrops, splash crowns, drifting mist, storm lightning).
     // Match the 9-point isotropic Laplacian wave speed (sqrt(0.3 * waveC2) texels per fixed step).
-    const waveSpeed =
+    this.waveSpeed =
       (Math.sqrt(0.3 * POND_CONFIG.ripple.waveC2) * this.ripples.texelWorldSize) /
       POND_CONFIG.ripple.fixedStep;
 
-    this.weatherEffects.update(dt, this.elapsedTime, this.bounds, {
-      onRainImpact: (wx, wz, size, strength, isHeavy) => {
-        this.injectWorldSplash(wx, wz, size, strength, {
-          isAmbient: true,
-          durationScale: POND_CONFIG.weather.rainSplashDurationScale,
-        });
-        if (isHeavy) {
-          this.pellets.addSurfaceWave(wx, wz, strength * 1.15, waveSpeed);
-          if (Math.random() < 0.22) {
-            this.bubbles.spawnSplashMicro(wx, wz, 0.55);
-          }
-          if (Math.random() < 0.28) {
-            this.foliage.applyTapImpulse(wx, wz, 0.14);
-          }
-        }
-      },
-      onThunder: (intensity, delaySeconds) => {
-        this.audio.playThunder(intensity, delaySeconds);
-      },
-    });
+    this.weatherEffects.update(dt, this.elapsedTime, this.bounds, this.weatherCallbacks);
 
     const flash = this.weatherEffects.lightningFlash;
     this.underwaterSun.intensity = atm.sunLightIntensity * 0.84;
@@ -939,22 +1155,7 @@ export class PondEngine {
     // 2. Step corner Japanese fountain (pouring stream, droplets, continuous splash ripples & bubbles).
     const koiPositions = this.koiSystem.getActivePositions();
 
-    this.fountain.update(dt, this.elapsedTime, {
-      onSplashPulse: (wx, wz, size, strength, isDroplet) => {
-        this.injectWorldSplash(wx, wz, size, strength);
-        if (!isDroplet) {
-          this.pellets.addSurfaceWave(
-            wx,
-            wz,
-            POND_CONFIG.fountain.surfaceWaveStrength * (strength / 0.12),
-            waveSpeed,
-          );
-        }
-      },
-      onBubbleSpawn: (wx, wz, dirX, dirZ, intensity) => {
-        this.bubbles.spawnFountainBubble(wx, wz, dirX, dirZ, intensity);
-      },
-    });
+    this.fountain.update(dt, this.elapsedTime, this.fountainCallbacks);
     const fountainState = this.fountain.getState();
 
     // 3. Step pellets (3D ballistic arcs, impact-scaled ripples, wave coupling, fountain outflow & koi wake swirl).
@@ -962,42 +1163,10 @@ export class PondEngine {
       dt,
       this.elapsedTime,
       this.bounds,
-      waveSpeed,
+      this.waveSpeed,
       koiPositions,
       this.foliage.getLilyPadColliders(),
-      (splash) => {
-        const energy = THREE.MathUtils.clamp((splash.impactSpeed - 1.8) / 4.2, 0.25, 1.4);
-        const pan = THREE.MathUtils.clamp(
-          splash.x / Math.max(this.bounds.halfWidth, 1),
-          -0.85,
-          0.85,
-        );
-
-        if (splash.isSkip) {
-          this.injectWorldSplash(splash.x, splash.z, 0.7, 0.17);
-          this.pellets.addSurfaceWave(splash.x, splash.z, 0.28, waveSpeed);
-          this.audio.playPelletSplash(pan, 0.58);
-        } else {
-          const ps = POND_CONFIG.ripple.pelletSplash;
-          this.injectWorldSplash(
-            splash.x,
-            splash.z,
-            ps.size + energy * ps.sizePerEnergy,
-            ps.strength + energy * ps.strengthPerEnergy,
-          );
-          this.pellets.addSurfaceWave(
-            splash.x,
-            splash.z,
-            ps.surfaceWave + energy * ps.surfaceWavePerEnergy,
-            waveSpeed,
-          );
-          this.foliage.applyTapImpulse(splash.x, splash.z, 0.25 + energy * 0.35);
-          if (energy > 0.62) {
-            this.bubbles.spawnSplashMicro(splash.x, splash.z, energy);
-          }
-          this.audio.playPelletSplash(pan, 0.72 + energy * 0.52);
-        }
-      },
+      this.onPelletSplash,
       fountainState,
     );
 
@@ -1008,23 +1177,9 @@ export class PondEngine {
       this.elapsedTime,
       this.bounds,
       this.pellets.activePellets,
-      (pelletId) => this.pellets.consume(pelletId),
-      (wx, wz, radius, strength) => {
-        if (Math.abs(strength) >= 0.12) {
-          // Gulps and tail flicks: a real splash with its own ring train.
-          this.injectWorldSplash(wx, wz, radius / 0.02, Math.abs(strength));
-          this.pellets.addSurfaceWave(wx, wz, Math.min(Math.abs(strength) * 2.1, 0.55), waveSpeed);
-        } else {
-          this.injectWorldRipple(wx, wz, radius, strength);
-        }
-      },
-      (gulp) => {
-        this.bubbles.spawnGulpBurst(gulp.x, gulp.z, gulp.intensity);
-        this.foliage.applyTapImpulse(gulp.x, gulp.z);
-        this.pellets.addSurfaceWave(gulp.x, gulp.z, 0.68 * gulp.intensity, waveSpeed);
-        const pan = THREE.MathUtils.clamp(gulp.x / Math.max(this.bounds.halfWidth, 1), -0.85, 0.85);
-        this.audio.playKoiGulp(pan, gulp.intensity);
-      },
+      this.consumePellet,
+      this.onKoiRipple,
+      this.onKoiGulp,
       fountainState,
     );
 
@@ -1051,6 +1206,104 @@ export class PondEngine {
     this.pondBed.update(this.elapsedTime, this.ripples.texture, flash);
     this.waterSurface.update(this.elapsedTime, this.ripples.texture, flash, this.wavePhase);
   }
+
+  // Simulation callbacks, created once (no per-frame closure allocation).
+  private readonly onRainImpact: RippleImpactHandler = (wx, wz, size, strength, isHeavy) => {
+    this.injectWorldSplash(wx, wz, size, strength, {
+      isAmbient: true,
+      durationScale: POND_CONFIG.weather.rainSplashDurationScale,
+    });
+    if (isHeavy) {
+      this.pellets.addSurfaceWave(wx, wz, strength * 1.15, this.waveSpeed);
+      if (Math.random() < 0.22) {
+        this.bubbles.spawnSplashMicro(wx, wz, 0.55);
+      }
+      if (Math.random() < 0.28) {
+        this.foliage.applyTapImpulse(wx, wz, 0.14);
+      }
+    }
+  };
+
+  private readonly weatherCallbacks = {
+    onRainImpact: this.onRainImpact,
+    onThunder: (intensity: number, delaySeconds: number): void => {
+      this.audio.playThunder(intensity, delaySeconds);
+    },
+  };
+
+  private readonly fountainCallbacks = {
+    onSplashPulse: (wx: number, wz: number, size: number, strength: number, isDroplet: boolean): void => {
+      this.injectWorldSplash(wx, wz, size, strength);
+      if (!isDroplet) {
+        this.pellets.addSurfaceWave(
+          wx,
+          wz,
+          POND_CONFIG.fountain.surfaceWaveStrength * (strength / 0.12),
+          this.waveSpeed,
+        );
+      }
+    },
+    onBubbleSpawn: (wx: number, wz: number, dirX: number, dirZ: number, intensity: number): void => {
+      this.bubbles.spawnFountainBubble(wx, wz, dirX, dirZ, intensity);
+    },
+  };
+
+  private readonly onPelletSplash = (splash: {
+    x: number;
+    z: number;
+    impactSpeed: number;
+    isSkip: boolean;
+  }): void => {
+    const energy = THREE.MathUtils.clamp((splash.impactSpeed - 1.8) / 4.2, 0.25, 1.4);
+    const pan = THREE.MathUtils.clamp(splash.x / Math.max(this.bounds.halfWidth, 1), -0.85, 0.85);
+
+    if (splash.isSkip) {
+      this.injectWorldSplash(splash.x, splash.z, 0.7, 0.17);
+      this.pellets.addSurfaceWave(splash.x, splash.z, 0.28, this.waveSpeed);
+      this.audio.playPelletSplash(pan, 0.58);
+    } else {
+      const ps = POND_CONFIG.ripple.pelletSplash;
+      this.injectWorldSplash(
+        splash.x,
+        splash.z,
+        ps.size + energy * ps.sizePerEnergy,
+        ps.strength + energy * ps.strengthPerEnergy,
+      );
+      this.pellets.addSurfaceWave(
+        splash.x,
+        splash.z,
+        ps.surfaceWave + energy * ps.surfaceWavePerEnergy,
+        this.waveSpeed,
+      );
+      this.foliage.applyTapImpulse(splash.x, splash.z, 0.25 + energy * 0.35);
+      if (energy > 0.62) {
+        this.bubbles.spawnSplashMicro(splash.x, splash.z, energy);
+      }
+      this.audio.playPelletSplash(pan, 0.72 + energy * 0.52);
+    }
+  };
+
+  private readonly consumePellet = (pelletId: number): void => {
+    this.pellets.consume(pelletId);
+  };
+
+  private readonly onKoiRipple = (wx: number, wz: number, radius: number, strength: number): void => {
+    if (Math.abs(strength) >= 0.12) {
+      // Gulps and tail flicks: a real splash with its own ring train.
+      this.injectWorldSplash(wx, wz, radius / 0.02, Math.abs(strength));
+      this.pellets.addSurfaceWave(wx, wz, Math.min(Math.abs(strength) * 2.1, 0.55), this.waveSpeed);
+    } else {
+      this.injectWorldRipple(wx, wz, radius, strength);
+    }
+  };
+
+  private readonly onKoiGulp = (gulp: { x: number; z: number; intensity: number }): void => {
+    this.bubbles.spawnGulpBurst(gulp.x, gulp.z, gulp.intensity);
+    this.foliage.applyTapImpulse(gulp.x, gulp.z);
+    this.pellets.addSurfaceWave(gulp.x, gulp.z, 0.68 * gulp.intensity, this.waveSpeed);
+    const pan = THREE.MathUtils.clamp(gulp.x / Math.max(this.bounds.halfWidth, 1), -0.85, 0.85);
+    this.audio.playKoiGulp(pan, gulp.intensity);
+  };
 
   private renderFrame(): void {
     // Pass 1: Render linear HDR underwater pond bed, live ripple caustics, submerged lights, shadows, and koi.
@@ -1147,6 +1400,31 @@ export class PondEngine {
       };
     } catch {
       return defaults;
+    }
+  }
+
+  private loadPrefs(): PondPrefs {
+    const { minCount, maxCount, defaultCount } = POND_CONFIG.koi;
+    const prefs: PondPrefs = { muted: false, koiCount: defaultCount };
+    try {
+      const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+      if (!raw) return prefs;
+      const parsed = JSON.parse(raw) as Partial<PondPrefs>;
+      if (typeof parsed.muted === 'boolean') prefs.muted = parsed.muted;
+      if (typeof parsed.koiCount === 'number' && Number.isFinite(parsed.koiCount)) {
+        prefs.koiCount = Math.round(THREE.MathUtils.clamp(parsed.koiCount, minCount, maxCount));
+      }
+    } catch {
+      // Ignore unreadable storage: defaults.
+    }
+    return prefs;
+  }
+
+  private savePrefs(): void {
+    try {
+      localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(this.prefs));
+    } catch {
+      // Ignore private-mode storage errors.
     }
   }
 

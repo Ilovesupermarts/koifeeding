@@ -35,6 +35,8 @@ export class HudOverlay {
   private readonly weatherReadoutEl: HTMLElement;
   private readonly weatherButtons = new Map<WeatherCondition, HTMLButtonElement>();
   private readonly countValueEl: HTMLElement;
+  private readonly koiMinusBtn: HTMLButtonElement;
+  private readonly koiPlusBtn: HTMLButtonElement;
   private readonly immersiveBtn: HTMLButtonElement | null = null;
 
   private readonly unsubscribeImmersive: (() => void) | null = null;
@@ -160,7 +162,7 @@ export class HudOverlay {
 
     // 4b. Time of Day customization
     const timeSection = document.createElement('div');
-    timeSection.className = 'hud-section';
+    timeSection.className = 'hud-section hud-section--time';
 
     const timeHeader = document.createElement('div');
     timeHeader.className = 'hud-section__header';
@@ -207,7 +209,7 @@ export class HudOverlay {
 
     // 4c. Weather customization (snow excluded)
     const weatherSection = document.createElement('div');
-    weatherSection.className = 'hud-section';
+    weatherSection.className = 'hud-section hud-section--weather';
 
     const weatherHeader = document.createElement('div');
     weatherHeader.className = 'hud-section__header';
@@ -245,7 +247,7 @@ export class HudOverlay {
 
     // 4d. Koi School count
     const koiRow = document.createElement('div');
-    koiRow.className = 'hud-koi-row';
+    koiRow.className = 'hud-koi-row hud-koi-row--count';
 
     const koiLabel = document.createElement('span');
     koiLabel.className = 'hud-panel__label';
@@ -276,17 +278,20 @@ export class HudOverlay {
     minusBtn.addEventListener('click', () => {
       const next = Math.max(POND_CONFIG.koi.minCount, this.engine.koiCount - 1);
       this.engine.setKoiCount(next);
-      this.countValueEl.textContent = String(this.engine.koiCount);
+      this.renderKoiCount();
     });
 
     plusBtn.addEventListener('click', () => {
       const next = Math.min(POND_CONFIG.koi.maxCount, this.engine.koiCount + 1);
       this.engine.setKoiCount(next);
-      this.countValueEl.textContent = String(this.engine.koiCount);
+      this.renderKoiCount();
     });
+    this.koiMinusBtn = minusBtn;
+    this.koiPlusBtn = plusBtn;
 
     stepper.append(minusBtn, this.countValueEl, plusBtn);
     koiRow.append(koiLabel, stepper);
+    this.renderKoiCount();
 
     this.panelEl.append(liveRow, timeSection, weatherSection, koiRow);
 
@@ -334,8 +339,15 @@ export class HudOverlay {
       }
     }, 30_000);
 
-    // Close settings popover smoothly if user taps back onto the water.
+    // Close settings popover smoothly if user taps back onto the water (that tap doesn't feed:
+    // PondEngine asks `isMenuOpen` first), or presses Escape.
     window.addEventListener('pointerdown', this.onOutsidePointerDown, { passive: true });
+    window.addEventListener('keydown', this.onKeyDown);
+  }
+
+  /** True while the settings popover is open. */
+  public get isMenuOpen(): boolean {
+    return this.menuOpen;
   }
 
   /** Permanently fades away the initial feeding whisper hint after first interaction. */
@@ -345,6 +357,7 @@ export class HudOverlay {
 
   public dispose(): void {
     window.removeEventListener('pointerdown', this.onOutsidePointerDown);
+    window.removeEventListener('keydown', this.onKeyDown);
     window.clearInterval(this.clockTickTimer);
     this.unsubscribeImmersive?.();
     this.unsubscribeEnv();
@@ -357,6 +370,20 @@ export class HudOverlay {
       this.setMenuOpen(false);
     }
   };
+
+  private readonly onKeyDown = (e: KeyboardEvent): void => {
+    if (e.key !== 'Escape' || !this.menuOpen) return;
+    const focusWasInside = this.panelEl.contains(document.activeElement);
+    this.setMenuOpen(false);
+    if (focusWasInside) this.menuBtn.focus();
+  };
+
+  private renderKoiCount(): void {
+    const count = this.engine.koiCount;
+    this.countValueEl.textContent = String(count);
+    this.koiMinusBtn.disabled = count <= POND_CONFIG.koi.minCount;
+    this.koiPlusBtn.disabled = count >= POND_CONFIG.koi.maxCount;
+  }
 
   private toggleMenu(): void {
     this.setMenuOpen(!this.menuOpen);

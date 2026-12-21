@@ -17,6 +17,41 @@ export const POND_CONFIG = {
   /** Maximum device pixel ratio to protect mobile battery and thermals. */
   maxPixelRatio: 2.0,
 
+  /** Frame pacing, adaptive resolution and anti-aliasing (see PondEngine). */
+  performance: {
+    /**
+     * Render at most this many frames per second. 120/144 Hz phones otherwise render twice
+     * the frames for the same calm motion (all motion is dt-based, so it looks identical).
+     */
+    maxFrameRate: 60,
+    /**
+     * Adaptive resolution: only when frames are measurably slow (average below
+     * `slowFrameRatio × target` over `slowWindowsToDrop` consecutive windows) is the pixel
+     * ratio lowered by `pixelRatioStep`, never below `minPixelRatioFraction × maxPixelRatio`.
+     * A drop that doesn't speed frames up (e.g. a browser 30 fps power-saving cap) is undone.
+     */
+    adaptiveResolution: true,
+    statsWindowSec: 2,
+    warmupSec: 4,
+    slowFrameRatio: 1.2,
+    slowWindowsToDrop: 2,
+    fastFrameRatio: 1.08,
+    fastWindowsToRaise: 5,
+    pixelRatioStep: 0.25,
+    minPixelRatioFraction: 0.75,
+    /** After a drop that helped, wait this long before trying the higher resolution again. */
+    raiseHoldSec: 30,
+    /** After a drop that didn't help, stop adapting for this long. */
+    ineffectiveHoldSec: 90,
+    /**
+     * MSAA samples for the two offscreen HDR passes (WebGL2, where the GPU supports multisampled
+     * HalfFloat targets). Only used below `msaaMaxPixelRatio`: on denser screens pixels are
+     * already too small for jagged edges to show, and the memory is better saved.
+     */
+    msaaSamples: 4,
+    msaaMaxPixelRatio: 1.75,
+  },
+
   /** Water GPU ripple solver settings. */
   ripple: {
     /**
