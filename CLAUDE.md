@@ -24,14 +24,14 @@ src/
 ├── main.ts                      # Entry point: mounts PondEngine + ImmersiveMode + HudOverlay + Vite HMR disposal
 ├── config/pondConfig.ts         # Single source of truth for all tunable constants, WEATHER_OPTIONS, TIME_PRESETS & MoodPreset palettes
 ├── types/pond.ts                # Shared TS interfaces (MoodPreset, AtmosphereState, WeatherCondition, LiveLocationWeather, EnvironmentSettings, KoiVariety, Pellet, RippleImpulse, FountainDisturbance, PondBounds)
-├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer, live weather/time orchestration, underwater uplights, raycasting & resize
+├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer (MSAA HDR targets), 60 fps frame cap & adaptive resolution, live weather/time orchestration, underwater uplights, raycasting & resize
 ├── utils/noiseTexture.ts        # Shared 256x256 RGBA seamless periodic C² quintic noise DataTexture (eliminates mobile GPU GLSL hash cutoff seams)
 ├── weather/
 │   ├── WeatherService.ts        # Live geolocation (GPS -> GeoJS/ipwho.is IP -> timezone fallback) + Open-Meteo weather fetcher & localStorage cache
 │   ├── PondAtmosphere.ts        # Continuous 24-hour solar/lunar + weather glare, cloud shadow, wind, rain, mist & underwater illumination evaluator + critically damped AtmosphereBlender (smooth time/weather transitions)
 │   └── WeatherEffects.ts        # Instanced 3D falling raindrop streaks, impact splash crowns, drifting pond mist & thunderstorm lightning
 ├── water/
-│   ├── RippleSimulation.ts      # ~512² aspect-fitted (square-texel) 9-point isotropic GPU wave solver (36 splash slots w/ 12 reserved interactive, HalfFloat -> UnsignedByte fallback)
+│   ├── RippleSimulation.ts      # ~512² aspect-fitted (square-texel) 9-point isotropic GPU wave solver (36 splash slots w/ 12 reserved interactive, HalfFloat -> UnsignedByte fallback, grid-res derivative texture, wave field kept across resize)
 │   └── WaterSurface.ts          # Scharr-normal GGX refractive/glittering water plane (dynamic time/weather glare, cloud cover, wind chop & underwater lamp up-glow) + 1024x1024 sky/canopy dome
 ├── pond/
 │   └── PondBed.ts               # Sunlit mineral river-stone shader + dappled Voronoi, live ripple-projected caustics, cloud shadows & 3 submerged evening/night pond uplights
@@ -89,6 +89,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 4. **Ripple Simulation Compatibility (`RippleSimulation.ts`)**
    - Always probe HalfFloat FBO completeness on startup; when unavailable, `isEncoded === true` switches `RippleSimulation`, `PondBed`, and `WaterSurface` to `[0..1]` biased UnsignedByte encoding (`raw * 2.0 - 1.0`) and falls back HDR render targets to `UnsignedByteType`.
    - Never inject impulses faster than `maxImpulsesPerStep` without batching; `worldToRippleUv` accounts for the `-PI/2` X-rotation of `WaterSurface` (`v = 0.5 - z / waterSpanZ`). Keep `PondEngine`'s analytical `PelletSystem` wave speed synced with `sqrt(0.3 * waveC2)` texels per fixed step (`× RippleSimulation.texelWorldSize`).
+   - In HalfFloat mode `WaterSurface` reads height, Scharr slope and curvature from `RippleSimulation.derivativeTexture` (one fetch; `RIPPLE_DERIV` define) — keep its stencils identical to the fallback path in `WATER_FRAGMENT`. Grid precomputes are only exact for whole-texel offsets (`PondBed`'s 1.2-texel caustic stencil stays per pixel). `RippleSimulation.resize()` carries the wave field and live sources over to the new grid at the same world positions.
    - Ripples must stay round in world space on any screen shape: the ripple grid is fitted to the water plane's aspect so texels are square (`RippleSimulation.resize()` on every resize), impulse radii are measured in aspect-corrected units, and shaders read the shared `RippleSimulation.texelSize` as `uRippleTexel` (never `1 / resolution`). Because `v` runs toward world `-Z`, a world-space Z gradient is `+dh/dv`; screen-space refraction offsets must be scaled per axis (`uRefractAspect`).
    - Splashes (pellet landings, koi gulps, fountain stream plunge pulses & droplets, and falling raindrop impacts) go through `addSplash()`: zero-sum chirped sources that radiate natural ring trains (`maxSources = 36`, with `reservedInteractiveSlots = 12` so ambient rain splashes with `{ isAmbient: true }` never starve user/koi/fountain splashes). Any new splash-type source must inject only displacement *differences* (net zero water) or it leaves a fading glassy mound. `addDrop()` is for wakes/drags (smooth dimple, no ringed profile).
    - Ripples need a visible cause: something touching the water (the pouring bamboo fountain stream & splash droplets, a visible falling raindrop striking `y = 0`, a landing pellet, the finger in a slow drag, or a koi whose snout is within `POND_CONFIG.koi.surfaceWakeDepth` of the surface). Never emit surface ripples from submerged koi.
@@ -108,7 +109,10 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 
 ## Mobile Performance Guidelines
 
-- Keep `renderer.setPixelRatio` capped at `POND_CONFIG.maxPixelRatio` (`2.0`).
+- Keep `renderer.setPixelRatio` capped at `POND_CONFIG.maxPixelRatio` (`2.0`). Only `PondEngine`'s adaptive resolution lowers it (`POND_CONFIG.performance`: one `0.25` step at a time after sustained slow frames, floor `0.75 × maxPixelRatio`, undone if it doesn't help); rendering is capped at `performance.maxFrameRate` (`60`) fps on high-refresh screens, so all motion must stay `dt`-based.
+- The canvas has `antialias: false` (only a full-screen quad reaches it); anti-aliasing comes from multisampled offscreen HDR targets (`performance.msaaSamples` below `msaaMaxPixelRatio`). New offscreen passes should follow the same rule.
+- Never re-apply a settled atmosphere every frame: gate on `AtmosphereBlender.changed` (or mark `atmosphereDirty`).
+- Simulation callbacks passed into `update()` calls are created once as class fields, never as per-frame closures.
 - Reuse shared geometries and `InstancedMesh` for stones, pellets, and bubbles—avoid per-frame allocations in `update()` loops.
 - Dispose every `BufferGeometry`, `Material`, `Texture`, and `WebGLRenderTarget` inside each subsystem's `dispose()` method (HMR relies on clean teardown).
 - Any new audio cue must stay inside `PondAudio.ts` and never load blocking network assets so offline PWA support stays intact.

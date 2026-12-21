@@ -9,6 +9,10 @@ import { POND_CONFIG } from '../config/pondConfig';
  * - Delicate water-droplet "plips" when tossed pellets strike the surface
  * - Warm muffled surface "gulp / bloop" resonance when a koi eats a pellet
  */
+const THUNDER_NOISE_SECONDS = 12;
+const THUNDER_ENVELOPE_POINTS = 512;
+const GULP_NOISE_VARIANTS = 4;
+
 export class PondAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -22,6 +26,12 @@ export class PondAudio {
   private ambientStarted = false;
   private muted = false;
   private readonly thunderTimers: number[] = [];
+  private backgrounded = false;
+  /** Long brown-noise bed shared by every thunder roll (each roll reads a random stretch of it). */
+  private thunderNoise: AudioBuffer | null = null;
+  /** A few pre-built decaying noise bursts for koi gulps (picked at random). */
+  private gulpNoise: AudioBuffer[] = [];
+  private readonly thunderEnvelope = new Float32Array(THUNDER_ENVELOPE_POINTS);
 
   public get isMuted(): boolean {
     return this.muted;
@@ -44,12 +54,29 @@ export class PondAudio {
       this.masterGain.connect(this.ctx.destination);
     }
 
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state === 'suspended' && !this.backgrounded) {
       void this.ctx.resume();
     }
 
     if (!this.ambientStarted && !this.muted) {
       this.startAmbientWater();
+    }
+    this.scheduleNoisePrebuild();
+  }
+
+  /**
+   * Suspends the whole soundscape while the app is hidden (switched away, screen locked) and
+   * resumes it on return. Android Chrome otherwise keeps Web Audio playing in the background.
+   */
+  public setBackgrounded(hidden: boolean): void {
+    this.backgrounded = hidden;
+    if (!this.ctx) return;
+    if (hidden) {
+      this.cancelPendingThunder();
+      if (this.ctx.state === 'running') void this.ctx.suspend().catch(() => undefined);
+    } else if (this.ctx.state === 'suspended') {
+      // May be refused without a user gesture (iOS); the next tap's unlock() resumes it.
+      void this.ctx.resume().catch(() => undefined);
     }
   }
 
@@ -126,25 +153,32 @@ export class PondAudio {
 
     const now = this.ctx.currentTime;
     const duration = 3.2 + Math.random() * 1.4;
-    const sampleRate = this.ctx.sampleRate;
-    const length = Math.floor(sampleRate * duration);
-    const buffer = this.ctx.createBuffer(1, length, sampleRate);
-    const data = buffer.getChannelData(0);
+    const noise = this.ensureThunderNoise();
 
-    // Organic brown-ish rumbling noise with soft dual-peak atmospheric roll envelope.
-    let acc = 0;
-    for (let i = 0; i < length; i++) {
-      const t = i / length;
-      acc = acc * 0.985 + (Math.random() * 2 - 1) * 0.18;
+    // Organic brown-ish rumbling noise (a random stretch of the shared bed) shaped by the soft
+    // dual-peak atmospheric roll envelope times the swell/decay gain, as one smooth gain curve
+    // (no per-sample work on the main thread per roll).
+    const peak = Math.max(0.001, 0.24 * Math.min(1.1, intensity));
+    const attack = 0.28;
+    const curve = this.thunderEnvelope;
+    const last = curve.length - 1;
+    for (let i = 0; i <= last; i++) {
+      const t = i / last;
+      const sec = t * duration;
       const env =
         Math.pow(Math.sin(Math.min(1, t * 2.8) * Math.PI * 0.5), 1.4) *
         Math.exp(-t * 2.4) *
         (0.72 + 0.28 * Math.sin(t * 15.0 + 0.8));
-      data[i] = acc * env;
+      const swell =
+        sec < attack
+          ? 0.0001 + (peak - 0.0001) * (sec / attack)
+          : peak * Math.pow(0.0001 / peak, (sec - attack) / (duration - attack));
+      curve[i] = env * swell;
     }
 
     const src = this.ctx.createBufferSource();
-    src.buffer = buffer;
+    src.buffer = noise;
+    const offset = Math.random() * Math.max(0, noise.duration - duration - 0.1);
 
     const lowpass = this.ctx.createBiquadFilter();
     lowpass.type = 'lowpass';
@@ -152,16 +186,59 @@ export class PondAudio {
     lowpass.frequency.exponentialRampToValueAtTime(62, now + duration);
 
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.24 * Math.min(1.1, intensity), now + 0.28);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+    // The curve starts at 0 (silent attack), so no setValueAtTime is needed (and some engines
+    // reject other automation events overlapping a value curve).
+    gain.gain.setValueCurveAtTime(curve, now, duration);
 
     this.connectWithPan(src, gain, (Math.random() - 0.5) * 0.7);
     src.disconnect();
     src.connect(lowpass);
     lowpass.connect(gain);
-    src.start(now);
-    src.stop(now + duration + 0.05);
+    src.start(now, offset, duration + 0.05);
+  }
+
+  /** Builds the shared noise buffers during idle time after the first tap (not mid-animation). */
+  private scheduleNoisePrebuild(): void {
+    if (!this.ctx || (this.thunderNoise && this.gulpNoise.length > 0)) return;
+    const build = () => {
+      this.ensureGulpNoise();
+      this.ensureThunderNoise();
+    };
+    const idle = (window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    }).requestIdleCallback;
+    if (idle) idle(build, { timeout: 4000 });
+    else window.setTimeout(build, 1500);
+  }
+
+  private ensureThunderNoise(): AudioBuffer {
+    if (this.thunderNoise) return this.thunderNoise;
+    const ctx = this.ctx as AudioContext;
+    const length = Math.floor(ctx.sampleRate * THUNDER_NOISE_SECONDS);
+    const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let acc = 0;
+    for (let i = 0; i < length; i++) {
+      acc = acc * 0.985 + (Math.random() * 2 - 1) * 0.18;
+      data[i] = acc;
+    }
+    this.thunderNoise = buffer;
+    return buffer;
+  }
+
+  private ensureGulpNoise(): AudioBuffer[] {
+    if (this.gulpNoise.length > 0) return this.gulpNoise;
+    const ctx = this.ctx as AudioContext;
+    const noiseLen = Math.floor(ctx.sampleRate * 0.14);
+    for (let v = 0; v < GULP_NOISE_VARIANTS; v++) {
+      const buffer = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < noiseLen; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (noiseLen * 0.35));
+      }
+      this.gulpNoise.push(buffer);
+    }
+    return this.gulpNoise;
   }
 
   /** Soft water droplet "plip" when a pellet hits the pond surface. */
@@ -214,16 +291,10 @@ export class PondAudio {
     osc.start(now);
     osc.stop(now + 0.2);
 
-    // 2. Subtle soft splash burst (bandpass-filtered short noise).
-    const noiseLen = Math.floor(this.ctx.sampleRate * 0.14);
-    const buffer = this.ctx.createBuffer(1, noiseLen, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < noiseLen; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (noiseLen * 0.35));
-    }
-
+    // 2. Subtle soft splash burst (bandpass-filtered short noise, one of a few pre-built bursts).
+    const variants = this.ensureGulpNoise();
     const noiseSrc = this.ctx.createBufferSource();
-    noiseSrc.buffer = buffer;
+    noiseSrc.buffer = variants[Math.floor(Math.random() * variants.length)];
 
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'bandpass';
@@ -249,6 +320,8 @@ export class PondAudio {
       void this.ctx.close();
       this.ctx = null;
     }
+    this.thunderNoise = null;
+    this.gulpNoise = [];
   }
 
   /** Very gentle looping pink-noise garden water hush, fountain trickle, rain & breeze layers. */

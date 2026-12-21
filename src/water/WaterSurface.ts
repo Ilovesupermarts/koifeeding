@@ -22,6 +22,10 @@ const WATER_FRAGMENT = /* glsl */ `
 
   uniform sampler2D uUnderwaterMap;
   uniform sampler2D uRippleMap;
+  #if RIPPLE_DERIV
+  // Grid-resolution (height, Scharr gx, Scharr gy, curvature) from RippleSimulation.
+  uniform sampler2D uRippleDeriv;
+  #endif
   uniform sampler2D uEnvReflectMap;
   uniform sampler2D uNoiseTex;
   uniform vec2 uRippleTexel;
@@ -150,6 +154,17 @@ const WATER_FRAGMENT = /* glsl */ `
 
   void main() {
     // 1. Sample 3x3 Scharr gradient from the isotropic GPU wave solver (square texels in world space).
+    //    Gradients are the world-space normal tilt (-dh/dx, -dh/dz). Ripple UV v grows toward -Z
+    //    (v = 0.5 - z / span), so -dh/dz = +dh/dv: the "up" (+v) samples come first in gy.
+  #if RIPPLE_DERIV
+    // Precomputed once per frame at grid resolution (one fetch instead of nine per pixel).
+    // Bilinear sampling of the stencils equals the stencils on bilinear heights.
+    vec4 rippleD = texture2D(uRippleDeriv, clamp(vUv, 0.002, 0.998));
+    float hC = rippleD.r;
+    float gx = rippleD.g;
+    float gy = rippleD.b;
+    float waveCurv = rippleD.a;
+  #else
     vec2 tx = vec2(uRippleTexel.x, 0.0);
     vec2 ty = vec2(0.0, uRippleTexel.y);
 
@@ -168,6 +183,8 @@ const WATER_FRAGMENT = /* glsl */ `
     // (v = 0.5 - z / span), so -dh/dz = +dh/dv: the "up" (+v) samples come first in gy.
     float gx = (3.0 * hTL + 10.0 * hL + 3.0 * hBL) - (3.0 * hTR + 10.0 * hR + 3.0 * hBR);
     float gy = (3.0 * hTL + 10.0 * hU + 3.0 * hTR) - (3.0 * hBL + 10.0 * hD + 3.0 * hBR);
+    float waveCurv = (0.20 * (hL + hR + hD + hU) + 0.05 * (hTL + hTR + hBL + hBR)) - hC;
+  #endif
 
     vec2 rippleGrad = clamp(vec2(gx, gy) * uRippleNormalStrength, vec2(-0.6), vec2(0.6));
     vec2 mesoGrad = mesoBreezeGrad(vWorldPos.xz, uWavePhase);
@@ -184,7 +201,6 @@ const WATER_FRAGMENT = /* glsl */ `
 
     float rippleSlope = length(rippleGrad);
     float totalSlope = length(macroGrad);
-    float waveCurv = (0.20 * (hL + hR + hD + hU) + 0.05 * (hTL + hTR + hBL + hBR)) - hC;
 
     // 2. Chromatic-dispersion optical refraction of the linear HDR underwater pond pass.
     //    A view ray entering a tilted surface bends against the normal's tilt, so the floor is
@@ -386,9 +402,11 @@ export class WaterSurface {
     this.material = new THREE.ShaderMaterial({
       vertexShader: WATER_VERTEX,
       fragmentShader: WATER_FRAGMENT,
+      defines: { RIPPLE_DERIV: 0 },
       uniforms: {
         uUnderwaterMap: { value: underwaterTexture },
         uRippleMap: { value: rippleTexture },
+        uRippleDeriv: { value: null },
         uEnvReflectMap: { value: this.envReflectTexture },
         uNoiseTex: { value: noiseTexture },
         // Shared by reference with RippleSimulation, which updates it in place on resize.
@@ -449,6 +467,16 @@ export class WaterSurface {
   private static refractAspect(width: number, height: number, out: THREE.Vector2): THREE.Vector2 {
     const shorter = Math.min(width, height);
     return out.set(shorter / Math.max(width, 0.001), shorter / Math.max(height, 0.001));
+  }
+
+  /**
+   * Reads the ripple slope & curvature from RippleSimulation's grid-resolution derivative
+   * texture (one fetch per pixel instead of nine). Not used in UnsignedByte-encoded mode.
+   */
+  public useRippleDerivatives(derivTexture: THREE.Texture): void {
+    this.material.uniforms.uRippleDeriv.value = derivTexture;
+    this.material.defines.RIPPLE_DERIV = 1;
+    this.material.needsUpdate = true;
   }
 
   public setUnderwaterTexture(texture: THREE.Texture): void {

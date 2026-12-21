@@ -11,6 +11,8 @@ if (!appRoot) {
 let hud: HudOverlay | null = null;
 const engine = new PondEngine(appRoot, {
   onFirstInteract: () => hud?.dismissHint(),
+  // A tap on the water while settings are open only closes them.
+  shouldIgnorePointer: () => hud?.isMenuOpen ?? false,
 });
 // Hide the status bar & navigation buttons while the pond is in use.
 const immersive = new ImmersiveMode();

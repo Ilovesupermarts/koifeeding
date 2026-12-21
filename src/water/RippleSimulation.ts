@@ -4,6 +4,8 @@ import type { RippleImpulse, RippleSplashSource } from '../types/pond';
 
 const MAX_IMPULSES = POND_CONFIG.ripple.maxImpulsesPerStep;
 const MAX_SOURCES = POND_CONFIG.ripple.splash.maxSources;
+/** Gaussian splash sources are evaluated out to sqrt(20) source radii (exp(-20) ≈ 2e-9). */
+const SOURCE_CULL_SIGMA2 = 20;
 
 const FULLSCREEN_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -89,7 +91,13 @@ const WAVE_UPDATE_FRAGMENT = /* glsl */ `
       if (i >= uSourceCount) break;
       vec4 src = uSources[i];
       vec2 dTex = (vUv - src.xy) / uTexelSize;
-      next += src.w * exp(-dot(dTex, dTex) / (uSourceRadius * uSourceRadius));
+      float d2 = dot(dTex, dTex);
+      float r2 = uSourceRadius * uSourceRadius;
+      // Skip the exp() where the Gaussian is < 1e-8 of its peak: identical result, far less
+      // work per texel when dozens of rain splashes are live.
+      if (d2 < r2 * ${SOURCE_CULL_SIGMA2.toFixed(1)}) {
+        next += src.w * exp(-d2 / r2);
+      }
     }
 
     // Soft absorbing banks so waves dissipate gently around the pond perimeter.
@@ -111,6 +119,65 @@ const CLEAR_FRAGMENT = /* glsl */ `
   void main() {
     float neutral = mix(0.0, 0.5, uEncoded);
     gl_FragColor = vec4(neutral, neutral, 0.0, 1.0);
+  }
+`;
+
+/**
+ * Per-texel surface derivatives, computed once per frame at grid resolution so the
+ * full-screen water shader reads one texel instead of nine:
+ * R = height, G/B = raw 3x3 Scharr gradient sums (x, v), A = 9-point isotropic curvature.
+ * Bilinear sampling of these is identical to evaluating the same linear stencils on
+ * bilinearly sampled heights at whole-texel offsets (the old per-pixel path).
+ */
+const DERIV_FRAGMENT = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uHeightMap;
+  uniform vec2 uTexelSize;
+  varying vec2 vUv;
+
+  float h(vec2 uv) {
+    return texture2D(uHeightMap, clamp(uv, 0.002, 0.998)).r;
+  }
+
+  void main() {
+    vec2 tx = vec2(uTexelSize.x, 0.0);
+    vec2 ty = vec2(0.0, uTexelSize.y);
+    float hC  = h(vUv);
+    float hL  = h(vUv - tx);
+    float hR  = h(vUv + tx);
+    float hD  = h(vUv - ty);
+    float hU  = h(vUv + ty);
+    float hTL = h(vUv - tx + ty);
+    float hTR = h(vUv + tx + ty);
+    float hBL = h(vUv - tx - ty);
+    float hBR = h(vUv + tx - ty);
+    float gx = (3.0 * hTL + 10.0 * hL + 3.0 * hBL) - (3.0 * hTR + 10.0 * hR + 3.0 * hBR);
+    float gy = (3.0 * hTL + 10.0 * hU + 3.0 * hTR) - (3.0 * hBL + 10.0 * hD + 3.0 * hBR);
+    float curv = (0.20 * (hL + hR + hD + hU) + 0.05 * (hTL + hTR + hBL + hBR)) - hC;
+    gl_FragColor = vec4(hC, gx, gy, curv);
+  }
+`;
+
+/**
+ * Carries the wave state across a grid resize (e.g. entering full screen or rotating):
+ * each new texel reads the old grid at the same world position; water outside the old
+ * span starts calm.
+ */
+const REMAP_FRAGMENT = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uHeightMap;
+  uniform vec2 uSpanRatio;
+  uniform float uEncoded;
+  varying vec2 vUv;
+
+  void main() {
+    vec2 oldUv = (vUv - 0.5) * uSpanRatio + 0.5;
+    float neutral = mix(0.0, 0.5, uEncoded);
+    vec4 state = vec4(neutral, neutral, 0.0, 1.0);
+    if (oldUv.x >= 0.0 && oldUv.x <= 1.0 && oldUv.y >= 0.0 && oldUv.y <= 1.0) {
+      state = vec4(texture2D(uHeightMap, oldUv).rg, 0.0, 1.0);
+    }
+    gl_FragColor = state;
   }
 `;
 
@@ -146,6 +213,14 @@ export class RippleSimulation {
   /** Water span scaled to unit geometric mean: impulse radii are fractions of sqrt(spanX * spanZ). */
   private readonly spanNorm = new THREE.Vector2(1, 1);
   private texelWorld = 0.01;
+  private spanX = 1;
+  private spanZ = 1;
+  /** Grid-resolution surface derivatives (HalfFloat mode only; null when encoded). */
+  private readonly derivTarget: THREE.WebGLRenderTarget | null = null;
+  private readonly derivMaterial: THREE.ShaderMaterial | null = null;
+  private readonly remapMaterial: THREE.ShaderMaterial;
+  private readonly quadMesh: THREE.Mesh;
+  private derivativesDirty = true;
 
   constructor(renderer: THREE.WebGLRenderer, waterSpanX: number, waterSpanZ: number) {
     this.encodedMode = !this.canRenderToHalfFloat(renderer);
@@ -196,11 +271,47 @@ export class RippleSimulation {
       depthWrite: false,
     });
 
-    const quadMesh = new THREE.Mesh(quadGeo, this.updateMaterial);
-    this.simScene.add(quadMesh);
+    this.quadMesh = new THREE.Mesh(quadGeo, this.updateMaterial);
+    this.simScene.add(this.quadMesh);
+
+    this.remapMaterial = new THREE.ShaderMaterial({
+      vertexShader: FULLSCREEN_VERTEX,
+      fragmentShader: REMAP_FRAGMENT,
+      uniforms: {
+        uHeightMap: { value: null },
+        uSpanRatio: { value: new THREE.Vector2(1, 1) },
+        uEncoded: { value: this.encodedMode ? 1.0 : 0.0 },
+      },
+      depthTest: false,
+      depthWrite: false,
+    });
+
+    if (!this.encodedMode) {
+      this.derivTarget = new THREE.WebGLRenderTarget(gridX, gridY, targetOptions);
+      this.derivMaterial = new THREE.ShaderMaterial({
+        vertexShader: FULLSCREEN_VERTEX,
+        fragmentShader: DERIV_FRAGMENT,
+        uniforms: {
+          uHeightMap: { value: null },
+          uTexelSize: { value: this.texelUv },
+        },
+        depthTest: false,
+        depthWrite: false,
+      });
+    }
 
     this.clear(renderer);
   }
+
+  /**
+   * Grid-resolution surface derivatives (R = height, G/B = Scharr gradient, A = curvature) for
+   * the water shader, or null in UnsignedByte-encoded mode (shaders then sample heights directly).
+   * The texture object stays the same across resizes.
+   */
+  public get derivativeTexture(): THREE.Texture | null {
+    return this.derivTarget ? this.derivTarget.texture : null;
+  }
+
 
   /** True if the GPU heightfield uses [0..1] biased UnsignedByte encoding instead of HalfFloat. */
   public get isEncoded(): boolean {
@@ -225,14 +336,44 @@ export class RippleSimulation {
    * The grid is reallocated and cleared only when its texel dimensions change.
    */
   public resize(renderer: THREE.WebGLRenderer, waterSpanX: number, waterSpanZ: number): void {
+    const oldSpanX = this.spanX;
+    const oldSpanZ = this.spanZ;
     const [gridX, gridY] = this.applyWaterSpan(waterSpanX, waterSpanZ);
+    const ratioX = this.spanX / oldSpanX;
+    const ratioZ = this.spanZ / oldSpanZ;
     const current = this.targets[0];
-    if (current.width === gridX && current.height === gridY) return;
-    this.targets[0].setSize(gridX, gridY);
-    this.targets[1].setSize(gridX, gridY);
-    this.impulseQueue.length = 0;
-    this.sources.length = 0;
-    this.clear(renderer);
+    if (current.width === gridX && current.height === gridY && ratioX === 1 && ratioZ === 1) return;
+
+    // Carry the live wave field over to the new grid at the same world positions, so ripples
+    // survive entering full screen, the browser bar hiding, or rotating the phone.
+    const readTarget = this.targets[this.readIndex];
+    const writeIndex = 1 - this.readIndex;
+    const writeTarget = this.targets[writeIndex];
+    writeTarget.setSize(gridX, gridY);
+    const remapUniforms = this.remapMaterial.uniforms;
+    remapUniforms.uHeightMap.value = readTarget.texture;
+    (remapUniforms.uSpanRatio.value as THREE.Vector2).set(ratioX, ratioZ);
+    this.renderQuad(renderer, this.remapMaterial, writeTarget);
+    readTarget.setSize(gridX, gridY);
+    this.readIndex = writeIndex;
+    this.derivTarget?.setSize(gridX, gridY);
+    this.derivativesDirty = true;
+
+    // Keep live splash sources and queued drops on the same world positions.
+    const remapU = (u: number) => (u - 0.5) * ratioX + 0.5;
+    const remapV = (v: number) => (v - 0.5) * ratioZ + 0.5;
+    for (let i = this.sources.length - 1; i >= 0; i--) {
+      const src = this.sources[i];
+      src.u = remapU(src.u);
+      src.v = remapV(src.v);
+      if (src.u < 0 || src.u > 1 || src.v < 0 || src.v > 1) this.sources.splice(i, 1);
+    }
+    for (let i = this.impulseQueue.length - 1; i >= 0; i--) {
+      const imp = this.impulseQueue[i];
+      imp.u = remapU(imp.u);
+      imp.v = remapV(imp.v);
+      if (imp.u < 0 || imp.u > 1 || imp.v < 0 || imp.v > 1) this.impulseQueue.splice(i, 1);
+    }
   }
 
   /** Latest ripple heightfield texture (R = current wave height). */
@@ -332,6 +473,33 @@ export class RippleSimulation {
       this.accumulator -= step;
       stepsRun++;
     }
+
+    if (stepsRun > 0 || this.derivativesDirty) {
+      this.updateDerivatives(renderer);
+    }
+  }
+
+  /** Recomputes the grid-resolution derivative texture from the latest heights. */
+  private updateDerivatives(renderer: THREE.WebGLRenderer): void {
+    this.derivativesDirty = false;
+    if (!this.derivTarget || !this.derivMaterial) return;
+    this.derivMaterial.uniforms.uHeightMap.value = this.targets[this.readIndex].texture;
+    this.renderQuad(renderer, this.derivMaterial, this.derivTarget);
+  }
+
+  /** Renders the shared full-screen quad with a given material into a target. */
+  private renderQuad(
+    renderer: THREE.WebGLRenderer,
+    material: THREE.ShaderMaterial,
+    target: THREE.WebGLRenderTarget,
+  ): void {
+    const prevMaterial = this.quadMesh.material;
+    this.quadMesh.material = material;
+    const prevTarget = renderer.getRenderTarget();
+    renderer.setRenderTarget(target);
+    renderer.render(this.simScene, this.simCamera);
+    renderer.setRenderTarget(prevTarget);
+    this.quadMesh.material = prevMaterial;
   }
 
   /** Reset both ping-pong buffers to calm flat water. */
@@ -356,18 +524,25 @@ export class RippleSimulation {
 
     quad.geometry.dispose();
     clearMat.dispose();
+    this.derivativesDirty = true;
   }
 
   public dispose(): void {
     this.targets[0].dispose();
     this.targets[1].dispose();
     this.updateMaterial.dispose();
+    this.remapMaterial.dispose();
+    this.quadMesh.geometry.dispose();
+    this.derivTarget?.dispose();
+    this.derivMaterial?.dispose();
   }
 
   /** Picks a grid whose texels are square in world space and updates the shared uniforms. */
   private applyWaterSpan(waterSpanX: number, waterSpanZ: number): [number, number] {
     const spanX = Math.max(waterSpanX, 0.01);
     const spanZ = Math.max(waterSpanZ, 0.01);
+    this.spanX = spanX;
+    this.spanZ = spanZ;
     const { resolution, maxGridSize } = POND_CONFIG.ripple;
     const aspectRoot = Math.sqrt(spanX / spanZ);
     const gridX = THREE.MathUtils.clamp(Math.round(resolution * aspectRoot), 64, maxGridSize);

@@ -135,9 +135,17 @@ body {
   flex-shrink: 0;
 }
 
+.hud-loc__name {
+  flex-shrink: 0;
+}
+
+/* On narrow phones the weather label gives way first, so the place name stays readable. */
 .hud-loc__weather-text {
   color: var(--text-muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .hud-loc__live-dot {
@@ -187,6 +195,13 @@ body {
   font-size: 0.72rem;
   letter-spacing: 0.08em;
   color: var(--text-muted);
+}
+
+/* Narrow screens: the centred hint would run into the bottom-right buttons; sit above them. */
+@media (max-width: 480px) {
+  .pond-hint {
+    bottom: calc(1rem + 42px + 0.9rem + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .pond-hint--hidden,
@@ -240,8 +255,12 @@ body {
   right: calc(1rem + env(safe-area-inset-right, 0px));
   bottom: calc(4.2rem + env(safe-area-inset-bottom, 0px));
   width: min(296px, calc(100vw - 2rem));
-  max-height: calc(100dvh - 5.8rem);
+  /* Stay clear of the top-left badge (it toggles the panel too) and the safe areas. */
+  max-height: calc(
+    100dvh - 4.2rem - 3.4rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+  );
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 0.88rem;
   border-radius: 16px;
   background: rgba(10, 19, 18, 0.82);
@@ -250,6 +269,60 @@ body {
   -webkit-backdrop-filter: blur(16px);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
   pointer-events: auto;
+}
+
+.hud-panel[hidden] {
+  display: none;
+}
+
+/* Short landscape screens: two columns beside the corner buttons, so everything fits. */
+@media (orientation: landscape) and (max-height: 540px) {
+  .hud-panel {
+    right: calc(1rem + 92px + 0.6rem + env(safe-area-inset-right, 0px));
+    bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+    width: min(
+      580px,
+      calc(100vw - 2rem - 92px - 0.6rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))
+    );
+    max-height: calc(
+      100dvh - 1rem - 3.4rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+    );
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-areas:
+      'live weather'
+      'time weather'
+      'koi fs';
+    column-gap: 0.88rem;
+    align-content: start;
+  }
+
+  .hud-panel .hud-live-row {
+    grid-area: live;
+  }
+
+  .hud-panel .hud-section--time {
+    grid-area: time;
+  }
+
+  .hud-panel .hud-section--weather {
+    grid-area: weather;
+    border-top: none;
+    padding-top: 0;
+  }
+
+  .hud-panel .hud-koi-row--count {
+    grid-area: koi;
+  }
+
+  .hud-panel .hud-fs-row {
+    grid-area: fs;
+    margin-top: 0;
+  }
+
+  .hud-panel .hud-section {
+    margin-bottom: 0.6rem;
+  }
 }
 
 .hud-live-row {
@@ -491,6 +564,12 @@ body {
 
 .hud-step-btn:hover {
   background: rgba(255, 255, 255, 0.12);
+}
+
+.hud-step-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: rgba(255, 255, 255, 0.05);
 }
 
 .hud-step-value {
