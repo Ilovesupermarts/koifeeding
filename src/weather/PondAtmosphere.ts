@@ -405,7 +405,7 @@ const WEATHER_MODIFIERS: Record<WeatherCondition, WeatherModifier> = {
     skyTintHex: 0x829ba8,
     skyTintWeight: 0.60,
     waterDarken: 0.76,
-    rainStrength: 0.92,
+    rainStrength: 0.86,
     mistStrength: 0.38,
     windStrength: 0.68,
     thunderStrength: 0.0,

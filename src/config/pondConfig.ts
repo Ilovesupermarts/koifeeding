@@ -73,8 +73,12 @@ export const POND_CONFIG = {
      * strongest near the middle, leaving a calm centre once it settles.
      */
     splash: {
-      /** Simultaneous splash sources (12 reserved for pellets/koi/fountain + up to 24 for rain). */
-      maxSources: 36,
+      /**
+       * Simultaneous splash sources (12 reserved for pellets/koi/fountain + up to 52 for rain,
+       * enough for a thunderstorm's ~150 drops/s). The solver loop stops at the live count,
+       * so dry weather pays nothing for the larger pool.
+       */
+      maxSources: 64,
       /** Number of splash source slots reserved for non-rain interactive/fountain splashes. */
       reservedInteractiveSlots: 12,
       /** Source lifetime in fixed steps for a size-1 splash. */
@@ -350,16 +354,43 @@ export const POND_CONFIG = {
     /** Network timeout (ms) for geolocation/weather fetches before graceful fallback. */
     fetchTimeoutMs: 5500,
     /** Maximum simultaneous 3D falling raindrop streaks (InstancedMesh capacity). */
-    maxRaindrops: 220,
+    maxRaindrops: 260,
     /** Maximum simultaneous water-surface raindrop splash crowns (InstancedMesh capacity). */
-    maxSplashCrowns: 72,
+    maxSplashCrowns: 96,
     /** Height above water where raindrops spawn before falling toward y = 0. */
     rainSpawnHeight: 6.4,
-    /** Raindrop downward speed range (world units / s) from light drizzle to downpour. */
-    rainFallSpeedMin: 11.5,
-    rainFallSpeedMax: 18.5,
-    /** Raindrop splash ripple duration multiplier relative to normal splashes (one crisp ring, maybe a faint second). */
+    /**
+     * Rain density. Drops landing per second = `rainDropsPerSecondMax × rainStrength^rainDropRateExponent`,
+     * so each weather level looks clearly different: drizzle (0.28) ≈ 12/s, rain (0.62) ≈ 58/s,
+     * heavy rain (0.86) ≈ 111/s, thunderstorm (1.0) = 150/s.
+     */
+    rainDropsPerSecondMax: 150,
+    rainDropRateExponent: 2.0,
+    /** Spawn cap per rendered frame (keeps a dropped frame from releasing a burst of drops). */
+    rainMaxSpawnPerFrame: 10,
+    /** Raindrop downward speed range (world units / s): slow fine drizzle to fast heavy storm drops. */
+    rainFallSpeedMin: 7.0,
+    rainFallSpeedMax: 19.5,
+    /** Sideways drift per unit of wind strength (storms slant visibly, drizzle falls almost straight). */
+    rainWindSlant: 3.6,
+    /**
+     * Streak shape from drizzle to storm (blended by rain strength and the drop's size): length
+     * in world units (motion-blur streak), width multiplier and opacity multiplier. Seen from
+     * straight above, streaks are foreshortened, so storms need long, wide, opaque streaks to read.
+     */
+    rainStreakLengthMin: 0.16,
+    rainStreakLengthMax: 1.35,
+    rainStreakWidthMin: 0.55,
+    rainStreakWidthMax: 1.9,
+    rainStreakOpacityMin: 0.34,
+    rainStreakOpacityMax: 1.0,
+    /**
+     * Raindrop splash ripple duration multiplier relative to normal splashes: one crisp ring,
+     * maybe a faint second. Heavy storm drops ring for a shorter time so the larger number of
+     * drops fits the splash-source pool (`ripple.splash.maxSources`).
+     */
     rainSplashDurationScale: 0.45,
+    rainSplashDurationScaleHeavy: 0.34,
     /**
      * Raindrop ripple size & strength, from a light drizzle drop to a heavy storm drop
      * (blended by rain strength 70 % and the drop's own energy 30 %). Real raindrops leave a
@@ -367,9 +398,21 @@ export const POND_CONFIG = {
      * Sizes stay ≥ 0.46: smaller sources ring at a wavelength the grid smooths away at once.
      */
     rainSplashSizeMin: 0.46,
-    rainSplashSizeMax: 0.9,
-    rainSplashStrengthMin: 0.014,
-    rainSplashStrengthMax: 0.055,
+    rainSplashSizeMax: 0.95,
+    rainSplashStrengthMin: 0.012,
+    rainSplashStrengthMax: 0.075,
+    /** Splash crown (bounce ring on the meniscus) radius, opacity and lifetime from drizzle to storm. */
+    rainCrownRadiusMin: 0.04,
+    rainCrownRadiusMax: 0.21,
+    rainCrownIntensityMin: 0.28,
+    rainCrownIntensityMax: 1.0,
+    rainCrownLifeMin: 0.12,
+    rainCrownLifeMax: 0.3,
+    /**
+     * Grey rain-curtain haze over the whole pond at full rain strength (scaled by rainStrength²):
+     * a downpour veils the koi and pond bed, a drizzle barely at all.
+     */
+    rainHazeMax: 0.17,
     /** Thunderstorm lightning flash interval bounds (seconds). */
     lightningIntervalMin: 8.5,
     lightningIntervalMax: 18.0,
