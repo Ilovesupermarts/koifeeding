@@ -360,7 +360,7 @@ export class PondEngine {
       this.habitat,
     );
     this.debrisPuffs = new DebrisPuffSystem(this.noiseTexture);
-    this.foliage = new PondFoliage(this.bounds, this.targetAtmosphere);
+    this.foliage = new PondFoliage(this.bounds, this.targetAtmosphere, this.onLeafTouchdown);
     this.pellets = new PelletSystem(this.targetAtmosphere);
     this.bubbles = new BubbleSystem();
     this.weatherEffects = new WeatherEffects(
@@ -1285,6 +1285,14 @@ export class PondEngine {
     onBubbleSpawn: (wx: number, wz: number, dirX: number, dirZ: number, intensity: number): void => {
       this.bubbles.spawnFountainBubble(wx, wz, dirX, dirZ, intensity);
     },
+  };
+
+  /** A falling leaf settles on the water: one faint, short ring. */
+  private readonly onLeafTouchdown = (wx: number, wz: number): void => {
+    const cfg = POND_CONFIG.foliage.falling;
+    this.injectWorldSplash(wx, wz, cfg.splashSize, cfg.splashStrength, {
+      durationScale: cfg.splashDurationScale,
+    });
   };
 
   private readonly onPelletSplash = (splash: {
