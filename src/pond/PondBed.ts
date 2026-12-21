@@ -30,6 +30,7 @@ const BED_FRAGMENT = /* glsl */ `
   uniform float uCausticDim;
   uniform float uCausticSunShift;
   uniform vec2 uHalfSize;
+  uniform sampler2D uNoiseTex;
   uniform sampler2D uRippleMap;
   uniform vec2 uRippleTexel;
   uniform float uRippleEncoded;
@@ -45,38 +46,29 @@ const BED_FRAGMENT = /* glsl */ `
   varying vec3 vWorldPos;
   varying vec3 vNormal;
 
+  // Exact power-of-2 integer-polynomial hash (0.00390625 = 2^-8 is bit-exact in binary float,
+  // all intermediates stay exact integers << 2^24 -> zero FMA/precision cell-boundary seams).
+  float mod256(float x) {
+    return x - floor(x * 0.00390625) * 256.0;
+  }
+
   vec2 hash22(vec2 p) {
-    p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-    return fract(sin(p) * 43758.5453);
+    float px = mod256(p.x);
+    float py = mod256(p.y);
+    float u = mod256(2.0 * px * px + 37.0 * px + 17.0);
+    float v = mod256(2.0 * py * py + 53.0 * py + 29.0);
+    float uvSum = u + v;
+    float uvDiff = u - v;
+    float m1 = mod256(2.0 * uvSum * uvSum + 71.0 * u + 113.0 * v + 41.0);
+    float m2 = mod256(2.0 * uvDiff * uvDiff + 97.0 * v + 43.0 * u + 83.0);
+    return vec2(m1, m2) * 0.00390625;
   }
 
-  float hash21(vec2 p) {
-    p = fract(p * vec2(127.1, 311.7));
-    p += dot(p, p + 41.3);
-    return fract(p.x * p.y);
-  }
-
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-  }
-
-  float fbm(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-    for (int i = 0; i < 4; i++) {
-      v += a * noise(p);
-      p = rot * p * 2.03 + vec2(7.3, 4.1);
-      a *= 0.5;
-    }
-    return v;
+  // Hardware-filtered C2-smooth periodic FBM from shared uNoiseTex (zero grid-cutoff artifacts).
+  float texFbm(vec2 p) {
+    vec4 s1 = texture2D(uNoiseTex, p * 0.075);
+    vec4 s2 = texture2D(uNoiseTex, p * 0.15 + vec2(0.41, 0.27));
+    return s1.r * 0.40 + s1.g * 0.30 + s2.g * 0.20 + s2.b * 0.10;
   }
 
   float sampleRipple(vec2 uv) {
@@ -103,7 +95,7 @@ const BED_FRAGMENT = /* glsl */ `
         if (d < md1) {
           md2 = md1;
           md1 = d;
-          cellHash = hash21(n + g);
+          cellHash = o.x;
         } else if (d < md2) {
           md2 = d;
         }
@@ -164,11 +156,11 @@ const BED_FRAGMENT = /* glsl */ `
 
   void main() {
     // 1. Multi-scale sunlit Japanese spring riverbed stones & warm mineral sand.
-    vec2 stoneWarp = vec2(fbm(vWorldPos.xz * 1.1) - 0.5, fbm(vWorldPos.xz * 1.1 + vec2(5.2, 1.7)) - 0.5) * 0.35;
+    vec2 stoneWarp = vec2(texFbm(vWorldPos.xz * 1.1) - 0.5, texFbm(vWorldPos.xz * 1.1 + vec2(5.2, 1.7)) - 0.5) * 0.35;
     vec3 bigStones = riverPebbles(vWorldPos.xz * 1.25 + stoneWarp);
     vec3 smallStones = riverPebbles(vWorldPos.xz * 3.10 + stoneWarp * 0.7 + vec2(4.2, -3.1));
-    float sandCover = fbm(vWorldPos.xz * 0.62);
-    float mossPatch = smoothstep(0.46, 0.82, fbm(vWorldPos.xz * 0.95 + vec2(12.4, 3.7)));
+    float sandCover = texFbm(vWorldPos.xz * 0.62);
+    float mossPatch = smoothstep(0.46, 0.82, texFbm(vWorldPos.xz * 0.95 + vec2(12.4, 3.7)));
 
     // Natural mineral palette per pebble (warm river sandstone, cool slate, pale jade quartz)
     // harmonized through clear jade-teal spring water so colorful koi pop effortlessly.
@@ -197,8 +189,11 @@ const BED_FRAGMENT = /* glsl */ `
     floorColor *= mix(1.04, 0.66, bankShade);
 
     // Drifting overhead cloud shadow patches across the pond floor (synced with WaterSurface uCloudOffset).
-    vec2 cCloudUv = vWorldPos.xz * 0.17 - uCloudOffset;
-    float cloudPatch = noise(cCloudUv) * 0.68 + noise(cCloudUv * 2.1 + vec2(4.7, -2.3)) * 0.32;
+    vec2 cCloudUv1 = vWorldPos.xz * 0.022 - uCloudOffset;
+    vec2 cCloudUv2 = vWorldPos.xz * 0.044 - uCloudOffset * 2.0 + vec2(0.31, -0.17);
+    vec4 cc1 = texture2D(uNoiseTex, cCloudUv1);
+    vec4 cc2 = texture2D(uNoiseTex, cCloudUv2);
+    float cloudPatch = cc1.r * 0.48 + cc1.a * 0.24 + cc2.g * 0.20 + cc2.b * 0.08;
     float cloudSunMask = mix(1.0, 0.42 + 0.58 * smoothstep(0.32, 0.74, cloudPatch), uCloudShadowStrength);
     floorColor *= mix(1.0, cloudSunMask, 0.45);
 
@@ -214,7 +209,7 @@ const BED_FRAGMENT = /* glsl */ `
     float c2G = voronoiCaustic(cUv2, uTime * 1.15);
 
     // Dappled garden canopy sun-patches so caustics shimmer in organic pools instead of a rigid grid.
-    float dapple = 0.38 + 0.62 * smoothstep(0.28, 0.78, fbm(vWorldPos.xz * 0.36 + vec2(uTime * 0.015, -uTime * 0.012)));
+    float dapple = 0.38 + 0.62 * smoothstep(0.28, 0.78, texFbm(vWorldPos.xz * 0.36 + vec2(uTime * 0.015, -uTime * 0.012)));
 
     vec3 ambientCaustic = vec3(
       c1R * 0.56 + c2G * 0.44,
@@ -301,6 +296,7 @@ export class PondBed {
     rippleEncoded: boolean,
     mood: MoodPreset,
     underwaterLightPositions: readonly THREE.Vector3[],
+    noiseTexture: THREE.Texture,
     sharedCloudOffset: THREE.Vector2 = new THREE.Vector2(),
   ) {
     const bedY = -POND_CONFIG.bedDepth;
@@ -325,6 +321,7 @@ export class PondBed {
         uCausticDim: { value: POND_CONFIG.ripple.causticDim },
         uCausticSunShift: { value: POND_CONFIG.ripple.causticSunShift },
         uHalfSize: { value: new THREE.Vector2(halfWidth, halfHeight) },
+        uNoiseTex: { value: noiseTexture },
         uRippleMap: { value: rippleTexture },
         // Shared by reference with RippleSimulation, which updates it in place on resize.
         uRippleTexel: { value: rippleTexel },

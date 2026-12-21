@@ -176,9 +176,20 @@ const KOI_FRAGMENT = /* glsl */ `
   varying float vFinMask;
   varying float vEye;
 
+  float mod256(float x) {
+    return x - floor(x * 0.00390625) * 256.0;
+  }
+
   vec2 hash22(vec2 p) {
-    p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-    return fract(sin(p) * 43758.5453);
+    float px = mod256(p.x);
+    float py = mod256(p.y);
+    float u = mod256(2.0 * px * px + 37.0 * px + 17.0);
+    float v = mod256(2.0 * py * py + 53.0 * py + 29.0);
+    float uvSum = u + v;
+    float uvDiff = u - v;
+    float m1 = mod256(2.0 * uvSum * uvSum + 71.0 * u + 113.0 * v + 41.0);
+    float m2 = mod256(2.0 * uvDiff * uvDiff + 97.0 * v + 43.0 * u + 83.0);
+    return vec2(m1, m2) * 0.00390625;
   }
 
   float voronoiCaustic(vec2 p, float t) {

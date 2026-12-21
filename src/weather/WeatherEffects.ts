@@ -180,6 +180,7 @@ const MIST_VERTEX = /* glsl */ `
 const MIST_FRAGMENT = /* glsl */ `
   precision highp float;
 
+  uniform sampler2D uNoiseTex;
   uniform float uMistStrength;
   uniform vec2 uMistOffset1;
   uniform vec2 uMistOffset2;
@@ -193,41 +194,24 @@ const MIST_FRAGMENT = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vWorldPos;
 
-  float hash21(vec2 p) {
-    p = fract(p * vec2(127.1, 311.7));
-    p += dot(p, p + 41.3);
-    return fract(p.x * p.y);
-  }
-
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-  }
-
-  float fbm(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-    for (int i = 0; i < 4; i++) {
-      v += a * noise(p);
-      p = rot * p * 1.95 + vec2(3.1, 5.7);
-      a *= 0.5;
-    }
-    return v;
-  }
-
   void main() {
     if (uMistStrength < 0.002) discard;
 
-    float wisp1 = fbm(vWorldPos.xz * 0.34 - uMistOffset1);
-    float wisp2 = fbm(vWorldPos.xz * 0.62 - uMistOffset2 + vec2(6.4, -3.2));
-    float mistDensity = smoothstep(0.30, 0.82, wisp1 * 0.65 + wisp2 * 0.35);
+    // Sample C2-smooth seamless periodic noise texture (hardware RepeatWrapping + LinearFilter)
+    // so mist has zero cell-boundary cutoff lines on any mobile GPU (Adreno/Mali/Apple/etc.).
+    // uMistOffset1/2 wrap modulo 1.0 with integer (-1.0) multipliers so tile wrapping is invisible.
+    vec2 uv1 = vWorldPos.xz * 0.042 - uMistOffset1;
+    vec2 uv2 = vWorldPos.xz * 0.068 - uMistOffset2 + vec2(0.37, -0.21);
+    vec4 n1 = texture2D(uNoiseTex, uv1);
+    vec4 n2 = texture2D(uNoiseTex, uv2);
+
+    // Gentle liquid domain warp breaks up periodicity into natural drifting fog pockets.
+    vec2 warp = (vec2(n1.a, n2.a) - 0.5) * 0.12;
+    vec4 nw = texture2D(uNoiseTex, vWorldPos.xz * 0.058 - uMistOffset1 + warp + vec2(0.19, 0.63));
+
+    float wisp1 = n1.r * 0.44 + n1.g * 0.30 + nw.g * 0.18 + nw.b * 0.08;
+    float wisp2 = n2.r * 0.40 + n2.a * 0.32 + n2.g * 0.20 + n2.b * 0.08;
+    float mistDensity = smoothstep(0.32, 0.78, wisp1 * 0.62 + wisp2 * 0.38);
 
     // Keep the center slightly airier so koi remain serenely visible through drifting fog pockets.
     vec2 centered = (vUv - 0.5) * 2.0;
@@ -310,6 +294,7 @@ export class WeatherEffects {
     waterSpanZ: number,
     atmosphere: AtmosphereState,
     underwaterLightPositions: readonly THREE.Vector3[],
+    noiseTexture: THREE.Texture,
   ) {
     const cfg = POND_CONFIG.weather;
 
@@ -408,6 +393,7 @@ export class WeatherEffects {
       vertexShader: MIST_VERTEX,
       fragmentShader: MIST_FRAGMENT,
       uniforms: {
+        uNoiseTex: { value: noiseTexture },
         uMistStrength: { value: atmosphere.mistStrength },
         uMistOffset1: { value: new THREE.Vector2() },
         uMistOffset2: { value: new THREE.Vector2() },
@@ -425,7 +411,7 @@ export class WeatherEffects {
     this.mistMesh = new THREE.Mesh(mistGeo, this.mistMaterial);
     this.mistMesh.position.y = 0.28;
     this.mistMesh.renderOrder = 19;
-    this.mistMesh.visible = atmosphere.mistStrength > 0.01;
+    this.mistMesh.visible = atmosphere.mistStrength > 0.002;
     this.group.add(this.mistMesh);
 
     this.applyAtmosphere(atmosphere, 1);
@@ -495,15 +481,15 @@ export class WeatherEffects {
     // 1. Step thunderstorm sheet lightning envelope & smooth continuous mist drift.
     this.updateLightning(dt, callbacks.onThunder);
 
-    const mistSpeed = 0.09 + this.windStrength * 0.24;
+    const mistSpeed = (0.09 + this.windStrength * 0.24) * 0.125;
     const dx1 = this.windDirX * mistSpeed * dt;
     const dz1 = this.windDirZ * mistSpeed * dt;
     const off1 = this.mistMaterial.uniforms.uMistOffset1.value as THREE.Vector2;
     const off2 = this.mistMaterial.uniforms.uMistOffset2.value as THREE.Vector2;
-    off1.x += dx1;
-    off1.y += dz1;
-    off2.x += -this.windDirZ * 0.045 * dt + dx1 * 0.62;
-    off2.y += this.windDirX * 0.045 * dt + dz1 * 0.62;
+    off1.x = (((off1.x + dx1) % 1) + 1) % 1;
+    off1.y = (((off1.y + dz1) % 1) + 1) % 1;
+    off2.x = (((off2.x + (-this.windDirZ * 0.0056 * dt + dx1 * 0.62)) % 1) + 1) % 1;
+    off2.y = (((off2.y + (this.windDirX * 0.0056 * dt + dz1 * 0.62)) % 1) + 1) % 1;
 
     this.mistMaterial.uniforms.uLightningFlash.value = this.currentLightningFlash;
     this.rainMaterial.uniforms.uLightningFlash.value = this.currentLightningFlash;
