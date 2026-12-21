@@ -15,7 +15,9 @@ export default defineConfig({
         description: 'A realistic, meditative top-down Japanese garden koi pond. Tap the water to feed the koi.',
         theme_color: '#0f3338',
         background_color: '#0f3338',
-        // Installed app launches without the status bar & navigation buttons.
+        // Installed app launches without the status bar & navigation buttons. This is the only
+        // route to full screen: the Fullscreen API makes the browser show its own "to exit
+        // full screen…" notice, which a page cannot suppress.
         display: 'fullscreen',
         display_override: ['fullscreen', 'standalone'],
         orientation: 'any',

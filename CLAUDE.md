@@ -21,7 +21,7 @@ npm run preview    # Preview built PWA locally
 
 ```text
 src/
-├── main.ts                      # Entry point: mounts PondEngine + ImmersiveMode + HudOverlay + Vite HMR disposal
+├── main.ts                      # Entry point: mounts PondEngine + HudOverlay + Vite HMR disposal
 ├── config/pondConfig.ts         # Single source of truth for all tunable constants, WEATHER_OPTIONS, TIME_PRESETS & MoodPreset palettes
 ├── types/pond.ts                # Shared TS interfaces (MoodPreset, AtmosphereState, WeatherCondition, LiveLocationWeather, EnvironmentSettings, KoiVariety, Pellet, RippleImpulse, FountainDisturbance, PondRock, ForageSpot, ShelterSpot, ForageNibbleEvent, PondBounds)
 ├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer (MSAA HDR targets), 60 fps frame cap & adaptive resolution, live weather/time orchestration, perimeter night-lighting fixtures, raycasting & resize
@@ -61,8 +61,7 @@ src/
 │   └── DebrisPuffSystem.ts      # Pooled silt clouds & algae flecks stirred up by grazing koi (InstancedMesh, underwater pass)
 ├── audio/
 │   └── PondAudio.ts             # Zero-asset procedural Web Audio (ambient water hush, fountain trickle, rain patter, garden wind, distant thunder, pellet plips, koi gulps)
-├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (top-left location/weather badge, fade-away hint, sound toggle, live/custom timing & weather, count & full-screen popover)
-├── ui/ImmersiveMode.ts          # Hides status bar & nav buttons: manifest `fullscreen` + gesture-driven Fullscreen API
+├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (top-left location/weather badge, fade-away hint, sound toggle, live/custom timing & weather & count popover)
 └── styles/main.css              # Mobile-first safe-area CSS, touch-action locks, matte dark-glass HUD & location badge
 ```
 
@@ -151,6 +150,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 ## Conventions
 
 - TypeScript strict mode (`noUnusedLocals`, `noUnusedParameters`) must pass via `npm run typecheck`.
+- **Never call the Fullscreen API** (`requestFullscreen`): the browser then shows its own "to exit full screen…" notice, which a page cannot suppress. Full screen comes only from the manifest (`display: 'fullscreen'`) when the app is installed.
 - Centralize magic numbers and visual tuning palettes in `src/config/pondConfig.ts`.
 - See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for detailed subsystem behavior, AI state transitions, and shader uniform tables.
 

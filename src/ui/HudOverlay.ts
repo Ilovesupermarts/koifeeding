@@ -3,7 +3,6 @@ import type { PondEngine, PondEnvironmentSnapshot } from '../core/PondEngine';
 import type { WeatherCondition } from '../types/pond';
 import { getTimePeriodLabel } from '../weather/PondAtmosphere';
 import { formatDecimalHours } from '../weather/WeatherService';
-import type { ImmersiveMode } from './ImmersiveMode';
 
 /**
  * Minimalist, Zen-inspired HUD overlay keeping the pond water serene and unobstructed.
@@ -13,7 +12,7 @@ import type { ImmersiveMode } from './ImmersiveMode';
  * - A gentle first-load prompt that dissolves permanently after the first tap on the water
  * - Bottom-right matte-glass controls: audio mute toggle + settings popover
  * - Settings popover: Live Local sync, 24h Time of Day slider & quick presets, 9 Weather conditions
- *   (snow excluded), Koi School count (6–10), and Full Screen switch (where supported)
+ *   (snow excluded), and Koi School count (6–10)
  */
 export class HudOverlay {
   private readonly root: HTMLElement;
@@ -37,17 +36,12 @@ export class HudOverlay {
   private readonly countValueEl: HTMLElement;
   private readonly koiMinusBtn: HTMLButtonElement;
   private readonly koiPlusBtn: HTMLButtonElement;
-  private readonly immersiveBtn: HTMLButtonElement | null = null;
 
-  private readonly unsubscribeImmersive: (() => void) | null = null;
   private readonly unsubscribeEnv: () => void;
   private readonly clockTickTimer: number;
   private menuOpen = false;
 
-  constructor(
-    private readonly engine: PondEngine,
-    private readonly immersive: ImmersiveMode,
-  ) {
+  constructor(private readonly engine: PondEngine) {
     this.root = document.createElement('div');
     this.root.className = 'hud-root';
 
@@ -116,7 +110,7 @@ export class HudOverlay {
 
     controls.append(this.soundBtn, this.menuBtn);
 
-    // 4. Compact settings popover: Live sync, Timing, Weather, Koi School, Full Screen.
+    // 4. Compact settings popover: Live sync, Timing, Weather, Koi School.
     this.panelEl = document.createElement('section');
     this.panelEl.id = 'pond-settings-panel';
     this.panelEl.className = 'hud-panel';
@@ -295,35 +289,6 @@ export class HudOverlay {
 
     this.panelEl.append(liveRow, timeSection, weatherSection, koiRow);
 
-    // 4e. Immersive full screen switch (hides the status bar & navigation buttons).
-    if (this.immersive.isSupported) {
-      const fsRow = document.createElement('div');
-      fsRow.className = 'hud-koi-row hud-fs-row';
-
-      const fsLabel = document.createElement('span');
-      fsLabel.className = 'hud-panel__label';
-      fsLabel.textContent = 'Full Screen';
-
-      const fsBtn = document.createElement('button');
-      fsBtn.id = 'btn-fullscreen';
-      fsBtn.type = 'button';
-      fsBtn.className = 'hud-switch';
-      fsBtn.dataset.immersiveToggle = '';
-      fsBtn.setAttribute('role', 'switch');
-      fsBtn.setAttribute('aria-label', 'Hide status bar and navigation buttons');
-      fsBtn.innerHTML = '<span class="hud-switch__thumb" aria-hidden="true"></span>';
-      fsBtn.addEventListener('click', () => {
-        this.immersive.setEnabled(!this.immersive.isEnabled);
-        this.renderImmersiveSwitch();
-      });
-
-      fsRow.append(fsLabel, fsBtn);
-      this.panelEl.appendChild(fsRow);
-      this.immersiveBtn = fsBtn;
-      this.unsubscribeImmersive = this.immersive.onChange(() => this.renderImmersiveSwitch());
-      this.renderImmersiveSwitch();
-    }
-
     this.root.append(this.locationBadgeBtn, this.hintEl, this.panelEl, controls);
     document.body.appendChild(this.root);
 
@@ -359,7 +324,6 @@ export class HudOverlay {
     window.removeEventListener('pointerdown', this.onOutsidePointerDown);
     window.removeEventListener('keydown', this.onKeyDown);
     window.clearInterval(this.clockTickTimer);
-    this.unsubscribeImmersive?.();
     this.unsubscribeEnv();
     this.root.remove();
   }
@@ -396,13 +360,6 @@ export class HudOverlay {
     this.menuBtn.classList.toggle('hud-icon-btn--active', open);
     this.locationBadgeBtn.classList.toggle('hud-location-badge--active', open);
     this.hintEl.classList.toggle('pond-hint--suppressed', open);
-  }
-
-  private renderImmersiveSwitch(): void {
-    if (!this.immersiveBtn) return;
-    const on = this.immersive.isEnabled;
-    this.immersiveBtn.setAttribute('aria-checked', String(on));
-    this.immersiveBtn.classList.toggle('hud-switch--on', on);
   }
 
   private syncEnvironmentUI(snapshot: PondEnvironmentSnapshot): void {
