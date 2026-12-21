@@ -1233,7 +1233,14 @@ export class PondEngine {
 
   private readonly fountainCallbacks = {
     onSplashPulse: (wx: number, wz: number, size: number, strength: number, isDroplet: boolean): void => {
-      this.injectWorldSplash(wx, wz, size, strength);
+      // Spray droplets are tiny: a short single ring. The plunging stream keeps its full splash.
+      this.injectWorldSplash(
+        wx,
+        wz,
+        size,
+        strength,
+        isDroplet ? { durationScale: POND_CONFIG.fountain.dropletSplashDurationScale } : undefined,
+      );
       if (!isDroplet) {
         this.pellets.addSurfaceWave(
           wx,
@@ -1258,16 +1265,21 @@ export class PondEngine {
     const pan = THREE.MathUtils.clamp(splash.x / Math.max(this.bounds.halfWidth, 1), -0.85, 0.85);
 
     if (splash.isSkip) {
-      this.injectWorldSplash(splash.x, splash.z, 0.7, 0.17);
-      this.pellets.addSurfaceWave(splash.x, splash.z, 0.28, this.waveSpeed);
+      const sk = POND_CONFIG.ripple.pelletSkipSplash;
+      this.injectWorldSplash(splash.x, splash.z, sk.size, sk.strength, {
+        durationScale: sk.durationScale,
+      });
+      this.pellets.addSurfaceWave(splash.x, splash.z, sk.surfaceWave, this.waveSpeed);
       this.audio.playPelletSplash(pan, 0.58);
     } else {
+      // A pellet weighs a fraction of a gram: one or two faint, fine, short-lived rings.
       const ps = POND_CONFIG.ripple.pelletSplash;
       this.injectWorldSplash(
         splash.x,
         splash.z,
         ps.size + energy * ps.sizePerEnergy,
         ps.strength + energy * ps.strengthPerEnergy,
+        { durationScale: ps.durationScale },
       );
       this.pellets.addSurfaceWave(
         splash.x,

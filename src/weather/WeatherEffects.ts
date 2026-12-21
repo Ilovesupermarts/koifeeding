@@ -527,9 +527,18 @@ export class WeatherEffects {
         // Fire visible splash crown and ripple right where the falling drop strikes the pond!
         if (Math.abs(d.x) <= bounds.halfWidth * 1.06 && Math.abs(d.z) <= bounds.halfHeight * 1.06) {
           const rs = this.rainStrength;
-          // Drizzle: small fine delicate rings; Rain: crisp medium rings; Heavy/Storm: wider energetic rings.
-          const splashSize = THREE.MathUtils.lerp(0.46, 0.96, rs * 0.72 + d.energy * 0.28);
-          const splashStrength = THREE.MathUtils.lerp(0.032, 0.128, rs * 0.70 + d.energy * 0.30);
+          const wcfg = POND_CONFIG.weather;
+          // Drizzle: tiny faint rings; Rain: small crisp rings; Heavy/Storm: slightly larger, firmer rings.
+          const splashSize = THREE.MathUtils.lerp(
+            wcfg.rainSplashSizeMin,
+            wcfg.rainSplashSizeMax,
+            rs * 0.72 + d.energy * 0.28,
+          );
+          const splashStrength = THREE.MathUtils.lerp(
+            wcfg.rainSplashStrengthMin,
+            wcfg.rainSplashStrengthMax,
+            rs * 0.70 + d.energy * 0.30,
+          );
           const isHeavy = rs > 0.55 && d.energy > 0.72;
 
           this.spawnCrown(d.x, d.z, rs, d.energy);

@@ -93,17 +93,27 @@ export const POND_CONFIG = {
       gain: 0.6,
     },
     /**
-     * Pellet landing splash (a light pellet: a few faint, fine rings). `energy` (0.25–1.4)
+     * Pellet landing splash. A koi pellet weighs a fraction of a gram: it leaves one or two
+     * faint, fine rings that fade within a second, not a ring train. `energy` (0.25–1.4)
      * grows with impact speed. Koi gulps use their own, stronger values from KoiSystem.
      */
     pelletSplash: {
-      size: 0.6,
-      sizePerEnergy: 0.12,
-      strength: 0.085,
-      strengthPerEnergy: 0.06,
+      size: 0.46,
+      sizePerEnergy: 0.06,
+      strength: 0.02,
+      strengthPerEnergy: 0.014,
+      /** Shorter pulse than a full splash (fewer rings). */
+      durationScale: 0.55,
       /** Analytical wave ring that rocks nearby floating pellets. */
-      surfaceWave: 0.16,
-      surfaceWavePerEnergy: 0.18,
+      surfaceWave: 0.07,
+      surfaceWavePerEnergy: 0.07,
+    },
+    /** A rare shallow pellet skip (`pellets.skipChance`, 0 by default): a slightly firmer tap. */
+    pelletSkipSplash: {
+      size: 0.5,
+      strength: 0.04,
+      durationScale: 0.55,
+      surfaceWave: 0.12,
     },
     /** Converts the ripple height gradient into surface tilt (lower = flatter, subtler rings). */
     normalStrength: 0.21,
@@ -277,6 +287,10 @@ export const POND_CONFIG = {
     stoneObstacleRadius: 0.92,
     /** Number of pooled 3D airborne splash droplets ejecting around the impact crown. */
     dropletCount: 40,
+    /** Ripple from a falling spray droplet: a tiny, short single ring. */
+    dropletSplashSize: 0.44,
+    dropletSplashStrength: 0.012,
+    dropletSplashDurationScale: 0.45,
   },
 
   /** Weather effects (3D falling raindrops, splash crowns, mist, wind, lightning) and underwater lamps. */
@@ -294,8 +308,18 @@ export const POND_CONFIG = {
     /** Raindrop downward speed range (world units / s) from light drizzle to downpour. */
     rainFallSpeedMin: 11.5,
     rainFallSpeedMax: 18.5,
-    /** Raindrop splash ripple duration multiplier relative to normal splashes (crisp high-freq rings). */
-    rainSplashDurationScale: 0.56,
+    /** Raindrop splash ripple duration multiplier relative to normal splashes (one crisp ring, maybe a faint second). */
+    rainSplashDurationScale: 0.45,
+    /**
+     * Raindrop ripple size & strength, from a light drizzle drop to a heavy storm drop
+     * (blended by rain strength 70 % and the drop's own energy 30 %). Real raindrops leave a
+     * single small, quickly fading ring; the many drops together make the rainy texture.
+     * Sizes stay ≥ 0.46: smaller sources ring at a wavelength the grid smooths away at once.
+     */
+    rainSplashSizeMin: 0.46,
+    rainSplashSizeMax: 0.9,
+    rainSplashStrengthMin: 0.014,
+    rainSplashStrengthMax: 0.055,
     /** Thunderstorm lightning flash interval bounds (seconds). */
     lightningIntervalMin: 8.5,
     lightningIntervalMax: 18.0,
