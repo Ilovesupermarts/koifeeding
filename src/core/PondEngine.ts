@@ -19,6 +19,7 @@ import type {
   PondBounds,
   WeatherCondition,
 } from '../types/pond';
+import { createSeamlessNoiseTexture } from '../utils/noiseTexture';
 import { RippleSimulation } from '../water/RippleSimulation';
 import { WaterSurface } from '../water/WaterSurface';
 import {
@@ -79,6 +80,7 @@ export class PondEngine {
   private readonly underwaterPointLights: THREE.PointLight[] = [];
 
   private readonly ripples: RippleSimulation;
+  private readonly noiseTexture: THREE.DataTexture;
   private readonly pondBed: PondBed;
   private readonly koiSystem: KoiSystem;
   private readonly waterSurface: WaterSurface;
@@ -260,6 +262,9 @@ export class PondEngine {
       this.underwaterPointLights.push(subLight);
     }
 
+    // Shared 256x256 seamless periodic noise texture (eliminates mobile GPU GLSL hash FMA cutoff seams).
+    this.noiseTexture = createSeamlessNoiseTexture();
+
     // Subsystems
     this.pondBed = new PondBed(
       this.bounds.halfWidth,
@@ -271,6 +276,7 @@ export class PondEngine {
       this.ripples.isEncoded,
       this.targetAtmosphere,
       this.underwaterLightPositions,
+      this.noiseTexture,
       this.cloudDriftOffset,
     );
     this.koiSystem = new KoiSystem(
@@ -280,7 +286,7 @@ export class PondEngine {
       this.underwaterLightPositions,
     );
     this.foliage = new PondFoliage(this.bounds, this.targetAtmosphere);
-    this.fountain = new JapaneseFountain(this.bounds, this.targetAtmosphere);
+    this.fountain = new JapaneseFountain(this.bounds, this.targetAtmosphere, this.noiseTexture);
     this.pellets = new PelletSystem(this.targetAtmosphere);
     this.bubbles = new BubbleSystem();
     this.weatherEffects = new WeatherEffects(
@@ -288,6 +294,7 @@ export class PondEngine {
       this.waterSpanZ,
       this.targetAtmosphere,
       this.underwaterLightPositions,
+      this.noiseTexture,
     );
     this.audio = new PondAudio();
 
@@ -300,6 +307,7 @@ export class PondEngine {
       this.ripples.isEncoded,
       this.targetAtmosphere,
       this.underwaterLightPositions,
+      this.noiseTexture,
       this.cloudDriftOffset,
       this.envDriftOffset,
       this.waveAdvectOffset,
@@ -526,6 +534,7 @@ export class PondEngine {
     this.weatherService.dispose();
     this.envListeners.clear();
     this.ripples.dispose();
+    this.noiseTexture.dispose();
     this.pondBed.dispose();
     this.koiSystem.dispose();
     this.waterSurface.dispose();
@@ -1021,12 +1030,14 @@ export class PondEngine {
 
     // 5. Step botanical surface foliage, bubbles, continuous wind/sky drift, GPU ripples, bed & water surface.
     const envSpeed = 0.0045 + atm.windStrength * 0.0085;
-    this.envDriftOffset.x = (this.envDriftOffset.x + atm.windDirX * envSpeed * dt) % 1;
-    this.envDriftOffset.y = (this.envDriftOffset.y + atm.windDirZ * envSpeed * dt) % 1;
+    this.envDriftOffset.x = (((this.envDriftOffset.x + atm.windDirX * envSpeed * dt) % 1) + 1) % 1;
+    this.envDriftOffset.y = (((this.envDriftOffset.y + atm.windDirZ * envSpeed * dt) % 1) + 1) % 1;
 
-    const cloudSpeed = 0.14 + atm.windStrength * 0.22;
-    this.cloudDriftOffset.x += atm.windDirX * cloudSpeed * dt;
-    this.cloudDriftOffset.y += atm.windDirZ * cloudSpeed * dt;
+    const cloudSpeed = (0.14 + atm.windStrength * 0.22) * 0.125;
+    this.cloudDriftOffset.x =
+      (((this.cloudDriftOffset.x + atm.windDirX * cloudSpeed * dt) % 1) + 1) % 1;
+    this.cloudDriftOffset.y =
+      (((this.cloudDriftOffset.y + atm.windDirZ * cloudSpeed * dt) % 1) + 1) % 1;
 
     const waveAdvectSpeed = 0.18 + atm.windStrength * 0.45;
     this.waveAdvectOffset.x += atm.windDirX * waveAdvectSpeed * dt;

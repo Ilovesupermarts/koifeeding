@@ -25,6 +25,7 @@ src/
 ├── config/pondConfig.ts         # Single source of truth for all tunable constants, WEATHER_OPTIONS, TIME_PRESETS & MoodPreset palettes
 ├── types/pond.ts                # Shared TS interfaces (MoodPreset, AtmosphereState, WeatherCondition, LiveLocationWeather, EnvironmentSettings, KoiVariety, Pellet, RippleImpulse, FountainDisturbance, PondBounds)
 ├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer, live weather/time orchestration, underwater uplights, raycasting & resize
+├── utils/noiseTexture.ts        # Shared 256x256 RGBA seamless periodic C² quintic noise DataTexture (eliminates mobile GPU GLSL hash cutoff seams)
 ├── weather/
 │   ├── WeatherService.ts        # Live geolocation (GPS -> GeoJS/ipwho.is IP -> timezone fallback) + Open-Meteo weather fetcher & localStorage cache
 │   ├── PondAtmosphere.ts        # Continuous 24-hour solar/lunar + weather glare, cloud shadow, wind, rain, mist & underwater illumination evaluator + critically damped AtmosphereBlender (smooth time/weather transitions)
@@ -96,6 +97,12 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - Koi never delete a pellet on proximity. A koi in `feed` slows under its pellet with its head tilting up (`headPitch` bends the front spine segments by `POND_CONFIG.koi.eatPitch`), then grabs it within `captureDistance` once its lips reach the surface: `pellet.capturedBy = koi.id` and the koi enters `eat`.
    - While `capturedBy !== null`, `PelletSystem` does not drift, age, or recycle the pellet; `KoiSystem` moves it into the mouth (`computeMouthPosition`) and raises `pellet.swallow` from 0 to 1 (the pellet shrinks) over `suckDuration`. Only then does it call `consume()` and fire the gulp. Pellets held by a koi that stops eating are released at the start of `KoiSystem.update()`.
    - The pellet (`mesh` & `shadowMesh`), bubble, fountain droplet, and weather raindrop/splash-crown `InstancedMesh`es use `frustumCulled = false` (their cached bounding sphere is computed while empty).
+
+6. **Mobile-Safe Shader Noise & Seamless UV Wrapping (`src/utils/noiseTexture.ts`)**
+   - **Never use procedural `fract(p * vec2(127.1, 311.7))` or `fract(sin(...) * 43758.5453)` hashes in GLSL:** Mobile GPU compilers (Adreno/Mali/ANGLE) inline and FMA-distribute `(i + 1.0) * c`, turning 1-ULP rounding differences into sharp cell-boundary step jumps (axis-aligned and rotated cutoff seams across mist, clouds, water, and pond bed).
+   - **Continuous noise / FBM:** Sample the shared `256×256` RGBA periodic C² quintic `DataTexture` (`createSeamlessNoiseTexture()`, bound as `uNoiseTex` with `RepeatWrapping` + `LinearFilter`, owned & disposed by `PondEngine`) instead of GLSL value-noise loops.
+   - **Voronoi cell hashes (`PondBed`, `KoiMaterial`):** Use only bit-exact power-of-2 integer-polynomial `mod256` hashes (`0.00390625 = 2^-8`, intermediates exact integers `<< 2^24`).
+   - **Drift offsets & texture tiling:** Wrap `dt`-integrated UV drift offsets (`envDriftOffset`, `cloudDriftOffset`, `uMistOffset1/2`) modulo `1.0`, use strictly integer multipliers on wrapped offsets in GLSL, and never wrap `RepeatWrapping` textures with shader `fract()` (preserves hardware mipmap derivatives).
 
 ---
 

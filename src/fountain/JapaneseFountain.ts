@@ -61,6 +61,7 @@ const STREAM_VERTEX = /* glsl */ `
 const STREAM_FRAGMENT = /* glsl */ `
   precision highp float;
 
+  uniform sampler2D uNoiseTex;
   uniform float uTime;
   uniform float uFlowIntensity;
   uniform float uGlitterStrength;
@@ -79,23 +80,6 @@ const STREAM_FRAGMENT = /* glsl */ `
 
   const float PI = 3.14159265359;
 
-  float hash21(vec2 p) {
-    p = fract(p * vec2(127.1, 311.7));
-    p += dot(p, p + 34.5);
-    return fract(p.x * p.y);
-  }
-
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-  }
-
   float ggx(float ndoth, float roughness) {
     float a = roughness * roughness;
     float a2 = a * a;
@@ -109,11 +93,11 @@ const STREAM_FRAGMENT = /* glsl */ `
     vec3 L = normalize(uSunDir);
 
     // Rapid longitudinal water-streak advection matching falling gravity acceleration.
-    float flowCoord = vUv.y * 4.4 - uTime * (4.9 * uFlowIntensity);
-    float fastCoord = vUv.y * 8.6 - uTime * (7.8 * uFlowIntensity);
+    float flowCoord = vUv.y * 0.28 - uTime * (0.31 * uFlowIntensity);
+    float fastCoord = vUv.y * 0.27 - uTime * (0.245 * uFlowIntensity);
 
-    float streak1 = noise(vec2(vUv.x * 11.0, flowCoord));
-    float streak2 = noise(vec2(vUv.x * 22.0 + 3.7, fastCoord));
+    float streak1 = texture2D(uNoiseTex, vec2(vUv.x * 0.68, flowCoord)).g;
+    float streak2 = texture2D(uNoiseTex, vec2(vUv.x * 0.70 + 0.23, fastCoord)).b;
     float filaments = smoothstep(0.42, 0.86, streak1 * 0.58 + streak2 * 0.42);
 
     // Perturb surface normal with fine downward-racing ripples for shimmering liquid speculars.
@@ -174,6 +158,7 @@ const FOAM_VERTEX = /* glsl */ `
 const FOAM_FRAGMENT = /* glsl */ `
   precision highp float;
 
+  uniform sampler2D uNoiseTex;
   uniform float uTime;
   uniform float uFlowIntensity;
   uniform float uGlitterStrength;
@@ -187,34 +172,6 @@ const FOAM_FRAGMENT = /* glsl */ `
   varying vec2 vUv;
   varying vec3 vWorldPos;
 
-  float hash21(vec2 p) {
-    p = fract(p * vec2(127.1, 311.7));
-    p += dot(p, p + 41.3);
-    return fract(p.x * p.y);
-  }
-
-  float noise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-  }
-
-  float fbm(vec2 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 3; i++) {
-      v += a * noise(p);
-      p = p * 2.12 + vec2(5.1, 3.7);
-      a *= 0.5;
-    }
-    return v;
-  }
-
   void main() {
     // Centered coordinates slightly stretched along the stream's forward splash direction (+v).
     vec2 p = vUv * 2.0 - 1.0;
@@ -223,10 +180,13 @@ const FOAM_FRAGMENT = /* glsl */ `
     if (r > 1.0) discard;
 
     float angle = atan(p.y, p.x);
+    float angleTile = angle * 0.15915494; // 1 / (2*PI) -> seamless integer wrap across -PI/+PI
     // Outward radial boiling motion from the plunging water column.
-    vec2 radialUv = vec2(cos(angle), sin(angle)) * (r * 3.8) - vec2(0.0, uTime * 0.65);
-    float boil1 = fbm(radialUv + vec2(r * 4.5 - uTime * 2.9, angle * 1.4));
-    float boil2 = noise(vec2(angle * 4.2 + sin(uTime * 1.9) * 0.5, r * 9.5 - uTime * 5.2));
+    vec2 radialUv = vec2(cos(angle), sin(angle)) * (r * 0.24) - vec2(0.0, uTime * 0.04);
+    vec4 b1 = texture2D(uNoiseTex, radialUv + vec2(r * 0.28 - uTime * 0.18, angleTile));
+    vec4 b2 = texture2D(uNoiseTex, vec2(angleTile * 2.0 + sin(uTime * 1.9) * 0.03, r * 0.30 - uTime * 0.16));
+    float boil1 = b1.g * 0.58 + b1.b * 0.42;
+    float boil2 = b2.b;
 
     // Inner white-water plunge core + broken lacy outer aerated collar.
     float core = exp(-r * r * 14.5) * (0.72 + 0.35 * boil2);
@@ -371,7 +331,7 @@ export class JapaneseFountain {
     flowIntensity: 1.0,
   };
 
-  constructor(bounds: PondBounds, mood: MoodPreset) {
+  constructor(bounds: PondBounds, mood: MoodPreset, noiseTexture: THREE.Texture) {
     this.surfaceGroup.add(this.surfaceRoot);
     this.underwaterGroup.add(this.underwaterRoot);
     this.underwaterGroup.add(this.shadowGroup);
@@ -391,6 +351,7 @@ export class JapaneseFountain {
       vertexShader: STREAM_VERTEX,
       fragmentShader: STREAM_FRAGMENT,
       uniforms: {
+        uNoiseTex: { value: noiseTexture },
         uTime: { value: 0 },
         uFlowIntensity: { value: 1.0 },
         uGlitterStrength: { value: mood.glitterStrength },
@@ -412,6 +373,7 @@ export class JapaneseFountain {
       vertexShader: FOAM_VERTEX,
       fragmentShader: FOAM_FRAGMENT,
       uniforms: {
+        uNoiseTex: { value: noiseTexture },
         uTime: { value: 0 },
         uFlowIntensity: { value: 1.0 },
         uGlitterStrength: { value: mood.glitterStrength },

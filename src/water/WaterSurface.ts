@@ -23,6 +23,7 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform sampler2D uUnderwaterMap;
   uniform sampler2D uRippleMap;
   uniform sampler2D uEnvReflectMap;
+  uniform sampler2D uNoiseTex;
   uniform vec2 uRippleTexel;
   uniform float uRippleEncoded;
   uniform float uTime;
@@ -66,30 +67,15 @@ const WATER_FRAGMENT = /* glsl */ `
     return mix(raw, (raw - 0.5) * 2.0, uRippleEncoded);
   }
 
-  float hash21(vec2 p) {
-    p = fract(p * vec2(127.1, 311.7));
-    p += dot(p, p + 41.3);
-    return fract(p.x * p.y);
-  }
-
-  float valueNoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-  }
-
   // Soft large-scale drifting overhead cloud patches (0 = cloud shadow, 1 = sunlit opening).
-  // Uses continuously dt-integrated uCloudOffset so weather transitions never cause phase jumps.
+  // Samples C2-smooth seamless periodic uNoiseTex with integer (-1, -2) uCloudOffset multipliers
+  // so modulo-1 wrapping and weather transitions are completely seam-free on all mobile GPUs.
   float cloudLightMask(vec2 p) {
-    vec2 q = p * 0.17 - uCloudOffset;
-    float n1 = valueNoise(q);
-    float n2 = valueNoise(q * 2.1 + vec2(4.7, -2.3));
-    float cloud = n1 * 0.68 + n2 * 0.32;
+    vec2 q1 = p * 0.022 - uCloudOffset;
+    vec2 q2 = p * 0.044 - uCloudOffset * 2.0 + vec2(0.31, -0.17);
+    vec4 c1 = texture2D(uNoiseTex, q1);
+    vec4 c2 = texture2D(uNoiseTex, q2);
+    float cloud = c1.r * 0.48 + c1.a * 0.24 + c2.g * 0.20 + c2.b * 0.08;
     float openSky = smoothstep(0.32, 0.74, cloud);
     return mix(1.0, 0.36 + 0.64 * openSky, uCloudShadowStrength);
   }
@@ -239,7 +225,7 @@ const WATER_FRAGMENT = /* glsl */ `
     // Soft overhanging garden canopy framing anchored organically around the pond perimeter
     // (swaying gently with the breeze rather than sliding across the center of the water).
     vec2 edgeCoord = (vScreenUv - 0.5) * 2.0 + reflectDir.xz * 0.18;
-    float edgeNoise = valueNoise(edgeCoord * 2.4 + vec2(sin(uTime * 0.18) * 0.18, cos(uTime * 0.15) * 0.18));
+    float edgeNoise = texture2D(uNoiseTex, edgeCoord * 0.15 + vec2(sin(uTime * 0.18) * 0.02, cos(uTime * 0.15) * 0.02)).g;
     float perimeterCanopy = smoothstep(0.68, 1.32, length(edgeCoord) + (edgeNoise - 0.5) * 0.38) * 0.56;
     float skyOpen = clamp(envSample.r * (1.0 - perimeterCanopy), 0.0, 1.0);
 
@@ -387,6 +373,7 @@ export class WaterSurface {
     rippleEncoded: boolean,
     mood: MoodPreset,
     underwaterLightPositions: readonly THREE.Vector3[],
+    noiseTexture: THREE.Texture,
     sharedCloudOffset: THREE.Vector2 = new THREE.Vector2(),
     sharedEnvOffset: THREE.Vector2 = new THREE.Vector2(),
     sharedWaveAdvect: THREE.Vector2 = new THREE.Vector2(),
@@ -403,6 +390,7 @@ export class WaterSurface {
         uUnderwaterMap: { value: underwaterTexture },
         uRippleMap: { value: rippleTexture },
         uEnvReflectMap: { value: this.envReflectTexture },
+        uNoiseTex: { value: noiseTexture },
         // Shared by reference with RippleSimulation, which updates it in place on resize.
         uRippleTexel: { value: rippleTexel },
         uRippleEncoded: { value: rippleEncoded ? 1.0 : 0.0 },
