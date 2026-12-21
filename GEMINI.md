@@ -1,7 +1,7 @@
 # GEMINI.md — Co-Development Guide
 
 This repository is a meditative, top-down **Japanese Koi Feeding PWA** built with **Three.js + TypeScript + Vite (`vite-plugin-pwa`)**.
-It is designed for **mobile-first portrait & landscape play**: calm sunlit crystal jade-teal Japanese garden pond, 6–10 serene Nishikigoi koi, a corner mossy-stone & bamboo *kakehi* fountain with pouring water and splash disturbances, floating lily pads, drifting autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves, GPU water ripples with photorealistic sunlight glitter & live riverbed caustics, and procedural Web Audio.
+It is designed for **mobile-first portrait & landscape play**: calm sunlit crystal jade-teal Japanese garden pond, 6–10 serene Nishikigoi koi, a corner mossy-stone & bamboo *kakehi* fountain with pouring water and splash disturbances, floating lily pads, drifting autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves, a natural pond floor (silt, gravel, sunken leaves, mossy stones and swaying water plants) where koi graze and hide, GPU water ripples with photorealistic sunlight glitter & live floor caustics, and procedural Web Audio.
 
 ---
 
@@ -23,10 +23,11 @@ npm run preview    # Preview built PWA locally
 src/
 ├── main.ts                      # Entry point: mounts PondEngine + ImmersiveMode + HudOverlay + Vite HMR disposal
 ├── config/pondConfig.ts         # Single source of truth for all tunable constants, WEATHER_OPTIONS, TIME_PRESETS & MoodPreset palettes
-├── types/pond.ts                # Shared TS interfaces (MoodPreset, AtmosphereState, WeatherCondition, LiveLocationWeather, EnvironmentSettings, KoiVariety, Pellet, RippleImpulse, FountainDisturbance, PondBounds)
+├── types/pond.ts                # Shared TS interfaces (MoodPreset, AtmosphereState, WeatherCondition, LiveLocationWeather, EnvironmentSettings, KoiVariety, Pellet, RippleImpulse, FountainDisturbance, PondRock, ForageSpot, ShelterSpot, ForageNibbleEvent, PondBounds)
 ├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer (MSAA HDR targets), 60 fps frame cap & adaptive resolution, live weather/time orchestration, perimeter night-lighting fixtures, raycasting & resize
 ├── utils/noiseTexture.ts        # Shared 256x256 RGBA seamless periodic C² quintic noise DataTexture (eliminates mobile GPU GLSL hash cutoff seams)
 ├── utils/nightLightingGlsl.ts   # Shared GLSL for the designed night koi-show lighting (`uUnderwaterLight*` uniforms, `NIGHT_LIGHT_COUNT`, `nightFixtureBeam()`)
+├── utils/underwaterShadingGlsl.ts # Shared uniforms (`UnderwaterShadingUniforms`) + GLSL for everything on the pond floor (bed, stones, plants): mod256 hash, texFbm, caustics, cloud shadow, `floorDayLight()` water veil
 ├── weather/
 │   ├── WeatherService.ts        # Live geolocation (GPS -> GeoJS/ipwho.is IP -> timezone fallback) + Open-Meteo weather fetcher & localStorage cache
 │   ├── PondAtmosphere.ts        # Continuous 24-hour solar/lunar + weather glare, cloud shadow, wind, rain, mist & night-lighting level/colour evaluator + critically damped AtmosphereBlender (smooth time/weather transitions)
@@ -35,20 +36,25 @@ src/
 │   ├── RippleSimulation.ts      # ~512² aspect-fitted (square-texel) 9-point isotropic GPU wave solver (64 splash slots w/ 12 reserved interactive, HalfFloat -> UnsignedByte fallback, grid-res derivative texture, wave field kept across resize)
 │   └── WaterSurface.ts          # Scharr-normal GGX refractive/glittering water plane (dynamic time/weather glare, cloud cover, wind chop & lit-wall night water glow) + 1024x1024 sky/canopy dome
 ├── pond/
-│   └── PondBed.ts               # Sunlit mineral river-stone shader + dappled Voronoi, live ripple-projected caustics, cloud shadows & perimeter night-lighting wall wash
+│   ├── PondBed.ts               # Natural floor shader (silt, sand drifts, algae film, sparse pebbles & gravel, sunken leaves, stone contact shade & sun shadows, mulm under plants) + caustics, cloud shadows & night wall wash; owns PondRocks & WaterPlants and their shared uniforms
+│   ├── PondHabitat.ts           # Floor habitat layout & queries: feature stones, cobbles, bank stones, plant beds, koi grazing (`ForageSpot`) & hiding (`ShelterSpot`) spots, `floorHeightAt()`; re-laid on resize
+│   ├── PondRocks.ts             # Merged water-worn stones: grain, mineral flecks, patchy moss & algae on lit faces, silted feet, caustics & night wash
+│   ├── WaterPlants.ts           # Eelgrass ribbons, arrowhead rosettes & hornwort whorls swaying in a slow current, parted by koi bodies, tugged by nibbling koi
+│   └── rockGeometry.ts          # Seeded PRNG + FBM-warped, plane-cut, half-buried stone shapes with crevice occlusion
 ├── fountain/
 │   └── JapaneseFountain.ts      # Top-right corner bamboo kakehi fountain, water-worn mossy stones, HDR pouring stream, foam crown & 3D splash droplets (lit by the night fixtures)
 ├── koi/
 │   ├── KoiGeometry.ts           # Spline-skinned 3D koi mesh (body, gossamer fins, barbels) + curved shadow ribbon
 │   ├── KoiTextureGenerator.ts   # Crisp 1024x1024 Nishikigoi painter (11 varieties) + aligned scale normal map
 │   ├── KoiMaterial.ts           # 12-joint Catmull-Rom world-space spine shader, scale normals, spectral clarity, night koi-show lighting (neutral key, wet sheen, perimeter rim light, vibrance) & shadows
-│   └── KoiSystem.ts             # Follow-the-leader 12-joint spine kinematics, burst-and-glide swimming, natural rest/hover pauses (longer & deeper at night), fountain reactions, rain depth bias & calm AI
+│   └── KoiSystem.ts             # Follow-the-leader 12-joint spine kinematics, burst-and-glide swimming, natural rest/hover pauses (longer & deeper at night), grazing on moss/plants/silt (`forage`), hiding beside stones & in weeds (`shelter`), stone avoidance & floor clamping, fountain reactions, rain depth bias & calm AI
 ├── food/
 │   └── PelletSystem.ts          # Instanced tap/flick/drag koi-esa pellets with 3D ballistics, buoyancy, fountain outflow, wind drift, wave coupling & shadows
 ├── foliage/
 │   └── PondFoliage.ts           # Mottled lily pads (+ lotus buds) & drifting autumn ginkgo/momiji riding current + weather wind + shadows
 ├── effects/
-│   └── BubbleSystem.ts          # Pooled translucent surface gulp, splash, rain & fountain micro-bubbles (InstancedMesh)
+│   ├── BubbleSystem.ts          # Pooled translucent surface gulp, splash, rain & fountain micro-bubbles (InstancedMesh)
+│   └── DebrisPuffSystem.ts      # Pooled silt clouds & algae flecks stirred up by grazing koi (InstancedMesh, underwater pass)
 ├── audio/
 │   └── PondAudio.ts             # Zero-asset procedural Web Audio (ambient water hush, fountain trickle, rain patter, garden wind, distant thunder, pellet plips, koi gulps)
 ├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (top-left location/weather badge, fade-away hint, sound toggle, live/custom timing & weather, count & full-screen popover)
@@ -69,7 +75,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - Visible pond bounds (`PondBounds`) are computed dynamically from `aspect` on init and resize.
 
 2. **Linear HDR Two-Pass + Selective Bloom Pipeline (`PondEngine.renderFrame`)**
-   - **Pass 1 (`underwaterScene` -> linear HDR `underwaterTarget`):** `PondBed` (with live `uRippleMap` caustics, drifting cloud shadows & the perimeter night-lighting wall wash), `JapaneseFountain.underwaterGroup` (submerged stone footings & pond-bed shadows), `PondFoliage.shadowGroup`, `KoiSystem.group` (with the night koi-show lighting), plus one submerged `PointLight` per night fixture.
+   - **Pass 1 (`underwaterScene` -> linear HDR `underwaterTarget`):** `PondBed.group` (the natural floor, `PondRocks` and `WaterPlants`, all sharing `UnderwaterShadingUniforms`: live `uRippleMap` caustics, drifting cloud shadows & the perimeter night-lighting wall wash), `DebrisPuffSystem.mesh`, `JapaneseFountain.underwaterGroup` (submerged stone footings & pond-bed shadows), `PondFoliage.shadowGroup`, `KoiSystem.group` (with the night koi-show lighting), plus one submerged `PointLight` per night fixture.
    - **Pass 2 (`surfaceScene` -> `EffectComposer`: `RenderPass` -> `UnrealBloomPass` -> `OutputPass`):** `WaterSurface` (refracts `underwaterTarget` with chromatic RGB dispersion, time/weather-responsive GGX specular glare, cloud cover, wind chop, faint night in-scatter glow along the lit walls, and HDR wave-crest glitter using `RippleSimulation.texture` + `uEnvReflectMap`), `PelletSystem.shadowMesh`, then `PondFoliage.surfaceGroup`, `JapaneseFountain.surfaceGroup` (mossy stones, bamboo *kakehi*, Linear HDR pouring stream, foam crown & 3D splash droplets), `PelletSystem.mesh`, `BubbleSystem.mesh`, `WeatherEffects.group` (3D falling raindrops, impact splash crowns, drifting mist veil), plus one `PointLight` per night fixture illuminating above-water foliage & stonework at evening/night. `OutputPass` performs single-pass `ACESFilmicToneMapping` + linear-to-sRGB encoding.
    - *Rule:* Anything **under** water (or shadows cast on the pond floor) goes into `underwaterScene`. Anything floating **on top** of water (or falling/drifting in air above `y = 0`) goes into `surfaceScene` (`y > 0`) so water refraction doesn't distort dry floating leaves/pellets/rain. Custom fragment shaders in both passes output linear HDR values (do not manually gamma-encode).
 
@@ -77,6 +83,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - Each koi mesh sits at world origin `(0, 0, 0)` with `frustumCulled = false`; all vertices are deformed directly into world space along `uniform vec3 uSpinePos[12]` (snout `0` -> tail tip `11`) via Catmull-Rom interpolation in `KoiMaterial.ts`.
    - Because all koi meshes share world origin `(0, 0, 0)`, `KoiSystem.update()` dynamically assigns `koi.mesh.renderOrder = 20 + Math.round((avgY + 3.0) * 100)` every frame so deeper koi always draw before shallower koi, paired with 3D vertical passing separation so koi glide cleanly over/under one another without clipping.
    - `KoiSystem.ts` solves `baseSpine[0..11]` via follow-the-leader distance constraints with anatomically graded vertebral stiffness, angular bend limits, and gradual Y-trailing (nose pitches upward first when rising to feed), then writes `renderSpine[0..11]` (adding perpendicular subcarangiform wave undulation) shared by both the koi mesh and its curved shadow ribbon (`createKoiShadowGeometry`).
+   - Grazing tips the head down (`headDip` bends the front segments by `POND_CONFIG.koi.forage.grazePitch`, the mirror of `eatPitch`). Every spine joint stays above `PondHabitat.floorHeightAt()` (floor or stone) by `koi.floorClearanceSnout` / `floorClearanceBody`, checked at the joint's final position; koi steer round stones that reach their depth (`rockClearance`, `rockLookAhead`) except the one they graze or hide beside.
    - Custom vertex attributes required by `KoiMaterial.ts`:
      - `aSpine`: `0.0` (snout) -> `1.0` (caudal tail tip)
      - `aFinMask`: `0.0` (opaque body) -> `1.0` (gossamer translucent fin)
@@ -98,12 +105,18 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 5. **Feeding Contract (`KoiSystem.ts` ↔ `PelletSystem.ts`)**
    - Koi never delete a pellet on proximity. A koi in `feed` slows under its pellet with its head tilting up (`headPitch` bends the front spine segments by `POND_CONFIG.koi.eatPitch`), then grabs it within `captureDistance` once its lips reach the surface: `pellet.capturedBy = koi.id` and the koi enters `eat`.
    - While `capturedBy !== null`, `PelletSystem` does not drift, age, or recycle the pellet; `KoiSystem` moves it into the mouth (`computeMouthPosition`) and raises `pellet.swallow` from 0 to 1 (the pellet shrinks) over `suckDuration`. Only then does it call `consume()` and fire the gulp. Pellets held by a koi that stops eating are released at the start of `KoiSystem.update()`.
-   - The pellet (`mesh` & `shadowMesh`), bubble, fountain droplet, and weather raindrop/splash-crown `InstancedMesh`es use `frustumCulled = false` (their cached bounding sphere is computed while empty).
+   - The pellet (`mesh` & `shadowMesh`), bubble, debris puff, fountain droplet, and weather raindrop/splash-crown `InstancedMesh`es use `frustumCulled = false` (their cached bounding sphere is computed while empty).
+   - Food beats everything: a grazing (`forage`), hiding (`shelter`) or resting koi that senses a pellet leaves its spot at once (`leaveHabitatSpot()` frees `ForageSpot`/`ShelterSpot.occupant`).
+
+8. **Pond Floor Habitat (`PondHabitat`, `PondBed`, `PondRocks`, `WaterPlants`)**
+   - Layout lives in `POND_CONFIG.habitat` with positions normalized to the visible pond (fraction of `halfWidth`/`halfHeight`), sizes in world units; `PondHabitat.resize(bounds, fountainState)` re-lays it (after `JapaneseFountain.resize()`, before `PondBed.resize()`) and bumps `version`, which makes renderers rebuild their merged geometry and `KoiSystem` drop spots from the old layout. Stones keep `fountainClearance` from the corner fountain; spots stay inside the koi steering margins and outside the fountain's disturbance.
+   - Floor materials share one `UnderwaterShadingUniforms` object owned by `PondBed` (update it once; never copy values per material) and include `UNDERWATER_SHADING_GLSL`; stones and plants are opaque and drawn before the floor (`renderOrder` 3/4 vs 8) so hidden floor pixels are depth-rejected.
+   - A ground plane change must go through `bedUndulation()` (shared by the floor mesh and `PondHabitat.bedHeightAt()`) so koi clamping matches what is drawn.
 
 6. **Mobile-Safe Shader Noise & Seamless UV Wrapping (`src/utils/noiseTexture.ts`)**
    - **Never use procedural `fract(p * vec2(127.1, 311.7))` or `fract(sin(...) * 43758.5453)` hashes in GLSL:** Mobile GPU compilers (Adreno/Mali/ANGLE) inline and FMA-distribute `(i + 1.0) * c`, turning 1-ULP rounding differences into sharp cell-boundary step jumps (axis-aligned and rotated cutoff seams across mist, clouds, water, and pond bed).
    - **Continuous noise / FBM:** Sample the shared `256×256` RGBA periodic C² quintic `DataTexture` (`createSeamlessNoiseTexture()`, bound as `uNoiseTex` with `RepeatWrapping` + `LinearFilter`, owned & disposed by `PondEngine`) instead of GLSL value-noise loops.
-   - **Voronoi cell hashes (`PondBed`, `KoiMaterial`):** Use only bit-exact power-of-2 integer-polynomial `mod256` hashes (`0.00390625 = 2^-8`, intermediates exact integers `<< 2^24`).
+   - **Voronoi cell hashes (`underwaterShadingGlsl` for bed/stones/plants, `KoiMaterial`):** Use only bit-exact power-of-2 integer-polynomial `mod256` hashes (`0.00390625 = 2^-8`, intermediates exact integers `<< 2^24`).
    - **Drift offsets & texture tiling:** Wrap `dt`-integrated UV drift offsets (`envDriftOffset`, `cloudDriftOffset`, `uMistOffset1/2`) modulo `1.0`, use strictly integer multipliers on wrapped offsets in GLSL, and never wrap `RepeatWrapping` textures with shader `fract()` (preserves hardware mipmap derivatives).
 
 7. **Night Lighting (`POND_CONFIG.nightLighting`, `src/utils/nightLightingGlsl.ts`)**

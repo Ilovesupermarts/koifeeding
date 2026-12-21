@@ -148,7 +148,15 @@ export type KoiVariety =
  * occasional slow tail stroke) for a few seconds to a couple of minutes; `feed` = slowing in under a pellet with the head tilting up; `eat` = the pellet is
  * held in the koi's suction and is being drawn into its open, upturned mouth before the swallow.
  */
-export type KoiBehaviorState = 'cruise' | 'rest' | 'approach' | 'feed' | 'eat' | 'dive';
+export type KoiBehaviorState =
+  | 'cruise'
+  | 'rest'
+  | 'forage'
+  | 'shelter'
+  | 'approach'
+  | 'feed'
+  | 'eat'
+  | 'dive';
 
 /** Runtime simulation state of a single floating food pellet. */
 export interface Pellet {
@@ -234,6 +242,61 @@ export interface KoiGulpEvent {
 }
 
 /** Read-only snapshot of pond dimensions in world space. */
+/** A stone on the pond floor (world space), shared by the renderer and koi steering. */
+export interface PondRock {
+  readonly id: number;
+  x: number;
+  z: number;
+  /** Floor height (y) under the stone's centre. */
+  baseY: number;
+  /** Footprint radius (world units, conservative) and height above `baseY`. */
+  radius: number;
+  height: number;
+  /** World y of the stone's top. */
+  topY: number;
+  /** 0 bare .. 1 thickly mossed (feature stones are grazed). */
+  mossiness: number;
+  /** 'feature' stones in the pond, 'cobble' pebbles, 'bank' stones lining the walls. */
+  readonly kind: 'feature' | 'cobble' | 'bank';
+}
+
+/** Where koi graze: moss on a stone, a water-plant bed, or the soft silt floor. */
+export type ForageKind = 'moss' | 'plant' | 'silt';
+
+/** A spot a koi can graze at (world space). */
+export interface ForageSpot {
+  readonly kind: ForageKind;
+  /** Point the mouth grazes. */
+  readonly position: THREE.Vector3;
+  /** Rock id (moss), plant bed index (plant) or -1 (silt). */
+  readonly ownerId: number;
+  /** Head-down pitch amount (0 level .. 1 fully tipped down) used while grazing here. */
+  readonly headDip: number;
+  /** Koi id grazing here (-1 free). */
+  occupant: number;
+}
+
+/** A sheltered hover spot beside a large stone or inside a plant bed. */
+export interface ShelterSpot {
+  readonly position: THREE.Vector3;
+  /** Heading (atan2(x, z) convention) the koi lies along while sheltering. */
+  readonly heading: number;
+  /** Rock id the spot hugs (-1 for a plant bed). */
+  readonly rockId: number;
+  occupant: number;
+}
+
+/** A nibble / graze contact reported by a foraging koi (plants tug, silt and algae puff). */
+export interface ForageNibbleEvent {
+  kind: ForageKind;
+  x: number;
+  y: number;
+  z: number;
+  /** Plant bed index for `plant` nibbles, else -1. */
+  plantIndex: number;
+  strength: number;
+}
+
 export interface PondBounds {
   readonly halfWidth: number;
   readonly halfHeight: number;

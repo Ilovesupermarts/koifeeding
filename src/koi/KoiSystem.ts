@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { DEFAULT_KOI_ROSTER, POND_CONFIG } from '../config/pondConfig';
+import type { PondHabitat } from '../pond/PondHabitat';
 import type {
+  ForageNibbleEvent,
+  ForageSpot,
   FountainDisturbance,
   KoiBehaviorState,
   KoiGulpEvent,
@@ -8,6 +11,7 @@ import type {
   MoodPreset,
   Pellet,
   PondBounds,
+  ShelterSpot,
 } from '../types/pond';
 import {
   createKoiGeometry,
@@ -20,6 +24,7 @@ import { createKoiScaleNormalMap, generateKoiTexture } from './KoiTextureGenerat
 
 const SPINE_NODES = POND_CONFIG.koi.spineSegments;
 const EAT_PITCH = POND_CONFIG.koi.eatPitch;
+const GRAZE_PITCH = POND_CONFIG.koi.forage.grazePitch;
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 
 /** Distinct underwater depth tiers so the pond visibly has deep, mid, and shallow layers. */
@@ -97,6 +102,24 @@ interface KoiAgent {
   restStrokeTimer: number;
   /** Current tail-stroke pulse (1 at its start, fading to 0) while hovering. */
   restStroke: number;
+  /** Smoothed head-down grazing pitch (0 level .. 1 fully tipped down). */
+  headDip: number;
+  /** Spot being grazed (`forage`), null otherwise. */
+  forageSpot: ForageSpot | null;
+  /** Seconds since setting off for the current spot. */
+  forageTimer: number;
+  /** True once the mouth is at the spot and the koi is grazing. */
+  forageNibbling: boolean;
+  /** Seconds of grazing left at this spot. */
+  forageNibbleTimer: number;
+  /** Seconds until the next peck, and the current peck pulse (1 at its start, fading to 0). */
+  peckTimer: number;
+  peck: number;
+  /** Seconds of swimming left before this koi may forage again. */
+  forageCooldown: number;
+  /** Hiding spot the koi swims to (`shelter`) and then rests at (`rest`), null otherwise. */
+  shelterSpot: ShelterSpot | null;
+  shelterTimer: number;
   active: boolean;
 }
 
@@ -129,6 +152,17 @@ export class KoiSystem {
   private weatherDepthBias = 0;
   /** 0 (day) .. 1 (full night): koi rest more often, longer and deeper at night. */
   private nightFactor = 0;
+  private readonly habitat: PondHabitat | null;
+  private habitatVersion = -1;
+  /** Reused nibble event (zero per-frame allocation). */
+  private readonly nibbleEvent: ForageNibbleEvent = {
+    kind: 'silt',
+    x: 0,
+    y: 0,
+    z: 0,
+    plantIndex: -1,
+    strength: 0,
+  };
 
   constructor(
     bounds: PondBounds,
@@ -139,8 +173,11 @@ export class KoiSystem {
       new THREE.Vector3(),
       new THREE.Vector3(),
     ],
+    habitat: PondHabitat | null = null,
   ) {
     this.underwaterLightPositions = underwaterLightPositions;
+    this.habitat = habitat;
+    this.habitatVersion = habitat ? habitat.version : -1;
     this.sharedGeometry = createKoiGeometry();
     this.sharedShadowGeometry = createKoiShadowGeometry();
     this.sharedScaleNormalMap = createKoiScaleNormalMap();
@@ -180,6 +217,7 @@ export class KoiSystem {
         this.agents[i].targetPelletId = null;
         this.agents[i].eatPellet = null;
         this.agents[i].headPitch = 0;
+        this.leaveHabitatSpot(this.agents[i]);
       }
       this.agents[i].active = visible;
       this.agents[i].mesh.visible = visible;
@@ -217,9 +255,21 @@ export class KoiSystem {
     emitWake: (worldX: number, worldZ: number, radius: number, strength: number) => void,
     onGulp: (event: KoiGulpEvent) => void,
     fountain?: Readonly<FountainDisturbance>,
+    onNibble?: (event: ForageNibbleEvent) => void,
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
     const cfg = POND_CONFIG.koi;
+    const habitat = this.habitat;
+
+    // The habitat was re-laid (resize): spots were rebuilt, so koi using old ones swim on.
+    if (habitat && habitat.version !== this.habitatVersion) {
+      this.habitatVersion = habitat.version;
+      for (const koi of this.agents) {
+        if (koi.state === 'forage' || koi.state === 'shelter') koi.state = 'cruise';
+        koi.forageSpot = null;
+        koi.shelterSpot = null;
+      }
+    }
 
     // Release any pellet held by a koi that is no longer eating it (e.g. hidden by setCount).
     for (const p of pellets) {
@@ -253,6 +303,7 @@ export class KoiSystem {
       const marginX = Math.max(1.05, bounds.halfWidth * 0.80);
       const marginZ = Math.max(1.45, bounds.halfHeight * 0.80);
       if (koi.restCooldown > 0) koi.restCooldown = Math.max(0, koi.restCooldown - dt);
+      if (koi.forageCooldown > 0) koi.forageCooldown = Math.max(0, koi.forageCooldown - dt);
 
       // =====================================================================
       // 1. Calm Meditative Feeding State Machine
@@ -316,12 +367,15 @@ export class KoiSystem {
             targetPellet.position.x - snout.x,
             targetPellet.position.z - snout.z,
           );
+          // Food beats grazing and hiding: leave the spot at once.
+          if (koi.forageSpot || koi.shelterSpot) this.leaveHabitatSpot(koi);
           koi.state = distToPellet < 1.25 ? 'feed' : 'approach';
           // Feeding excitement: the koi keeps swimming a while before it settles again.
           koi.restCooldown = Math.max(
             koi.restCooldown,
             THREE.MathUtils.lerp(cfg.rest.postFeedCooldownMin, cfg.rest.postFeedCooldownMax, Math.random()),
           );
+          koi.forageCooldown = Math.max(koi.forageCooldown, 6 + Math.random() * 8);
         }
       }
 
@@ -334,9 +388,22 @@ export class KoiSystem {
           (koi.fountainStartleTimer > 0 ||
             Math.hypot(snout.x - fountain.impactX, snout.z - fountain.impactZ) <
               fountain.disturbanceRadius);
-        if (koi.restTimer <= 0 || nearEdge || inFountain) this.endRest(koi);
+        // A koi hiding beside a stone may lie close to the pond wall.
+        if (koi.restTimer <= 0 || (nearEdge && !koi.shelterSpot) || inFountain) this.endRest(koi);
       }
       const isResting = koi.state === 'rest';
+      const sheltered = isResting ? koi.shelterSpot : null;
+      const isGrazing = koi.state === 'forage' && koi.forageNibbling;
+      const holdsStation = isResting || isGrazing;
+      // Head-down grazing pitch, the stone being grazed or hidden beside (not steered around),
+      // and the clearance the snout keeps above the floor.
+      let dipTarget = 0;
+      let ignoreRockId = -1;
+      let snoutClearance: number = cfg.floorClearanceBody;
+      // Station-keeping target for the snout (grazing / hiding), applied after the move.
+      let holdX = 0;
+      let holdZ = 0;
+      let holdRate = 0;
 
       // =====================================================================
       // 2. Burst-and-Glide Rhythm, 3D Vertical Layering & Steering
@@ -479,6 +546,105 @@ export class KoiSystem {
           // Soft suction dimple around the pellet.
           emitWake(targetPellet.position.x, targetPellet.position.z, 0.022, -0.09 * koi.scale);
         }
+      } else if (koi.state === 'forage' && koi.forageSpot) {
+        // ---- Foraging: swim to the spot, tip head-down and graze with quick pecks.
+        const fc = cfg.forage;
+        const spot = koi.forageSpot;
+        const sp = spot.position;
+        koi.forageTimer += dt;
+        const dx = sp.x - snout.x;
+        const dz = sp.z - snout.z;
+        const dist = Math.hypot(dx, dz) || 0.001;
+        if (spot.kind === 'moss') ignoreRockId = spot.ownerId;
+        snoutClearance = cfg.floorClearanceSnout;
+        const near = 1 - THREE.MathUtils.smoothstep(dist, 0.25, 1.6);
+
+        if (!koi.forageNibbling) {
+          desiredDirX = dx / dist;
+          desiredDirZ = dz / dist;
+          const slow = THREE.MathUtils.smoothstep(dist, 0.12, 1.4);
+          desiredSpeed = koi.baseCruiseSpeed * THREE.MathUtils.lerp(0.12, fc.approachSpeed, slow);
+          desiredEffort = THREE.MathUtils.lerp(0.14, 0.5, slow);
+          koi.targetDepth = THREE.MathUtils.lerp(sp.y + 0.32, sp.y, near);
+          dipTarget = spot.headDip * near;
+          if (dist < 0.4) {
+            holdX = sp.x;
+            holdZ = sp.z;
+            holdRate = 1.2 * (1 - dist / 0.4);
+          }
+          if (dist < 0.16 && Math.abs(snout.y - sp.y) < 0.14) {
+            koi.forageNibbling = true;
+            koi.forageNibbleTimer = THREE.MathUtils.lerp(fc.nibbleMin, fc.nibbleMax, Math.random());
+            koi.peckTimer = 0.15 + Math.random() * 0.3;
+          } else if (koi.forageTimer > fc.approachTimeout) {
+            this.endForage(koi);
+          }
+        } else {
+          // Grazing: mouth held on the spot, quick pecks that dip the snout and open the mouth.
+          koi.peck = Math.max(0, koi.peck - dt / fc.peckDuration);
+          koi.peckTimer -= dt;
+          if (koi.peckTimer <= 0) {
+            koi.peck = 1;
+            koi.peckTimer = THREE.MathUtils.lerp(fc.peckIntervalMin, fc.peckIntervalMax, Math.random());
+            if (onNibble) {
+              this.computeMouthPosition(koi, this.tmpMouth);
+              const ev = this.nibbleEvent;
+              ev.kind = spot.kind;
+              ev.x = this.tmpMouth.x;
+              ev.y = spot.kind === 'plant' ? this.tmpMouth.y : sp.y - fc.mouthClearance;
+              ev.z = this.tmpMouth.z;
+              ev.plantIndex = spot.kind === 'plant' ? spot.ownerId : -1;
+              ev.strength = 0.6 + Math.random() * 0.4;
+              onNibble(ev);
+            }
+          }
+          const pk = Math.sin(Math.PI * koi.peck);
+          desiredSpeed = 0.02;
+          desiredEffort = cfg.rest.idleEffort + 0.12 + pk * 0.18;
+          if (dist > 0.05) {
+            desiredDirX = dx / dist;
+            desiredDirZ = dz / dist;
+          }
+          koi.targetDepth = sp.y - pk * fc.peckDip;
+          dipTarget = spot.headDip;
+          mouthTarget = 0.22 + 0.62 * pk;
+          holdX = sp.x;
+          holdZ = sp.z;
+          holdRate = 1.6;
+          koi.forageNibbleTimer -= dt;
+          if (koi.forageNibbleTimer <= 0) {
+            const nextSpot = Math.random() < fc.moveOnChance ? this.pickForageSpot(koi, sp, fc.moveOnRadius, spot) : null;
+            if (nextSpot) {
+              this.claimForageSpot(koi, nextSpot);
+            } else {
+              this.endForage(koi);
+            }
+          }
+        }
+      } else if (koi.state === 'shelter' && koi.shelterSpot) {
+        // ---- Heading for a hiding spot beside a stone or among the eelgrass.
+        const sc = cfg.shelter;
+        const spot = koi.shelterSpot;
+        const sp = spot.position;
+        koi.shelterTimer += dt;
+        ignoreRockId = spot.rockId;
+        const dx = sp.x - snout.x;
+        const dz = sp.z - snout.z;
+        const dist = Math.hypot(dx, dz) || 0.001;
+        desiredDirX = dx / dist;
+        desiredDirZ = dz / dist;
+        const slow = THREE.MathUtils.smoothstep(dist, 0.2, 1.6);
+        desiredSpeed = koi.baseCruiseSpeed * THREE.MathUtils.lerp(0.15, sc.approachSpeed, slow);
+        desiredEffort = THREE.MathUtils.lerp(0.12, 0.45, slow);
+        const near = 1 - THREE.MathUtils.smoothstep(dist, 0.3, 2.6);
+        koi.targetDepth = THREE.MathUtils.lerp(koi.targetDepth, sp.y, Math.min(1, dt * (0.4 + near * 1.6)));
+        if (dist < 0.28) {
+          this.startRest(koi, snout.y);
+          koi.targetDepth = sp.y;
+        } else if (koi.shelterTimer > sc.approachTimeout) {
+          this.leaveHabitatSpot(koi);
+          koi.state = 'cruise';
+        }
       } else if (isResting) {
         // ---- Resting: coast to a near stop and hover, holding station with sculling pectorals
         // and an occasional slow corrective tail stroke.
@@ -492,16 +658,56 @@ export class KoiSystem {
         const stroke = Math.sin(Math.PI * koi.restStroke);
         desiredSpeed = rc.driftSpeed * (1 + stroke * 1.5);
         desiredEffort = rc.idleEffort + rc.strokeEffort * stroke;
+        if (sheltered) {
+          // Hiding: lie along the stone (or in the weeds), held gently in place.
+          ignoreRockId = sheltered.rockId;
+          desiredSpeed *= 0.4;
+          holdX = sheltered.position.x;
+          holdZ = sheltered.position.z;
+          holdRate = cfg.shelter.holdRate;
+          koi.targetDepth = sheltered.position.y;
+        }
       } else {
-        if (
+        const settle =
           koi.state === 'cruise' &&
           !koi.burstActive &&
           koi.restCooldown <= 0 &&
           koi.fountainStartleTimer <= 0 &&
+          koi.fountainInspectTimer <= 0
+            ? this.canStartRest(koi, snout, marginX, marginZ, dt, fountain)
+            : 'none';
+        if (settle !== 'none') {
+          // Often a koi goes to hide beside a stone or among the weeds rather than hover in the
+          // open; near the edge it can only settle that way.
+          const shelterChance = THREE.MathUtils.lerp(cfg.shelter.chanceDay, cfg.shelter.chanceNight, this.nightFactor);
+          const spot =
+            habitat && (settle === 'shelterOnly' || Math.random() < shelterChance)
+              ? this.pickShelterSpot(koi, snout)
+              : null;
+          if (spot) {
+            koi.state = 'shelter';
+            koi.shelterSpot = spot;
+            koi.shelterTimer = 0;
+            spot.occupant = koi.id;
+          } else if (settle === 'open') {
+            this.startRest(koi, snout.y);
+          }
+        } else if (
+          habitat &&
+          koi.state === 'cruise' &&
+          koi.forageCooldown <= 0 &&
+          koi.fountainStartleTimer <= 0 &&
           koi.fountainInspectTimer <= 0 &&
-          this.canStartRest(koi, snout, marginX, marginZ, dt, fountain)
+          Math.random() <
+            THREE.MathUtils.lerp(cfg.forage.chancePerSecondDay, cfg.forage.chancePerSecondNight, this.nightFactor) * dt
         ) {
-          this.startRest(koi, snout.y);
+          const spot = this.pickForageSpot(koi, snout, cfg.forage.searchRadius, null);
+          if (spot) {
+            koi.state = 'forage';
+            this.claimForageSpot(koi, spot);
+          } else {
+            koi.forageCooldown = 4 + Math.random() * 4;
+          }
         }
         koi.wanderTimer -= dt;
         if (koi.wanderTimer <= 0) {
@@ -543,8 +749,8 @@ export class KoiSystem {
           const goAbove = dy > 0.02 || (absDy <= 0.02 && koi.depthTier > other.depthTier);
           if (isEating) {
             // Holding position at the surface while eating: others pass around it.
-          } else if (isResting) {
-            // A hovering koi barely shifts; passing koi do most of the avoiding.
+          } else if (holdsStation) {
+            // A hovering or grazing koi barely shifts; passing koi do most of the avoiding.
             vertNudge += (goAbove ? 0.2 : -0.28) * overlap;
           } else if (!isRushing) {
             vertNudge += (goAbove ? 0.55 : -0.75) * overlap;
@@ -572,7 +778,7 @@ export class KoiSystem {
         desiredDirX += (cohX / neighbors) * 0.14;
         desiredDirZ += (cohZ / neighbors) * 0.14;
       }
-      if (isResting) {
+      if (holdsStation) {
         // Nudged aside bodily by close neighbours rather than turning away.
         restShoveX = sepX * 0.12;
         restShoveZ = sepZ * 0.12;
@@ -695,16 +901,56 @@ export class KoiSystem {
         }
       }
 
-      if (!isResting && Math.abs(snout.x) > marginX) {
+      // =====================================================================
+      // 2c. Stones on the floor: steer around any stone reaching up to this koi's depth
+      //     (or rise over a low one); the stone being grazed or hidden beside is exempt.
+      // =====================================================================
+      if (habitat && !holdsStation && !isEating) {
+        const look = cfg.rockLookAhead * koi.scale;
+        const aheadX = snout.x + Math.sin(koi.heading) * look;
+        const aheadZ = snout.z + Math.cos(koi.heading) * look;
+        const fwdX = Math.sin(koi.heading);
+        const fwdZ = Math.cos(koi.heading);
+        for (const inst of habitat.rocks) {
+          const rock = inst.rock;
+          if (rock.id === ignoreRockId || rock.kind === 'cobble') continue;
+          if (rock.topY < snout.y - 0.18) continue;
+          const clear = rock.radius + cfg.rockClearance * koi.scale;
+          for (let k = 0; k < 2; k++) {
+            const px = k === 0 ? snout.x : aheadX;
+            const pz = k === 0 ? snout.z : aheadZ;
+            const rdx = px - rock.x;
+            const rdz = pz - rock.z;
+            const d = Math.hypot(rdx, rdz);
+            if (d >= clear || d < 0.001) continue;
+            const nx = rdx / d;
+            const nz = rdz / d;
+            const push = (1 - d / clear) * (k === 0 ? 2.6 : 1.6);
+            // Slide round the side the koi is already heading for.
+            const side = -nz * fwdX + nx * fwdZ >= 0 ? 1 : -1;
+            desiredDirX += (nx + -nz * side * 0.8) * push;
+            desiredDirZ += (nz + nx * side * 0.8) * push;
+            // A stone only a little higher than the koi: lift over it instead.
+            if (rock.topY - snout.y < 0.35) vertNudge += 0.7 * (1 - d / clear);
+            fountainAgilityBoost = Math.max(fountainAgilityBoost, 1.35);
+          }
+        }
+      }
+
+      if (!holdsStation && Math.abs(snout.x) > marginX) {
         const overflow = (Math.abs(snout.x) - marginX) * 1.75;
         desiredDirX -= Math.sign(snout.x) * (1.1 + overflow);
       }
-      if (!isResting && Math.abs(snout.z) > marginZ) {
+      if (!holdsStation && Math.abs(snout.z) > marginZ) {
         const overflow = (Math.abs(snout.z) - marginZ) * 1.75;
         desiredDirZ -= Math.sign(snout.z) * (1.1 + overflow);
       }
 
-      if (isEating || isResting) {
+      if (sheltered) {
+        // Hiding: settle along the stone / weeds.
+        desiredDirX = Math.sin(sheltered.heading);
+        desiredDirZ = Math.cos(sheltered.heading);
+      } else if (isEating || isResting) {
         // Hold the heading steady while the pellet is drawn in (no darting or circling mid-bite),
         // or while hovering at rest.
         desiredDirX = Math.sin(koi.heading);
@@ -739,10 +985,16 @@ export class KoiSystem {
       const speedRate = isResting ? cfg.rest.settleRate : 2.4;
       koi.speed = THREE.MathUtils.lerp(koi.speed, desiredSpeed, Math.min(1, dt * speedRate));
 
-      // Compute effective depth target including 3D vertical passing separation.
+      // Compute effective depth target including 3D vertical passing separation. Koi keep
+      // clear of the floor and of stones beneath them; grazing koi bring their lips right down.
+      const floorUnder = habitat ? habitat.floorHeightAt(snout.x, snout.z) : -bounds.bedDepth;
+      const isForaging = koi.state === 'forage' || sheltered !== null || koi.state === 'shelter';
+      const floorLimit = isForaging
+        ? floorUnder + snoutClearance
+        : Math.max(-bounds.bedDepth + 0.38, floorUnder + 0.3);
       const effectiveTargetY = THREE.MathUtils.clamp(
         koi.targetDepth + vertNudge * 0.45,
-        -bounds.bedDepth + 0.38,
+        Math.min(floorLimit, snoutCeiling),
         snoutCeiling,
       );
 
@@ -755,7 +1007,11 @@ export class KoiSystem {
             ? 2.6
             : koi.fountainStartleTimer > 0
               ? 2.1
-              : koi.state === 'dive'
+              : koi.state === 'forage'
+                ? 2.2
+                : koi.state === 'shelter'
+                  ? 1.0
+                  : koi.state === 'dive'
                 ? 1.15
                 : isResting
                   ? cfg.rest.depthRate
@@ -768,6 +1024,19 @@ export class KoiSystem {
       snout.x += (Math.sin(koi.heading) * koi.speed + fountainDriftX + restShoveX) * dt;
       snout.z += (Math.cos(koi.heading) * koi.speed + fountainDriftZ + restShoveZ) * dt;
       snout.y = THREE.MathUtils.lerp(snout.y, effectiveTargetY, Math.min(1, dt * depthLerp));
+      koi.headDip = THREE.MathUtils.lerp(koi.headDip, dipTarget, Math.min(1, dt * (dipTarget > koi.headDip ? 2.6 : 2.0)));
+
+      // Grazing / hiding koi hold station over their spot.
+      if (holdRate > 0) {
+        const k = Math.min(1, dt * holdRate);
+        snout.x += (holdX - snout.x) * k;
+        snout.z += (holdZ - snout.z) * k;
+      }
+      // Never inside a stone or the floor.
+      if (habitat) {
+        const minY = habitat.floorHeightAt(snout.x, snout.z) + snoutClearance;
+        if (snout.y < minY) snout.y = minY;
+      }
 
       // Hard cushion around corner fountain stonework so a snout never penetrates the rocks.
       if (fountain) {
@@ -1003,17 +1272,37 @@ export class KoiSystem {
         const pitchedY = prev.y - Math.sin(EAT_PITCH[i - 1]) * segLen;
         newY = THREE.MathUtils.lerp(newY, pitchedY, koi.headPitch);
       }
-      newY = THREE.MathUtils.clamp(newY, -POND_CONFIG.bedDepth + 0.25, -0.04);
+      // Grazing: head tipped down, the body and tail riding up behind it.
+      if (koi.headDip > 0.001 && i - 1 < GRAZE_PITCH.length) {
+        const dippedY = prev.y + Math.sin(GRAZE_PITCH[i - 1]) * segLen;
+        newY = THREE.MathUtils.lerp(newY, dippedY, koi.headDip);
+      }
+      const flat = Math.hypot(this.tmpDir.x, this.tmpDir.z) || 1;
+      // Keep every joint above the floor and any stone beneath it.
+      let floorY = -POND_CONFIG.bedDepth + 0.25;
+      if (this.habitat) {
+        const fx = prev.x + (this.tmpDir.x / flat) * segLen;
+        const fz = prev.z + (this.tmpDir.z / flat) * segLen;
+        floorY =
+          this.habitat.floorHeightAt(fx, fz) +
+          (i <= 2 ? POND_CONFIG.koi.floorClearanceSnout + 0.03 : POND_CONFIG.koi.floorClearanceBody) * koi.scale;
+      }
+      newY = THREE.MathUtils.clamp(newY, floorY, -0.04);
 
       const dy = newY - prev.y;
       const horiz = Math.sqrt(Math.max(segLen * segLen - dy * dy, segLen * segLen * 0.09));
-      const flat = Math.hypot(this.tmpDir.x, this.tmpDir.z) || 1;
 
       curr.set(
         prev.x + (this.tmpDir.x / flat) * horiz,
         newY,
         prev.z + (this.tmpDir.z / flat) * horiz,
       );
+      // Re-check at the joint's final spot (a steep joint lands short of the estimate).
+      if (this.habitat) {
+        const clear = (i <= 2 ? POND_CONFIG.koi.floorClearanceSnout + 0.03 : POND_CONFIG.koi.floorClearanceBody) * koi.scale;
+        const minY = this.habitat.floorHeightAt(curr.x, curr.z) + clear;
+        if (curr.y < minY) curr.y = minY;
+      }
     }
   }
 
@@ -1045,12 +1334,19 @@ export class KoiSystem {
       const offset = wave * env * koi.scale * koi.swimEffort;
 
       render[i].set(base[i].x + rightX * offset, base[i].y, base[i].z + rightZ * offset);
+      // The swaying tail can swing over a stone the spine cleared: keep it above.
+      if (this.habitat && i >= 6) {
+        const minY = this.habitat.floorHeightAt(render[i].x, render[i].z) + 0.04;
+        if (render[i].y < minY) render[i].y = minY;
+      }
     }
   }
 
   /**
    * Whether a gliding koi settles into a rest this frame: a per-second chance (higher at night and
-   * next to an already resting koi), only away from the pond edges and the fountain's disturbed water.
+   * next to an already resting koi), away from the fountain's disturbed water. Returns 'open' (may
+   * hover where it is, in the pond interior), 'shelterOnly' (near the edge: it may only settle by
+   * hiding beside a stone or in the weeds) or 'none'.
    */
   private canStartRest(
     koi: KoiAgent,
@@ -1059,20 +1355,17 @@ export class KoiSystem {
     marginZ: number,
     dt: number,
     fountain?: Readonly<FountainDisturbance>,
-  ): boolean {
+  ): 'none' | 'open' | 'shelterOnly' {
     const rc = POND_CONFIG.koi.rest;
-    if (
-      Math.abs(snout.x) > marginX * rc.interiorFraction ||
-      Math.abs(snout.z) > marginZ * rc.interiorFraction
-    ) {
-      return false;
-    }
+    const interior =
+      Math.abs(snout.x) <= marginX * rc.interiorFraction && Math.abs(snout.z) <= marginZ * rc.interiorFraction;
+    if (!interior && !this.habitat) return 'none';
     if (
       fountain &&
       Math.hypot(snout.x - fountain.impactX, snout.z - fountain.impactZ) <
         fountain.disturbanceRadius + 0.6
     ) {
-      return false;
+      return 'none';
     }
     let chance = THREE.MathUtils.lerp(rc.chancePerSecondDay, rc.chancePerSecondNight, this.nightFactor);
     for (const other of this.agents) {
@@ -1083,7 +1376,8 @@ export class KoiSystem {
         break;
       }
     }
-    return Math.random() < chance * dt;
+    if (Math.random() >= chance * dt) return 'none';
+    return interior ? 'open' : 'shelterOnly';
   }
 
   /** Enters `rest`: picks a short or long hover and a slightly deeper resting depth. */
@@ -1109,6 +1403,7 @@ export class KoiSystem {
   /** Leaves `rest` with a couple of brisk tail beats in a fresh direction. */
   private endRest(koi: KoiAgent): void {
     const rc = POND_CONFIG.koi.rest;
+    this.leaveHabitatSpot(koi);
     koi.state = 'cruise';
     koi.restTimer = 0;
     koi.restStroke = 0;
@@ -1118,6 +1413,104 @@ export class KoiSystem {
     koi.wanderTimer = 2.6 + Math.random() * 4.2;
     koi.wanderAngle = (Math.random() - 0.5) * 1.6;
     koi.targetDepth = this.sampleTierDepth(koi.depthTier);
+  }
+
+  /** Nearest free grazing spot (with a little randomness), within `radius` of `from`. */
+  private pickForageSpot(
+    koi: KoiAgent,
+    from: THREE.Vector3,
+    radius: number,
+    exclude: ForageSpot | null,
+  ): ForageSpot | null {
+    if (!this.habitat) return null;
+    let best: ForageSpot | null = null;
+    let bestScore = Infinity;
+    for (const spot of this.habitat.forageSpots) {
+      if (spot === exclude || (spot.occupant !== -1 && spot.occupant !== koi.id)) continue;
+      const d = Math.hypot(spot.position.x - from.x, spot.position.z - from.z);
+      if (d > radius) continue;
+      // Grazing koi like company but not a crowd: a little noise spreads them over the spots.
+      const score = d + Math.random() * 1.6;
+      if (score < bestScore) {
+        bestScore = score;
+        best = spot;
+      }
+    }
+    return best;
+  }
+
+  /** Free hiding spot near this koi (beside a tall stone or in an eelgrass bed). */
+  private pickShelterSpot(koi: KoiAgent, from: THREE.Vector3): ShelterSpot | null {
+    if (!this.habitat) return null;
+    let best: ShelterSpot | null = null;
+    let bestScore = Infinity;
+    for (const spot of this.habitat.shelterSpots) {
+      if (spot.occupant !== -1 && spot.occupant !== koi.id) continue;
+      const d = Math.hypot(spot.position.x - from.x, spot.position.z - from.z);
+      if (d > POND_CONFIG.koi.shelter.searchRadius) continue;
+      const score = d + Math.random() * 2.0;
+      if (score < bestScore) {
+        bestScore = score;
+        best = spot;
+      }
+    }
+    return best;
+  }
+
+  private claimForageSpot(koi: KoiAgent, spot: ForageSpot): void {
+    if (koi.forageSpot) koi.forageSpot.occupant = -1;
+    koi.forageSpot = spot;
+    spot.occupant = koi.id;
+    koi.forageTimer = 0;
+    koi.forageNibbling = false;
+    koi.forageNibbleTimer = 0;
+    koi.peck = 0;
+  }
+
+  /** Releases any grazing / hiding spot this koi holds. */
+  private leaveHabitatSpot(koi: KoiAgent): void {
+    if (koi.forageSpot && koi.forageSpot.occupant === koi.id) koi.forageSpot.occupant = -1;
+    if (koi.shelterSpot && koi.shelterSpot.occupant === koi.id) koi.shelterSpot.occupant = -1;
+    koi.forageSpot = null;
+    koi.shelterSpot = null;
+    koi.forageNibbling = false;
+    koi.peck = 0;
+  }
+
+  /** Finishes grazing: lifts off the spot and swims on. */
+  private endForage(koi: KoiAgent): void {
+    const fc = POND_CONFIG.koi.forage;
+    this.leaveHabitatSpot(koi);
+    koi.state = 'cruise';
+    koi.forageCooldown = THREE.MathUtils.lerp(fc.cooldownMin, fc.cooldownMax, Math.random());
+    koi.burstActive = false;
+    koi.burstTimer = 0.8 + Math.random() * 0.8;
+    koi.wanderTimer = 2.0 + Math.random() * 3.0;
+    koi.wanderAngle = (Math.random() - 0.5) * 1.8;
+    koi.targetDepth = this.sampleTierDepth(koi.depthTier);
+  }
+
+  /**
+   * Leaf-parting body spheres for `WaterPlants`: two per koi (head and mid-body), radius 0 when
+   * the koi is hidden.
+   */
+  public writePlantSpheres(slots: THREE.Vector4[]): void {
+    const r = POND_CONFIG.habitat.koiPushRadius;
+    for (let i = 0; i < this.agents.length; i++) {
+      const a = this.agents[i];
+      const s0 = slots[i * 2];
+      const s1 = slots[i * 2 + 1];
+      if (!s0 || !s1) continue;
+      if (!a.active) {
+        s0.w = 0;
+        s1.w = 0;
+        continue;
+      }
+      const head = a.renderSpine[1];
+      const mid = a.renderSpine[4];
+      s0.set(head.x, head.y, head.z, r * a.scale);
+      s1.set(mid.x, mid.y, mid.z, r * 1.15 * a.scale);
+    }
   }
 
   /** World position of the mouth opening (matches the shader's spine frame at `aSpine = 0`). */
@@ -1266,6 +1659,17 @@ export class KoiSystem {
       restCooldown: 6 + id * 4.5,
       restStrokeTimer: 0,
       restStroke: 0,
+      headDip: 0,
+      forageSpot: null,
+      forageTimer: 0,
+      forageNibbling: false,
+      forageNibbleTimer: 0,
+      peckTimer: 0,
+      peck: 0,
+      // Staggered so koi drift off to graze one by one.
+      forageCooldown: 4 + id * 2.5,
+      shelterSpot: null,
+      shelterTimer: 0,
       active,
     };
   }

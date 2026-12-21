@@ -6,14 +6,17 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { PondAudio } from '../audio/PondAudio';
 import { POND_CONFIG } from '../config/pondConfig';
 import { BubbleSystem } from '../effects/BubbleSystem';
+import { DebrisPuffSystem } from '../effects/DebrisPuffSystem';
 import { PondFoliage } from '../foliage/PondFoliage';
 import { PelletSystem } from '../food/PelletSystem';
 import { JapaneseFountain } from '../fountain/JapaneseFountain';
 import { KoiSystem } from '../koi/KoiSystem';
 import { PondBed } from '../pond/PondBed';
+import { PondHabitat } from '../pond/PondHabitat';
 import type {
   AtmosphereState,
   EnvironmentSettings,
+  ForageNibbleEvent,
   LiveLocationWeather,
   MoodId,
   PondBounds,
@@ -103,6 +106,8 @@ export class PondEngine {
   private readonly ripples: RippleSimulation;
   private readonly noiseTexture: THREE.DataTexture;
   private readonly pondBed: PondBed;
+  private readonly habitat: PondHabitat;
+  private readonly debrisPuffs: DebrisPuffSystem;
   private readonly koiSystem: KoiSystem;
   private readonly waterSurface: WaterSurface;
   private readonly pellets: PelletSystem;
@@ -330,8 +335,11 @@ export class PondEngine {
     // Shared 256x256 seamless periodic noise texture (eliminates mobile GPU GLSL hash FMA cutoff seams).
     this.noiseTexture = createSeamlessNoiseTexture();
 
-    // Subsystems
+    // Subsystems (the fountain first: the floor habitat keeps its stones clear of it).
+    this.fountain = new JapaneseFountain(this.bounds, this.targetAtmosphere, this.noiseTexture);
+    this.habitat = new PondHabitat(this.bounds, this.fountain.getState());
     this.pondBed = new PondBed(
+      this.habitat,
       this.bounds.halfWidth,
       this.bounds.halfHeight,
       this.waterSpanX,
@@ -349,9 +357,10 @@ export class PondEngine {
       this.targetAtmosphere,
       this.prefs.koiCount,
       this.underwaterLightPositions,
+      this.habitat,
     );
+    this.debrisPuffs = new DebrisPuffSystem(this.noiseTexture);
     this.foliage = new PondFoliage(this.bounds, this.targetAtmosphere);
-    this.fountain = new JapaneseFountain(this.bounds, this.targetAtmosphere, this.noiseTexture);
     this.pellets = new PelletSystem(this.targetAtmosphere);
     this.bubbles = new BubbleSystem();
     this.weatherEffects = new WeatherEffects(
@@ -386,6 +395,7 @@ export class PondEngine {
 
     // Apply initial continuous atmosphere immediately (zero startup flash).
     this.pondBed.applyMood(this.targetAtmosphere, 1);
+    this.debrisPuffs.applyMood(this.targetAtmosphere);
     this.koiSystem.applyMood(this.targetAtmosphere, 1);
     this.waterSurface.applyMood(this.targetAtmosphere, 1);
     this.fountain.applyMood(this.targetAtmosphere, 1);
@@ -407,6 +417,7 @@ export class PondEngine {
     this.underwaterScene.add(this.fountain.underwaterGroup);
     this.underwaterScene.add(this.foliage.shadowGroup);
     this.underwaterScene.add(this.koiSystem.group);
+    this.underwaterScene.add(this.debrisPuffs.mesh);
 
     // Compose Surface Scene (Pass 2)
     this.surfaceScene.add(this.waterSurface.mesh);
@@ -620,6 +631,8 @@ export class PondEngine {
     this.ripples.dispose();
     this.noiseTexture.dispose();
     this.pondBed.dispose();
+    this.habitat.dispose();
+    this.debrisPuffs.dispose();
     this.koiSystem.dispose();
     this.waterSurface.dispose();
     this.pellets.dispose();
@@ -867,8 +880,9 @@ export class PondEngine {
     this.ripples.resize(this.renderer, this.waterSpanX, this.waterSpanZ);
     this.waterSurface.resize(this.waterSpanX, this.waterSpanZ);
     this.waterSurface.setUnderwaterTexture(this.underwaterTarget.texture);
-    this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight, this.waterSpanX, this.waterSpanZ);
     this.fountain.resize(this.bounds);
+    this.habitat.resize(this.bounds, this.fountain.getState());
+    this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight, this.waterSpanX, this.waterSpanZ);
     this.weatherEffects.resize(this.waterSpanX, this.waterSpanZ);
     this.atmosphereDirty = true;
     this.resetFrameStats(performance.now());
@@ -1084,6 +1098,7 @@ export class PondEngine {
     if (this.atmosphereBlender.changed || this.atmosphereDirty) {
       this.atmosphereDirty = false;
       this.pondBed.applyMood(atm, 1);
+      this.debrisPuffs.applyMood(atm);
       this.koiSystem.applyMood(atm, 1);
       this.waterSurface.applyMood(atm, 1);
       this.fountain.applyMood(atm, 1);
@@ -1191,7 +1206,9 @@ export class PondEngine {
       this.onKoiRipple,
       this.onKoiGulp,
       fountainState,
+      this.onForageNibble,
     );
+    this.koiSystem.writePlantSpheres(this.pondBed.plants.koiSphereSlots);
 
     // 5. Step botanical surface foliage, bubbles, continuous wind/sky drift, GPU ripples, bed & water surface.
     const envSpeed = 0.0045 + atm.windStrength * 0.0085;
@@ -1213,7 +1230,8 @@ export class PondEngine {
     this.foliage.update(dt, this.elapsedTime, this.bounds, koiPositions, fountainState);
     this.bubbles.update(dt);
     this.ripples.update(this.renderer, dt);
-    this.pondBed.update(this.elapsedTime, this.ripples.texture, flash);
+    this.debrisPuffs.update(dt);
+    this.pondBed.update(this.elapsedTime, this.ripples.texture, flash, dt);
     this.waterSurface.update(this.elapsedTime, this.ripples.texture, flash, this.wavePhase);
   }
 
@@ -1311,6 +1329,12 @@ export class PondEngine {
 
   private readonly consumePellet = (pelletId: number): void => {
     this.pellets.consume(pelletId);
+  };
+
+  /** A grazing koi tugs plant leaves and stirs up silt or algae flecks. */
+  private readonly onForageNibble = (e: ForageNibbleEvent): void => {
+    if (e.kind === 'plant') this.pondBed.plants.addNibble(e.x, e.y, e.z, e.strength);
+    this.debrisPuffs.spawn(e.kind, e.x, e.y, e.z, e.strength);
   };
 
   private readonly onKoiRipple = (wx: number, wz: number, radius: number, strength: number): void => {
