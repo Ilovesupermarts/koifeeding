@@ -104,7 +104,7 @@ export interface AtmosphereState extends MoodPreset {
   readonly cloudCover: number;
   /** Intensity of drifting overhead cloud shadows on water & riverbed (0..1). */
   readonly cloudShadowStrength: number;
-  /** Rain strength (0 dry, ~0.26 drizzle, ~0.58 rain, ~0.90 heavy rain, 1.0 storm). */
+  /** Rain strength (0 dry, 0.28 drizzle, 0.62 rain, 0.86 heavy rain, 1.0 storm); drop rate ∝ rainStrength². */
   readonly rainStrength: number;
   /** Atmospheric pond-skimming mist/fog veil density (0..1). */
   readonly mistStrength: number;

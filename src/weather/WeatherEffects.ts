@@ -3,13 +3,19 @@ import { POND_CONFIG } from '../config/pondConfig';
 import type { AtmosphereState, PondBounds } from '../types/pond';
 
 export interface WeatherEffectCallbacks {
-  /** Fired at the exact world (x, z) where a visible falling raindrop strikes y = 0. */
+  /**
+   * Fired at the exact world (x, z) where a visible falling raindrop strikes y = 0.
+   * `durationScale` is the splash ripple length for the current rain strength; `isHeavy`
+   * marks a large storm drop whose side effects (pellet rocking, bubbles, leaf nudges) are
+   * thinned so they stay at a steady rate however dense the rain is.
+   */
   onRainImpact: (
     worldX: number,
     worldZ: number,
     size: number,
     strength: number,
     isHeavy: boolean,
+    durationScale: number,
   ) => void;
   /** Fired when a thunderstorm lightning flash schedules a delayed distant thunder roll. */
   onThunder?: (intensity: number, delaySeconds: number) => void;
@@ -61,7 +67,7 @@ const RAINDROP_FRAGMENT = /* glsl */ `
   uniform float uUnderwaterLightIntensity;
   uniform vec3 uUnderwaterLightColor;
   uniform vec3 uUnderwaterLightPos[3];
-  uniform float uRainStrength;
+  uniform float uStreakOpacity;
 
   varying vec2 vUv;
   varying vec3 vWorldPos;
@@ -92,10 +98,11 @@ const RAINDROP_FRAGMENT = /* glsl */ `
 
     dropColor += vec3(0.75, 0.86, 1.08) * uLightningFlash * 0.85;
 
-    float alpha = (tipProfile * 0.48 + bead * 0.44) * core * heightFade * (0.52 + uRainStrength * 0.32);
+    // Opacity grows with rain strength (uStreakOpacity): faint fine drizzle, bold storm streaks.
+    float alpha = (tipProfile * 0.48 + bead * 0.44) * core * heightFade * uStreakOpacity;
     if (alpha < 0.015) discard;
 
-    gl_FragColor = vec4(dropColor, clamp(alpha, 0.0, 0.82));
+    gl_FragColor = vec4(dropColor, clamp(alpha, 0.0, 0.9));
   }
 `;
 
@@ -182,6 +189,7 @@ const MIST_FRAGMENT = /* glsl */ `
 
   uniform sampler2D uNoiseTex;
   uniform float uMistStrength;
+  uniform float uRainHaze;
   uniform vec2 uMistOffset1;
   uniform vec2 uMistOffset2;
   uniform vec3 uSkyColor;
@@ -195,7 +203,7 @@ const MIST_FRAGMENT = /* glsl */ `
   varying vec3 vWorldPos;
 
   void main() {
-    if (uMistStrength < 0.002) discard;
+    if (uMistStrength < 0.002 && uRainHaze < 0.002) discard;
 
     // Sample C2-smooth seamless periodic noise texture (hardware RepeatWrapping + LinearFilter)
     // so mist has zero cell-boundary cutoff lines on any mobile GPU (Adreno/Mali/Apple/etc.).
@@ -217,10 +225,19 @@ const MIST_FRAGMENT = /* glsl */ `
     vec2 centered = (vUv - 0.5) * 2.0;
     float edgeWrap = 0.55 + 0.45 * smoothstep(0.25, 1.15, length(centered));
 
-    float alpha = mistDensity * edgeWrap * uMistStrength * 0.38;
+    float mistAlpha = mistDensity * edgeWrap * uMistStrength * 0.38;
+
+    // Rain curtain: a grey veil of falling rain over the whole pond, in broad sheets that sweep
+    // across with the wind (3x the mist drift; integer multiplier keeps the wrap seamless).
+    vec4 ns = texture2D(uNoiseTex, vWorldPos.xz * 0.03 - uMistOffset1 * 3.0 + vec2(0.53, 0.11));
+    float sheet = smoothstep(0.25, 0.8, ns.r * 0.65 + ns.g * 0.35);
+    float hazeAlpha = uRainHaze * (0.62 + 0.76 * sheet);
+
+    float alpha = mistAlpha + hazeAlpha * (1.0 - mistAlpha);
     if (alpha < 0.002) discard;
 
     vec3 mistColor = mix(uSkyColor * 0.88, vec3(0.84, 0.90, 0.92), 0.34);
+    mistColor = mix(mistColor, mix(uSkyColor, vec3(0.72, 0.76, 0.80), 0.5), hazeAlpha / max(alpha, 0.001) * 0.6);
     mistColor += uSunColor * 0.08;
 
     // Warm underwater pond lights illuminate low-lying evening/night mist softly from underneath!
@@ -235,7 +252,7 @@ const MIST_FRAGMENT = /* glsl */ `
 
     mistColor += vec3(0.68, 0.82, 1.05) * uLightningFlash * 0.55;
 
-    gl_FragColor = vec4(mistColor, clamp(alpha, 0.0, 0.44));
+    gl_FragColor = vec4(mistColor, clamp(alpha, 0.0, 0.5));
   }
 `;
 
@@ -310,7 +327,7 @@ export class WeatherEffects {
         uUnderwaterLightIntensity: { value: atmosphere.underwaterLightIntensity },
         uUnderwaterLightColor: { value: new THREE.Color(atmosphere.underwaterLightColor) },
         uUnderwaterLightPos: { value: underwaterLightPositions },
-        uRainStrength: { value: atmosphere.rainStrength },
+        uStreakOpacity: { value: cfg.rainStreakOpacityMin },
       },
       transparent: true,
       depthWrite: false,
@@ -395,6 +412,7 @@ export class WeatherEffects {
       uniforms: {
         uNoiseTex: { value: noiseTexture },
         uMistStrength: { value: atmosphere.mistStrength },
+        uRainHaze: { value: 0.0 },
         uMistOffset1: { value: new THREE.Vector2() },
         uMistOffset2: { value: new THREE.Vector2() },
         uSkyColor: { value: new THREE.Color(atmosphere.skyReflectColor) },
@@ -411,7 +429,7 @@ export class WeatherEffects {
     this.mistMesh = new THREE.Mesh(mistGeo, this.mistMaterial);
     this.mistMesh.position.y = 0.28;
     this.mistMesh.renderOrder = 19;
-    this.mistMesh.visible = atmosphere.mistStrength > 0.002;
+    this.mistMesh.visible = false;
     this.group.add(this.mistMesh);
 
     this.applyAtmosphere(atmosphere, 1);
@@ -464,9 +482,16 @@ export class WeatherEffects {
       (mat.uniforms.uUnderwaterLightColor.value as THREE.Color).lerp(underCol, lerpFactor);
     }
 
-    this.rainMaterial.uniforms.uRainStrength.value = this.rainStrength;
+    const wcfg = POND_CONFIG.weather;
+    this.rainMaterial.uniforms.uStreakOpacity.value = THREE.MathUtils.lerp(
+      wcfg.rainStreakOpacityMin,
+      wcfg.rainStreakOpacityMax,
+      this.rainStrength,
+    );
+    const rainHaze = wcfg.rainHazeMax * this.rainStrength * this.rainStrength;
     this.mistMaterial.uniforms.uMistStrength.value = this.mistStrength;
-    this.mistMesh.visible = this.mistStrength > 0.002;
+    this.mistMaterial.uniforms.uRainHaze.value = rainHaze;
+    this.mistMesh.visible = this.mistStrength > 0.002 || rainHaze > 0.002;
   }
 
   public update(
@@ -496,21 +521,31 @@ export class WeatherEffects {
     this.crownMaterial.uniforms.uLightningFlash.value = this.currentLightningFlash;
 
     // 2. Spawn falling 3D raindrops smoothly from 0 -> downpour with zero onset/offset jump.
+    // Continuous curve (rainStrength²): drizzle ≈ 12/s -> rain ≈ 58/s -> heavy ≈ 111/s -> storm 150/s.
+    const dropsPerSecond =
+      cfg.rainDropsPerSecondMax * Math.pow(this.rainStrength, cfg.rainDropRateExponent);
     if (this.rainStrength > 0.004) {
-      // Continuous curve: gentle onset ~0.2/s -> drizzle ~8.8/s -> rain ~23.7/s -> heavy ~38.7/s -> storm ~43/s.
-      const dropsPerSecond = Math.pow(this.rainStrength, 1.25) * 43.0;
       this.spawnAccumulator += dropsPerSecond * dt;
 
       let spawnedThisFrame = 0;
-      while (this.spawnAccumulator >= 1 && spawnedThisFrame < 6) {
+      while (this.spawnAccumulator >= 1 && spawnedThisFrame < cfg.rainMaxSpawnPerFrame) {
         this.spawnAccumulator -= 1;
         this.spawnRaindrop(bounds);
         spawnedThisFrame++;
       }
-      if (this.spawnAccumulator > 4) this.spawnAccumulator = 4;
+      if (this.spawnAccumulator > cfg.rainMaxSpawnPerFrame) {
+        this.spawnAccumulator = cfg.rainMaxSpawnPerFrame;
+      }
     } else {
       this.spawnAccumulator = 0;
     }
+    // Large-drop side effects (pellet rocking, bubbles, leaf nudges) at a steady ~17/s at most.
+    const heavyFxChance = Math.min(1, 40 / Math.max(dropsPerSecond, 1));
+    const splashDurationScale = THREE.MathUtils.lerp(
+      cfg.rainSplashDurationScale,
+      cfg.rainSplashDurationScaleHeavy,
+      THREE.MathUtils.smoothstep(this.rainStrength, 0.3, 1.0),
+    );
 
     // 3. Integrate falling raindrops & detect water surface (y = 0) impacts.
     let activeRainCount = 0;
@@ -527,22 +562,21 @@ export class WeatherEffects {
         // Fire visible splash crown and ripple right where the falling drop strikes the pond!
         if (Math.abs(d.x) <= bounds.halfWidth * 1.06 && Math.abs(d.z) <= bounds.halfHeight * 1.06) {
           const rs = this.rainStrength;
-          const wcfg = POND_CONFIG.weather;
-          // Drizzle: tiny faint rings; Rain: small crisp rings; Heavy/Storm: slightly larger, firmer rings.
+          // Drizzle: tiny faint rings; Rain: small crisp rings; Heavy/Storm: larger, firmer rings.
           const splashSize = THREE.MathUtils.lerp(
-            wcfg.rainSplashSizeMin,
-            wcfg.rainSplashSizeMax,
+            cfg.rainSplashSizeMin,
+            cfg.rainSplashSizeMax,
             rs * 0.72 + d.energy * 0.28,
           );
           const splashStrength = THREE.MathUtils.lerp(
-            wcfg.rainSplashStrengthMin,
-            wcfg.rainSplashStrengthMax,
+            cfg.rainSplashStrengthMin,
+            cfg.rainSplashStrengthMax,
             rs * 0.70 + d.energy * 0.30,
           );
-          const isHeavy = rs > 0.55 && d.energy > 0.72;
+          const isHeavy = rs > 0.55 && d.energy > 0.72 && Math.random() < heavyFxChance;
 
           this.spawnCrown(d.x, d.z, rs, d.energy);
-          callbacks.onRainImpact(d.x, d.z, splashSize, splashStrength, isHeavy);
+          callbacks.onRainImpact(d.x, d.z, splashSize, splashStrength, isHeavy, splashDurationScale);
         }
         continue;
       }
@@ -596,8 +630,6 @@ export class WeatherEffects {
       this.crownProgressAttr.needsUpdate = true;
       this.crownIntensityAttr.needsUpdate = true;
     }
-
-    void cfg;
   }
 
   public dispose(): void {
@@ -625,7 +657,8 @@ export class WeatherEffects {
 
     const fallSpeed =
       THREE.MathUtils.lerp(cfg.rainFallSpeedMin, cfg.rainFallSpeedMax, rs * 0.7 + energy * 0.3);
-    const windDrift = (0.35 + this.windStrength * 2.4) * (0.85 + Math.random() * 0.3);
+    const windDrift =
+      (0.3 + this.windStrength * cfg.rainWindSlant) * (0.85 + Math.random() * 0.3);
     const vx = this.windDirX * windDrift;
     const vz = this.windDirZ * windDrift;
 
@@ -643,8 +676,16 @@ export class WeatherEffects {
     slot.vx = vx;
     slot.vy = -fallSpeed;
     slot.vz = vz;
-    slot.length = THREE.MathUtils.lerp(0.24, 0.62, rs * 0.68 + energy * 0.32);
-    slot.radius = THREE.MathUtils.lerp(0.72, 1.48, rs * 0.62 + energy * 0.38);
+    slot.length = THREE.MathUtils.lerp(
+      cfg.rainStreakLengthMin,
+      cfg.rainStreakLengthMax,
+      rs * 0.75 + energy * 0.25,
+    );
+    slot.radius = THREE.MathUtils.lerp(
+      cfg.rainStreakWidthMin,
+      cfg.rainStreakWidthMax,
+      rs * 0.65 + energy * 0.35,
+    );
     slot.energy = energy;
   }
 
@@ -656,10 +697,12 @@ export class WeatherEffects {
     c.x = x;
     c.z = z;
     c.age = 0;
-    c.maxAge = THREE.MathUtils.lerp(0.14, 0.25, rainStrength * 0.6 + energy * 0.4);
-    c.maxRadius = THREE.MathUtils.lerp(0.055, 0.145, rainStrength * 0.65 + energy * 0.35);
+    const cfg = POND_CONFIG.weather;
+    const k = rainStrength * 0.65 + energy * 0.35;
+    c.maxAge = THREE.MathUtils.lerp(cfg.rainCrownLifeMin, cfg.rainCrownLifeMax, k);
+    c.maxRadius = THREE.MathUtils.lerp(cfg.rainCrownRadiusMin, cfg.rainCrownRadiusMax, k);
     c.rotation = Math.random() * Math.PI * 2;
-    c.intensity = THREE.MathUtils.lerp(0.42, 1.0, rainStrength * 0.65 + energy * 0.35);
+    c.intensity = THREE.MathUtils.lerp(cfg.rainCrownIntensityMin, cfg.rainCrownIntensityMax, k);
   }
 
   private updateLightning(

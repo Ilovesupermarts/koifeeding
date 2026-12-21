@@ -405,24 +405,13 @@ export class RippleSimulation {
     if (isAmbient) {
       const maxAmbient = MAX_SOURCES - cfg.reservedInteractiveSlots;
       let ambientCount = 0;
-      let oldestAmbientIdx = -1;
-      let oldestAmbientAge = -1;
       for (let i = 0; i < this.sources.length; i++) {
-        if (this.sources[i].isAmbient) {
-          ambientCount++;
-          if (this.sources[i].age > oldestAmbientAge) {
-            oldestAmbientAge = this.sources[i].age;
-            oldestAmbientIdx = i;
-          }
-        }
+        if (this.sources[i].isAmbient) ambientCount++;
       }
       if (ambientCount >= maxAmbient || this.sources.length >= MAX_SOURCES) {
-        if (oldestAmbientIdx >= 0 && oldestAmbientAge > 8) {
-          this.sources.splice(oldestAmbientIdx, 1);
-        } else {
-          // Drop silently when rain splash pool is saturated rather than leaving a net-water dimple.
-          return;
-        }
+        // Pool saturated: skip this raindrop's ring. Cutting a live source short would leave
+        // its unfinished displacement behind as net water (a fading glassy dimple).
+        return;
       }
     } else if (this.sources.length >= MAX_SOURCES) {
       // Evict oldest ambient rain source first so interactive/fountain splashes always win.

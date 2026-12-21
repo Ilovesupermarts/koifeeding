@@ -41,7 +41,14 @@ interface PondPrefs {
   koiCount: number;
 }
 
-type RippleImpactHandler = (wx: number, wz: number, size: number, strength: number, isHeavy: boolean) => void;
+type RippleImpactHandler = (
+  wx: number,
+  wz: number,
+  size: number,
+  strength: number,
+  isHeavy: boolean,
+  durationScale?: number,
+) => void;
 
 export interface PondEnvironmentSnapshot {
   readonly settings: EnvironmentSettings;
@@ -1208,11 +1215,15 @@ export class PondEngine {
   }
 
   // Simulation callbacks, created once (no per-frame closure allocation).
-  private readonly onRainImpact: RippleImpactHandler = (wx, wz, size, strength, isHeavy) => {
-    this.injectWorldSplash(wx, wz, size, strength, {
-      isAmbient: true,
-      durationScale: POND_CONFIG.weather.rainSplashDurationScale,
-    });
+  private readonly onRainImpact: RippleImpactHandler = (
+    wx,
+    wz,
+    size,
+    strength,
+    isHeavy,
+    durationScale = POND_CONFIG.weather.rainSplashDurationScale,
+  ) => {
+    this.injectWorldSplash(wx, wz, size, strength, { isAmbient: true, durationScale });
     if (isHeavy) {
       this.pellets.addSurfaceWave(wx, wz, strength * 1.15, this.waveSpeed);
       if (Math.random() < 0.22) {
