@@ -89,6 +89,14 @@ interface KoiAgent {
   fountainInspectCooldown: number;
   /** Tangential orbit direction (+1 / -1) when gliding along the fountain edge. */
   fountainInspectSign: number;
+  /** Seconds left in the current rest (`rest` state). */
+  restTimer: number;
+  /** Seconds of swimming left before this koi may rest again. */
+  restCooldown: number;
+  /** Seconds until the next slow corrective tail stroke while hovering. */
+  restStrokeTimer: number;
+  /** Current tail-stroke pulse (1 at its start, fading to 0) while hovering. */
+  restStroke: number;
   active: boolean;
 }
 
@@ -119,6 +127,8 @@ export class KoiSystem {
   private readonly tmpUp = new THREE.Vector3();
   private readonly underwaterLightPositions: readonly THREE.Vector3[];
   private weatherDepthBias = 0;
+  /** 0 (day) .. 1 (full night): koi rest more often, longer and deeper at night. */
+  private nightFactor = 0;
 
   constructor(
     bounds: PondBounds,
@@ -240,6 +250,9 @@ export class KoiSystem {
 
       const snout = koi.baseSpine[0];
       const shoulder = koi.baseSpine[3];
+      const marginX = Math.max(1.05, bounds.halfWidth * 0.80);
+      const marginZ = Math.max(1.45, bounds.halfHeight * 0.80);
+      if (koi.restCooldown > 0) koi.restCooldown = Math.max(0, koi.restCooldown - dt);
 
       // =====================================================================
       // 1. Calm Meditative Feeding State Machine
@@ -304,8 +317,26 @@ export class KoiSystem {
             targetPellet.position.z - snout.z,
           );
           koi.state = distToPellet < 1.25 ? 'feed' : 'approach';
+          // Feeding excitement: the koi keeps swimming a while before it settles again.
+          koi.restCooldown = Math.max(
+            koi.restCooldown,
+            THREE.MathUtils.lerp(cfg.rest.postFeedCooldownMin, cfg.rest.postFeedCooldownMax, Math.random()),
+          );
         }
       }
+
+      // Rest ends when its time is up, near the pond edge, or in the fountain's disturbed water.
+      if (koi.state === 'rest') {
+        koi.restTimer -= dt;
+        const nearEdge = Math.abs(snout.x) > marginX || Math.abs(snout.z) > marginZ;
+        const inFountain =
+          fountain !== undefined &&
+          (koi.fountainStartleTimer > 0 ||
+            Math.hypot(snout.x - fountain.impactX, snout.z - fountain.impactZ) <
+              fountain.disturbanceRadius);
+        if (koi.restTimer <= 0 || nearEdge || inFountain) this.endRest(koi);
+      }
+      const isResting = koi.state === 'rest';
 
       // =====================================================================
       // 2. Burst-and-Glide Rhythm, 3D Vertical Layering & Steering
@@ -448,7 +479,30 @@ export class KoiSystem {
           // Soft suction dimple around the pellet.
           emitWake(targetPellet.position.x, targetPellet.position.z, 0.022, -0.09 * koi.scale);
         }
+      } else if (isResting) {
+        // ---- Resting: coast to a near stop and hover, holding station with sculling pectorals
+        // and an occasional slow corrective tail stroke.
+        const rc = cfg.rest;
+        koi.restStroke = Math.max(0, koi.restStroke - dt / rc.tailStrokeDuration);
+        koi.restStrokeTimer -= dt;
+        if (koi.restStrokeTimer <= 0) {
+          koi.restStroke = 1;
+          koi.restStrokeTimer = rc.tailStrokeInterval * (0.5 + Math.random());
+        }
+        const stroke = Math.sin(Math.PI * koi.restStroke);
+        desiredSpeed = rc.driftSpeed * (1 + stroke * 1.5);
+        desiredEffort = rc.idleEffort + rc.strokeEffort * stroke;
       } else {
+        if (
+          koi.state === 'cruise' &&
+          !koi.burstActive &&
+          koi.restCooldown <= 0 &&
+          koi.fountainStartleTimer <= 0 &&
+          koi.fountainInspectTimer <= 0 &&
+          this.canStartRest(koi, snout, marginX, marginZ, dt, fountain)
+        ) {
+          this.startRest(koi, snout.y);
+        }
         koi.wanderTimer -= dt;
         if (koi.wanderTimer <= 0) {
           koi.wanderTimer = 2.6 + Math.random() * 4.2;
@@ -470,6 +524,8 @@ export class KoiSystem {
       let cohX = 0;
       let cohZ = 0;
       let neighbors = 0;
+      let restShoveX = 0;
+      let restShoveZ = 0;
 
       for (const other of this.agents) {
         if (!other.active || other.id === koi.id) continue;
@@ -487,6 +543,9 @@ export class KoiSystem {
           const goAbove = dy > 0.02 || (absDy <= 0.02 && koi.depthTier > other.depthTier);
           if (isEating) {
             // Holding position at the surface while eating: others pass around it.
+          } else if (isResting) {
+            // A hovering koi barely shifts; passing koi do most of the avoiding.
+            vertNudge += (goAbove ? 0.2 : -0.28) * overlap;
           } else if (!isRushing) {
             vertNudge += (goAbove ? 0.55 : -0.75) * overlap;
           } else if (!goAbove && !closingOnFood) {
@@ -513,8 +572,14 @@ export class KoiSystem {
         desiredDirX += (cohX / neighbors) * 0.14;
         desiredDirZ += (cohZ / neighbors) * 0.14;
       }
-      desiredDirX += sepX;
-      desiredDirZ += sepZ;
+      if (isResting) {
+        // Nudged aside bodily by close neighbours rather than turning away.
+        restShoveX = sepX * 0.12;
+        restShoveZ = sepZ * 0.12;
+      } else {
+        desiredDirX += sepX;
+        desiredDirZ += sepZ;
+      }
 
       // =====================================================================
       // 2b. Corner Fountain Disturbance Reactions (Avoidance, Current, Startle & Curiosity)
@@ -630,19 +695,18 @@ export class KoiSystem {
         }
       }
 
-      const marginX = Math.max(1.05, bounds.halfWidth * 0.80);
-      const marginZ = Math.max(1.45, bounds.halfHeight * 0.80);
-      if (Math.abs(snout.x) > marginX) {
+      if (!isResting && Math.abs(snout.x) > marginX) {
         const overflow = (Math.abs(snout.x) - marginX) * 1.75;
         desiredDirX -= Math.sign(snout.x) * (1.1 + overflow);
       }
-      if (Math.abs(snout.z) > marginZ) {
+      if (!isResting && Math.abs(snout.z) > marginZ) {
         const overflow = (Math.abs(snout.z) - marginZ) * 1.75;
         desiredDirZ -= Math.sign(snout.z) * (1.1 + overflow);
       }
 
-      if (isEating) {
-        // Hold the heading steady while the pellet is drawn in (no darting or circling mid-bite).
+      if (isEating || isResting) {
+        // Hold the heading steady while the pellet is drawn in (no darting or circling mid-bite),
+        // or while hovering at rest.
         desiredDirX = Math.sin(koi.heading);
         desiredDirZ = Math.cos(koi.heading);
       }
@@ -671,7 +735,9 @@ export class KoiSystem {
         Math.min(1.35, desiredEffort + turnEffortBoost),
         Math.min(1, dt * 3.2),
       );
-      koi.speed = THREE.MathUtils.lerp(koi.speed, desiredSpeed, Math.min(1, dt * 2.4));
+      // A settling koi coasts gently to a stop instead of braking.
+      const speedRate = isResting ? cfg.rest.settleRate : 2.4;
+      koi.speed = THREE.MathUtils.lerp(koi.speed, desiredSpeed, Math.min(1, dt * speedRate));
 
       // Compute effective depth target including 3D vertical passing separation.
       const effectiveTargetY = THREE.MathUtils.clamp(
@@ -691,14 +757,16 @@ export class KoiSystem {
               ? 2.1
               : koi.state === 'dive'
                 ? 1.15
-                : 0.72;
+                : isResting
+                  ? cfg.rest.depthRate
+                  : 0.72;
       koi.headPitch = THREE.MathUtils.lerp(
         koi.headPitch,
         pitchTarget,
         Math.min(1, dt * (pitchTarget > koi.headPitch ? 5.0 : 2.2)),
       );
-      snout.x += (Math.sin(koi.heading) * koi.speed + fountainDriftX) * dt;
-      snout.z += (Math.cos(koi.heading) * koi.speed + fountainDriftZ) * dt;
+      snout.x += (Math.sin(koi.heading) * koi.speed + fountainDriftX + restShoveX) * dt;
+      snout.z += (Math.cos(koi.heading) * koi.speed + fountainDriftZ + restShoveZ) * dt;
       snout.y = THREE.MathUtils.lerp(snout.y, effectiveTargetY, Math.min(1, dt * depthLerp));
 
       // Hard cushion around corner fountain stonework so a snout never penetrates the rocks.
@@ -729,9 +797,12 @@ export class KoiSystem {
 
       const speedNorm = THREE.MathUtils.clamp((koi.speed - 0.45) / 0.95, 0, 1);
       // Pectorals flare out as brakes while the koi hangs at the surface to eat.
+      // Pectorals flare out and scull to hold station while hovering at rest.
       const targetFold = isEating
         ? -0.12
-        : THREE.MathUtils.clamp(
+        : isResting
+          ? -0.08
+          : THREE.MathUtils.clamp(
             speedNorm * 0.95 - Math.abs(koi.angularVelocity) * 0.25,
             -0.12,
             1.0,
@@ -820,6 +891,7 @@ export class KoiSystem {
         atm.koiDepthBias,
         lerpFactor,
       );
+      this.nightFactor = THREE.MathUtils.lerp(this.nightFactor, atm.nightFactor, lerpFactor);
     }
 
     for (const koi of this.agents) {
@@ -976,6 +1048,78 @@ export class KoiSystem {
     }
   }
 
+  /**
+   * Whether a gliding koi settles into a rest this frame: a per-second chance (higher at night and
+   * next to an already resting koi), only away from the pond edges and the fountain's disturbed water.
+   */
+  private canStartRest(
+    koi: KoiAgent,
+    snout: THREE.Vector3,
+    marginX: number,
+    marginZ: number,
+    dt: number,
+    fountain?: Readonly<FountainDisturbance>,
+  ): boolean {
+    const rc = POND_CONFIG.koi.rest;
+    if (
+      Math.abs(snout.x) > marginX * rc.interiorFraction ||
+      Math.abs(snout.z) > marginZ * rc.interiorFraction
+    ) {
+      return false;
+    }
+    if (
+      fountain &&
+      Math.hypot(snout.x - fountain.impactX, snout.z - fountain.impactZ) <
+        fountain.disturbanceRadius + 0.6
+    ) {
+      return false;
+    }
+    let chance = THREE.MathUtils.lerp(rc.chancePerSecondDay, rc.chancePerSecondNight, this.nightFactor);
+    for (const other of this.agents) {
+      if (!other.active || other.id === koi.id || other.state !== 'rest') continue;
+      const body = other.baseSpine[3];
+      if (Math.hypot(body.x - snout.x, body.z - snout.z) < rc.socialRadius) {
+        chance *= rc.socialBoost;
+        break;
+      }
+    }
+    return Math.random() < chance * dt;
+  }
+
+  /** Enters `rest`: picks a short or long hover and a slightly deeper resting depth. */
+  private startRest(koi: KoiAgent, currentY: number): void {
+    const rc = POND_CONFIG.koi.rest;
+    const night = this.nightFactor;
+    const isLong = Math.random() < THREE.MathUtils.lerp(rc.longChanceDay, rc.longChanceNight, night);
+    const duration = isLong
+      ? THREE.MathUtils.lerp(rc.longMin, rc.longMax, Math.random())
+      : THREE.MathUtils.lerp(rc.shortMin, rc.shortMax, Math.random());
+    koi.state = 'rest';
+    koi.restTimer = duration * THREE.MathUtils.lerp(1, rc.nightDurationScale, night);
+    koi.restStroke = 0;
+    koi.restStrokeTimer = rc.tailStrokeInterval * (0.4 + Math.random() * 0.8);
+    const dayDepth = currentY - THREE.MathUtils.lerp(rc.sinkMin, rc.sinkMax, Math.random());
+    koi.targetDepth = THREE.MathUtils.clamp(
+      THREE.MathUtils.lerp(dayDepth, rc.nightRestDepth, night),
+      POND_CONFIG.koi.cruiseDepthMin,
+      POND_CONFIG.koi.cruiseDepthMax,
+    );
+  }
+
+  /** Leaves `rest` with a couple of brisk tail beats in a fresh direction. */
+  private endRest(koi: KoiAgent): void {
+    const rc = POND_CONFIG.koi.rest;
+    koi.state = 'cruise';
+    koi.restTimer = 0;
+    koi.restStroke = 0;
+    koi.restCooldown = THREE.MathUtils.lerp(rc.cooldownMin, rc.cooldownMax, Math.random());
+    koi.burstActive = true;
+    koi.burstTimer = 0.9 + Math.random() * 0.6;
+    koi.wanderTimer = 2.6 + Math.random() * 4.2;
+    koi.wanderAngle = (Math.random() - 0.5) * 1.6;
+    koi.targetDepth = this.sampleTierDepth(koi.depthTier);
+  }
+
   /** World position of the mouth opening (matches the shader's spine frame at `aSpine = 0`). */
   private computeMouthPosition(koi: KoiAgent, out: THREE.Vector3): THREE.Vector3 {
     const n0 = koi.renderSpine[0];
@@ -1117,6 +1261,11 @@ export class KoiSystem {
       fountainInspectTimer: 0,
       fountainInspectCooldown: 2.5 + (id % 5) * 1.8,
       fountainInspectSign: id % 2 === 0 ? 1 : -1,
+      restTimer: 0,
+      // Staggered so the first koi settle within the first minute, not all at once.
+      restCooldown: 6 + id * 4.5,
+      restStrokeTimer: 0,
+      restStroke: 0,
       active,
     };
   }

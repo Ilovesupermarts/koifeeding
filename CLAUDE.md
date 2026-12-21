@@ -41,7 +41,7 @@ src/
 │   ├── KoiGeometry.ts           # Spline-skinned 3D koi mesh (body, gossamer fins, barbels) + curved shadow ribbon
 │   ├── KoiTextureGenerator.ts   # Crisp 1024x1024 Nishikigoi painter (11 varieties) + aligned scale normal map
 │   ├── KoiMaterial.ts           # 12-joint Catmull-Rom world-space spine shader, scale normals, spectral clarity, evening underwater underlighting & shadows
-│   └── KoiSystem.ts             # Follow-the-leader 12-joint spine kinematics, burst-and-glide swimming, fountain reactions, rain depth bias & calm AI
+│   └── KoiSystem.ts             # Follow-the-leader 12-joint spine kinematics, burst-and-glide swimming, natural rest/hover pauses (longer & deeper at night), fountain reactions, rain depth bias & calm AI
 ├── food/
 │   └── PelletSystem.ts          # Instanced tap/flick/drag koi-esa pellets with 3D ballistics, buoyancy, fountain outflow, wind drift, wave coupling & shadows
 ├── foliage/
