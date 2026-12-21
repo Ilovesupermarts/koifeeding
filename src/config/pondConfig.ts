@@ -245,6 +245,136 @@ export const POND_CONFIG = {
       /** A koi only starts resting within this fraction of the steering margins (not at the edge). */
       interiorFraction: 0.72,
     },
+    /**
+     * Foraging (`forage` state). Between meals real koi spend much of the day grazing: they tip
+     * head-down to graze the algae and moss on stones, nibble and tug at water-plant leaves,
+     * and sift the soft bottom silt, blowing out little clouds of sediment.
+     */
+    forage: {
+      /** Chance per second that a gliding koi goes foraging once its cooldown is over. */
+      chancePerSecondDay: 0.035,
+      chancePerSecondNight: 0.012,
+      /** Seconds of swimming between foraging bouts. */
+      cooldownMin: 14,
+      cooldownMax: 40,
+      /** A koi only picks a spot within this distance (world units) of its snout. */
+      searchRadius: 5.2,
+      /** Gives up if it hasn't reached the spot after this long (seconds). */
+      approachTimeout: 14,
+      /** Cruise speed fraction while swimming to a spot. */
+      approachSpeed: 0.78,
+      /** Nibbling time at one spot (seconds), and the chance of moving on to a nearby spot. */
+      nibbleMin: 4,
+      nibbleMax: 13,
+      moveOnChance: 0.4,
+      moveOnRadius: 1.6,
+      /** Seconds between pecks (each peck opens the mouth, dips the snout and tugs / puffs). */
+      peckIntervalMin: 0.32,
+      peckIntervalMax: 0.75,
+      peckDuration: 0.26,
+      /** Snout dip (world units) at the bottom of a peck. */
+      peckDip: 0.045,
+      /** Snout height above the grazed surface (world units). */
+      mouthClearance: 0.05,
+      /**
+       * Head-down pitch (radians) of each front spine segment (1..6) when grazing the floor or a
+       * stone: the head tips down and the tail rides up (cf. `eatPitch` for feeding at the surface).
+       */
+      grazePitch: [0.62, 0.5, 0.36, 0.22, 0.1, 0.03],
+    },
+    /**
+     * Hiding (`shelter` state): instead of resting in open water, a koi often swims to a quiet spot
+     * beside a large stone or in a water-plant bed and hovers there, low and partly hidden.
+     */
+    shelter: {
+      /** Chance that a koi about to rest seeks shelter instead (day / night). */
+      chanceDay: 0.5,
+      chanceNight: 0.8,
+      searchRadius: 6.5,
+      approachTimeout: 16,
+      approachSpeed: 0.62,
+      /** Station-keeping spring (1/s) that holds a sheltering koi beside its stone. */
+      holdRate: 0.35,
+    },
+    /**
+     * Stones on the floor: clearance (world units) koi keep from a stone they are not grazing,
+     * and how far ahead of the snout they look for one.
+     */
+    rockClearance: 0.32,
+    rockLookAhead: 0.7,
+    /** Minimum height of spine joints above the floor or a stone (snout / body). */
+    floorClearanceSnout: 0.05,
+    floorClearanceBody: 0.13,
+  },
+
+  /**
+   * Natural pond habitat on the floor (`PondHabitat`, `PondRocks`, `WaterPlants`, `PondBed`).
+   * Positions are normalized to the visible pond (fraction of halfWidth / halfHeight) so the
+   * layout fits portrait and landscape screens; sizes are world units.
+   */
+  habitat: {
+    /**
+     * Feature stones: [x, z, radius, height, mossiness 0..1, seed]. Three loose clusters (upper
+     * left, lower right, bottom left) plus a low stone near the middle; the open centre stays
+     * clear for feeding. The tallest stones reach above the deepest koi, which swim around them.
+     */
+    rocks: [
+      [-0.62, -0.3, 0.52, 1.05, 0.85, 11],
+      [-0.3, -0.42, 0.34, 0.56, 0.7, 12],
+      [-0.72, -0.04, 0.28, 0.42, 0.9, 13],
+      [-0.44, -0.12, 0.15, 0.2, 0.4, 14],
+      [0.62, 0.38, 0.6, 0.66, 0.9, 21],
+      [0.82, 0.14, 0.3, 0.95, 0.75, 22],
+      [0.36, 0.52, 0.21, 0.28, 0.5, 23],
+      [0.72, 0.64, 0.17, 0.22, 0.6, 24],
+      [-0.52, 0.78, 0.42, 0.62, 0.85, 31],
+      [-0.2, 0.86, 0.25, 0.38, 0.6, 32],
+      [-0.8, 0.6, 0.2, 0.28, 0.7, 33],
+      [0.12, 0.1, 0.3, 0.3, 0.95, 41],
+    ] as readonly (readonly [number, number, number, number, number, number])[],
+    /** Small half-buried cobbles scattered across the floor (random, fixed seed). */
+    cobbleCount: 14,
+    cobbleRadiusMin: 0.07,
+    cobbleRadiusMax: 0.17,
+    /** Bank stones lining the pond walls (just outside the surface view, seen on the bed). */
+    bankStoneNormOffset: 1.16,
+    bankStoneSpacing: 0.95,
+    bankStoneRadiusMin: 0.3,
+    bankStoneRadiusMax: 0.58,
+    bankStoneMax: 44,
+    /** Keep stones this far (world units) from the fountain's corner stonework. */
+    fountainClearance: 1.5,
+    /**
+     * Water-plant beds: [x, z, kind, radius, height]. kind 0 = eelgrass (Vallisneria) ribbons
+     * that lean over in the current, 1 = arrowhead rosette (Sagittaria) low on the floor,
+     * 2 = hornwort (Ceratophyllum) bushy stems with feathery whorls.
+     */
+    plants: [
+      [-0.84, -0.54, 0, 0.42, 1.45],
+      [0.42, 0.72, 0, 0.38, 1.25],
+      [-0.82, 0.48, 0, 0.32, 1.15],
+      [-0.32, -0.04, 1, 0.36, 0.28],
+      [-0.18, 0.62, 1, 0.32, 0.24],
+      [0.32, 0.22, 1, 0.28, 0.22],
+      [0.9, 0.34, 2, 0.34, 0.92],
+      [-0.5, -0.64, 2, 0.3, 0.8],
+      [0.06, 0.94, 2, 0.3, 0.72],
+    ] as readonly (readonly [number, number, number, number, number])[],
+    /** Plant blade counts per bed (eelgrass ribbons, rosette leaves, hornwort stems). */
+    eelgrassBlades: 26,
+    rosetteLeaves: 12,
+    hornwortStems: 9,
+    /** Slow underwater current sway: amplitude (world units at the tip) and the extra in wind. */
+    swayAmplitude: 0.1,
+    swayWind: 0.08,
+    /** How far koi bodies push leaves aside (world units) and the body radius (× koi scale). */
+    koiPushGain: 0.9,
+    koiPushRadius: 0.32,
+    /** Decay rate (1/s) of the tug from a nibbling koi. */
+    nibbleDecay: 3.2,
+    /** Sediment / algae puffs from foraging (DebrisPuffSystem). */
+    puffParticles: 96,
+    puffLife: 2.6,
   },
 
   /** Food pellet scatter, ballistic flight, flick throw, and floating physics settings. */
@@ -399,6 +529,11 @@ export const POND_CONFIG = {
     /** Pond bed: perimeter wash gain and the faint key fill that keeps stones readable but dark. */
     bedWashGain: 2.4,
     bedKeyFill: 0.05,
+    /** Stones & water plants: fixture wash on the faces turned to a fixture and the key fill. */
+    rockWashGain: 1.6,
+    rockKeyFill: 0.08,
+    plantWashGain: 1.3,
+    plantKeyFill: 0.1,
     /** Water surface: luminous in-scatter haze along the lit walls and beam glints on ripple crests. */
     waterScatterGain: 0.02,
     waterGlintGain: 0.12,
