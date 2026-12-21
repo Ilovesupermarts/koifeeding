@@ -242,26 +242,74 @@ export class RippleSimulation {
 
   /**
    * Start a splash in water-plane UV space [0..1]: the impact point pulses briefly and sends
-   * out a natural train of concentric rings. `size` (~0.6–1.6) lengthens the splash and its
-   * wavelengths; `strength` sets the amplitude (sign is ignored). Falls back to a single drop
-   * when every splash source is busy.
+   * out a natural train of concentric rings. `size` (~0.5–1.6) lengthens the splash and its
+   * wavelengths; `strength` sets the amplitude (sign is ignored).
+   *
+   * Ambient rain splashes (`isAmbient: true`) respect reserved interactive slots so user taps,
+   * koi gulps, and fountain pulses always get crisp chirped ring trains even in heavy downpours.
    */
-  public addSplash(u: number, v: number, size: number, strength: number): void {
+  public addSplash(
+    u: number,
+    v: number,
+    size: number,
+    strength: number,
+    options?: { isAmbient?: boolean; durationScale?: number },
+  ): void {
     if (u < 0 || u > 1 || v < 0 || v > 1) return;
     const cfg = POND_CONFIG.ripple.splash;
-    const s = THREE.MathUtils.clamp(size, 0.5, 2.0);
-    if (this.sources.length >= MAX_SOURCES) {
-      this.addDrop(u, v, 0.02 * s, -Math.abs(strength));
-      return;
+    const s = THREE.MathUtils.clamp(size, 0.42, 2.0);
+    const isAmbient = options?.isAmbient === true;
+    const durationScale = options?.durationScale ?? 1.0;
+
+    if (isAmbient) {
+      const maxAmbient = MAX_SOURCES - cfg.reservedInteractiveSlots;
+      let ambientCount = 0;
+      let oldestAmbientIdx = -1;
+      let oldestAmbientAge = -1;
+      for (let i = 0; i < this.sources.length; i++) {
+        if (this.sources[i].isAmbient) {
+          ambientCount++;
+          if (this.sources[i].age > oldestAmbientAge) {
+            oldestAmbientAge = this.sources[i].age;
+            oldestAmbientIdx = i;
+          }
+        }
+      }
+      if (ambientCount >= maxAmbient || this.sources.length >= MAX_SOURCES) {
+        if (oldestAmbientIdx >= 0 && oldestAmbientAge > 8) {
+          this.sources.splice(oldestAmbientIdx, 1);
+        } else {
+          // Drop silently when rain splash pool is saturated rather than leaving a net-water dimple.
+          return;
+        }
+      }
+    } else if (this.sources.length >= MAX_SOURCES) {
+      // Evict oldest ambient rain source first so interactive/fountain splashes always win.
+      let oldestAmbientIdx = -1;
+      let oldestAmbientAge = -1;
+      for (let i = 0; i < this.sources.length; i++) {
+        if (this.sources[i].isAmbient && this.sources[i].age > oldestAmbientAge) {
+          oldestAmbientAge = this.sources[i].age;
+          oldestAmbientIdx = i;
+        }
+      }
+      if (oldestAmbientIdx >= 0) {
+        this.sources.splice(oldestAmbientIdx, 1);
+      } else {
+        this.addDrop(u, v, 0.02 * s, -Math.abs(strength));
+        return;
+      }
     }
+
     this.sources.push({
       u,
       v,
       age: 0,
-      duration: Math.round(cfg.durationSteps * (0.7 + 0.3 * s)),
+      duration: Math.max(16, Math.round(cfg.durationSteps * (0.7 + 0.3 * s) * durationScale)),
       amplitude: Math.abs(strength) * cfg.gain,
       startFrequency: cfg.startFrequency / Math.sqrt(s),
       endFrequency: cfg.endFrequency / Math.sqrt(s),
+      isAmbient,
     });
   }
 

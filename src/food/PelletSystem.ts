@@ -146,6 +146,17 @@ export class PelletSystem {
     this.sunOffsetZ = -sz * invY;
   }
 
+  private windStrength = 0.18;
+  private windDirX = 0.7;
+  private windDirZ = 0.7;
+
+  /** Updates live weather breeze pushing floating pellets gently across the surface. */
+  public setWind(strength: number, dirX: number, dirZ: number): void {
+    this.windStrength = strength;
+    this.windDirX = dirX;
+    this.windDirZ = dirZ;
+  }
+
   /**
    * Registers an expanding surface wave ring (from pellet splashes, koi gulps, or finger wakes)
    * so nearby floating pellets physically lift, rock, and drift outward as the ripple passes.
@@ -485,15 +496,18 @@ export class PelletSystem {
         const px = p.position.x;
         const pz = p.position.z;
 
-        // A. Organic pond micro-current (gentle circular eddy + slow shifting breeze drift).
+        // A. Organic pond micro-current (gentle circular eddy + slow shifting breeze drift + weather wind).
+        const windBoost = Math.max(0, this.windStrength - 0.16) * 0.14;
         let swirlX =
           -pz * 0.022 +
           Math.sin(pz * 0.75 + elapsedTime * 0.28) * 0.032 +
-          Math.sin(elapsedTime * 0.42 + p.bobPhase) * 0.016;
+          Math.sin(elapsedTime * 0.42 + p.bobPhase) * 0.016 +
+          this.windDirX * windBoost;
         let swirlZ =
           px * 0.02 +
           Math.cos(px * 0.72 - elapsedTime * 0.24) * 0.03 +
-          Math.cos(elapsedTime * 0.36 + p.bobPhase) * 0.016;
+          Math.cos(elapsedTime * 0.36 + p.bobPhase) * 0.016 +
+          this.windDirZ * windBoost;
 
         // B. Capillary breeze waves (matched to WaterSurface.ts microWaveNormal frequencies).
         const w1 = px * 1.7 + pz * 1.1 + elapsedTime * 0.65;

@@ -34,6 +34,13 @@ const BED_FRAGMENT = /* glsl */ `
   uniform vec2 uRippleTexel;
   uniform float uRippleEncoded;
   uniform vec2 uWaterSpan;
+  uniform float uCloudShadowStrength;
+  uniform float uWindStrength;
+  uniform vec2 uWindDir;
+  uniform float uLightningFlash;
+  uniform float uUnderwaterLightIntensity;
+  uniform vec3 uUnderwaterLightColor;
+  uniform vec3 uUnderwaterLightPos[3];
 
   varying vec2 vUv;
   varying vec3 vWorldPos;
@@ -190,6 +197,13 @@ const BED_FRAGMENT = /* glsl */ `
     float bankShade = smoothstep(0.55, 1.40, length(normPos));
     floorColor *= mix(1.04, 0.66, bankShade);
 
+    // Drifting overhead cloud shadow patches across the pond floor (especially vivid in Partly Cloudy).
+    vec2 cloudDrift = uWindDir * uTime * (0.14 + uWindStrength * 0.22);
+    vec2 cCloudUv = vWorldPos.xz * 0.17 - cloudDrift;
+    float cloudPatch = noise(cCloudUv) * 0.68 + noise(cCloudUv * 2.1 + vec2(4.7, -2.3)) * 0.32;
+    float cloudSunMask = mix(1.0, 0.42 + 0.58 * smoothstep(0.32, 0.74, cloudPatch), uCloudShadowStrength);
+    floorColor *= mix(1.0, cloudSunMask, 0.45);
+
     // 2. Soft dappled chromatic Voronoi sunlight caustics dancing gently on the riverbed.
     vec2 sunProj = normalize(uSunDir).xz;
     vec2 cDisp = sunProj * 0.028;
@@ -234,18 +248,39 @@ const BED_FRAGMENT = /* glsl */ `
     vec3 liveCaustic = clamp(focusGain, 0.0, 3.0) * uCausticGain;
     float liveDim = 1.0 - clamp(-focusGain.g, 0.0, 1.0) * uCausticDim;
 
-    float lightMask = 1.0 - bankShade * 0.45;
+    float lightMask = (1.0 - bankShade * 0.45) * cloudSunMask;
     vec3 totalCaustic = (ambientCaustic * 0.15 + liveCaustic * 0.85) * uSunColor * uCausticStrength * lightMask;
 
-    gl_FragColor = vec4(floorColor * liveDim + totalCaustic, 1.0);
+    // 4. Evening & night submerged pond lamps illuminating localized pools of pebbles & water from below!
+    vec3 underwaterGlow = vec3(0.0);
+    if (uUnderwaterLightIntensity > 0.005) {
+      for (int i = 0; i < 3; i++) {
+        vec2 d = vWorldPos.xz - uUnderwaterLightPos[i].xz;
+        float distSq = dot(d, d);
+        // Intimate, localized warm light pools that preserve the serene deep midnight-teal pond mood.
+        float widePool = exp(-distSq * 0.42);
+        float softWash = exp(-distSq * 0.14) * 0.22;
+        float lampCore = exp(-distSq * 6.5);
+        float pebbleRel = 0.68 + 0.48 * domeLit;
+        vec3 deepWarm = mix(uUnderwaterLightColor * 0.82, uShallowColor * 1.45, 0.38);
+        underwaterGlow += deepWarm * (widePool * 0.20 + softWash * 0.14) * (0.76 + 0.34 * c2G) * pebbleRel
+                        + uUnderwaterLightColor * lampCore * 0.52;
+      }
+      underwaterGlow *= uUnderwaterLightIntensity;
+    }
+
+    // Subtle cool blue-white storm illumination across the riverbed during lightning flashes.
+    vec3 lightningBed = vec3(0.45, 0.62, 0.82) * uLightningFlash * (0.12 + 0.18 * liveCaustic.g);
+
+    gl_FragColor = vec4(floorColor * liveDim + totalCaustic + underwaterGlow + lightningBed, 1.0);
   }
 `;
 
 /**
  * Serene, sun-dappled Japanese spring garden pond bed.
  * Combines a multi-scale procedural river-stone & mineral-sand shader with dappled chromatic
- * Voronoi sunlight caustics, LIVE ripple-projected surface caustics, and organic submerged
- * perimeter garden stones.
+ * Voronoi sunlight caustics, LIVE ripple-projected surface caustics, drifting cloud shadows,
+ * evening/night submerged pond uplights, and organic submerged perimeter garden stones.
  */
 export class PondBed {
   public readonly group = new THREE.Group();
@@ -253,6 +288,8 @@ export class PondBed {
   private readonly floorMaterial: THREE.ShaderMaterial;
   private readonly bouldersMesh: THREE.InstancedMesh;
   private readonly bouldersMaterial: THREE.MeshStandardMaterial;
+  private readonly tmpColor = new THREE.Color();
+  private readonly tmpVec = new THREE.Vector3();
 
   constructor(
     halfWidth: number,
@@ -263,6 +300,7 @@ export class PondBed {
     rippleTexel: THREE.Vector2,
     rippleEncoded: boolean,
     mood: MoodPreset,
+    underwaterLightPositions: readonly THREE.Vector3[],
   ) {
     const bedY = -POND_CONFIG.bedDepth;
 
@@ -299,6 +337,13 @@ export class PondBed {
         uRippleTexel: { value: rippleTexel },
         uRippleEncoded: { value: rippleEncoded ? 1.0 : 0.0 },
         uWaterSpan: { value: new THREE.Vector2(waterSpanX, waterSpanZ) },
+        uCloudShadowStrength: { value: 0.15 },
+        uWindStrength: { value: 0.2 },
+        uWindDir: { value: new THREE.Vector2(0.7, 0.7) },
+        uLightningFlash: { value: 0.0 },
+        uUnderwaterLightIntensity: { value: 0.0 },
+        uUnderwaterLightColor: { value: new THREE.Color(0xffb85e) },
+        uUnderwaterLightPos: { value: underwaterLightPositions },
       },
     });
 
@@ -334,9 +379,10 @@ export class PondBed {
     this.group.add(this.bouldersMesh);
   }
 
-  public update(elapsedTime: number, rippleTexture: THREE.Texture): void {
+  public update(elapsedTime: number, rippleTexture: THREE.Texture, lightningFlash = 0): void {
     this.floorMaterial.uniforms.uTime.value = elapsedTime;
     this.floorMaterial.uniforms.uRippleMap.value = rippleTexture;
+    this.floorMaterial.uniforms.uLightningFlash.value = lightningFlash;
   }
 
   public resize(halfWidth: number, halfHeight: number, waterSpanX: number, waterSpanZ: number): void {
@@ -346,11 +392,11 @@ export class PondBed {
 
   public applyMood(mood: MoodPreset, lerpFactor = 1): void {
     const u = this.floorMaterial.uniforms;
-    (u.uDeepColor.value as THREE.Color).lerp(new THREE.Color(mood.waterDeepColor), lerpFactor);
-    (u.uShallowColor.value as THREE.Color).lerp(new THREE.Color(mood.waterShallowColor), lerpFactor);
-    (u.uSunColor.value as THREE.Color).lerp(new THREE.Color(mood.sunColor), lerpFactor);
+    (u.uDeepColor.value as THREE.Color).lerp(this.tmpColor.setHex(mood.waterDeepColor), lerpFactor);
+    (u.uShallowColor.value as THREE.Color).lerp(this.tmpColor.setHex(mood.waterShallowColor), lerpFactor);
+    (u.uSunColor.value as THREE.Color).lerp(this.tmpColor.setHex(mood.sunColor), lerpFactor);
     (u.uSunDir.value as THREE.Vector3)
-      .lerp(new THREE.Vector3(...mood.sunDirection).normalize(), lerpFactor)
+      .lerp(this.tmpVec.set(...mood.sunDirection).normalize(), lerpFactor)
       .normalize();
     u.uCausticStrength.value = THREE.MathUtils.lerp(
       u.uCausticStrength.value as number,
@@ -358,8 +404,36 @@ export class PondBed {
       lerpFactor,
     );
 
-    const boulderTint = new THREE.Color(mood.waterDeepColor).lerp(new THREE.Color(0x52736d), 0.38);
-    this.bouldersMaterial.color.lerp(boulderTint, lerpFactor);
+    if ('underwaterLightIntensity' in mood) {
+      const atm = mood as import('../types/pond').AtmosphereState;
+      u.uCloudShadowStrength.value = THREE.MathUtils.lerp(
+        u.uCloudShadowStrength.value as number,
+        atm.cloudShadowStrength,
+        lerpFactor,
+      );
+      u.uWindStrength.value = THREE.MathUtils.lerp(
+        u.uWindStrength.value as number,
+        atm.windStrength,
+        lerpFactor,
+      );
+      const windDir = u.uWindDir.value as THREE.Vector2;
+      windDir.x = THREE.MathUtils.lerp(windDir.x, atm.windDirX, lerpFactor);
+      windDir.y = THREE.MathUtils.lerp(windDir.y, atm.windDirZ, lerpFactor);
+      if (windDir.lengthSq() > 0.0001) windDir.normalize();
+
+      u.uUnderwaterLightIntensity.value = THREE.MathUtils.lerp(
+        u.uUnderwaterLightIntensity.value as number,
+        atm.underwaterLightIntensity,
+        lerpFactor,
+      );
+      (u.uUnderwaterLightColor.value as THREE.Color).lerp(
+        this.tmpColor.setHex(atm.underwaterLightColor),
+        lerpFactor,
+      );
+    }
+
+    this.tmpColor.setHex(mood.waterDeepColor).lerp(new THREE.Color(0x52736d), 0.38);
+    this.bouldersMaterial.color.lerp(this.tmpColor, lerpFactor);
   }
 
   public dispose(): void {

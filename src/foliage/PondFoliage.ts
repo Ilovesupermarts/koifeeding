@@ -127,11 +127,21 @@ export class PondFoliage {
 
   private sunOffsetX = -0.35;
   private sunOffsetZ = 0.35;
+  private windStrength = 0.16;
+  private windDirX = 0.7;
+  private windDirZ = 0.7;
 
   constructor(bounds: PondBounds, mood: MoodPreset) {
     this.updateSunOffset(mood);
     this.buildLilyPads(bounds);
     this.buildAutumnLeaves(bounds);
+  }
+
+  /** Updates live weather breeze driving autumn leaf surface drift and gentle lily pad sway. */
+  public setWind(strength: number, dirX: number, dirZ: number): void {
+    this.windStrength = strength;
+    this.windDirX = dirX;
+    this.windDirZ = dirZ;
   }
 
   /** Zero-allocation read-only positions and radii of floating lily pads for pellet deflection. */
@@ -224,9 +234,12 @@ export class PondFoliage {
         }
       }
 
-      // Soft stem tether spring + water drag.
-      pad.velX += (-pad.offsetX * 1.4 - pad.velX * 2.4) * dt;
-      pad.velZ += (-pad.offsetZ * 1.4 - pad.velZ * 2.4) * dt;
+      // Soft stem tether spring + gentle weather wind gusts + water drag.
+      const padGust =
+        Math.max(0, this.windStrength - 0.18) *
+        (0.55 + 0.45 * Math.sin(elapsedTime * 1.45 + pad.phase));
+      pad.velX += (this.windDirX * padGust * 0.18 - pad.offsetX * 1.4 - pad.velX * 2.4) * dt;
+      pad.velZ += (this.windDirZ * padGust * 0.18 - pad.offsetZ * 1.4 - pad.velZ * 2.4) * dt;
       pad.offsetX = THREE.MathUtils.clamp(pad.offsetX + pad.velX * dt, -0.35, 0.35);
       pad.offsetZ = THREE.MathUtils.clamp(pad.offsetZ + pad.velZ * dt, -0.35, 0.35);
 
@@ -303,17 +316,21 @@ export class PondFoliage {
       // Very slow natural meander of subtle individual wind-catch / curl drift.
       leaf.courseAngle += Math.sin(elapsedTime * 0.14 + leaf.phase) * 0.08 * dt;
 
-      // Coherent spatially-smooth pond water flow so nearby leaves share the water skin organically.
+      // Coherent spatially-smooth pond water flow + live weather breeze so nearby leaves share the water skin organically.
       const lx = leaf.position.x;
       const lz = leaf.position.y;
+      const leafWindBoost = Math.max(0, this.windStrength - 0.16) * 0.24;
+      const gustMod = 0.78 + 0.22 * Math.sin(elapsedTime * 0.9 + leaf.phase);
       const flowX =
         -lz * 0.015 +
         Math.sin(lz * 0.55 + elapsedTime * 0.14) * 0.028 +
-        Math.cos(lx * 0.42 - elapsedTime * 0.11) * 0.014;
+        Math.cos(lx * 0.42 - elapsedTime * 0.11) * 0.014 +
+        this.windDirX * leafWindBoost * gustMod;
       const flowZ =
         lx * 0.013 +
         Math.cos(lx * 0.52 - elapsedTime * 0.13) * 0.026 +
-        Math.sin(lz * 0.46 + elapsedTime * 0.10) * 0.014;
+        Math.sin(lz * 0.46 + elapsedTime * 0.10) * 0.014 +
+        this.windDirZ * leafWindBoost * gustMod;
 
       const targetVx = flowX + Math.cos(leaf.courseAngle) * leaf.courseSpeed;
       const targetVz = flowZ + Math.sin(leaf.courseAngle) * leaf.courseSpeed;

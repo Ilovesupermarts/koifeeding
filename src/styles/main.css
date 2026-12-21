@@ -68,6 +68,93 @@ body {
   z-index: 20;
 }
 
+/* Top-left corner Location & Weather frosted-glass badge */
+.hud-location-badge {
+  position: absolute;
+  top: calc(0.9rem + env(safe-area-inset-top, 0px));
+  left: calc(0.9rem + env(safe-area-inset-left, 0px));
+  max-width: calc(100vw - 8.5rem);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  padding: 0.42rem 0.78rem;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 0.74rem;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  cursor: pointer;
+  pointer-events: auto;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+}
+
+.hud-location-badge:hover {
+  background: var(--glass-bg-hover);
+}
+
+.hud-location-badge:active {
+  transform: scale(0.97);
+}
+
+.hud-location-badge--active {
+  border-color: rgba(226, 192, 122, 0.48);
+}
+
+.hud-loc__pin,
+.hud-loc__weather-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-warm);
+  flex-shrink: 0;
+}
+
+.hud-loc__weather-icon {
+  color: var(--text-primary);
+}
+
+.hud-loc__name {
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 112px;
+}
+
+.hud-loc__dot {
+  width: 2.5px;
+  height: 2.5px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.75;
+  flex-shrink: 0;
+}
+
+.hud-loc__weather-text {
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.hud-loc__live-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #6ee7b7;
+  box-shadow: 0 0 6px rgba(110, 231, 183, 0.75);
+  margin-left: 0.12rem;
+  flex-shrink: 0;
+}
+
+.hud-loc__live-dot--custom {
+  background: var(--accent-warm);
+  box-shadow: 0 0 6px rgba(235, 208, 140, 0.65);
+}
+
 /* Quiet fade-away feeding invitation */
 .pond-hint {
   position: absolute;
@@ -102,7 +189,8 @@ body {
   color: var(--text-muted);
 }
 
-.pond-hint--hidden {
+.pond-hint--hidden,
+.pond-hint--suppressed {
   opacity: 0;
   transform: translate(-50%, 10px);
 }
@@ -146,70 +234,226 @@ body {
   color: var(--accent-warm);
 }
 
-/* Floating Atmosphere & Koi School Panel */
+/* Floating Timing, Weather & Koi School Panel */
 .hud-panel {
   position: absolute;
   right: calc(1rem + env(safe-area-inset-right, 0px));
   bottom: calc(4.2rem + env(safe-area-inset-bottom, 0px));
-  width: min(264px, calc(100vw - 2rem));
-  padding: 0.9rem;
+  width: min(296px, calc(100vw - 2rem));
+  max-height: calc(100dvh - 5.8rem);
+  overflow-y: auto;
+  padding: 0.88rem;
   border-radius: 16px;
-  background: rgba(10, 19, 14, 0.78);
+  background: rgba(10, 19, 18, 0.82);
   border: 1px solid var(--glass-border);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
   pointer-events: auto;
 }
 
-.hud-panel__label {
-  font-size: 0.68rem;
-  text-transform: uppercase;
-  letter-spacing: 0.14em;
-  color: var(--text-muted);
-  margin-bottom: 0.55rem;
+.hud-live-row {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  margin-bottom: 0.8rem;
 }
 
-.hud-mood-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+.hud-live-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   gap: 0.45rem;
-  margin-bottom: 0.85rem;
+  padding: 0.48rem 0.65rem;
+  border-radius: 10px;
+  border: 1px solid rgba(235, 242, 232, 0.10);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
 }
 
-.hud-mood-btn {
+.hud-live-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--text-primary);
+}
+
+.hud-live-btn--active {
+  background: rgba(110, 231, 183, 0.14);
+  border-color: rgba(110, 231, 183, 0.42);
+  color: #d5f9e9;
+}
+
+.hud-live-btn__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.6;
+}
+
+.hud-live-btn--active .hud-live-btn__dot {
+  background: #6ee7b7;
+  opacity: 1;
+  box-shadow: 0 0 6px rgba(110, 231, 183, 0.8);
+}
+
+.hud-mini-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  border: 1px solid rgba(235, 242, 232, 0.10);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.hud-mini-btn:hover {
+  background: rgba(255, 255, 255, 0.10);
+  color: var(--text-primary);
+}
+
+@keyframes hudSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.hud-mini-btn--spin svg {
+  animation: hudSpin 0.6s linear infinite;
+}
+
+.hud-section {
+  padding-top: 0.65rem;
+  margin-bottom: 0.72rem;
+  border-top: 1px solid rgba(235, 242, 232, 0.08);
+}
+
+.hud-section__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.48rem;
+}
+
+.hud-panel__label {
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.13em;
+  color: var(--text-muted);
+  margin-bottom: 0;
+}
+
+.hud-section__value {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--accent-warm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Smooth 24-hour Time of Day slider */
+.hud-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    rgba(28, 52, 82, 0.85) 0%,
+    rgba(236, 174, 132, 0.75) 24%,
+    rgba(135, 208, 224, 0.85) 50%,
+    rgba(240, 165, 98, 0.82) 74%,
+    rgba(28, 52, 82, 0.85) 100%
+  );
+  outline: none;
+  margin: 0.18rem 0 0.62rem;
+  cursor: pointer;
+}
+
+.hud-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #f6ead0;
+  border: 2px solid rgba(16, 36, 40, 0.9);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+.hud-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #f6ead0;
+  border: 2px solid rgba(16, 36, 40, 0.9);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+
+.hud-chip-grid {
+  display: grid;
+  gap: 0.36rem;
+}
+
+.hud-chip-grid--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.hud-chip-btn {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 0.14rem;
-  padding: 0.52rem 0.65rem;
-  border-radius: 10px;
+  align-items: center;
+  justify-content: center;
+  gap: 0.18rem;
+  padding: 0.42rem 0.3rem;
+  border-radius: 9px;
   border: 1px solid rgba(235, 242, 232, 0.08);
   background: rgba(255, 255, 255, 0.03);
   color: var(--text-primary);
+  font: inherit;
   cursor: pointer;
-  text-align: left;
   transition: background-color 0.2s ease, border-color 0.2s ease;
 }
 
-.hud-mood-btn:hover {
-  background: rgba(255, 255, 255, 0.08);
+.hud-chip-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
 }
 
-.hud-mood-btn--active {
+.hud-chip-btn--active {
   background: var(--glass-active);
-  border-color: rgba(226, 192, 122, 0.45);
+  border-color: rgba(226, 192, 122, 0.52);
+  color: #fff6e0;
 }
 
-.hud-mood-btn__title {
-  font-size: 0.76rem;
+.hud-chip-btn__title {
+  font-size: 0.69rem;
   font-weight: 500;
+  line-height: 1.1;
+  white-space: nowrap;
 }
 
-.hud-mood-btn__jp {
-  font-family: 'Noto Serif JP', 'Hiragino Mincho ProN', Georgia, serif;
-  font-size: 0.66rem;
-  color: var(--text-muted);
+.hud-weather-btn__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.86;
+}
+
+.hud-chip-btn--active .hud-weather-btn__icon {
+  color: var(--accent-warm);
+  opacity: 1;
 }
 
 .hud-koi-row {
