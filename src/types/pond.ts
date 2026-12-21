@@ -143,12 +143,12 @@ export type KoiVariety =
   | 'goshiki'
   | 'kiUtsuri';
 
-/** High-level behavioral state of an individual koi. */
 /**
- * Koi AI states. `feed` = slowing in under a pellet with the head tilting up; `eat` = the pellet is
+ * Koi AI states. `rest` = coasting to a stop and hovering almost motionless (pectorals sculling, an
+ * occasional slow tail stroke) for a few seconds to a couple of minutes; `feed` = slowing in under a pellet with the head tilting up; `eat` = the pellet is
  * held in the koi's suction and is being drawn into its open, upturned mouth before the swallow.
  */
-export type KoiBehaviorState = 'cruise' | 'approach' | 'feed' | 'eat' | 'dive';
+export type KoiBehaviorState = 'cruise' | 'rest' | 'approach' | 'feed' | 'eat' | 'dive';
 
 /** Runtime simulation state of a single floating food pellet. */
 export interface Pellet {

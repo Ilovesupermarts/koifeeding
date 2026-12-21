@@ -191,6 +191,56 @@ export const POND_CONFIG = {
     eatPitch: [1.0, 0.86, 0.62, 0.38, 0.18, 0.06],
     /** Soft personal space radius for natural jostling without hard clipping. */
     separationRadius: 0.96,
+    /**
+     * Resting / hovering (`rest` state). Real koi don't swim nonstop: they regularly coast to a
+     * stop and hang almost motionless in mid-water or just above the bottom, holding station with
+     * slow pectoral sculling and an occasional lazy tail stroke. Most daytime pauses last from a
+     * few seconds to about half a minute, some a minute or two; at night (and after dusk) koi rest
+     * more often, for longer, and lower in the water. Food wakes a resting koi at once.
+     */
+    rest: {
+      /** Seconds of swimming (after a rest or a feeding rush) before a koi may rest again. */
+      cooldownMin: 18,
+      cooldownMax: 55,
+      /** Seconds of feeding excitement after chasing food before a koi settles again. */
+      postFeedCooldownMin: 25,
+      postFeedCooldownMax: 45,
+      /** Chance per second that a gliding koi settles into a rest once its cooldown is over. */
+      chancePerSecondDay: 0.035,
+      chancePerSecondNight: 0.09,
+      /** Koi rest together: the chance is multiplied by this when a resting koi is within `socialRadius`. */
+      socialBoost: 3.0,
+      socialRadius: 2.6,
+      /** Short pause duration range (seconds). */
+      shortMin: 5,
+      shortMax: 22,
+      /** Chance that a rest is a long one (day / night), and its duration range (seconds). */
+      longChanceDay: 0.22,
+      longChanceNight: 0.6,
+      longMin: 40,
+      longMax: 110,
+      /** Extra duration multiplier at full night. */
+      nightDurationScale: 1.5,
+      /** Residual forward drift (world units / s, ≈ 0.5 cm/s) while hovering. */
+      driftSpeed: 0.016,
+      /** Rate (1/s) at which a settling koi coasts to a stop (normal speed changes use 2.4). */
+      settleRate: 0.7,
+      /** Depth (world units) a resting koi sinks below where it stopped (daytime). */
+      sinkMin: 0.06,
+      sinkMax: 0.3,
+      /** Depth resting koi settle toward at full night (just above the pond bed). */
+      nightRestDepth: -1.88,
+      /** Rate (1/s) of the slow sink into the resting depth. */
+      depthRate: 0.32,
+      /** Mean seconds between slow corrective tail strokes, and each stroke's length. */
+      tailStrokeInterval: 4.5,
+      tailStrokeDuration: 1.3,
+      /** Swim effort while hovering (tail barely sways) and added at the peak of a tail stroke. */
+      idleEffort: 0.04,
+      strokeEffort: 0.2,
+      /** A koi only starts resting within this fraction of the steering margins (not at the edge). */
+      interiorFraction: 0.72,
+    },
   },
 
   /** Food pellet scatter, ballistic flight, flick throw, and floating physics settings. */
