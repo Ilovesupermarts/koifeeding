@@ -180,10 +180,9 @@ const MIST_VERTEX = /* glsl */ `
 const MIST_FRAGMENT = /* glsl */ `
   precision highp float;
 
-  uniform float uTime;
   uniform float uMistStrength;
-  uniform vec2 uWindDir;
-  uniform float uWindStrength;
+  uniform vec2 uMistOffset1;
+  uniform vec2 uMistOffset2;
   uniform vec3 uSkyColor;
   uniform vec3 uSunColor;
   uniform float uLightningFlash;
@@ -224,13 +223,10 @@ const MIST_FRAGMENT = /* glsl */ `
   }
 
   void main() {
-    if (uMistStrength < 0.008) discard;
+    if (uMistStrength < 0.002) discard;
 
-    vec2 drift1 = uWindDir * uTime * (0.09 + uWindStrength * 0.24);
-    vec2 drift2 = vec2(-uWindDir.y, uWindDir.x) * uTime * 0.045 + drift1 * 0.62;
-
-    float wisp1 = fbm(vWorldPos.xz * 0.34 - drift1);
-    float wisp2 = fbm(vWorldPos.xz * 0.62 - drift2 + vec2(6.4, -3.2));
+    float wisp1 = fbm(vWorldPos.xz * 0.34 - uMistOffset1);
+    float wisp2 = fbm(vWorldPos.xz * 0.62 - uMistOffset2 + vec2(6.4, -3.2));
     float mistDensity = smoothstep(0.30, 0.82, wisp1 * 0.65 + wisp2 * 0.35);
 
     // Keep the center slightly airier so koi remain serenely visible through drifting fog pockets.
@@ -238,7 +234,7 @@ const MIST_FRAGMENT = /* glsl */ `
     float edgeWrap = 0.55 + 0.45 * smoothstep(0.25, 1.15, length(centered));
 
     float alpha = mistDensity * edgeWrap * uMistStrength * 0.38;
-    if (alpha < 0.006) discard;
+    if (alpha < 0.002) discard;
 
     vec3 mistColor = mix(uSkyColor * 0.88, vec3(0.84, 0.90, 0.92), 0.34);
     mistColor += uSunColor * 0.08;
@@ -307,6 +303,7 @@ export class WeatherEffects {
   private lightningPhase = -1;
   private lightningPeak = 0;
   private currentLightningFlash = 0;
+  private wasStorming = false;
 
   constructor(
     waterSpanX: number,
@@ -411,10 +408,9 @@ export class WeatherEffects {
       vertexShader: MIST_VERTEX,
       fragmentShader: MIST_FRAGMENT,
       uniforms: {
-        uTime: { value: 0 },
         uMistStrength: { value: atmosphere.mistStrength },
-        uWindDir: { value: new THREE.Vector2(atmosphere.windDirX, atmosphere.windDirZ) },
-        uWindStrength: { value: atmosphere.windStrength },
+        uMistOffset1: { value: new THREE.Vector2() },
+        uMistOffset2: { value: new THREE.Vector2() },
         uSkyColor: { value: new THREE.Color(atmosphere.skyReflectColor) },
         uSunColor: { value: new THREE.Color(atmosphere.sunColor) },
         uLightningFlash: { value: 0.0 },
@@ -484,32 +480,39 @@ export class WeatherEffects {
 
     this.rainMaterial.uniforms.uRainStrength.value = this.rainStrength;
     this.mistMaterial.uniforms.uMistStrength.value = this.mistStrength;
-    this.mistMaterial.uniforms.uWindStrength.value = this.windStrength;
-    (this.mistMaterial.uniforms.uWindDir.value as THREE.Vector2).set(this.windDirX, this.windDirZ);
-    this.mistMesh.visible = this.mistStrength > 0.01;
+    this.mistMesh.visible = this.mistStrength > 0.002;
   }
 
   public update(
     deltaSeconds: number,
-    elapsedTime: number,
+    _elapsedTime: number,
     bounds: PondBounds,
     callbacks: WeatherEffectCallbacks,
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
     const cfg = POND_CONFIG.weather;
 
-    // 1. Step thunderstorm sheet lightning envelope.
+    // 1. Step thunderstorm sheet lightning envelope & smooth continuous mist drift.
     this.updateLightning(dt, callbacks.onThunder);
 
-    this.mistMaterial.uniforms.uTime.value = elapsedTime;
+    const mistSpeed = 0.09 + this.windStrength * 0.24;
+    const dx1 = this.windDirX * mistSpeed * dt;
+    const dz1 = this.windDirZ * mistSpeed * dt;
+    const off1 = this.mistMaterial.uniforms.uMistOffset1.value as THREE.Vector2;
+    const off2 = this.mistMaterial.uniforms.uMistOffset2.value as THREE.Vector2;
+    off1.x += dx1;
+    off1.y += dz1;
+    off2.x += -this.windDirZ * 0.045 * dt + dx1 * 0.62;
+    off2.y += this.windDirX * 0.045 * dt + dz1 * 0.62;
+
     this.mistMaterial.uniforms.uLightningFlash.value = this.currentLightningFlash;
     this.rainMaterial.uniforms.uLightningFlash.value = this.currentLightningFlash;
     this.crownMaterial.uniforms.uLightningFlash.value = this.currentLightningFlash;
 
-    // 2. Spawn falling 3D raindrops scaled smoothly by rainStrength (drizzle -> rain -> heavy rain -> storm).
-    if (this.rainStrength > 0.02) {
-      // Impacts per second across the pond: drizzle ~6/s, steady rain ~19/s, heavy rain ~35/s, storm ~42/s.
-      const dropsPerSecond = 2.5 + Math.pow(this.rainStrength, 1.35) * 40.0;
+    // 2. Spawn falling 3D raindrops smoothly from 0 -> downpour with zero onset/offset jump.
+    if (this.rainStrength > 0.004) {
+      // Continuous curve: gentle onset ~0.2/s -> drizzle ~8.8/s -> rain ~23.7/s -> heavy ~38.7/s -> storm ~43/s.
+      const dropsPerSecond = Math.pow(this.rainStrength, 1.25) * 43.0;
       this.spawnAccumulator += dropsPerSecond * dt;
 
       let spawnedThisFrame = 0;
@@ -669,9 +672,16 @@ export class WeatherEffects {
     onThunder?: (intensity: number, delaySeconds: number) => void,
   ): void {
     if (this.thunderStrength < 0.25) {
+      this.wasStorming = false;
       this.currentLightningFlash = Math.max(0, this.currentLightningFlash - dt * 5.0);
       this.lightningPhase = -1;
       return;
+    }
+
+    if (!this.wasStorming) {
+      this.wasStorming = true;
+      // Wait for storm clouds and rain to build before the first distant sheet flash.
+      this.nextLightningTimer = 2.2 + Math.random() * 2.4;
     }
 
     if (this.lightningPhase >= 0) {

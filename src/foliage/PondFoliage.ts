@@ -818,8 +818,8 @@ export class PondFoliage {
     }
   }
 
-  public applyMood(mood: MoodPreset): void {
-    this.updateSunOffset(mood);
+  public applyMood(mood: MoodPreset, lerpFactor = 1): void {
+    this.updateSunOffset(mood, lerpFactor);
   }
 
   public dispose(): void {
@@ -1544,10 +1544,10 @@ export class PondFoliage {
     return new THREE.CanvasTexture(canvas);
   }
 
-  private updateSunOffset(mood: MoodPreset): void {
+  private updateSunOffset(mood: MoodPreset, lerpFactor = 1): void {
     const [sx, sy, sz] = mood.sunDirection;
     const invY = 1 / Math.max(Math.abs(sy), 0.25);
-    this.sunOffsetX = -sx * invY;
-    this.sunOffsetZ = -sz * invY;
+    this.sunOffsetX = THREE.MathUtils.lerp(this.sunOffsetX, -sx * invY, lerpFactor);
+    this.sunOffsetZ = THREE.MathUtils.lerp(this.sunOffsetZ, -sz * invY, lerpFactor);
   }
 }

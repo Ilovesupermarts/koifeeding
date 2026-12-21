@@ -35,8 +35,7 @@ const BED_FRAGMENT = /* glsl */ `
   uniform float uRippleEncoded;
   uniform vec2 uWaterSpan;
   uniform float uCloudShadowStrength;
-  uniform float uWindStrength;
-  uniform vec2 uWindDir;
+  uniform vec2 uCloudOffset;
   uniform float uLightningFlash;
   uniform float uUnderwaterLightIntensity;
   uniform vec3 uUnderwaterLightColor;
@@ -197,9 +196,8 @@ const BED_FRAGMENT = /* glsl */ `
     float bankShade = smoothstep(0.55, 1.40, length(normPos));
     floorColor *= mix(1.04, 0.66, bankShade);
 
-    // Drifting overhead cloud shadow patches across the pond floor (especially vivid in Partly Cloudy).
-    vec2 cloudDrift = uWindDir * uTime * (0.14 + uWindStrength * 0.22);
-    vec2 cCloudUv = vWorldPos.xz * 0.17 - cloudDrift;
+    // Drifting overhead cloud shadow patches across the pond floor (synced with WaterSurface uCloudOffset).
+    vec2 cCloudUv = vWorldPos.xz * 0.17 - uCloudOffset;
     float cloudPatch = noise(cCloudUv) * 0.68 + noise(cCloudUv * 2.1 + vec2(4.7, -2.3)) * 0.32;
     float cloudSunMask = mix(1.0, 0.42 + 0.58 * smoothstep(0.32, 0.74, cloudPatch), uCloudShadowStrength);
     floorColor *= mix(1.0, cloudSunMask, 0.45);
@@ -290,6 +288,8 @@ export class PondBed {
   private readonly bouldersMaterial: THREE.MeshStandardMaterial;
   private readonly tmpColor = new THREE.Color();
   private readonly tmpVec = new THREE.Vector3();
+  private floorSpanX: number;
+  private floorSpanZ: number;
 
   constructor(
     halfWidth: number,
@@ -301,21 +301,14 @@ export class PondBed {
     rippleEncoded: boolean,
     mood: MoodPreset,
     underwaterLightPositions: readonly THREE.Vector3[],
+    sharedCloudOffset: THREE.Vector2 = new THREE.Vector2(),
   ) {
     const bedY = -POND_CONFIG.bedDepth;
 
-    // 1. Gently undulating natural spring riverbed floor.
-    const floorGeo = new THREE.PlaneGeometry(halfWidth * 2.9, halfHeight * 2.9, 28, 28);
-    floorGeo.rotateX(-Math.PI / 2);
-    const pos = floorGeo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const z = pos.getZ(i);
-      const undulation =
-        Math.sin(x * 0.48) * Math.cos(z * 0.42) * 0.14 + Math.sin(x * 1.1 + z * 0.9) * 0.04;
-      pos.setY(i, undulation);
-    }
-    floorGeo.computeVertexNormals();
+    // 1. Gently undulating natural spring riverbed floor (sized generously for refraction overscan).
+    this.floorSpanX = halfWidth * 3.1;
+    this.floorSpanZ = halfHeight * 3.1;
+    const floorGeo = PondBed.createFloorGeometry(this.floorSpanX, this.floorSpanZ);
 
     this.floorMaterial = new THREE.ShaderMaterial({
       vertexShader: BED_VERTEX,
@@ -338,8 +331,8 @@ export class PondBed {
         uRippleEncoded: { value: rippleEncoded ? 1.0 : 0.0 },
         uWaterSpan: { value: new THREE.Vector2(waterSpanX, waterSpanZ) },
         uCloudShadowStrength: { value: 0.15 },
-        uWindStrength: { value: 0.2 },
-        uWindDir: { value: new THREE.Vector2(0.7, 0.7) },
+        // Shared by reference with PondEngine so water & riverbed cloud shadows stay synced seamlessly.
+        uCloudOffset: { value: sharedCloudOffset },
         uLightningFlash: { value: 0.0 },
         uUnderwaterLightIntensity: { value: 0.0 },
         uUnderwaterLightColor: { value: new THREE.Color(0xffb85e) },
@@ -388,6 +381,31 @@ export class PondBed {
   public resize(halfWidth: number, halfHeight: number, waterSpanX: number, waterSpanZ: number): void {
     (this.floorMaterial.uniforms.uHalfSize.value as THREE.Vector2).set(halfWidth, halfHeight);
     (this.floorMaterial.uniforms.uWaterSpan.value as THREE.Vector2).set(waterSpanX, waterSpanZ);
+
+    // Rebuild floor geometry if device rotation / viewport resize expands beyond the current mesh span.
+    const neededX = halfWidth * 3.1;
+    const neededZ = halfHeight * 3.1;
+    if (neededX > this.floorSpanX * 0.96 || neededZ > this.floorSpanZ * 0.96) {
+      this.floorSpanX = Math.max(this.floorSpanX, neededX);
+      this.floorSpanZ = Math.max(this.floorSpanZ, neededZ);
+      this.floorMesh.geometry.dispose();
+      this.floorMesh.geometry = PondBed.createFloorGeometry(this.floorSpanX, this.floorSpanZ);
+    }
+  }
+
+  private static createFloorGeometry(spanX: number, spanZ: number): THREE.PlaneGeometry {
+    const floorGeo = new THREE.PlaneGeometry(spanX, spanZ, 28, 28);
+    floorGeo.rotateX(-Math.PI / 2);
+    const pos = floorGeo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      const undulation =
+        Math.sin(x * 0.48) * Math.cos(z * 0.42) * 0.14 + Math.sin(x * 1.1 + z * 0.9) * 0.04;
+      pos.setY(i, undulation);
+    }
+    floorGeo.computeVertexNormals();
+    return floorGeo;
   }
 
   public applyMood(mood: MoodPreset, lerpFactor = 1): void {
@@ -411,16 +429,6 @@ export class PondBed {
         atm.cloudShadowStrength,
         lerpFactor,
       );
-      u.uWindStrength.value = THREE.MathUtils.lerp(
-        u.uWindStrength.value as number,
-        atm.windStrength,
-        lerpFactor,
-      );
-      const windDir = u.uWindDir.value as THREE.Vector2;
-      windDir.x = THREE.MathUtils.lerp(windDir.x, atm.windDirX, lerpFactor);
-      windDir.y = THREE.MathUtils.lerp(windDir.y, atm.windDirZ, lerpFactor);
-      if (windDir.lengthSq() > 0.0001) windDir.normalize();
-
       u.uUnderwaterLightIntensity.value = THREE.MathUtils.lerp(
         u.uUnderwaterLightIntensity.value as number,
         atm.underwaterLightIntensity,
@@ -432,9 +440,11 @@ export class PondBed {
       );
     }
 
-    this.tmpColor.setHex(mood.waterDeepColor).lerp(new THREE.Color(0x52736d), 0.38);
+    this.tmpColor.setHex(mood.waterDeepColor).lerp(PondBed.BOULDER_TINT, 0.38);
     this.bouldersMaterial.color.lerp(this.tmpColor, lerpFactor);
   }
+
+  private static readonly BOULDER_TINT = new THREE.Color(0x52736d);
 
   public dispose(): void {
     this.floorMesh.geometry.dispose();

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WEATHER_OPTIONS } from '../config/pondConfig';
+import { POND_CONFIG, WEATHER_OPTIONS } from '../config/pondConfig';
 import type { AtmosphereState, MoodId, WeatherCondition } from '../types/pond';
 
 interface TimePaletteKeyframe {
@@ -441,6 +441,9 @@ const tmpAmbient = new THREE.Color();
 const tmpBg = new THREE.Color();
 const tmpTint = new THREE.Color();
 const tmpGray = new THREE.Color();
+const tmpUnderwaterCol = new THREE.Color();
+const UNDERWATER_DUSK_COL = new THREE.Color(0xffb357);
+const UNDERWATER_NIGHT_COL = new THREE.Color(0xffc67c);
 
 export interface AtmosphereInputs {
   /** Local decimal hours in [0, 24). */
@@ -454,20 +457,118 @@ export interface AtmosphereInputs {
   readonly windDirectionDeg?: number;
 }
 
-/**
- * Evaluates a physically grounded, smoothly continuous `AtmosphereState` from any local time of day
- * (0..24 h), local sunrise/sunset, and weather condition.
- *
- * - Daytime sun arcs East -> high Zenith -> West so water glare direction, shadow offsets, and
- *   specular sharpness shift naturally across the hours.
- * - Weather conditions shape glare roughness, cloud shadows, sky tone, rain strength, mist veil,
- *   wind chop, and lightning energy.
- * - Evening and night smoothly activate warm underwater pond illumination shining up from the bed.
- */
-export function evaluateAtmosphere(inputs: AtmosphereInputs): AtmosphereState {
-  const timeHours = ((inputs.timeHours % 24) + 24) % 24;
-  const sunrise = THREE.MathUtils.clamp(inputs.sunriseHour ?? 6.25, 4.0, 8.5);
-  const sunset = THREE.MathUtils.clamp(inputs.sunsetHour ?? 18.75, 15.5, 22.0);
+export type TimeTransitionMode = 'preset' | 'scrub';
+
+interface ContinuousWeatherState {
+  cloudCover: number;
+  cloudShadow: number;
+  directMult: number;
+  glitterMult: number;
+  causticMult: number;
+  reflectionMult: number;
+  glareRoughness: number;
+  exposureMult: number;
+  skyDesat: number;
+  skyTintR: number;
+  skyTintG: number;
+  skyTintB: number;
+  skyTintWeight: number;
+  waterDarken: number;
+  rainStrength: number;
+  mistStrength: number;
+  windStrength: number;
+  thunderStrength: number;
+  koiDepthBias: number;
+}
+
+interface MutableAtmosphereState {
+  id: MoodId;
+  label: string;
+  jpLabel: string;
+  waterDeepColor: number;
+  waterShallowColor: number;
+  skyReflectColor: number;
+  canopyReflectColor: number;
+  sunColor: number;
+  sunDirection: [number, number, number];
+  causticStrength: number;
+  reflectionStrength: number;
+  glitterStrength: number;
+  exposure: number;
+  backgroundColor: number;
+  timeHours: number;
+  weather: WeatherCondition;
+  sunElevation: number;
+  nightFactor: number;
+  directLightStrength: number;
+  glareRoughness: number;
+  cloudCover: number;
+  cloudShadowStrength: number;
+  rainStrength: number;
+  mistStrength: number;
+  windStrength: number;
+  windDirX: number;
+  windDirZ: number;
+  thunderStrength: number;
+  underwaterLightIntensity: number;
+  underwaterLightColor: number;
+  ambientLightColor: number;
+  ambientLightIntensity: number;
+  sunLightIntensity: number;
+  bloomStrength: number;
+  koiDepthBias: number;
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = THREE.MathUtils.clamp((x - edge0) / Math.max(0.0001, edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function resolveTargetWindStrength(mod: WeatherModifier, liveWindSpeedKmh?: number): number {
+  const liveWindNorm =
+    typeof liveWindSpeedKmh === 'number'
+      ? THREE.MathUtils.clamp(liveWindSpeedKmh / 34, 0, 1)
+      : mod.windStrength;
+  return THREE.MathUtils.clamp(Math.max(mod.windStrength, liveWindNorm * 0.78), 0.08, 1.0);
+}
+
+function buildWeatherTarget(inputs: AtmosphereInputs, out: ContinuousWeatherState): void {
+  const mod = WEATHER_MODIFIERS[inputs.weather];
+  tmpTint.setHex(mod.skyTintHex);
+  out.cloudCover = mod.cloudCover;
+  out.cloudShadow = mod.cloudShadow;
+  out.directMult = mod.directMult;
+  out.glitterMult = mod.glitterMult;
+  out.causticMult = mod.causticMult;
+  out.reflectionMult = mod.reflectionMult;
+  out.glareRoughness = mod.glareRoughness;
+  out.exposureMult = mod.exposureMult;
+  out.skyDesat = mod.skyDesat;
+  out.skyTintR = tmpTint.r;
+  out.skyTintG = tmpTint.g;
+  out.skyTintB = tmpTint.b;
+  out.skyTintWeight = mod.skyTintWeight;
+  out.waterDarken = mod.waterDarken;
+  out.rainStrength = mod.rainStrength;
+  out.mistStrength = mod.mistStrength;
+  out.windStrength = resolveTargetWindStrength(mod, inputs.liveWindSpeedKmh);
+  out.thunderStrength = mod.thunderStrength;
+  out.koiDepthBias = mod.koiDepthBias;
+}
+
+function evaluateInto(
+  timeHoursRaw: number,
+  sunriseRaw: number,
+  sunsetRaw: number,
+  weatherTag: WeatherCondition,
+  w: Readonly<ContinuousWeatherState>,
+  windDirX: number,
+  windDirZ: number,
+  out: MutableAtmosphereState,
+): AtmosphereState {
+  const timeHours = ((timeHoursRaw % 24) + 24) % 24;
+  const sunrise = THREE.MathUtils.clamp(sunriseRaw, 4.0, 8.5);
+  const sunset = THREE.MathUtils.clamp(sunsetRaw, 15.5, 22.0);
 
   // Warp actual clock time slightly onto our canonical sunrise (6.0) / sunset (18.0) timeline
   // so dawn & golden-hour lighting align accurately with the user's real season & latitude!
@@ -497,53 +598,51 @@ export function evaluateAtmosphere(inputs: AtmosphereInputs): AtmosphereState {
   tmpBg.copy(a.background).lerp(b.background, t);
 
   const nightFactor = THREE.MathUtils.lerp(a.nightFactor, b.nightFactor, t);
-  const mod = WEATHER_MODIFIERS[inputs.weather];
 
   // Blend sky & water colors with weather mood (darker storm tint at night stays cohesive).
-  tmpTint.setHex(mod.skyTintHex);
+  tmpTint.setRGB(w.skyTintR, w.skyTintG, w.skyTintB);
   if (nightFactor > 0.01) {
     tmpTint.multiplyScalar(THREE.MathUtils.lerp(1.0, 0.42, nightFactor));
   }
-  if (mod.skyDesat > 0) {
+  if (w.skyDesat > 0) {
     const luma = tmpSky.r * 0.299 + tmpSky.g * 0.587 + tmpSky.b * 0.114;
     tmpGray.setRGB(luma, luma, luma);
-    tmpSky.lerp(tmpGray, mod.skyDesat);
+    tmpSky.lerp(tmpGray, w.skyDesat);
   }
-  tmpSky.lerp(tmpTint, mod.skyTintWeight);
+  tmpSky.lerp(tmpTint, w.skyTintWeight);
 
   // Under cloudy/rainy skies, direct sun tint softens toward cool sky color.
-  tmpSun.lerp(tmpSky, THREE.MathUtils.clamp(mod.cloudCover * 0.48, 0, 0.58));
+  tmpSun.lerp(tmpSky, THREE.MathUtils.clamp(w.cloudCover * 0.48, 0, 0.58));
 
-  tmpWaterDeep.multiplyScalar(mod.waterDarken);
-  tmpWaterShallow.multiplyScalar(THREE.MathUtils.lerp(1.0, mod.waterDarken, 0.85));
-  tmpCanopy.multiplyScalar(THREE.MathUtils.lerp(1.0, mod.waterDarken, 0.72));
-  tmpBg.multiplyScalar(mod.waterDarken);
-  tmpAmbient.lerp(tmpTint, mod.skyTintWeight * 0.55);
+  tmpWaterDeep.multiplyScalar(w.waterDarken);
+  tmpWaterShallow.multiplyScalar(THREE.MathUtils.lerp(1.0, w.waterDarken, 0.85));
+  tmpCanopy.multiplyScalar(THREE.MathUtils.lerp(1.0, w.waterDarken, 0.72));
+  tmpBg.multiplyScalar(w.waterDarken);
+  tmpAmbient.lerp(tmpTint, w.skyTintWeight * 0.55);
 
-  // Compute continuous 3D solar (day) / lunar (night) light direction.
+  // Compute C1-continuous 3D solar (day) <-> lunar (night) light direction with smooth twilight crossfade.
   const dayLen = Math.max(4, sunset - sunrise);
   const dayProgress = (timeHours - sunrise) / dayLen; // 0 at sunrise, 0.5 at solar noon, 1 at sunset
-  let sunElevation: number;
-  let dirX: number;
-  let dirY: number;
-  let dirZ: number;
+  const clampedP = THREE.MathUtils.clamp(dayProgress, 0, 1);
+  const arc = clampedP * Math.PI;
+  const solarElev = Math.sin(arc);
+  const solarX = Math.cos(arc) * 0.68;
+  const solarY = 0.44 + solarElev * 0.52;
+  const solarZ = -0.44 + clampedP * 0.54;
 
-  if (dayProgress >= -0.06 && dayProgress <= 1.06) {
-    const clampedP = THREE.MathUtils.clamp(dayProgress, 0, 1);
-    const arc = clampedP * Math.PI;
-    sunElevation = Math.sin(arc); // 0 at horizon -> 1 at solar noon
-    // East (+X, -Z) -> high noon (near overhead, slightly south) -> West (-X, +Z)
-    dirX = Math.cos(arc) * 0.68;
-    dirY = 0.44 + sunElevation * 0.52;
-    dirZ = -0.44 + clampedP * 0.54;
-  } else {
-    // Nighttime moonlight gently arcs across the sky from a calm high-oblique angle.
-    const nightPhase = (canonicalHour / 24) * Math.PI * 2;
-    sunElevation = -0.35 - 0.45 * Math.cos(nightPhase);
-    dirX = -0.34 + Math.sin(nightPhase) * 0.18;
-    dirY = 0.72;
-    dirZ = 0.48;
-  }
+  const nightPhase = (canonicalHour / 24) * Math.PI * 2;
+  const lunarElev = -0.35 - 0.45 * Math.cos(nightPhase);
+  const lunarX = -0.34 + Math.sin(nightPhase) * 0.18;
+  const lunarY = 0.72;
+  const lunarZ = 0.48;
+
+  // Smoothly crossfade between solar and lunar vectors across dawn & dusk twilight so shadows never jump.
+  const dayWeight =
+    smoothstep(-0.14, 0.05, dayProgress) * (1 - smoothstep(0.95, 1.14, dayProgress));
+  const sunElevation = THREE.MathUtils.lerp(lunarElev, solarElev, dayWeight);
+  let dirX = THREE.MathUtils.lerp(lunarX, solarX, dayWeight);
+  let dirY = THREE.MathUtils.lerp(lunarY, solarY, dayWeight);
+  let dirZ = THREE.MathUtils.lerp(lunarZ, solarZ, dayWeight);
   const dirLen = Math.hypot(dirX, dirY, dirZ) || 1;
   dirX /= dirLen;
   dirY /= dirLen;
@@ -555,60 +654,48 @@ export function evaluateAtmosphere(inputs: AtmosphereInputs): AtmosphereState {
       ? Math.sin(((canonicalHour - 5.0) / 2.2) * Math.PI) * 0.12
       : 0;
   const mistStrength = THREE.MathUtils.clamp(
-    Math.max(mod.mistStrength, dawnDew * (1 - mod.rainStrength)),
+    Math.max(w.mistStrength, dawnDew * (1 - w.rainStrength)),
     0,
     1,
   );
 
-  // Wind combines weather condition baseline + live meteorological wind speed when provided.
-  const liveWindNorm =
-    typeof inputs.liveWindSpeedKmh === 'number'
-      ? THREE.MathUtils.clamp(inputs.liveWindSpeedKmh / 34, 0, 1)
-      : mod.windStrength;
-  const windStrength = THREE.MathUtils.clamp(
-    Math.max(mod.windStrength, liveWindNorm * 0.78),
-    0.08,
-    1.0,
-  );
-  const windRad = THREE.MathUtils.degToRad((inputs.windDirectionDeg ?? 225) + 180);
-  const windDirX = Math.sin(windRad);
-  const windDirZ = Math.cos(windRad);
-
   // Underwater illumination turns on automatically through sunset -> evening -> night,
   // and gains a little extra presence on very dark stormy evenings!
   const baseUnderwaterLight = THREE.MathUtils.lerp(a.underwaterLight, b.underwaterLight, t);
-  const stormEveningBoost = mod.thunderStrength * 0.18 * (0.25 + 0.75 * nightFactor);
+  const stormEveningBoost = w.thunderStrength * 0.18 * (0.25 + 0.75 * nightFactor);
   const underwaterLightIntensity = THREE.MathUtils.clamp(
     baseUnderwaterLight + stormEveningBoost,
     0,
     1.22,
   );
 
-  // Warm golden-amber lantern tone at dusk, shifting softly to rich warm ivory-gold in deep night.
-  const underwaterLightColor = nightFactor > 0.78 ? 0xffc67c : 0xffb357;
+  // Warm golden-amber lantern tone at dusk, gliding smoothly to warm ivory-gold in deep night.
+  const lampWarmShift = smoothstep(0.42, 0.92, nightFactor);
+  const underwaterLightColor = tmpUnderwaterCol
+    .copy(UNDERWATER_DUSK_COL)
+    .lerp(UNDERWATER_NIGHT_COL, lampWarmShift)
+    .getHex();
 
   const directLightStrength =
-    THREE.MathUtils.lerp(a.directLightBase, b.directLightBase, t) * mod.directMult;
-  const causticStrength =
-    THREE.MathUtils.lerp(a.causticBase, b.causticBase, t) * mod.causticMult;
+    THREE.MathUtils.lerp(a.directLightBase, b.directLightBase, t) * w.directMult;
+  const causticStrength = THREE.MathUtils.lerp(a.causticBase, b.causticBase, t) * w.causticMult;
   const reflectionStrength = THREE.MathUtils.clamp(
-    THREE.MathUtils.lerp(a.reflectionBase, b.reflectionBase, t) * mod.reflectionMult,
+    THREE.MathUtils.lerp(a.reflectionBase, b.reflectionBase, t) * w.reflectionMult,
     0.22,
     0.54,
   );
-  const glitterStrength =
-    THREE.MathUtils.lerp(a.glitterBase, b.glitterBase, t) * mod.glitterMult;
+  const glitterStrength = THREE.MathUtils.lerp(a.glitterBase, b.glitterBase, t) * w.glitterMult;
   const exposure = THREE.MathUtils.clamp(
-    THREE.MathUtils.lerp(a.exposureBase, b.exposureBase, t) * mod.exposureMult,
+    THREE.MathUtils.lerp(a.exposureBase, b.exposureBase, t) * w.exposureMult,
     0.72,
     1.16,
   );
   const ambientLightIntensity =
     THREE.MathUtils.lerp(a.ambientIntensity, b.ambientIntensity, t) *
-    THREE.MathUtils.lerp(1.0, 0.84, mod.cloudCover * 0.5 + mod.rainStrength * 0.35);
+    THREE.MathUtils.lerp(1.0, 0.84, w.cloudCover * 0.5 + w.rainStrength * 0.35);
   const sunLightIntensity =
     THREE.MathUtils.lerp(a.sunIntensity, b.sunIntensity, t) *
-    THREE.MathUtils.lerp(1.0, mod.directMult, 0.82);
+    THREE.MathUtils.lerp(1.0, w.directMult, 0.82);
 
   // Keep bloom crisp for sun glints by day and soft warm underwater pond glow by night!
   const bloomStrength = THREE.MathUtils.clamp(
@@ -619,7 +706,7 @@ export function evaluateAtmosphere(inputs: AtmosphereInputs): AtmosphereState {
 
   // Rougher glare at overcast/rain or very low sun angles; tight sparkling glare in clear sun.
   const glareRoughness = THREE.MathUtils.clamp(
-    mod.glareRoughness + (1 - Math.max(0, sunElevation)) * 0.022 * (1 - nightFactor),
+    w.glareRoughness + (1 - Math.max(0, sunElevation)) * 0.022 * (1 - nightFactor),
     0.042,
     0.19,
   );
@@ -628,52 +715,368 @@ export function evaluateAtmosphere(inputs: AtmosphereInputs): AtmosphereState {
   let moodId: MoodId = 'morning';
   if (nightFactor >= 0.45) {
     moodId = 'lantern';
-  } else if (inputs.weather === 'overcast' || inputs.weather === 'mist' || mod.rainStrength > 0) {
+  } else if (
+    weatherTag === 'overcast' ||
+    weatherTag === 'mist' ||
+    w.rainStrength > 0.05
+  ) {
     moodId = 'overcast';
   } else if (canonicalHour >= 16.2 && canonicalHour < 18.8) {
     moodId = 'autumn';
   }
 
-  const weatherMeta = WEATHER_OPTIONS.find((w) => w.id === inputs.weather);
+  const weatherMeta = WEATHER_OPTIONS.find((opt) => opt.id === weatherTag);
   const periodLabel = getTimePeriodLabel(canonicalHour);
 
+  out.id = moodId;
+  out.label = `${periodLabel.label} · ${weatherMeta?.shortLabel ?? 'Clear'}`;
+  out.jpLabel = `${periodLabel.jpLabel}・${weatherMeta?.jpLabel ?? '晴'}`;
+  out.waterDeepColor = tmpWaterDeep.getHex();
+  out.waterShallowColor = tmpWaterShallow.getHex();
+  out.skyReflectColor = tmpSky.getHex();
+  out.canopyReflectColor = tmpCanopy.getHex();
+  out.sunColor = tmpSun.getHex();
+  out.sunDirection[0] = dirX;
+  out.sunDirection[1] = dirY;
+  out.sunDirection[2] = dirZ;
+  out.causticStrength = causticStrength;
+  out.reflectionStrength = reflectionStrength;
+  out.glitterStrength = glitterStrength;
+  out.exposure = exposure;
+  out.backgroundColor = tmpBg.getHex();
+  out.timeHours = timeHours;
+  out.weather = weatherTag;
+  out.sunElevation = sunElevation;
+  out.nightFactor = nightFactor;
+  out.directLightStrength = directLightStrength;
+  out.glareRoughness = glareRoughness;
+  out.cloudCover = w.cloudCover;
+  out.cloudShadowStrength = w.cloudShadow * (1 - nightFactor * 0.75);
+  out.rainStrength = w.rainStrength;
+  out.mistStrength = mistStrength;
+  out.windStrength = w.windStrength;
+  out.windDirX = windDirX;
+  out.windDirZ = windDirZ;
+  out.thunderStrength = w.thunderStrength;
+  out.underwaterLightIntensity = underwaterLightIntensity;
+  out.underwaterLightColor = underwaterLightColor;
+  out.ambientLightColor = tmpAmbient.getHex();
+  out.ambientLightIntensity = ambientLightIntensity;
+  out.sunLightIntensity = sunLightIntensity;
+  out.bloomStrength = bloomStrength;
+  out.koiDepthBias = w.koiDepthBias;
+  return out;
+}
+
+const tmpInstantWeather: ContinuousWeatherState = {
+  cloudCover: 0,
+  cloudShadow: 0,
+  directMult: 1,
+  glitterMult: 1,
+  causticMult: 1,
+  reflectionMult: 1,
+  glareRoughness: 0.05,
+  exposureMult: 1,
+  skyDesat: 0,
+  skyTintR: 1,
+  skyTintG: 1,
+  skyTintB: 1,
+  skyTintWeight: 0,
+  waterDarken: 1,
+  rainStrength: 0,
+  mistStrength: 0,
+  windStrength: 0.16,
+  thunderStrength: 0,
+  koiDepthBias: 0,
+};
+
+function createEmptyAtmosphere(): MutableAtmosphereState {
   return {
-    id: moodId,
-    label: `${periodLabel.label} · ${weatherMeta?.shortLabel ?? 'Clear'}`,
-    jpLabel: `${periodLabel.jpLabel}・${weatherMeta?.jpLabel ?? '晴'}`,
-    waterDeepColor: tmpWaterDeep.getHex(),
-    waterShallowColor: tmpWaterShallow.getHex(),
-    skyReflectColor: tmpSky.getHex(),
-    canopyReflectColor: tmpCanopy.getHex(),
-    sunColor: tmpSun.getHex(),
-    sunDirection: [dirX, dirY, dirZ],
-    causticStrength,
-    reflectionStrength,
-    glitterStrength,
-    exposure,
-    backgroundColor: tmpBg.getHex(),
-    timeHours,
-    weather: inputs.weather,
-    sunElevation,
-    nightFactor,
-    directLightStrength,
-    glareRoughness,
-    cloudCover: mod.cloudCover,
-    cloudShadowStrength: mod.cloudShadow * (1 - nightFactor * 0.75),
-    rainStrength: mod.rainStrength,
-    mistStrength,
-    windStrength,
-    windDirX,
-    windDirZ,
-    thunderStrength: mod.thunderStrength,
-    underwaterLightIntensity,
-    underwaterLightColor,
-    ambientLightColor: tmpAmbient.getHex(),
-    ambientLightIntensity,
-    sunLightIntensity,
-    bloomStrength,
-    koiDepthBias: mod.koiDepthBias,
+    id: 'morning',
+    label: 'Morning · Clear',
+    jpLabel: '朝・晴',
+    waterDeepColor: 0x113d42,
+    waterShallowColor: 0x266f6c,
+    skyReflectColor: 0xcceafa,
+    canopyReflectColor: 0x2a5a42,
+    sunColor: 0xfff5dc,
+    sunDirection: [0.3, 0.9, -0.2],
+    causticStrength: 0.62,
+    reflectionStrength: 0.36,
+    glitterStrength: 1.06,
+    exposure: 1.05,
+    backgroundColor: 0x0f3338,
+    timeHours: 9,
+    weather: 'clear',
+    sunElevation: 0.7,
+    nightFactor: 0,
+    directLightStrength: 1,
+    glareRoughness: 0.05,
+    cloudCover: 0.08,
+    cloudShadowStrength: 0.06,
+    rainStrength: 0,
+    mistStrength: 0,
+    windStrength: 0.16,
+    windDirX: 0.707,
+    windDirZ: 0.707,
+    thunderStrength: 0,
+    underwaterLightIntensity: 0,
+    underwaterLightColor: 0xffb357,
+    ambientLightColor: 0xcde6e4,
+    ambientLightIntensity: 0.94,
+    sunLightIntensity: 1.38,
+    bloomStrength: 0.36,
+    koiDepthBias: 0,
   };
+}
+
+/**
+ * Evaluates a physically grounded, smoothly continuous `AtmosphereState` from any local time of day
+ * (0..24 h), local sunrise/sunset, and weather condition.
+ *
+ * - Daytime sun arcs East -> high Zenith -> West and crossfades smoothly into moonlight across
+ *   twilight so glare direction and shadow offsets never jump.
+ * - Weather conditions shape glare roughness, cloud shadows, sky tone, rain strength, mist veil,
+ *   wind chop, and lightning energy.
+ * - Evening and night smoothly activate warm underwater pond illumination shining up from the bed.
+ */
+export function evaluateAtmosphere(inputs: AtmosphereInputs): AtmosphereState {
+  buildWeatherTarget(inputs, tmpInstantWeather);
+  const windRad = THREE.MathUtils.degToRad((inputs.windDirectionDeg ?? 225) + 180);
+  return evaluateInto(
+    inputs.timeHours,
+    inputs.sunriseHour ?? 6.25,
+    inputs.sunsetHour ?? 18.75,
+    inputs.weather,
+    tmpInstantWeather,
+    Math.sin(windRad),
+    Math.cos(windRad),
+    createEmptyAtmosphere(),
+  );
+}
+
+interface DampedScalar {
+  value: number;
+  velocity: number;
+}
+
+function makeDamped(value: number): DampedScalar {
+  return { value, velocity: 0 };
+}
+
+/** Analytical critically damped spring step (C1 continuous velocity, zero overshoot). */
+function stepDamped(state: DampedScalar, target: number, smoothTime: number, dt: number): number {
+  const safeTime = Math.max(0.001, smoothTime);
+  const omega = 2 / safeTime;
+  const x = omega * dt;
+  const exp = Math.exp(-x);
+  const delta = state.value - target;
+  const temp = (state.velocity + omega * delta) * dt;
+  state.velocity = (state.velocity - omega * temp) * exp;
+  state.value = target + (delta + temp) * exp;
+  if (Math.abs(state.value - target) < 1e-5 && Math.abs(state.velocity) < 1e-5) {
+    state.value = target;
+    state.velocity = 0;
+  }
+  return state.value;
+}
+
+/** Circular 24-hour critically damped spring following the shortest arc across midnight. */
+function stepDampedHours(
+  state: DampedScalar,
+  targetHours: number,
+  smoothTime: number,
+  dt: number,
+): number {
+  const current = ((state.value % 24) + 24) % 24;
+  const target = ((targetHours % 24) + 24) % 24;
+  let signedDelta = ((target - current + 36) % 24) - 12;
+  // Treat an exact 12-hour flip (e.g. Noon -> Midnight) as moving forward through golden sunset.
+  if (Math.abs(signedDelta + 12) < 1e-4) signedDelta = 12;
+  state.value = current;
+  stepDamped(state, current + signedDelta, smoothTime, dt);
+  state.value = ((state.value % 24) + 24) % 24;
+  return state.value;
+}
+
+/** Circular radian critically damped spring so wind direction rotations never shrink through zero. */
+function stepDampedAngle(
+  state: DampedScalar,
+  targetRad: number,
+  smoothTime: number,
+  dt: number,
+): number {
+  const twoPi = Math.PI * 2;
+  const current = ((state.value % twoPi) + twoPi) % twoPi;
+  const target = ((targetRad % twoPi) + twoPi) % twoPi;
+  const signedDelta = ((target - current + Math.PI * 3) % twoPi) - Math.PI;
+  state.value = current;
+  stepDamped(state, current + signedDelta, smoothTime, dt);
+  state.value = ((state.value % twoPi) + twoPi) % twoPi;
+  return state.value;
+}
+
+/**
+ * Zero-allocation critically damped continuous transition engine for pond time & weather.
+ *
+ * - Switching time presets glides the solar hour along the shortest 24h arc (e.g. Midday -> Night
+ *   breathes naturally through golden Sunset & Evening underwater lamps waking up) with zero jerk
+ *   and seamless mid-flight retargeting when clicking rapidly.
+ * - Switching weather stages clouds/glare/sky slightly ahead of rainfall & mist so storms gather
+ *   and clear organically across every synchronized subsystem (shaders, lights, shadows, audio).
+ */
+export class AtmosphereBlender {
+  private readonly timeHours: DampedScalar;
+  private readonly sunriseHour: DampedScalar;
+  private readonly sunsetHour: DampedScalar;
+  private readonly windAngleRad: DampedScalar;
+
+  private readonly cloudCover: DampedScalar;
+  private readonly cloudShadow: DampedScalar;
+  private readonly directMult: DampedScalar;
+  private readonly glitterMult: DampedScalar;
+  private readonly causticMult: DampedScalar;
+  private readonly reflectionMult: DampedScalar;
+  private readonly glareRoughness: DampedScalar;
+  private readonly exposureMult: DampedScalar;
+  private readonly skyDesat: DampedScalar;
+  private readonly skyTintR: DampedScalar;
+  private readonly skyTintG: DampedScalar;
+  private readonly skyTintB: DampedScalar;
+  private readonly skyTintWeight: DampedScalar;
+  private readonly waterDarken: DampedScalar;
+  private readonly rainStrength: DampedScalar;
+  private readonly mistStrength: DampedScalar;
+  private readonly windStrength: DampedScalar;
+  private readonly thunderStrength: DampedScalar;
+  private readonly koiDepthBias: DampedScalar;
+
+  private readonly targetWeather: ContinuousWeatherState = { ...tmpInstantWeather };
+  private readonly currentWeather: ContinuousWeatherState = { ...tmpInstantWeather };
+  private readonly output: MutableAtmosphereState = createEmptyAtmosphere();
+
+  constructor(initialInputs: AtmosphereInputs) {
+    buildWeatherTarget(initialInputs, this.targetWeather);
+    Object.assign(this.currentWeather, this.targetWeather);
+
+    this.timeHours = makeDamped(((initialInputs.timeHours % 24) + 24) % 24);
+    this.sunriseHour = makeDamped(THREE.MathUtils.clamp(initialInputs.sunriseHour ?? 6.25, 4.0, 8.5));
+    this.sunsetHour = makeDamped(THREE.MathUtils.clamp(initialInputs.sunsetHour ?? 18.75, 15.5, 22.0));
+    const initWindRad = THREE.MathUtils.degToRad((initialInputs.windDirectionDeg ?? 225) + 180);
+    this.windAngleRad = makeDamped(initWindRad);
+
+    const w = this.currentWeather;
+    this.cloudCover = makeDamped(w.cloudCover);
+    this.cloudShadow = makeDamped(w.cloudShadow);
+    this.directMult = makeDamped(w.directMult);
+    this.glitterMult = makeDamped(w.glitterMult);
+    this.causticMult = makeDamped(w.causticMult);
+    this.reflectionMult = makeDamped(w.reflectionMult);
+    this.glareRoughness = makeDamped(w.glareRoughness);
+    this.exposureMult = makeDamped(w.exposureMult);
+    this.skyDesat = makeDamped(w.skyDesat);
+    this.skyTintR = makeDamped(w.skyTintR);
+    this.skyTintG = makeDamped(w.skyTintG);
+    this.skyTintB = makeDamped(w.skyTintB);
+    this.skyTintWeight = makeDamped(w.skyTintWeight);
+    this.waterDarken = makeDamped(w.waterDarken);
+    this.rainStrength = makeDamped(w.rainStrength);
+    this.mistStrength = makeDamped(w.mistStrength);
+    this.windStrength = makeDamped(w.windStrength);
+    this.thunderStrength = makeDamped(w.thunderStrength);
+    this.koiDepthBias = makeDamped(w.koiDepthBias);
+
+    evaluateInto(
+      this.timeHours.value,
+      this.sunriseHour.value,
+      this.sunsetHour.value,
+      initialInputs.weather,
+      this.currentWeather,
+      Math.sin(this.windAngleRad.value),
+      Math.cos(this.windAngleRad.value),
+      this.output,
+    );
+  }
+
+  public get current(): AtmosphereState {
+    return this.output;
+  }
+
+  public step(
+    dt: number,
+    targetInputs: AtmosphereInputs,
+    timeMode: TimeTransitionMode = 'preset',
+  ): AtmosphereState {
+    const tCfg = POND_CONFIG.weather.transition;
+    const timeSmooth = timeMode === 'scrub' ? tCfg.timeScrubSmoothSec : tCfg.timePresetSmoothSec;
+    const weatherSmooth = tCfg.weatherSmoothSec;
+    const precipSmooth = tCfg.precipSmoothSec;
+
+    buildWeatherTarget(targetInputs, this.targetWeather);
+    const tgt = this.targetWeather;
+    const cur = this.currentWeather;
+
+    const curHour = stepDampedHours(this.timeHours, targetInputs.timeHours, timeSmooth, dt);
+    const curSunrise = stepDamped(
+      this.sunriseHour,
+      THREE.MathUtils.clamp(targetInputs.sunriseHour ?? 6.25, 4.0, 8.5),
+      weatherSmooth,
+      dt,
+    );
+    const curSunset = stepDamped(
+      this.sunsetHour,
+      THREE.MathUtils.clamp(targetInputs.sunsetHour ?? 18.75, 15.5, 22.0),
+      weatherSmooth,
+      dt,
+    );
+    const targetWindRad = THREE.MathUtils.degToRad((targetInputs.windDirectionDeg ?? 225) + 180);
+    const curWindAngle = stepDampedAngle(this.windAngleRad, targetWindRad, weatherSmooth, dt);
+
+    cur.cloudCover = stepDamped(this.cloudCover, tgt.cloudCover, weatherSmooth, dt);
+    cur.cloudShadow = stepDamped(this.cloudShadow, tgt.cloudShadow, weatherSmooth, dt);
+    cur.directMult = stepDamped(this.directMult, tgt.directMult, weatherSmooth, dt);
+    cur.glitterMult = stepDamped(this.glitterMult, tgt.glitterMult, weatherSmooth, dt);
+    cur.causticMult = stepDamped(this.causticMult, tgt.causticMult, weatherSmooth, dt);
+    cur.reflectionMult = stepDamped(this.reflectionMult, tgt.reflectionMult, weatherSmooth, dt);
+    cur.glareRoughness = stepDamped(this.glareRoughness, tgt.glareRoughness, weatherSmooth, dt);
+    cur.exposureMult = stepDamped(this.exposureMult, tgt.exposureMult, weatherSmooth, dt);
+    cur.skyDesat = stepDamped(this.skyDesat, tgt.skyDesat, weatherSmooth, dt);
+    cur.skyTintR = stepDamped(this.skyTintR, tgt.skyTintR, weatherSmooth, dt);
+    cur.skyTintG = stepDamped(this.skyTintG, tgt.skyTintG, weatherSmooth, dt);
+    cur.skyTintB = stepDamped(this.skyTintB, tgt.skyTintB, weatherSmooth, dt);
+    cur.skyTintWeight = stepDamped(this.skyTintWeight, tgt.skyTintWeight, weatherSmooth, dt);
+    cur.waterDarken = stepDamped(this.waterDarken, tgt.waterDarken, weatherSmooth, dt);
+    cur.windStrength = stepDamped(this.windStrength, tgt.windStrength, weatherSmooth, dt);
+    cur.koiDepthBias = stepDamped(this.koiDepthBias, tgt.koiDepthBias, weatherSmooth, dt);
+
+    // Rain, mist & thunder glide slightly more gently so sky & clouds lead precipitation naturally.
+    cur.rainStrength = THREE.MathUtils.clamp(
+      stepDamped(this.rainStrength, tgt.rainStrength, precipSmooth, dt),
+      0,
+      1,
+    );
+    cur.mistStrength = THREE.MathUtils.clamp(
+      stepDamped(this.mistStrength, tgt.mistStrength, precipSmooth, dt),
+      0,
+      1,
+    );
+    cur.thunderStrength = THREE.MathUtils.clamp(
+      stepDamped(this.thunderStrength, tgt.thunderStrength, precipSmooth, dt),
+      0,
+      1,
+    );
+
+    return evaluateInto(
+      curHour,
+      curSunrise,
+      curSunset,
+      targetInputs.weather,
+      cur,
+      Math.sin(curWindAngle),
+      Math.cos(curWindAngle),
+      this.output,
+    );
+  }
 }
 
 /**

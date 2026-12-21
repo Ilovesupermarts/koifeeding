@@ -270,6 +270,19 @@ export const POND_CONFIG = {
       [-0.58, 0.14],  // Left garden bank stone ledge
       [0.24, 0.62],   // Lower-right cove illuminating deep cruisers
     ] as readonly (readonly [number, number])[],
+    /** Critically damped spring smooth times (seconds) for meditative time & weather transitions. */
+    transition: {
+      /** Serene glide smooth time when switching time presets or Live sync (~2.5 s to settle). */
+      timePresetSmoothSec: 0.72,
+      /** Nimble smooth time while scrubbing the 24-hour time slider (silky without lag). */
+      timeScrubSmoothSec: 0.14,
+      /** Sky, glare, cloud cover, wind & palette smooth time when changing weather (~2.3 s to settle). */
+      weatherSmoothSec: 0.68,
+      /** Slightly gentler precipitation & mist smooth time so clouds gather ahead of rainfall. */
+      precipSmoothSec: 0.82,
+      /** Web Audio parameter smoothing time constant matching visual rain/breeze transitions. */
+      audioTimeConstantSec: 0.65,
+    },
   },
 } as const;
 

@@ -1,3 +1,5 @@
+import { POND_CONFIG } from '../config/pondConfig';
+
 /**
  * Pure procedural Web Audio API soundscape for the Japanese koi pond.
  * Requires zero external MP3/WAV assets so the PWA works 100% offline.
@@ -70,30 +72,43 @@ export class PondAudio {
   }
 
   /** Smoothly adjusts procedural rainfall & garden breeze soundscape layers. */
-  public setWeather(rainStrength: number, windStrength: number): void {
+  public setWeather(
+    rainStrength: number,
+    windStrength: number,
+    timeConstant: number = POND_CONFIG.weather.transition.audioTimeConstantSec,
+  ): void {
     this.rainStrength = Math.max(0, Math.min(1, rainStrength));
     this.windStrength = Math.max(0, Math.min(1, windStrength));
     if (!this.ctx || !this.ambientStarted) return;
 
     const now = this.ctx.currentTime;
+    const tc = Math.max(0.05, timeConstant);
     const r = this.rainStrength;
     const w = Math.max(0, this.windStrength - 0.22);
 
     if (this.rainMidGain) {
-      this.rainMidGain.gain.setTargetAtTime(r * 0.22, now, 0.35);
+      this.rainMidGain.gain.setTargetAtTime(r * 0.22, now, tc);
     }
     if (this.rainHighGain) {
-      this.rainHighGain.gain.setTargetAtTime(Math.pow(r, 0.85) * 0.095, now, 0.35);
+      this.rainHighGain.gain.setTargetAtTime(Math.pow(r, 0.85) * 0.095, now, tc);
     }
     if (this.rainHighFilter) {
-      this.rainHighFilter.frequency.setTargetAtTime(2400 + r * 1800, now, 0.4);
+      this.rainHighFilter.frequency.setTargetAtTime(2400 + r * 1800, now, tc * 1.1);
     }
     if (this.windGain) {
-      this.windGain.gain.setTargetAtTime(w * 0.14, now, 0.45);
+      this.windGain.gain.setTargetAtTime(w * 0.14, now, tc * 1.15);
     }
     if (this.windFilter) {
-      this.windFilter.frequency.setTargetAtTime(260 + w * 420, now, 0.45);
+      this.windFilter.frequency.setTargetAtTime(260 + w * 420, now, tc * 1.15);
     }
+  }
+
+  /** Cancels any queued delayed thunder rumbles when switching away from a thunderstorm. */
+  public cancelPendingThunder(): void {
+    for (const id of this.thunderTimers) {
+      window.clearTimeout(id);
+    }
+    this.thunderTimers.length = 0;
   }
 
   /** Schedules a soft, meditative distant low-frequency thunder roll after a storm flash. */

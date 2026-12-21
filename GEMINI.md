@@ -27,7 +27,7 @@ src/
 ├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer, live weather/time orchestration, underwater uplights, raycasting & resize
 ├── weather/
 │   ├── WeatherService.ts        # Live geolocation (GPS -> GeoJS/ipwho.is IP -> timezone fallback) + Open-Meteo weather fetcher & localStorage cache
-│   ├── PondAtmosphere.ts        # Continuous 24-hour solar/lunar + weather glare, cloud shadow, wind, rain, mist & underwater illumination evaluator
+│   ├── PondAtmosphere.ts        # Continuous 24-hour solar/lunar + weather glare, cloud shadow, wind, rain, mist & underwater illumination evaluator + critically damped AtmosphereBlender (smooth time/weather transitions)
 │   └── WeatherEffects.ts        # Instanced 3D falling raindrop streaks, impact splash crowns, drifting pond mist & thunderstorm lightning
 ├── water/
 │   ├── RippleSimulation.ts      # ~512² aspect-fitted (square-texel) 9-point isotropic GPU wave solver (36 splash slots w/ 12 reserved interactive, HalfFloat -> UnsignedByte fallback)

@@ -139,11 +139,11 @@ export class PelletSystem {
   }
 
   /** Updates airborne shadow offset from the active lighting mood's sun direction. */
-  public applyMood(mood: MoodPreset): void {
+  public applyMood(mood: MoodPreset, lerpFactor = 1): void {
     const [sx, sy, sz] = mood.sunDirection;
     const invY = 1 / Math.max(sy, 0.35);
-    this.sunOffsetX = -sx * invY;
-    this.sunOffsetZ = -sz * invY;
+    this.sunOffsetX = THREE.MathUtils.lerp(this.sunOffsetX, -sx * invY, lerpFactor);
+    this.sunOffsetZ = THREE.MathUtils.lerp(this.sunOffsetZ, -sz * invY, lerpFactor);
   }
 
   private windStrength = 0.18;
