@@ -17,6 +17,18 @@ export const POND_CONFIG = {
   /** Maximum device pixel ratio to protect mobile battery and thermals. */
   maxPixelRatio: 2.0,
 
+  /** Status bar colour, sampled from the drawn pond's top edge (see StatusBarTint). */
+  statusBar: {
+    /** Seconds between samples of the top edge. */
+    sampleIntervalSec: 0.5,
+    /** Device-pixel rows read along the top edge. */
+    sampleRows: 4,
+    /** Fraction moved toward each new sample (smooths ripples, koi and lightning). */
+    blend: 0.35,
+    /** Smallest channel change (0..255) worth repainting the status bar for. */
+    minChange: 3,
+  },
+
   /** Frame pacing, adaptive resolution and anti-aliasing (see PondEngine). */
   performance: {
     /**

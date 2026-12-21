@@ -15,11 +15,11 @@ export default defineConfig({
         description: 'A realistic, meditative top-down Japanese garden koi pond. Tap the water to feed the koi.',
         theme_color: '#0f3338',
         background_color: '#0f3338',
-        // Installed app launches without the status bar & navigation buttons. This is the only
-        // route to full screen: the Fullscreen API makes the browser show its own "to exit
-        // full screen…" notice, which a page cannot suppress.
-        display: 'fullscreen',
-        display_override: ['fullscreen', 'standalone'],
+        // Not 'fullscreen': there Chrome on Android leaves the camera-cutout strip as a black bar
+        // that a page can neither draw into nor colour. In 'standalone' that strip is the status
+        // bar, tinted to match the water (StatusBarTint). The Fullscreen API is no alternative:
+        // it makes the browser show its own "to exit full screen…" notice.
+        display: 'standalone',
         orientation: 'any',
         start_url: base,
         scope: base,

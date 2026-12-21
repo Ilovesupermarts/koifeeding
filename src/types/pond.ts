@@ -28,7 +28,7 @@ export interface MoodPreset {
   readonly glitterStrength: number;
   /** Overall light multiplier on koi & foliage. */
   readonly exposure: number;
-  /** Background color for clear & PWA theme. */
+  /** Background color behind the pond (scene clear). */
   readonly backgroundColor: number;
 }
 

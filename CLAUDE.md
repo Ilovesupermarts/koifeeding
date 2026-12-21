@@ -62,6 +62,7 @@ src/
 ├── audio/
 │   └── PondAudio.ts             # Zero-asset procedural Web Audio (ambient water hush, fountain trickle, rain patter, garden wind, distant thunder, pellet plips, koi gulps)
 ├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (top-left location/weather badge, fade-away hint, sound toggle, live/custom timing & weather & count popover)
+├── ui/StatusBarTint.ts          # Tints the phone's status bar (`theme-color`) to match the water along the top edge, sampled asynchronously from the drawn frame
 └── styles/main.css              # Mobile-first safe-area CSS, touch-action locks, matte dark-glass HUD & location badge
 ```
 
@@ -150,7 +151,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 ## Conventions
 
 - TypeScript strict mode (`noUnusedLocals`, `noUnusedParameters`) must pass via `npm run typecheck`.
-- **Never call the Fullscreen API** (`requestFullscreen`): the browser then shows its own "to exit full screen…" notice, which a page cannot suppress. Full screen comes only from the manifest (`display: 'fullscreen'`) when the app is installed.
+- **No full-screen modes:** never call the Fullscreen API (`requestFullscreen`; the browser then shows its own "to exit full screen…" notice) and keep the manifest at `display: 'standalone'` (in `'fullscreen'` Chrome on Android leaves the camera-cutout strip as a black bar). A page can neither suppress the notice nor colour the bar. `StatusBarTint` alone writes `<meta name="theme-color">`.
 - Centralize magic numbers and visual tuning palettes in `src/config/pondConfig.ts`.
 - See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for detailed subsystem behavior, AI state transitions, and shader uniform tables.
 

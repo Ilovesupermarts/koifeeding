@@ -22,6 +22,7 @@ import type {
   PondBounds,
   WeatherCondition,
 } from '../types/pond';
+import { StatusBarTint } from '../ui/StatusBarTint';
 import { createSeamlessNoiseTexture } from '../utils/noiseTexture';
 import { RippleSimulation } from '../water/RippleSimulation';
 import { WaterSurface } from '../water/WaterSurface';
@@ -139,13 +140,12 @@ export class PondEngine {
   private targetAtmosphereInputs: AtmosphereInputs;
   private targetAtmosphere: AtmosphereState;
   private readonly atmosphereBlender: AtmosphereBlender;
+  private readonly statusBarTint: StatusBarTint;
   private timeTransitionMode: TimeTransitionMode = 'preset';
   private lastLiveClockCheck = 0;
   private lastAudioSyncTime = -1;
   private lastAudioRain = -1;
   private lastAudioWind = -1;
-  private lastThemeSyncTime = -1;
-  private lastThemeHex = -1;
   private readonly envListeners = new Set<(snapshot: PondEnvironmentSnapshot) => void>();
 
   private rafId = 0;
@@ -410,7 +410,6 @@ export class PondEngine {
       this.targetAtmosphere.windDirZ,
     );
     this.audio.setWeather(this.targetAtmosphere.rainStrength, this.targetAtmosphere.windStrength);
-    this.syncThemeColor(this.targetAtmosphere.backgroundColor);
 
     // Compose Underwater Scene (Pass 1)
     this.underwaterScene.add(this.pondBed.group);
@@ -448,6 +447,7 @@ export class PondEngine {
       0.52,
       supportsHalfFloat ? 1.04 : 0.88,
     );
+    this.statusBarTint = new StatusBarTint(this.renderer);
     this.outputPass = new OutputPass();
     // RenderPass and bloom draw in place (needsSwap = false) and OutputPass draws to the canvas,
     // so a swap after it only alternated the composer's two HDR buffers frame to frame. Without
@@ -643,6 +643,7 @@ export class PondEngine {
     this.audio.dispose();
     this.bloomPass.dispose();
     this.outputPass.dispose();
+    this.statusBarTint.dispose();
     this.composer.dispose();
     this.underwaterTarget.dispose();
     this.renderer.dispose();
@@ -1168,14 +1169,6 @@ export class PondEngine {
       this.lastAudioWind = atm.windStrength;
       this.audio.setWeather(atm.rainStrength, atm.windStrength, 0.22);
     }
-    if (
-      this.elapsedTime - this.lastThemeSyncTime >= 0.2 &&
-      atm.backgroundColor !== this.lastThemeHex
-    ) {
-      this.lastThemeSyncTime = this.elapsedTime;
-      this.lastThemeHex = atm.backgroundColor;
-      this.syncThemeColor(atm.backgroundColor);
-    }
 
     // 2. Step corner Japanese fountain (pouring stream, droplets, continuous splash ripples & bubbles).
     const koiPositions = this.koiSystem.getActivePositions();
@@ -1370,6 +1363,7 @@ export class PondEngine {
 
     // Pass 2: Render surface scene -> selective HDR diamond-glitter & lamp-glow bloom -> ACES Filmic sRGB output.
     this.composer.render();
+    this.statusBarTint.update(this.elapsedTime);
   }
 
   // =========================================================================
@@ -1426,13 +1420,6 @@ export class PondEngine {
       if (this.underwaterPointLights[i]) {
         this.underwaterPointLights[i].position.set(wx, lampY, wz);
       }
-    }
-  }
-
-  private syncThemeColor(backgroundHex: number): void {
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute('content', `#${backgroundHex.toString(16).padStart(6, '0')}`);
     }
   }
 
