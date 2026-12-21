@@ -527,7 +527,13 @@ export class JapaneseFountain {
           if (distFromCore > 0.18 && Math.random() < 0.22) {
             const wx = this.anchorX + Math.cos(this.yaw) * d.x + Math.sin(this.yaw) * d.z;
             const wz = this.anchorZ - Math.sin(this.yaw) * d.x + Math.cos(this.yaw) * d.z;
-            callbacks.onSplashPulse(wx, wz, 0.54, 0.048, true);
+            callbacks.onSplashPulse(
+              wx,
+              wz,
+              POND_CONFIG.fountain.dropletSplashSize,
+              POND_CONFIG.fountain.dropletSplashStrength,
+              true,
+            );
           }
         }
         this.respawnDroplet(d);
