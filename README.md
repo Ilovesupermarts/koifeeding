@@ -32,7 +32,7 @@ npm install
 npm run dev
 ```
 
-Open the local URL on your phone (same Wi-Fi network) or desktop browser, and tap **"Add to Home Screen"** to install as an offline PWA without browser bars. The phone's status bar is tinted to match the water.
+Open the local URL on your phone (same Wi-Fi network) or desktop browser, and tap **"Add to Home Screen"** to install as a full-screen offline PWA (the installed app hides the status bar and navigation buttons; in a browser tab the browser's own bars stay).
 
 ## Scripts
 
