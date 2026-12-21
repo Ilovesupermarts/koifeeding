@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { AtmosphereState, PondBounds } from '../types/pond';
+import { NIGHT_LIGHTING_GLSL } from '../utils/nightLightingGlsl';
 
 export interface WeatherEffectCallbacks {
   /**
@@ -64,9 +65,7 @@ const RAINDROP_FRAGMENT = /* glsl */ `
   uniform vec3 uSkyColor;
   uniform vec3 uSunColor;
   uniform float uLightningFlash;
-  uniform float uUnderwaterLightIntensity;
-  uniform vec3 uUnderwaterLightColor;
-  uniform vec3 uUnderwaterLightPos[3];
+  ${NIGHT_LIGHTING_GLSL}
   uniform float uStreakOpacity;
 
   varying vec2 vUv;
@@ -85,15 +84,15 @@ const RAINDROP_FRAGMENT = /* glsl */ `
     vec3 dropColor = mix(uSkyColor * 0.92, vec3(0.92, 0.97, 1.0), 0.45 + bead * 0.35);
     dropColor += uSunColor * (0.18 + bead * 0.28);
 
-    // Evening & night: falling drops catch warm golden upward illumination as they near the lit pond!
+    // Evening & night: falling drops catch the designed pond lighting as they near the lit water.
     if (uUnderwaterLightIntensity > 0.005) {
       float nearWater = smoothstep(2.6, 0.0, vWorldPos.y);
       float lampGlow = 0.0;
-      for (int i = 0; i < 3; i++) {
+      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
         vec2 d = vWorldPos.xz - uUnderwaterLightPos[i].xz;
         lampGlow += 1.0 / (0.85 + dot(d, d) * 0.42);
       }
-      dropColor += uUnderwaterLightColor * uUnderwaterLightIntensity * nearWater * (0.28 + lampGlow * 0.45);
+      dropColor += uUnderwaterLightColor * uUnderwaterLightIntensity * nearWater * (0.28 + lampGlow * 0.45 * 3.0 / float(NIGHT_LIGHT_COUNT));
     }
 
     dropColor += vec3(0.75, 0.86, 1.08) * uLightningFlash * 0.85;
@@ -131,9 +130,7 @@ const CROWN_FRAGMENT = /* glsl */ `
   uniform vec3 uSkyColor;
   uniform vec3 uSunColor;
   uniform float uLightningFlash;
-  uniform float uUnderwaterLightIntensity;
-  uniform vec3 uUnderwaterLightColor;
-  uniform vec3 uUnderwaterLightPos[3];
+  ${NIGHT_LIGHTING_GLSL}
 
   varying vec2 vUv;
   varying float vProgress;
@@ -160,11 +157,11 @@ const CROWN_FRAGMENT = /* glsl */ `
     vec3 col = mix(uSkyColor * 0.96, vec3(0.94, 0.98, 1.0), 0.50) + uSunColor * 0.16;
     if (uUnderwaterLightIntensity > 0.005) {
       float lamp = 0.0;
-      for (int i = 0; i < 3; i++) {
+      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
         vec2 d = vWorldPos.xz - uUnderwaterLightPos[i].xz;
         lamp += 1.0 / (0.9 + dot(d, d) * 0.45);
       }
-      col += uUnderwaterLightColor * uUnderwaterLightIntensity * (0.24 + lamp * 0.40);
+      col += uUnderwaterLightColor * uUnderwaterLightIntensity * (0.24 + lamp * 0.40 * 3.0 / float(NIGHT_LIGHT_COUNT));
     }
     col += vec3(0.75, 0.86, 1.08) * uLightningFlash * 0.75;
 
@@ -195,9 +192,7 @@ const MIST_FRAGMENT = /* glsl */ `
   uniform vec3 uSkyColor;
   uniform vec3 uSunColor;
   uniform float uLightningFlash;
-  uniform float uUnderwaterLightIntensity;
-  uniform vec3 uUnderwaterLightColor;
-  uniform vec3 uUnderwaterLightPos[3];
+  ${NIGHT_LIGHTING_GLSL}
 
   varying vec2 vUv;
   varying vec3 vWorldPos;
@@ -240,14 +235,14 @@ const MIST_FRAGMENT = /* glsl */ `
     mistColor = mix(mistColor, mix(uSkyColor, vec3(0.72, 0.76, 0.80), 0.5), hazeAlpha / max(alpha, 0.001) * 0.6);
     mistColor += uSunColor * 0.08;
 
-    // Warm underwater pond lights illuminate low-lying evening/night mist softly from underneath!
+    // The perimeter night lighting softly illuminates low-lying evening/night mist from below.
     if (uUnderwaterLightIntensity > 0.005) {
       float lamp = 0.0;
-      for (int i = 0; i < 3; i++) {
+      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
         vec2 d = vWorldPos.xz - uUnderwaterLightPos[i].xz;
         lamp += 1.0 / (1.0 + dot(d, d) * 0.36);
       }
-      mistColor += uUnderwaterLightColor * uUnderwaterLightIntensity * (0.18 + lamp * 0.34);
+      mistColor += uUnderwaterLightColor * uUnderwaterLightIntensity * (0.18 + lamp * 0.34 * 3.0 / float(NIGHT_LIGHT_COUNT));
     }
 
     mistColor += vec3(0.68, 0.82, 1.05) * uLightningFlash * 0.55;

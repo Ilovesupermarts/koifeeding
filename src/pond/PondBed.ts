@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { MoodPreset } from '../types/pond';
+import { NIGHT_LIGHTING_GLSL, glslFloat as f } from '../utils/nightLightingGlsl';
+
+const NL = POND_CONFIG.nightLighting;
 
 const BED_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -38,9 +41,7 @@ const BED_FRAGMENT = /* glsl */ `
   uniform float uCloudShadowStrength;
   uniform vec2 uCloudOffset;
   uniform float uLightningFlash;
-  uniform float uUnderwaterLightIntensity;
-  uniform vec3 uUnderwaterLightColor;
-  uniform vec3 uUnderwaterLightPos[3];
+  ${NIGHT_LIGHTING_GLSL}
 
   varying vec2 vUv;
   varying vec3 vWorldPos;
@@ -244,28 +245,32 @@ const BED_FRAGMENT = /* glsl */ `
     float lightMask = (1.0 - bankShade * 0.45) * cloudSunMask;
     vec3 totalCaustic = (ambientCaustic * 0.15 + liveCaustic * 0.85) * uSunColor * uCausticStrength * lightMask;
 
-    // 4. Evening & night submerged pond lamps illuminating localized pools of pebbles & water from below!
-    vec3 underwaterGlow = vec3(0.0);
+    // 4. Designed evening/night lighting (POND_CONFIG.nightLighting): the recessed perimeter
+    //    fixtures graze the stones near the walls in soft overlapping scallops that fade toward
+    //    the middle, and a faint overhead key keeps the bed readable but dark, so the lit koi
+    //    stand out against it. Stones show their own dry greys and sands, not an amber cast.
+    vec3 nightLight = vec3(0.0);
     if (uUnderwaterLightIntensity > 0.005) {
-      for (int i = 0; i < 3; i++) {
-        vec2 d = vWorldPos.xz - uUnderwaterLightPos[i].xz;
-        float distSq = dot(d, d);
-        // Intimate, localized warm light pools that preserve the serene deep midnight-teal pond mood.
-        float widePool = exp(-distSq * 0.42);
-        float softWash = exp(-distSq * 0.14) * 0.22;
-        float lampCore = exp(-distSq * 6.5);
-        float pebbleRel = 0.68 + 0.48 * domeLit;
-        vec3 deepWarm = mix(uUnderwaterLightColor * 0.82, uShallowColor * 1.45, 0.38);
-        underwaterGlow += deepWarm * (widePool * 0.20 + softWash * 0.14) * (0.76 + 0.34 * c2G) * pebbleRel
-                        + uUnderwaterLightColor * lampCore * 0.52;
+      vec3 stoneAlbedo = mix(mineralWarm * 0.85, rawStone * domeLit, pebbleBlend);
+      vec3 wash = vec3(0.0);
+      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
+        vec3 toLamp;
+        vec3 beam = nightFixtureBeam(vWorldPos, uUnderwaterLightPos[i], toLamp);
+        // Grazing incidence (squared) and a second falloff keep each fixture's light to a soft
+        // scallop on the stones near its wall.
+        float incidence = max(toLamp.y, 0.0);
+        wash += beam * beam.g * incidence * incidence * 2.0;
       }
-      underwaterGlow *= uUnderwaterLightIntensity;
+      // Surface ripples focus the overhead key into faint moving caustic lines on the stones.
+      float keyFill = ${f(NL.bedKeyFill)} * normalize(NIGHT_KEY_DIR).y * (1.0 + liveCaustic.g * 1.4) * liveDim;
+      nightLight = stoneAlbedo * uUnderwaterLightColor
+                 * (wash * ${f(NL.bedWashGain)} + keyFill) * uUnderwaterLightIntensity;
     }
 
     // Subtle cool blue-white storm illumination across the riverbed during lightning flashes.
     vec3 lightningBed = vec3(0.45, 0.62, 0.82) * uLightningFlash * (0.12 + 0.18 * liveCaustic.g);
 
-    gl_FragColor = vec4(floorColor * liveDim + totalCaustic + underwaterGlow + lightningBed, 1.0);
+    gl_FragColor = vec4(floorColor * liveDim + totalCaustic + nightLight + lightningBed, 1.0);
   }
 `;
 
@@ -273,7 +278,7 @@ const BED_FRAGMENT = /* glsl */ `
  * Serene, sun-dappled Japanese spring garden pond bed.
  * Combines a multi-scale procedural river-stone & mineral-sand shader with dappled chromatic
  * Voronoi sunlight caustics, LIVE ripple-projected surface caustics, drifting cloud shadows,
- * evening/night submerged pond uplights, and organic submerged perimeter garden stones.
+ * the designed perimeter night-lighting wash, and organic submerged perimeter garden stones.
  */
 export class PondBed {
   public readonly group = new THREE.Group();
@@ -332,7 +337,7 @@ export class PondBed {
         uCloudOffset: { value: sharedCloudOffset },
         uLightningFlash: { value: 0.0 },
         uUnderwaterLightIntensity: { value: 0.0 },
-        uUnderwaterLightColor: { value: new THREE.Color(0xffb85e) },
+        uUnderwaterLightColor: { value: new THREE.Color(POND_CONFIG.nightLighting.colorDusk) },
         uUnderwaterLightPos: { value: underwaterLightPositions },
       },
     });

@@ -442,8 +442,8 @@ const tmpBg = new THREE.Color();
 const tmpTint = new THREE.Color();
 const tmpGray = new THREE.Color();
 const tmpUnderwaterCol = new THREE.Color();
-const UNDERWATER_DUSK_COL = new THREE.Color(0xffb357);
-const UNDERWATER_NIGHT_COL = new THREE.Color(0xffc67c);
+const UNDERWATER_DUSK_COL = new THREE.Color(POND_CONFIG.nightLighting.colorDusk);
+const UNDERWATER_NIGHT_COL = new THREE.Color(POND_CONFIG.nightLighting.colorNight);
 
 export interface AtmosphereInputs {
   /** Local decimal hours in [0, 24). */
@@ -659,7 +659,7 @@ function evaluateInto(
     1,
   );
 
-  // Underwater illumination turns on automatically through sunset -> evening -> night,
+  // Designed night lighting turns on automatically through sunset -> evening -> night,
   // and gains a little extra presence on very dark stormy evenings!
   const baseUnderwaterLight = THREE.MathUtils.lerp(a.underwaterLight, b.underwaterLight, t);
   const stormEveningBoost = w.thunderStrength * 0.18 * (0.25 + 0.75 * nightFactor);
@@ -669,7 +669,8 @@ function evaluateInto(
     1.22,
   );
 
-  // Warm golden-amber lantern tone at dusk, gliding smoothly to warm ivory-gold in deep night.
+  // Warm-white at dusk gliding to a colour-true neutral white in deep night, so koi reds,
+  // golds and whites read as they do by day (amber light would muddy whites and blues).
   const lampWarmShift = smoothstep(0.42, 0.92, nightFactor);
   const underwaterLightColor = tmpUnderwaterCol
     .copy(UNDERWATER_DUSK_COL)
@@ -821,7 +822,7 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
     windDirZ: 0.707,
     thunderStrength: 0,
     underwaterLightIntensity: 0,
-    underwaterLightColor: 0xffb357,
+    underwaterLightColor: POND_CONFIG.nightLighting.colorDusk,
     ambientLightColor: 0xcde6e4,
     ambientLightIntensity: 0.94,
     sunLightIntensity: 1.38,
@@ -838,7 +839,7 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
  *   twilight so glare direction and shadow offsets never jump.
  * - Weather conditions shape glare roughness, cloud shadows, sky tone, rain strength, mist veil,
  *   wind chop, and lightning energy.
- * - Evening and night smoothly activate warm underwater pond illumination shining up from the bed.
+ * - Evening and night smoothly switch on the designed koi-show lighting (`POND_CONFIG.nightLighting`).
  */
 export function evaluateAtmosphere(inputs: AtmosphereInputs): AtmosphereState {
   buildWeatherTarget(inputs, tmpInstantWeather);
@@ -920,7 +921,7 @@ function stepDampedAngle(
  * Zero-allocation critically damped continuous transition engine for pond time & weather.
  *
  * - Switching time presets glides the solar hour along the shortest 24h arc (e.g. Midday -> Night
- *   breathes naturally through golden Sunset & Evening underwater lamps waking up) with zero jerk
+ *   breathes naturally through golden Sunset & the Evening night lighting switching on) with zero jerk
  *   and seamless mid-flight retargeting when clicking rapidly.
  * - Switching weather stages clouds/glare/sky slightly ahead of rainfall & mist so storms gather
  *   and clear organically across every synchronized subsystem (shaders, lights, shadows, audio).

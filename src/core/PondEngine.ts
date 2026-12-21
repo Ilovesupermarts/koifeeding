@@ -68,13 +68,13 @@ export interface PondEngineCallbacks {
 /**
  * Top-level Three.js orchestrator for the meditative top-down koi pond PWA.
  *
- * Rendering pipeline (Linear HDR 2-pass + selective glitter & underwater-lamp bloom):
+ * Rendering pipeline (Linear HDR 2-pass + selective glitter & night-lighting bloom):
  * 1. `underwaterScene` -> offscreen HDR `underwaterTarget`
- *    (PondBed + live ripple caustics + submerged evening/night pond uplights + submerged boulders +
+ *    (PondBed + live ripple caustics + perimeter night-lighting wash + submerged boulders +
  *     fountain footings/shadows + foliage shadows + koi + koi shadows)
  * 2. `surfaceScene` -> HDR `EffectComposer` (`RenderPass` -> `UnrealBloomPass` -> `OutputPass`)
  *    (WaterSurface refracting `underwaterTarget` with `RippleSimulation` + time/weather glare +
- *     underwater lamp up-glow + floating Pellets + Lily Pads & Autumn Leaves + Japanese bamboo
+ *     lit-wall water glow + floating Pellets + Lily Pads & Autumn Leaves + Japanese bamboo
  *     fountain + surface Bubbles + WeatherEffects rain/crowns/mist, tone-mapped via ACES Filmic)
  */
 export class PondEngine {
@@ -93,11 +93,11 @@ export class PondEngine {
   private readonly underwaterSun: THREE.DirectionalLight;
   private readonly surfaceAmbient: THREE.AmbientLight;
   private readonly surfaceSun: THREE.DirectionalLight;
-  /** Shared world-space coordinates for the 3 submerged evening/night pond uplights. */
+  /** Shared world positions of the recessed perimeter night-lighting fixtures (`POND_CONFIG.nightLighting`). */
   private readonly underwaterLightPositions: THREE.Vector3[];
-  /** Warm upward-bounce point lights illuminating above-water foliage, stones, and bamboo at night. */
+  /** Point lights at each fixture lighting above-water foliage, stones, and bamboo at night. */
   private readonly surfaceUpLights: THREE.PointLight[] = [];
-  /** Warm submerged point lights illuminating underwater perimeter boulders & stone footings. */
+  /** Submerged point lights at each fixture lighting underwater perimeter boulders & stone footings. */
   private readonly underwaterPointLights: THREE.PointLight[] = [];
 
   private readonly ripples: RippleSimulation;
@@ -249,8 +249,8 @@ export class PondEngine {
     this.waterSpanX = this.bounds.halfWidth * 2.15;
     this.waterSpanZ = this.bounds.halfHeight * 2.15;
 
-    // Shared 3 submerged evening/night pond uplight coordinates.
-    this.underwaterLightPositions = POND_CONFIG.weather.underwaterLightAnchors.map(
+    // Shared world positions of the recessed perimeter night-lighting fixtures.
+    this.underwaterLightPositions = POND_CONFIG.nightLighting.fixtureAnchors.map(
       () => new THREE.Vector3(),
     );
     this.syncUnderwaterLightPositions();
@@ -302,7 +302,8 @@ export class PondEngine {
     this.surfaceSun.position.set(...this.targetAtmosphere.sunDirection).multiplyScalar(10);
     this.surfaceScene.add(this.surfaceAmbient, this.surfaceSun);
 
-    // Evening/night warm upward illumination lights from under the water onto foliage, stones & bamboo.
+    // Evening/night perimeter fixtures also light the foliage, stones & bamboo above the water
+    // (surface scene) and the submerged boulders and stone footings (underwater scene).
     for (let i = 0; i < this.underwaterLightPositions.length; i++) {
       const pos = this.underwaterLightPositions[i];
       const upLight = new THREE.PointLight(
@@ -311,7 +312,7 @@ export class PondEngine {
         8.5,
         1.4,
       );
-      upLight.position.set(pos.x, 0.55, pos.z);
+      upLight.position.set(pos.x, 0.35, pos.z);
       this.surfaceScene.add(upLight);
       this.surfaceUpLights.push(upLight);
 
@@ -321,7 +322,7 @@ export class PondEngine {
         7.5,
         1.5,
       );
-      subLight.position.set(pos.x, -POND_CONFIG.bedDepth + 0.5, pos.z);
+      subLight.position.copy(pos);
       this.underwaterScene.add(subLight);
       this.underwaterPointLights.push(subLight);
     }
@@ -1123,13 +1124,15 @@ export class PondEngine {
     this.renderer.toneMappingExposure = atm.exposure;
     this.bloomPass.strength = atm.bloomStrength;
 
-    // Warm upward underwater pond lamps gently illuminate above-water foliage & stones at evening/night!
+    // Perimeter night fixtures light above-water foliage & stones and submerged boulders.
+    // Intensities are shared out across the fixtures so the total stays the same.
     this.tmpColor.setHex(atm.underwaterLightColor);
-    const targetUpIntensity = atm.underwaterLightIntensity * 2.35;
-    const targetSubIntensity = atm.underwaterLightIntensity * 3.0;
+    const perFixture = 3 / Math.max(1, this.surfaceUpLights.length);
+    const targetUpIntensity = atm.underwaterLightIntensity * 2.35 * perFixture;
+    const targetSubIntensity = atm.underwaterLightIntensity * 3.0 * perFixture;
     for (let i = 0; i < this.surfaceUpLights.length; i++) {
-      // Gentle living shimmer from ripples above each submerged lamp.
-      const shimmer = 0.92 + 0.08 * Math.sin(this.elapsedTime * 2.1 + i * 2.4);
+      // Faint living shimmer as ripples pass through each beam (steady, like real fixtures).
+      const shimmer = 0.96 + 0.04 * Math.sin(this.elapsedTime * 1.7 + i * 2.4);
       const up = this.surfaceUpLights[i];
       up.color.copy(this.tmpColor);
       up.intensity = targetUpIntensity * shimmer;
@@ -1378,18 +1381,18 @@ export class PondEngine {
   }
 
   private syncUnderwaterLightPositions(): void {
-    const anchors = POND_CONFIG.weather.underwaterLightAnchors;
-    const lampY = -this.bounds.bedDepth + 0.35;
+    const anchors = POND_CONFIG.nightLighting.fixtureAnchors;
+    const lampY = -POND_CONFIG.nightLighting.fixtureDepth;
     for (let i = 0; i < anchors.length; i++) {
       const [ax, az] = anchors[i];
       const wx = ax * this.bounds.halfWidth;
       const wz = az * this.bounds.halfHeight;
       this.underwaterLightPositions[i].set(wx, lampY, wz);
       if (this.surfaceUpLights[i]) {
-        this.surfaceUpLights[i].position.set(wx, 0.55, wz);
+        this.surfaceUpLights[i].position.set(wx, 0.35, wz);
       }
       if (this.underwaterPointLights[i]) {
-        this.underwaterPointLights[i].position.set(wx, -this.bounds.bedDepth + 0.5, wz);
+        this.underwaterPointLights[i].position.set(wx, lampY, wz);
       }
     }
   }

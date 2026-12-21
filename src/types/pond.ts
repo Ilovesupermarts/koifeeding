@@ -115,9 +115,9 @@ export interface AtmosphereState extends MoodPreset {
   readonly windDirZ: number;
   /** Thunderstorm lightning & distant thunder factor (0..1). */
   readonly thunderStrength: number;
-  /** Evening & night upward underwater pond lamp illumination intensity (0..1.25). */
+  /** Evening & night designed pond lighting level (0 by day .. 1.22), `POND_CONFIG.nightLighting`. */
   readonly underwaterLightIntensity: number;
-  /** Warm underwater lamp light hex color. */
+  /** Night lighting colour (warm-white at dusk -> neutral white at night). */
   readonly underwaterLightColor: number;
   /** Scene ambient fill color & intensity for surface/underwater Three.js lights. */
   readonly ambientLightColor: number;
