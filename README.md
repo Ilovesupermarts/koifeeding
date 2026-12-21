@@ -34,6 +34,8 @@ npm run dev
 
 Open the local URL on your phone (same Wi-Fi network) or desktop browser, and tap **"Add to Home Screen"** to install as a full-screen offline PWA (the installed app hides the status bar and navigation buttons; in a browser tab the browser's own bars stay).
 
+**Android phones with a camera cutout:** Chrome leaves a black strip beside the camera by default. To let the pond fill it, with the time and battery drawn on the water, open `chrome://flags/#web-app-short-edges-cutout-mode` in Chrome, choose **Enabled**, and relaunch Chrome.
+
 ## Scripts
 
 - `npm run dev` — Start Vite dev server (`--host` enabled for mobile device testing)

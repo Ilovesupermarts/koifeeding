@@ -7,6 +7,13 @@
   --text-primary: rgba(248, 250, 246, 0.94);
   --text-muted: rgba(218, 234, 232, 0.68);
   --accent-warm: #ebd08c;
+  /* Height kept clear at the top: the camera cutout, or the pond's own time & battery strip. */
+  --safe-top: env(safe-area-inset-top, 0px);
+}
+
+/* Set by PondStatusBar while the pond covers the whole screen, status bar strip included. */
+:root.pond-fills-screen {
+  --safe-top: max(env(safe-area-inset-top, 0px), 28px);
 }
 
 *,
@@ -60,6 +67,50 @@ body {
   border: 0;
 }
 
+/* Time & battery drawn on the water where Android's status bar would be (PondStatusBar). */
+.pond-status {
+  position: fixed;
+  top: 0;
+  left: calc(1.4rem + env(safe-area-inset-left, 0px));
+  right: calc(1.4rem + env(safe-area-inset-right, 0px));
+  height: var(--safe-top);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+  color: rgba(252, 253, 250, 0.96);
+  font-size: 0.86rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  /* No backing plate: a soft shadow alone keeps it legible over white koi and bright water. */
+  filter: drop-shadow(0 0 1.5px rgba(4, 14, 16, 0.85)) drop-shadow(0 1px 4px rgba(4, 14, 16, 0.6));
+}
+
+.pond-status[hidden],
+.pond-status__battery[hidden] {
+  display: none;
+}
+
+.pond-status__battery {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.pond-status__bolt {
+  display: none;
+  fill: #ffffff;
+  stroke: rgba(4, 14, 16, 0.85);
+  stroke-width: 0.9;
+  paint-order: stroke;
+}
+
+.pond-status__battery--charging .pond-status__bolt {
+  display: block;
+}
+
 /* HUD Root sits transparently over pond without intercepting water taps. */
 .hud-root {
   position: fixed;
@@ -71,7 +122,7 @@ body {
 /* Top-left corner Location & Weather frosted-glass badge */
 .hud-location-badge {
   position: absolute;
-  top: calc(0.9rem + env(safe-area-inset-top, 0px));
+  top: calc(0.9rem + var(--safe-top));
   left: calc(0.9rem + env(safe-area-inset-left, 0px));
   max-width: calc(100vw - 8.5rem);
   display: inline-flex;
@@ -257,7 +308,7 @@ body {
   width: min(296px, calc(100vw - 2rem));
   /* Stay clear of the top-left badge (it toggles the panel too) and the safe areas. */
   max-height: calc(
-    100dvh - 4.2rem - 3.4rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+    100dvh - 4.2rem - 3.4rem - var(--safe-top) - env(safe-area-inset-bottom, 0px)
   );
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -285,7 +336,7 @@ body {
       calc(100vw - 2rem - 92px - 0.6rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))
     );
     max-height: calc(
-      100dvh - 1rem - 3.4rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+      100dvh - 1rem - 3.4rem - var(--safe-top) - env(safe-area-inset-bottom, 0px)
     );
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

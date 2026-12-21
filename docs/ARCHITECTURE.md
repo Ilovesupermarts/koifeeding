@@ -192,6 +192,11 @@ All tuning lives in `POND_CONFIG.foliage.falling`.
   - Badge: the place name never shrinks (up to `112px`); the weather label truncates first on narrow screens.
 - Full screen (no status/navigation bars) comes only from the manifest's `display: 'fullscreen'` when the app is installed. The Fullscreen API is never called: it makes the browser show its own "to exit full screen…" notice, which a page cannot suppress. In a browser tab the browser's bars stay visible.
 
+### `PondStatusBar` (`src/ui/PondStatusBar.ts`)
+- `new PondStatusBar()` (mounted by `main.ts`), `dispose()`. Draws the phone's real time (locale 12/24 h style, no AM/PM, repainted just after each minute, paused while hidden) and battery level/charging bolt (`navigator.getBattery`, left out where unsupported) over the water. No plate behind it and no pointer events: taps there still feed.
+- **Why:** with manifest `display: 'fullscreen'` Chrome on Android hides all system bars, clock included, and by default leaves the camera-cutout strip as a black bar outside the page. Only Chrome's flag `chrome://flags/#web-app-short-edges-cutout-mode` (off by default, Chromium issue 407420295) lets the page cover it. A web app can't have Android's own transparent status bar together with a hidden navigation bar.
+- **Shown only when** `(display-mode: fullscreen)` matches **and** `innerHeight` reaches `screen.height` (with the black strip the page is shorter). It then sets `:root.pond-fills-screen`, which raises `--safe-top` to at least `28px`; the badge and settings panel are placed with `--safe-top`.
+
 ---
 
 ## 3. Extending the App (Common Tasks)
