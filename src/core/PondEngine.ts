@@ -4,16 +4,34 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { PondAudio } from '../audio/PondAudio';
-import { MOOD_PRESETS, POND_CONFIG } from '../config/pondConfig';
+import { POND_CONFIG } from '../config/pondConfig';
 import { BubbleSystem } from '../effects/BubbleSystem';
 import { PondFoliage } from '../foliage/PondFoliage';
 import { PelletSystem } from '../food/PelletSystem';
 import { JapaneseFountain } from '../fountain/JapaneseFountain';
 import { KoiSystem } from '../koi/KoiSystem';
 import { PondBed } from '../pond/PondBed';
-import type { MoodId, MoodPreset, PondBounds } from '../types/pond';
+import type {
+  AtmosphereState,
+  EnvironmentSettings,
+  LiveLocationWeather,
+  MoodId,
+  PondBounds,
+  WeatherCondition,
+} from '../types/pond';
 import { RippleSimulation } from '../water/RippleSimulation';
 import { WaterSurface } from '../water/WaterSurface';
+import { evaluateAtmosphere, moodIdToEnvironment } from '../weather/PondAtmosphere';
+import { WeatherEffects } from '../weather/WeatherEffects';
+import { getLocalDecimalHours, WeatherService } from '../weather/WeatherService';
+
+const ENV_STORAGE_KEY = 'koi-pond:environment-v1';
+
+export interface PondEnvironmentSnapshot {
+  readonly settings: EnvironmentSettings;
+  readonly live: LiveLocationWeather;
+  readonly atmosphere: AtmosphereState;
+}
 
 export interface PondEngineCallbacks {
   onFirstInteract?: () => void;
@@ -22,12 +40,14 @@ export interface PondEngineCallbacks {
 /**
  * Top-level Three.js orchestrator for the meditative top-down koi pond PWA.
  *
- * Rendering pipeline (Linear HDR 2-pass + selective glitter bloom):
+ * Rendering pipeline (Linear HDR 2-pass + selective glitter & underwater-lamp bloom):
  * 1. `underwaterScene` -> offscreen HDR `underwaterTarget`
- *    (PondBed + live ripple caustics + submerged boulders + fountain footings/shadows + foliage shadows + koi + koi shadows)
+ *    (PondBed + live ripple caustics + submerged evening/night pond uplights + submerged boulders +
+ *     fountain footings/shadows + foliage shadows + koi + koi shadows)
  * 2. `surfaceScene` -> HDR `EffectComposer` (`RenderPass` -> `UnrealBloomPass` -> `OutputPass`)
- *    (WaterSurface refracting `underwaterTarget` with `RippleSimulation` + HDR diamond glitter +
- *     floating Pellets + Lily Pads & Autumn Leaves + Japanese bamboo fountain + surface Bubbles, tone-mapped via ACES Filmic)
+ *    (WaterSurface refracting `underwaterTarget` with `RippleSimulation` + time/weather glare +
+ *     underwater lamp up-glow + floating Pellets + Lily Pads & Autumn Leaves + Japanese bamboo
+ *     fountain + surface Bubbles + WeatherEffects rain/crowns/mist, tone-mapped via ACES Filmic)
  */
 export class PondEngine {
   private readonly container: HTMLElement;
@@ -45,6 +65,12 @@ export class PondEngine {
   private readonly underwaterSun: THREE.DirectionalLight;
   private readonly surfaceAmbient: THREE.AmbientLight;
   private readonly surfaceSun: THREE.DirectionalLight;
+  /** Shared world-space coordinates for the 3 submerged evening/night pond uplights. */
+  private readonly underwaterLightPositions: THREE.Vector3[];
+  /** Warm upward-bounce point lights illuminating above-water foliage, stones, and bamboo at night. */
+  private readonly surfaceUpLights: THREE.PointLight[] = [];
+  /** Warm submerged point lights illuminating underwater perimeter boulders & stone footings. */
+  private readonly underwaterPointLights: THREE.PointLight[] = [];
 
   private readonly ripples: RippleSimulation;
   private readonly pondBed: PondBed;
@@ -54,18 +80,26 @@ export class PondEngine {
   private readonly foliage: PondFoliage;
   private readonly fountain: JapaneseFountain;
   private readonly bubbles: BubbleSystem;
+  private readonly weatherEffects: WeatherEffects;
+  private readonly weatherService: WeatherService;
+  private readonly unsubscribeWeather: () => void;
   private readonly audio: PondAudio;
 
   private readonly raycaster = new THREE.Raycaster();
   private readonly waterPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private readonly pointerNdc = new THREE.Vector2();
   private readonly hitPoint = new THREE.Vector3();
+  private readonly tmpColor = new THREE.Color();
+  private readonly tmpSunPos = new THREE.Vector3();
 
   private bounds: PondBounds;
   private waterSpanX: number;
   private waterSpanZ: number;
-  private activeMoodId: MoodId = 'morning';
-  private targetMood: MoodPreset = MOOD_PRESETS.morning;
+  private envSettings: EnvironmentSettings;
+  private liveWeather: LiveLocationWeather;
+  private targetAtmosphere: AtmosphereState;
+  private lastLiveClockCheck = 0;
+  private readonly envListeners = new Set<(snapshot: PondEnvironmentSnapshot) => void>();
 
   private rafId = 0;
   private lastTimestamp = 0;
@@ -96,6 +130,11 @@ export class PondEngine {
     this.container = container;
     this.callbacks = callbacks;
 
+    this.weatherService = new WeatherService();
+    this.liveWeather = this.weatherService.current;
+    this.envSettings = this.loadEnvironmentSettings();
+    this.targetAtmosphere = this.computeAtmosphere();
+
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
 
@@ -108,7 +147,7 @@ export class PondEngine {
     this.renderer.setSize(width, height, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = this.targetMood.exposure;
+    this.renderer.toneMappingExposure = this.targetAtmosphere.exposure;
 
     const canvas = this.renderer.domElement;
     canvas.className = 'pond-canvas';
@@ -129,6 +168,12 @@ export class PondEngine {
     this.waterSpanX = this.bounds.halfWidth * 2.15;
     this.waterSpanZ = this.bounds.halfHeight * 2.15;
 
+    // Shared 3 submerged evening/night pond uplight coordinates.
+    this.underwaterLightPositions = POND_CONFIG.weather.underwaterLightAnchors.map(
+      () => new THREE.Vector3(),
+    );
+    this.syncUnderwaterLightPositions();
+
     // Initialize ripple solver first so we know whether HalfFloat FBOs are supported on this GPU.
     this.ripples = new RippleSimulation(this.renderer, this.waterSpanX, this.waterSpanZ);
     const supportsHalfFloat = !this.ripples.isEncoded;
@@ -147,16 +192,52 @@ export class PondEngine {
     });
 
     // Lighting for underwater boulders & surface botanical props.
-    this.underwaterAmbient = new THREE.AmbientLight(0xb2dcd8, 0.88);
-    this.underwaterSun = new THREE.DirectionalLight(this.targetMood.sunColor, 1.15);
-    this.underwaterSun.position.set(...this.targetMood.sunDirection).multiplyScalar(10);
+    this.underwaterAmbient = new THREE.AmbientLight(
+      this.targetAtmosphere.ambientLightColor,
+      this.targetAtmosphere.ambientLightIntensity * 0.92,
+    );
+    this.underwaterSun = new THREE.DirectionalLight(
+      this.targetAtmosphere.sunColor,
+      this.targetAtmosphere.sunLightIntensity * 0.84,
+    );
+    this.underwaterSun.position.set(...this.targetAtmosphere.sunDirection).multiplyScalar(10);
     this.underwaterScene.add(this.underwaterAmbient, this.underwaterSun);
-    this.underwaterScene.background = new THREE.Color(this.targetMood.backgroundColor);
+    this.underwaterScene.background = new THREE.Color(this.targetAtmosphere.backgroundColor);
 
-    this.surfaceAmbient = new THREE.AmbientLight(0xd6ecec, 0.96);
-    this.surfaceSun = new THREE.DirectionalLight(this.targetMood.sunColor, 1.38);
-    this.surfaceSun.position.set(...this.targetMood.sunDirection).multiplyScalar(10);
+    this.surfaceAmbient = new THREE.AmbientLight(
+      this.targetAtmosphere.ambientLightColor,
+      this.targetAtmosphere.ambientLightIntensity,
+    );
+    this.surfaceSun = new THREE.DirectionalLight(
+      this.targetAtmosphere.sunColor,
+      this.targetAtmosphere.sunLightIntensity,
+    );
+    this.surfaceSun.position.set(...this.targetAtmosphere.sunDirection).multiplyScalar(10);
     this.surfaceScene.add(this.surfaceAmbient, this.surfaceSun);
+
+    // Evening/night warm upward illumination lights from under the water onto foliage, stones & bamboo.
+    for (let i = 0; i < this.underwaterLightPositions.length; i++) {
+      const pos = this.underwaterLightPositions[i];
+      const upLight = new THREE.PointLight(
+        this.targetAtmosphere.underwaterLightColor,
+        this.targetAtmosphere.underwaterLightIntensity * 2.1,
+        8.5,
+        1.4,
+      );
+      upLight.position.set(pos.x, 0.55, pos.z);
+      this.surfaceScene.add(upLight);
+      this.surfaceUpLights.push(upLight);
+
+      const subLight = new THREE.PointLight(
+        this.targetAtmosphere.underwaterLightColor,
+        this.targetAtmosphere.underwaterLightIntensity * 2.8,
+        7.5,
+        1.5,
+      );
+      subLight.position.set(pos.x, -POND_CONFIG.bedDepth + 0.5, pos.z);
+      this.underwaterScene.add(subLight);
+      this.underwaterPointLights.push(subLight);
+    }
 
     // Subsystems
     this.pondBed = new PondBed(
@@ -167,13 +248,25 @@ export class PondEngine {
       this.ripples.texture,
       this.ripples.texelSize,
       this.ripples.isEncoded,
-      this.targetMood,
+      this.targetAtmosphere,
+      this.underwaterLightPositions,
     );
-    this.koiSystem = new KoiSystem(this.bounds, this.targetMood, POND_CONFIG.koi.defaultCount);
-    this.foliage = new PondFoliage(this.bounds, this.targetMood);
-    this.fountain = new JapaneseFountain(this.bounds, this.targetMood);
-    this.pellets = new PelletSystem(this.targetMood);
+    this.koiSystem = new KoiSystem(
+      this.bounds,
+      this.targetAtmosphere,
+      POND_CONFIG.koi.defaultCount,
+      this.underwaterLightPositions,
+    );
+    this.foliage = new PondFoliage(this.bounds, this.targetAtmosphere);
+    this.fountain = new JapaneseFountain(this.bounds, this.targetAtmosphere);
+    this.pellets = new PelletSystem(this.targetAtmosphere);
     this.bubbles = new BubbleSystem();
+    this.weatherEffects = new WeatherEffects(
+      this.waterSpanX,
+      this.waterSpanZ,
+      this.targetAtmosphere,
+      this.underwaterLightPositions,
+    );
     this.audio = new PondAudio();
 
     this.waterSurface = new WaterSurface(
@@ -183,8 +276,27 @@ export class PondEngine {
       this.ripples.texture,
       this.ripples.texelSize,
       this.ripples.isEncoded,
-      this.targetMood,
+      this.targetAtmosphere,
+      this.underwaterLightPositions,
     );
+
+    // Apply initial continuous atmosphere immediately (zero startup flash).
+    this.pondBed.applyMood(this.targetAtmosphere, 1);
+    this.koiSystem.applyMood(this.targetAtmosphere, 1);
+    this.waterSurface.applyMood(this.targetAtmosphere, 1);
+    this.fountain.applyMood(this.targetAtmosphere, 1);
+    this.foliage.setWind(
+      this.targetAtmosphere.windStrength,
+      this.targetAtmosphere.windDirX,
+      this.targetAtmosphere.windDirZ,
+    );
+    this.pellets.setWind(
+      this.targetAtmosphere.windStrength,
+      this.targetAtmosphere.windDirX,
+      this.targetAtmosphere.windDirZ,
+    );
+    this.audio.setWeather(this.targetAtmosphere.rainStrength, this.targetAtmosphere.windStrength);
+    this.syncThemeColor(this.targetAtmosphere.backgroundColor);
 
     // Compose Underwater Scene (Pass 1)
     this.underwaterScene.add(this.pondBed.group);
@@ -199,8 +311,9 @@ export class PondEngine {
     this.surfaceScene.add(this.fountain.surfaceGroup);
     this.surfaceScene.add(this.pellets.mesh);
     this.surfaceScene.add(this.bubbles.mesh);
+    this.surfaceScene.add(this.weatherEffects.group);
 
-    // Post-processing pipeline: linear HDR render -> selective diamond-glitter bloom -> ACES Filmic sRGB output.
+    // Post-processing pipeline: linear HDR render -> selective diamond-glitter & lamp-glow bloom -> ACES Filmic sRGB output.
     const composerTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
       type: hdrType,
       format: THREE.RGBAFormat,
@@ -215,9 +328,9 @@ export class PondEngine {
     const renderPass = new RenderPass(this.surfaceScene, this.camera);
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(width, height),
-      0.38 * this.targetMood.glitterStrength,
-      0.50,
-      supportsHalfFloat ? 1.06 : 0.90,
+      this.targetAtmosphere.bloomStrength,
+      0.52,
+      supportsHalfFloat ? 1.04 : 0.88,
     );
     this.outputPass = new OutputPass();
 
@@ -225,12 +338,18 @@ export class PondEngine {
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(this.outputPass);
 
+    this.unsubscribeWeather = this.weatherService.subscribe((live) => {
+      this.liveWeather = live;
+      this.refreshAtmosphere(true);
+    });
+    this.weatherService.start();
+
     this.bindEvents();
     this.startLoop();
   }
 
   public get mood(): MoodId {
-    return this.activeMoodId;
+    return this.targetAtmosphere.id;
   }
 
   public get koiCount(): number {
@@ -241,21 +360,103 @@ export class PondEngine {
     return this.audio.isMuted;
   }
 
-  /** Smoothly transitions the pond atmosphere to a new lighting mood preset. */
-  public setMood(moodId: MoodId): void {
-    this.activeMoodId = moodId;
-    this.targetMood = MOOD_PRESETS[moodId];
-    this.foliage.applyMood(this.targetMood);
-    this.pellets.applyMood(this.targetMood);
+  /** Returns the current live location/weather, user settings, and evaluated pond atmosphere. */
+  public getEnvironmentState(): PondEnvironmentSnapshot {
+    return {
+      settings: this.envSettings,
+      live: this.liveWeather,
+      atmosphere: this.targetAtmosphere,
+    };
+  }
 
-    // Sync browser / PWA status bar theme color.
-    const metaTheme = document.querySelector('meta[name="theme-color"]');
-    if (metaTheme) {
-      metaTheme.setAttribute(
-        'content',
-        `#${this.targetMood.backgroundColor.toString(16).padStart(6, '0')}`,
-      );
-    }
+  /** Subscribes to live location/weather or user time/weather setting changes. */
+  public onEnvironmentChange(listener: (snapshot: PondEnvironmentSnapshot) => void): () => void {
+    this.envListeners.add(listener);
+    listener(this.getEnvironmentState());
+    return () => {
+      this.envListeners.delete(listener);
+    };
+  }
+
+  /** Switches timing between live local clock and custom hour. */
+  public setTimeMode(mode: 'live' | 'custom'): void {
+    this.envSettings = {
+      ...this.envSettings,
+      timeMode: mode,
+      customTimeHours:
+        mode === 'custom' && this.envSettings.timeMode === 'live'
+          ? getLocalDecimalHours()
+          : this.envSettings.customTimeHours,
+    };
+    this.saveEnvironmentSettings();
+    this.refreshAtmosphere(true);
+  }
+
+  /** Sets a custom time of day in decimal hours [0, 24) and switches timing to custom mode. */
+  public setCustomTime(hours: number): void {
+    const wrapped = ((hours % 24) + 24) % 24;
+    this.envSettings = {
+      ...this.envSettings,
+      timeMode: 'custom',
+      customTimeHours: wrapped,
+    };
+    this.saveEnvironmentSettings();
+    this.refreshAtmosphere(true);
+  }
+
+  /** Switches weather between live local weather and custom condition. */
+  public setWeatherMode(mode: 'live' | 'custom'): void {
+    this.envSettings = {
+      ...this.envSettings,
+      weatherMode: mode,
+      customWeather:
+        mode === 'custom' && this.envSettings.weatherMode === 'live'
+          ? this.liveWeather.weather
+          : this.envSettings.customWeather,
+    };
+    this.saveEnvironmentSettings();
+    this.refreshAtmosphere(true);
+  }
+
+  /** Sets a custom weather condition and switches weather to custom mode. */
+  public setCustomWeather(weather: WeatherCondition): void {
+    this.envSettings = {
+      ...this.envSettings,
+      weatherMode: 'custom',
+      customWeather: weather,
+    };
+    this.saveEnvironmentSettings();
+    this.refreshAtmosphere(true);
+  }
+
+  /** Resets both timing and weather to track the user's live local time & weather. */
+  public resetToLive(): void {
+    this.envSettings = {
+      ...this.envSettings,
+      timeMode: 'live',
+      weatherMode: 'live',
+    };
+    this.saveEnvironmentSettings();
+    this.refreshAtmosphere(true);
+    void this.weatherService.refresh(true);
+  }
+
+  /** Requests a fresh geolocation & live weather lookup. */
+  public refreshLocation(): Promise<LiveLocationWeather> {
+    return this.weatherService.refresh(true);
+  }
+
+  /** Legacy helper: smoothly transitions the pond to a curated lighting mood preset. */
+  public setMood(moodId: MoodId): void {
+    const mapped = moodIdToEnvironment(moodId);
+    this.envSettings = {
+      timeMode: 'custom',
+      customTimeHours: mapped.timeHours,
+      weatherMode: 'custom',
+      customWeather: mapped.weather,
+    };
+    this.saveEnvironmentSettings();
+    this.refreshAtmosphere(true);
   }
 
   /** Adjusts active koi count (clamped to calm meditative 6–10 range). */
@@ -291,6 +492,9 @@ export class PondEngine {
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
     this.unbindEvents();
+    this.unsubscribeWeather();
+    this.weatherService.dispose();
+    this.envListeners.clear();
     this.ripples.dispose();
     this.pondBed.dispose();
     this.koiSystem.dispose();
@@ -299,6 +503,7 @@ export class PondEngine {
     this.foliage.dispose();
     this.fountain.dispose();
     this.bubbles.dispose();
+    this.weatherEffects.dispose();
     this.audio.dispose();
     this.bloomPass.dispose();
     this.outputPass.dispose();
@@ -335,9 +540,15 @@ export class PondEngine {
   }
 
   /** Starts a pulsing splash source that radiates a natural train of rings. */
-  private injectWorldSplash(worldX: number, worldZ: number, size: number, strength: number): void {
+  private injectWorldSplash(
+    worldX: number,
+    worldZ: number,
+    size: number,
+    strength: number,
+    options?: { isAmbient?: boolean; durationScale?: number },
+  ): void {
     const { u, v } = this.worldToRippleUv(worldX, worldZ);
-    this.ripples.addSplash(u, v, size, strength);
+    this.ripples.addSplash(u, v, size, strength, options);
   }
 
   private triggerHaptic(ms: number): void {
@@ -523,11 +734,13 @@ export class PondEngine {
     this.bounds = this.computePondBounds(width / height);
     this.waterSpanX = this.bounds.halfWidth * 2.15;
     this.waterSpanZ = this.bounds.halfHeight * 2.15;
+    this.syncUnderwaterLightPositions();
     this.ripples.resize(this.renderer, this.waterSpanX, this.waterSpanZ);
     this.waterSurface.resize(this.waterSpanX, this.waterSpanZ);
     this.waterSurface.setUnderwaterTexture(this.underwaterTarget.texture);
     this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight, this.waterSpanX, this.waterSpanZ);
     this.fountain.resize(this.bounds);
+    this.weatherEffects.resize(this.waterSpanX, this.waterSpanZ);
   };
 
   private readonly onVisibilityChange = (): void => {
@@ -577,42 +790,110 @@ export class PondEngine {
   }
 
   private stepSimulation(dt: number): void {
-    // 1. Smoothly interpolate mood uniforms, tone-mapping exposure, bloom, and lights.
-    const moodLerp = Math.min(1, dt * 2.4);
-    this.pondBed.applyMood(this.targetMood, moodLerp);
-    this.koiSystem.applyMood(this.targetMood, moodLerp);
-    this.waterSurface.applyMood(this.targetMood, moodLerp);
-    this.fountain.applyMood(this.targetMood, moodLerp);
-
-    const targetBg = new THREE.Color(this.targetMood.backgroundColor);
-    if (this.underwaterScene.background instanceof THREE.Color) {
-      this.underwaterScene.background.lerp(targetBg, moodLerp);
+    // Periodically refresh real local clock when in Live time mode (every 15 seconds).
+    if (this.envSettings.timeMode === 'live' && this.elapsedTime - this.lastLiveClockCheck >= 15) {
+      this.lastLiveClockCheck = this.elapsedTime;
+      this.refreshAtmosphere(false);
     }
-    const targetSunCol = new THREE.Color(this.targetMood.sunColor);
-    this.underwaterSun.color.lerp(targetSunCol, moodLerp);
-    this.surfaceSun.color.lerp(targetSunCol, moodLerp);
-    this.surfaceSun.intensity = THREE.MathUtils.lerp(
-      this.surfaceSun.intensity,
-      1.38 * this.targetMood.exposure,
+
+    // 1. Smoothly interpolate continuous time/weather atmosphere across shaders, lights, and bloom.
+    const atm = this.targetAtmosphere;
+    const moodLerp = Math.min(1, dt * 2.4);
+    this.pondBed.applyMood(atm, moodLerp);
+    this.koiSystem.applyMood(atm, moodLerp);
+    this.waterSurface.applyMood(atm, moodLerp);
+    this.fountain.applyMood(atm, moodLerp);
+    this.weatherEffects.applyAtmosphere(atm, moodLerp);
+
+    if (this.underwaterScene.background instanceof THREE.Color) {
+      this.underwaterScene.background.lerp(this.tmpColor.setHex(atm.backgroundColor), moodLerp);
+    }
+    this.tmpColor.setHex(atm.ambientLightColor);
+    this.underwaterAmbient.color.lerp(this.tmpColor, moodLerp);
+    this.surfaceAmbient.color.lerp(this.tmpColor, moodLerp);
+    this.underwaterAmbient.intensity = THREE.MathUtils.lerp(
+      this.underwaterAmbient.intensity,
+      atm.ambientLightIntensity * 0.92,
       moodLerp,
     );
-    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(
-      this.renderer.toneMappingExposure,
-      this.targetMood.exposure,
-      moodLerp,
-    );
-    this.bloomPass.strength = THREE.MathUtils.lerp(
-      this.bloomPass.strength,
-      0.38 * this.targetMood.glitterStrength,
+    this.surfaceAmbient.intensity = THREE.MathUtils.lerp(
+      this.surfaceAmbient.intensity,
+      atm.ambientLightIntensity,
       moodLerp,
     );
 
-    // 2. Step corner Japanese fountain (pouring stream, droplets, continuous splash ripples & bubbles).
-    const koiPositions = this.koiSystem.getActivePositions();
+    this.tmpColor.setHex(atm.sunColor);
+    this.underwaterSun.color.lerp(this.tmpColor, moodLerp);
+    this.surfaceSun.color.lerp(this.tmpColor, moodLerp);
+    this.tmpSunPos.set(...atm.sunDirection).normalize().multiplyScalar(10);
+    this.underwaterSun.position.lerp(this.tmpSunPos, moodLerp);
+    this.surfaceSun.position.lerp(this.tmpSunPos, moodLerp);
+
+    // 1b. Update weather effects (3D falling raindrops, splash crowns, drifting mist, storm lightning).
     // Match the 9-point isotropic Laplacian wave speed (sqrt(0.3 * waveC2) texels per fixed step).
     const waveSpeed =
       (Math.sqrt(0.3 * POND_CONFIG.ripple.waveC2) * this.ripples.texelWorldSize) /
       POND_CONFIG.ripple.fixedStep;
+
+    this.weatherEffects.update(dt, this.elapsedTime, this.bounds, {
+      onRainImpact: (wx, wz, size, strength, isHeavy) => {
+        this.injectWorldSplash(wx, wz, size, strength, {
+          isAmbient: true,
+          durationScale: POND_CONFIG.weather.rainSplashDurationScale,
+        });
+        if (isHeavy) {
+          this.pellets.addSurfaceWave(wx, wz, strength * 1.15, waveSpeed);
+          if (Math.random() < 0.22) {
+            this.bubbles.spawnSplashMicro(wx, wz, 0.55);
+          }
+          if (Math.random() < 0.28) {
+            this.foliage.applyTapImpulse(wx, wz, 0.14);
+          }
+        }
+      },
+      onThunder: (intensity, delaySeconds) => {
+        this.audio.playThunder(intensity, delaySeconds);
+      },
+    });
+
+    const flash = this.weatherEffects.lightningFlash;
+    this.underwaterSun.intensity = THREE.MathUtils.lerp(
+      this.underwaterSun.intensity,
+      atm.sunLightIntensity * 0.84,
+      moodLerp,
+    );
+    this.surfaceSun.intensity =
+      THREE.MathUtils.lerp(this.surfaceSun.intensity, atm.sunLightIntensity, moodLerp) +
+      flash * 1.45;
+    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(
+      this.renderer.toneMappingExposure,
+      atm.exposure,
+      moodLerp,
+    );
+    this.bloomPass.strength = THREE.MathUtils.lerp(
+      this.bloomPass.strength,
+      atm.bloomStrength,
+      moodLerp,
+    );
+
+    // Warm upward underwater pond lamps gently illuminate above-water foliage & stones at evening/night!
+    this.tmpColor.setHex(atm.underwaterLightColor);
+    const targetUpIntensity = atm.underwaterLightIntensity * 2.35;
+    const targetSubIntensity = atm.underwaterLightIntensity * 3.0;
+    for (let i = 0; i < this.surfaceUpLights.length; i++) {
+      // Gentle living shimmer from ripples above each submerged lamp.
+      const shimmer = 0.92 + 0.08 * Math.sin(this.elapsedTime * 2.1 + i * 2.4);
+      const up = this.surfaceUpLights[i];
+      up.color.lerp(this.tmpColor, moodLerp);
+      up.intensity = THREE.MathUtils.lerp(up.intensity, targetUpIntensity * shimmer, moodLerp);
+
+      const sub = this.underwaterPointLights[i];
+      sub.color.lerp(this.tmpColor, moodLerp);
+      sub.intensity = THREE.MathUtils.lerp(sub.intensity, targetSubIntensity * shimmer, moodLerp);
+    }
+
+    // 2. Step corner Japanese fountain (pouring stream, droplets, continuous splash ripples & bubbles).
+    const koiPositions = this.koiSystem.getActivePositions();
 
     this.fountain.update(dt, this.elapsedTime, {
       onSplashPulse: (wx, wz, size, strength, isDroplet) => {
@@ -677,6 +958,7 @@ export class PondEngine {
     );
 
     // 4. Step koi school AI, steering, fountain reactions, wakes, and surface gulps.
+    this.koiSystem.setLightningFlash(flash);
     this.koiSystem.update(
       dt,
       this.elapsedTime,
@@ -703,19 +985,127 @@ export class PondEngine {
     );
 
     // 5. Step botanical surface foliage, bubbles, GPU ripple solver, live bed caustics, and water surface.
+    this.fountain.setLightningFlash(flash);
     this.foliage.update(dt, this.elapsedTime, this.bounds, koiPositions, fountainState);
     this.bubbles.update(dt);
     this.ripples.update(this.renderer, dt);
-    this.pondBed.update(this.elapsedTime, this.ripples.texture);
-    this.waterSurface.update(this.elapsedTime, this.ripples.texture);
+    this.pondBed.update(this.elapsedTime, this.ripples.texture, flash);
+    this.waterSurface.update(this.elapsedTime, this.ripples.texture, flash);
   }
 
   private renderFrame(): void {
-    // Pass 1: Render linear HDR underwater pond bed, live ripple caustics, shadows, and koi.
+    // Pass 1: Render linear HDR underwater pond bed, live ripple caustics, submerged lights, shadows, and koi.
     this.renderer.setRenderTarget(this.underwaterTarget);
     this.renderer.render(this.underwaterScene, this.camera);
 
-    // Pass 2: Render surface scene -> selective HDR diamond-glitter bloom -> ACES Filmic sRGB output.
+    // Pass 2: Render surface scene -> selective HDR diamond-glitter & lamp-glow bloom -> ACES Filmic sRGB output.
     this.composer.render();
+  }
+
+  // =========================================================================
+  // Environment, Time & Weather Helpers
+  // =========================================================================
+
+  private computeAtmosphere(): AtmosphereState {
+    const timeHours =
+      this.envSettings.timeMode === 'live'
+        ? getLocalDecimalHours()
+        : this.envSettings.customTimeHours;
+    const weather =
+      this.envSettings.weatherMode === 'live'
+        ? this.liveWeather.weather
+        : this.envSettings.customWeather;
+
+    return evaluateAtmosphere({
+      timeHours,
+      weather,
+      sunriseHour: this.liveWeather.sunriseHour,
+      sunsetHour: this.liveWeather.sunsetHour,
+      liveWindSpeedKmh:
+        this.envSettings.weatherMode === 'live' ? this.liveWeather.windSpeedKmh : undefined,
+      windDirectionDeg: this.liveWeather.windDirectionDeg,
+    });
+  }
+
+  private refreshAtmosphere(notifyListeners: boolean): void {
+    this.targetAtmosphere = this.computeAtmosphere();
+    this.foliage.applyMood(this.targetAtmosphere);
+    this.pellets.applyMood(this.targetAtmosphere);
+    this.foliage.setWind(
+      this.targetAtmosphere.windStrength,
+      this.targetAtmosphere.windDirX,
+      this.targetAtmosphere.windDirZ,
+    );
+    this.pellets.setWind(
+      this.targetAtmosphere.windStrength,
+      this.targetAtmosphere.windDirX,
+      this.targetAtmosphere.windDirZ,
+    );
+    this.audio.setWeather(this.targetAtmosphere.rainStrength, this.targetAtmosphere.windStrength);
+    this.syncThemeColor(this.targetAtmosphere.backgroundColor);
+
+    if (notifyListeners) {
+      const snapshot = this.getEnvironmentState();
+      for (const listener of this.envListeners) {
+        listener(snapshot);
+      }
+    }
+  }
+
+  private syncUnderwaterLightPositions(): void {
+    const anchors = POND_CONFIG.weather.underwaterLightAnchors;
+    const lampY = -this.bounds.bedDepth + 0.35;
+    for (let i = 0; i < anchors.length; i++) {
+      const [ax, az] = anchors[i];
+      const wx = ax * this.bounds.halfWidth;
+      const wz = az * this.bounds.halfHeight;
+      this.underwaterLightPositions[i].set(wx, lampY, wz);
+      if (this.surfaceUpLights[i]) {
+        this.surfaceUpLights[i].position.set(wx, 0.55, wz);
+      }
+      if (this.underwaterPointLights[i]) {
+        this.underwaterPointLights[i].position.set(wx, -this.bounds.bedDepth + 0.5, wz);
+      }
+    }
+  }
+
+  private syncThemeColor(backgroundHex: number): void {
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', `#${backgroundHex.toString(16).padStart(6, '0')}`);
+    }
+  }
+
+  private loadEnvironmentSettings(): EnvironmentSettings {
+    const defaults: EnvironmentSettings = {
+      timeMode: 'live',
+      customTimeHours: getLocalDecimalHours(),
+      weatherMode: 'live',
+      customWeather: 'clear',
+    };
+    try {
+      const raw = localStorage.getItem(ENV_STORAGE_KEY);
+      if (!raw) return defaults;
+      const parsed = JSON.parse(raw) as Partial<EnvironmentSettings>;
+      return {
+        timeMode: parsed.timeMode === 'custom' ? 'custom' : 'live',
+        customTimeHours:
+          typeof parsed.customTimeHours === 'number' && Number.isFinite(parsed.customTimeHours)
+            ? ((parsed.customTimeHours % 24) + 24) % 24
+            : defaults.customTimeHours,
+        weatherMode: parsed.weatherMode === 'custom' ? 'custom' : 'live',
+        customWeather: parsed.customWeather ?? defaults.customWeather,
+      };
+    } catch {
+      return defaults;
+    }
+  }
+
+  private saveEnvironmentSettings(): void {
+    try {
+      localStorage.setItem(ENV_STORAGE_KEY, JSON.stringify(this.envSettings));
+    } catch {
+      // Ignore private-mode storage errors.
+    }
   }
 }

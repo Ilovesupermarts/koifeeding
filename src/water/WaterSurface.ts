@@ -34,6 +34,16 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform float uDispersionRipple;
   uniform float uReflectionStrength;
   uniform float uGlitterStrength;
+  uniform float uDirectLightStrength;
+  uniform float uGlareRoughness;
+  uniform float uCloudCover;
+  uniform float uCloudShadowStrength;
+  uniform float uWindStrength;
+  uniform vec2 uWindDir;
+  uniform float uLightningFlash;
+  uniform float uUnderwaterLightIntensity;
+  uniform vec3 uUnderwaterLightColor;
+  uniform vec3 uUnderwaterLightPos[3];
   uniform vec3 uSkyReflectColor;
   uniform vec3 uCanopyReflectColor;
   uniform vec3 uWaterShallowColor;
@@ -52,48 +62,86 @@ const WATER_FRAGMENT = /* glsl */ `
     return mix(raw, (raw - 0.5) * 2.0, uRippleEncoded);
   }
 
-  // Mesoscale organic Gerstner-like pond breeze swells (non-harmonic directional wave trains).
+  float hash21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 41.3);
+    return fract(p.x * p.y);
+  }
+
+  float valueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  // Soft large-scale drifting overhead cloud patches (0 = cloud shadow, 1 = sunlit opening).
+  float cloudLightMask(vec2 p, float t) {
+    vec2 drift = uWindDir * t * (0.14 + uWindStrength * 0.22);
+    vec2 q = p * 0.17 - drift;
+    float n1 = valueNoise(q);
+    float n2 = valueNoise(q * 2.1 + vec2(4.7, -2.3));
+    float cloud = n1 * 0.68 + n2 * 0.32;
+    float openSky = smoothstep(0.32, 0.74, cloud);
+    return mix(1.0, 0.36 + 0.64 * openSky, uCloudShadowStrength);
+  }
+
+  // Mesoscale organic Gerstner-like pond breeze swells (scaled & advected by live wind).
   vec2 mesoBreezeGrad(vec2 p, float t) {
-    // Gentle low-frequency domain warp prevents synthetic tiling lines.
+    float windAmp = 0.78 + uWindStrength * 1.45;
+    float speed = 0.85 + uWindStrength * 0.95;
+    vec2 adv = p - uWindDir * t * (0.16 + uWindStrength * 0.42);
     vec2 warp = vec2(
-      sin(p.y * 0.62 + t * 0.28),
-      cos(p.x * 0.56 - t * 0.24)
+      sin(adv.y * 0.62 + t * 0.28 * speed),
+      cos(adv.x * 0.56 - t * 0.24 * speed)
     ) * 0.34;
-    vec2 q = p + warp;
+    vec2 q = adv + warp;
 
     vec2 g = vec2(0.0);
-    float w1 = dot(q, vec2(1.55, 1.05)) + t * 0.72;
-    float w2 = dot(q, vec2(-1.28, 2.05)) - t * 0.58;
-    float w3 = dot(q, vec2(2.85, -1.75)) + t * 0.96;
-    float w4 = dot(q, vec2(-2.40, -2.55)) + t * 0.82;
-    float w5 = dot(q, vec2(4.10, 2.20)) - t * 1.18;
-    float w6 = dot(q, vec2(-3.75, 3.30)) + t * 1.05;
+    float w1 = dot(q, vec2(1.55, 1.05)) + t * 0.72 * speed;
+    float w2 = dot(q, vec2(-1.28, 2.05)) - t * 0.58 * speed;
+    float w3 = dot(q, vec2(2.85, -1.75)) + t * 0.96 * speed;
+    float w4 = dot(q, vec2(-2.40, -2.55)) + t * 0.82 * speed;
+    float w5 = dot(q, vec2(4.10, 2.20)) - t * 1.18 * speed;
+    float w6 = dot(q, vec2(-3.75, 3.30)) + t * 1.05 * speed;
 
-    // Subtle trochoidal crest sharpening.
+    // Subtle trochoidal crest sharpening + directional wind wave train.
     g += vec2(1.55, 1.05) * (cos(w1) + 0.20 * cos(2.0 * w1)) * 0.0062;
     g += vec2(-1.28, 2.05) * (cos(w2) + 0.18 * cos(2.0 * w2)) * 0.0052;
     g += vec2(2.85, -1.75) * cos(w3) * 0.0038;
     g += vec2(-2.40, -2.55) * cos(w4) * 0.0031;
     g += vec2(4.10, 2.20) * cos(w5) * 0.0022;
     g += vec2(-3.75, 3.30) * cos(w6) * 0.0019;
-    return g;
+
+    // Directional wind gusts add coherent cross-pond swells when breezy/stormy.
+    float wWind = dot(p, uWindDir * 3.4) - t * (1.8 + uWindStrength * 2.4);
+    g += uWindDir * (cos(wWind) + 0.25 * cos(2.0 * wWind)) * (0.011 * uWindStrength);
+
+    return g * windAmp;
   }
 
   // Fine continuous capillary wavelets (multi-directional interference creates organic liquid glints).
   vec2 capillaryGrad(vec2 p, float t) {
+    float capAmp = 0.80 + uWindStrength * 1.55;
+    float speed = 0.90 + uWindStrength * 0.85;
+    vec2 adv = p - uWindDir * t * (0.24 + uWindStrength * 0.58);
     vec2 warp = vec2(
-      sin(p.x * 1.9 - p.y * 1.4 + t * 0.55),
-      cos(p.x * 1.5 + p.y * 2.1 - t * 0.48)
+      sin(adv.x * 1.9 - adv.y * 1.4 + t * 0.55 * speed),
+      cos(adv.x * 1.5 + adv.y * 2.1 - t * 0.48 * speed)
     ) * 0.16;
-    vec2 q = p + warp;
+    vec2 q = adv + warp;
 
     vec2 g = vec2(0.0);
-    float c1 = dot(q, vec2(6.8, 4.9)) + t * 1.65;
-    float c2 = dot(q, vec2(-5.7, 7.8)) - t * 1.42;
-    float c3 = dot(q, vec2(10.6, -8.1)) + t * 2.05;
-    float c4 = dot(q, vec2(-9.4, -10.8)) - t * 1.84;
-    float c5 = dot(q, vec2(15.2, 11.4)) + t * 2.45;
-    float c6 = dot(q, vec2(-14.1, 13.6)) - t * 2.22;
+    float c1 = dot(q, vec2(6.8, 4.9)) + t * 1.65 * speed;
+    float c2 = dot(q, vec2(-5.7, 7.8)) - t * 1.42 * speed;
+    float c3 = dot(q, vec2(10.6, -8.1)) + t * 2.05 * speed;
+    float c4 = dot(q, vec2(-9.4, -10.8)) - t * 1.84 * speed;
+    float c5 = dot(q, vec2(15.2, 11.4)) + t * 2.45 * speed;
+    float c6 = dot(q, vec2(-14.1, 13.6)) - t * 2.22 * speed;
 
     g += vec2(6.8, 4.9) * cos(c1) * 0.0036;
     g += vec2(-5.7, 7.8) * cos(c2) * 0.0032;
@@ -101,7 +149,7 @@ const WATER_FRAGMENT = /* glsl */ `
     g += vec2(-9.4, -10.8) * cos(c4) * 0.0020;
     g += vec2(15.2, 11.4) * cos(c5) * 0.0014;
     g += vec2(-14.1, 13.6) * cos(c6) * 0.0012;
-    return g;
+    return g * capAmp;
   }
 
   // Physically-based GGX / Trowbridge-Reitz normal distribution function.
@@ -170,7 +218,7 @@ const WATER_FRAGMENT = /* glsl */ `
     float lensing = 1.0 + clamp(waveCurv * 1.6, -0.08, 0.12);
     underwater *= lensing;
 
-    // 3. True 3D perspective Fresnel mirror reflection of sunlit sky, clouds & Japanese garden canopy.
+    // 3. True 3D perspective Fresnel mirror reflection of sunlit/moonlit/cloudy sky & garden canopy.
     vec3 viewDir = normalize(cameraPosition - vWorldPos);
     vec3 sunDir = normalize(uSunDir);
     vec3 reflectDir = reflect(-viewDir, microNormal);
@@ -179,47 +227,97 @@ const WATER_FRAGMENT = /* glsl */ `
     // Physical water Schlick Fresnel (IOR = 1.333 -> F0 = 0.0204).
     float fresnel = 0.0204 + 0.9796 * pow(1.0 - ndotv, 5.0);
 
+    vec2 envDrift = uWindDir * uTime * (0.0045 + uWindStrength * 0.0085);
     vec2 envUv = vScreenUv * 0.78 + vec2(0.11)
       + reflectDir.xz * 0.34
-      + vec2(uTime * 0.0038, -uTime * 0.0022);
+      - envDrift;
     vec4 envSample = texture2D(uEnvReflectMap, fract(envUv));
 
     // Sky openness (R), sunlit warm canopy dapple (G), fluffy bright cloud radiance (B).
-    vec3 skyTint = uSkyReflectColor * (0.72 + 0.46 * envSample.b);
-    vec3 canopyTint = mix(uCanopyReflectColor, uSunColor * 0.52, envSample.g * 0.42);
+    // Higher cloud cover flattens blue-sky/cloud contrast into a smooth diffused overcast sheet.
+    float cloudUniform = mix(0.72 + 0.46 * envSample.b, 0.96, uCloudCover * 0.85);
+    vec3 skyTint = uSkyReflectColor * cloudUniform;
+    vec3 canopyTint = mix(uCanopyReflectColor, uSunColor * 0.48, envSample.g * 0.42 * (1.0 - uCloudCover * 0.72));
     vec3 envColor = mix(canopyTint, skyTint, envSample.r);
+
+    // Distant thunderstorm sheet-lightning briefly illuminates the reflected sky dome.
+    vec3 lightningTint = vec3(0.76, 0.86, 1.08);
+    envColor += lightningTint * uLightningFlash * (0.55 + 0.85 * envSample.r);
 
     // Clear glassy reflection. Seen from straight above, Fresnel keeps water mostly transparent;
     // only a faint extra sky sheen rides on ripple walls (a strong boost paints rings as white tubes).
     float rippleMirrorBoost = smoothstep(0.03, 0.40, rippleSlope) * 0.16
                             + smoothstep(0.020, 0.14, totalSlope) * 0.05;
-    float reflFactor = clamp((0.055 + fresnel * 1.40 + rippleMirrorBoost) * uReflectionStrength, 0.0, 0.46);
+    float reflFactor = clamp((0.055 + fresnel * 1.40 + rippleMirrorBoost) * uReflectionStrength, 0.0, 0.48);
 
     // 4. Translucent subsurface water scatter (luminous jade/aqua glow inside backlit ripple crests).
-    float canopyLightMask = 0.36 + 0.64 * envSample.r;
+    float cloudMask = cloudLightMask(vWorldPos.xz, uTime);
+    float canopyLightMask = (0.36 + 0.64 * envSample.r) * cloudMask;
     vec3 sssHalf = normalize(sunDir + macroNormal * 0.52);
     float sssForward = pow(clamp(dot(viewDir, -sssHalf), 0.0, 1.0), 2.5);
     float crestEnergy = clamp(hC * 1.2 + rippleSlope * 0.35, 0.0, 1.0);
     vec3 sssColor = mix(uWaterDeepColor, uWaterShallowColor, 0.80) * uSunColor;
-    vec3 subsurface = sssColor * (0.03 + sssForward * 0.18 + crestEnergy * 0.07) * canopyLightMask;
+    vec3 subsurface = sssColor * (0.03 + sssForward * 0.18 + crestEnergy * 0.07) * canopyLightMask * (0.35 + 0.65 * uDirectLightStrength);
 
-    // 5. Continuous wave-physics GGX liquid sheen + curved wave-crest HDR sun glitter!
-    //    Every glint follows real tilted capillary ridges and concentric ripple walls — never static dots.
+    // 4b. Evening & night UPWARD underwater pond illumination shining up through the meniscus!
+    //     Creates intimate glowing warm-jade pools through the dark night surface and backlights ripples.
+    vec3 upGlow = vec3(0.0);
+    if (uUnderwaterLightIntensity > 0.005) {
+      vec3 lampTint = mix(uUnderwaterLightColor * 0.85, uWaterShallowColor * 1.85, 0.36);
+      for (int i = 0; i < 3; i++) {
+        vec3 toSurf = vWorldPos - uUnderwaterLightPos[i];
+        // Refracted shimmer warps the underwater lamp halo gently across moving ripples.
+        vec2 horiz = toSurf.xz + macroNormal.xz * 0.38;
+        float hSq = dot(horiz, horiz);
+        float pool = exp(-hSq * 0.46);
+        float coreHalo = exp(-hSq * 1.85);
+        // Ripples directly over a submerged lamp catch golden upward refraction glints!
+        vec3 upRay = normalize(vec3(-horiz.x, 1.75, -horiz.y));
+        float crestTransmission = 0.45 + 0.95 * clamp(rippleSlope * 2.6 + max(0.0, hC * 4.5), 0.0, 1.4);
+        float lampGlint = pow(max(dot(microNormal, upRay), 0.0), 26.0) * (0.22 + rippleSlope * 2.5);
+        upGlow += mix(lampTint, uUnderwaterLightColor * 1.15, coreHalo * 0.55)
+                * (pool * 0.095 * crestTransmission + coreHalo * 0.11 + lampGlint * 0.16 * pool);
+      }
+      upGlow *= uUnderwaterLightIntensity;
+    }
+
+    // 5. Time- & weather-responsive water glare (GGX specular ribbon + sun/moon diamond glitter).
+    //    Clear sunny midday -> tight blazing glints; sunset -> warm golden grazing glare;
+    //    overcast/mist/rain -> soft diffused broad sky glare; night -> cool delicate moonlight glint.
     vec3 halfVec = normalize(sunDir + viewDir);
     float ndothMacro = max(dot(macroNormal, halfVec), 0.0);
     float ndothMicro = max(dot(microNormal, halfVec), 0.0);
     float ndothGlint = max(dot(glintNormal, halfVec), 0.0);
 
-    // Silky curved liquid specular ribbons hugging every concentric ripple crest and koi wake.
-    float ggxRippleRibbon = ggxDistribution(ndothMicro, 0.052) * 0.024;
-    float ggxSoftSheen    = ggxDistribution(ndothMacro, 0.160) * 0.014;
+    float specRough = uGlareRoughness;
+    float softRough = clamp(uGlareRoughness * 2.6, 0.14, 0.42);
+    float ggxRippleRibbon = ggxDistribution(ndothMicro, specRough) * 0.024;
+    float ggxSoftSheen    = ggxDistribution(ndothMacro, softRough) * (0.015 + uCloudCover * 0.014);
     float rippleSpecGain  = 0.22 + smoothstep(0.010, 0.32, rippleSlope) * 1.60;
-    vec3 liquidSpec = uSunColor * min(2.8, (ggxRippleRibbon + ggxSoftSheen) * rippleSpecGain * canopyLightMask);
+    vec3 directTint = mix(uSunColor, uSkyReflectColor, uCloudCover * 0.55);
+    vec3 liquidSpec = directTint * min(
+      2.8,
+      (ggxRippleRibbon * uDirectLightStrength + ggxSoftSheen * (0.45 + 0.55 * uDirectLightStrength))
+        * rippleSpecGain
+        * canopyLightMask
+    );
 
-    // Razor-sharp continuous capillary diamond glints (HDR spikes > 1.1 trigger selective optical bloom!).
-    // Concentrates naturally in the sunlit reflection lane and flashes brilliantly along active ripple crests.
-    float ggxNeedle = ggxDistribution(ndothGlint, 0.020) * 0.0085;
-    float sharpCrestPinpoint = pow(ndothGlint, 340.0) * 3.6;
+    // Broad overcast/rainy sky-glare sheen on ripple ridges even when direct sunlight is blocked.
+    float diffusedGlare = smoothstep(0.015, 0.24, rippleSlope + totalSlope * 0.35)
+                        * uCloudCover
+                        * (0.11 + fresnel * 0.42);
+    liquidSpec += uSkyReflectColor * diffusedGlare * (0.55 + 0.45 * envSample.r);
+
+    // Lightning flash sharp water-crest glare!
+    if (uLightningFlash > 0.005) {
+      float flashGlare = (0.14 + rippleSlope * 1.55 + totalSlope * 0.65) * uLightningFlash;
+      liquidSpec += lightningTint * flashGlare * 0.95;
+    }
+
+    // Razor-sharp continuous capillary diamond glints (HDR spikes > 1.1 trigger selective bloom!).
+    float glintRough = clamp(uGlareRoughness * 0.42, 0.018, 0.068);
+    float ggxNeedle = ggxDistribution(ndothGlint, glintRough) * 0.0085;
+    float sharpCrestPinpoint = pow(ndothGlint, mix(340.0, 95.0, uCloudCover)) * (3.6 * (1.0 - uCloudCover * 0.72));
     float shimmerMod = 0.55 + 0.45 * sin(
       dot(vWorldPos.xz, vec2(11.3, -9.7)) + uTime * 3.2 + hC * 18.0
     ) * cos(
@@ -227,24 +325,27 @@ const WATER_FRAGMENT = /* glsl */ `
     );
     float glitterMask = (0.28 + smoothstep(0.012, 0.28, rippleSlope) * 0.90 + smoothstep(0.03, 0.16, totalSlope) * 0.65)
                       * canopyLightMask
-                      * uGlitterStrength;
+                      * uGlitterStrength
+                      * (0.25 + 0.75 * uDirectLightStrength);
     vec3 sparkleTint = mix(uSunColor, vec3(1.0, 0.99, 0.95), 0.42);
     vec3 diamondGlitter = sparkleTint * min(4.6, (ggxNeedle + sharpCrestPinpoint * shimmerMod) * glitterMask);
 
-    // Subtle crisp aerated meniscus highlight on energetic splashes and feeding gulps.
+    // Subtle crisp aerated meniscus highlight on energetic splashes, rain impacts, and feeding gulps.
     float crestMeniscus = smoothstep(0.22, 0.65, rippleSlope) * clamp(-waveCurv * 6.5 + 0.45, 0.0, 1.0);
-    vec3 meniscusRim = mix(uSkyReflectColor, uSunColor, 0.52) * crestMeniscus * 0.08 * canopyLightMask;
+    vec3 meniscusRim = mix(uSkyReflectColor, uSunColor, 0.52 * uDirectLightStrength)
+                     * crestMeniscus * 0.08 * (0.45 + 0.55 * canopyLightMask);
 
-    // Ring walls facing the bright sky (toward the sun side) catch a thin band of sky glare,
+    // Ring walls facing the bright sky (toward the sun/moon side) catch a thin band of sky glare,
     // the opposite walls mirror the darker canopy: rings read as smooth rounded ridges.
     vec2 glareDir = normalize(uSunDir.xz + vec2(0.0001));
     float wallFacing = dot(rippleGrad, glareDir);
     float glareLight = smoothstep(0.035, 0.16, wallFacing);
     float glareShade = smoothstep(0.035, 0.16, -wallFacing);
-    vec3 ringGlare = mix(uSkyReflectColor, uSunColor, 0.35) * glareLight * uRingGlare * canopyLightMask;
+    vec3 ringGlare = mix(uSkyReflectColor, uSunColor, 0.35 * uDirectLightStrength)
+                   * glareLight * uRingGlare * (0.48 + 0.52 * canopyLightMask);
 
     // 6. Final linear HDR composite (tone-mapped & gamma-encoded in OutputPass).
-    vec3 color = mix(underwater + subsurface, envColor, reflFactor);
+    vec3 color = mix(underwater + subsurface + upGlow, envColor, reflFactor);
     color *= 1.0 - glareShade * 0.22 * uRingGlare;
     color += liquidSpec + diamondGlitter + meniscusRim + ringGlare;
 
@@ -254,15 +355,17 @@ const WATER_FRAGMENT = /* glsl */ `
 
 /**
  * Photorealistic interactive water surface mesh at y = 0.
- * Combines Scharr-filtered normals from `RippleSimulation`, organic Gerstner breeze swells,
+ * Combines Scharr-filtered normals from `RippleSimulation`, wind-driven Gerstner breeze swells,
  * high-frequency capillary shimmer, chromatic-dispersion refraction, subsurface jade scatter,
- * Schlick Fresnel reflection of a 1024x1024 sunlit garden sky dome, GGX specular, and
- * HDR micro-facet diamond sun glitter.
+ * evening/night underwater lamp up-glow, Schlick Fresnel reflection of a 1024x1024 garden sky dome,
+ * weather/time-responsive GGX specular glare, and HDR micro-facet diamond sun/moon glitter.
  */
 export class WaterSurface {
   public readonly mesh: THREE.Mesh;
   private readonly material: THREE.ShaderMaterial;
   private readonly envReflectTexture: THREE.CanvasTexture;
+  private readonly tmpColor = new THREE.Color();
+  private readonly tmpVec = new THREE.Vector3();
 
   constructor(
     width: number,
@@ -272,6 +375,7 @@ export class WaterSurface {
     rippleTexel: THREE.Vector2,
     rippleEncoded: boolean,
     mood: MoodPreset,
+    underwaterLightPositions: readonly THREE.Vector3[],
   ) {
     const geometry = new THREE.PlaneGeometry(width, height, 1, 1);
     geometry.rotateX(-Math.PI / 2);
@@ -297,6 +401,16 @@ export class WaterSurface {
         uDispersionRipple: { value: POND_CONFIG.ripple.dispersionRipple },
         uReflectionStrength: { value: mood.reflectionStrength },
         uGlitterStrength: { value: mood.glitterStrength },
+        uDirectLightStrength: { value: 1.0 },
+        uGlareRoughness: { value: 0.052 },
+        uCloudCover: { value: 0.15 },
+        uCloudShadowStrength: { value: 0.15 },
+        uWindStrength: { value: 0.2 },
+        uWindDir: { value: new THREE.Vector2(0.7, 0.7) },
+        uLightningFlash: { value: 0.0 },
+        uUnderwaterLightIntensity: { value: 0.0 },
+        uUnderwaterLightColor: { value: new THREE.Color(0xffb85e) },
+        uUnderwaterLightPos: { value: underwaterLightPositions },
         uSkyReflectColor: { value: new THREE.Color(mood.skyReflectColor) },
         uCanopyReflectColor: { value: new THREE.Color(mood.canopyReflectColor) },
         uWaterShallowColor: { value: new THREE.Color(mood.waterShallowColor) },
@@ -333,20 +447,21 @@ export class WaterSurface {
     this.material.uniforms.uUnderwaterMap.value = texture;
   }
 
-  public update(elapsedTime: number, rippleTexture: THREE.Texture): void {
+  public update(elapsedTime: number, rippleTexture: THREE.Texture, lightningFlash = 0): void {
     this.material.uniforms.uTime.value = elapsedTime;
     this.material.uniforms.uRippleMap.value = rippleTexture;
+    this.material.uniforms.uLightningFlash.value = lightningFlash;
   }
 
   public applyMood(mood: MoodPreset, lerpFactor = 1): void {
     const u = this.material.uniforms;
-    (u.uSkyReflectColor.value as THREE.Color).lerp(new THREE.Color(mood.skyReflectColor), lerpFactor);
-    (u.uCanopyReflectColor.value as THREE.Color).lerp(new THREE.Color(mood.canopyReflectColor), lerpFactor);
-    (u.uWaterShallowColor.value as THREE.Color).lerp(new THREE.Color(mood.waterShallowColor), lerpFactor);
-    (u.uWaterDeepColor.value as THREE.Color).lerp(new THREE.Color(mood.waterDeepColor), lerpFactor);
-    (u.uSunColor.value as THREE.Color).lerp(new THREE.Color(mood.sunColor), lerpFactor);
+    (u.uSkyReflectColor.value as THREE.Color).lerp(this.tmpColor.setHex(mood.skyReflectColor), lerpFactor);
+    (u.uCanopyReflectColor.value as THREE.Color).lerp(this.tmpColor.setHex(mood.canopyReflectColor), lerpFactor);
+    (u.uWaterShallowColor.value as THREE.Color).lerp(this.tmpColor.setHex(mood.waterShallowColor), lerpFactor);
+    (u.uWaterDeepColor.value as THREE.Color).lerp(this.tmpColor.setHex(mood.waterDeepColor), lerpFactor);
+    (u.uSunColor.value as THREE.Color).lerp(this.tmpColor.setHex(mood.sunColor), lerpFactor);
     (u.uSunDir.value as THREE.Vector3)
-      .lerp(new THREE.Vector3(...mood.sunDirection).normalize(), lerpFactor)
+      .lerp(this.tmpVec.set(...mood.sunDirection).normalize(), lerpFactor)
       .normalize();
     u.uReflectionStrength.value = THREE.MathUtils.lerp(
       u.uReflectionStrength.value as number,
@@ -358,6 +473,50 @@ export class WaterSurface {
       mood.glitterStrength,
       lerpFactor,
     );
+
+    // Apply extended time/weather/underwater-light uniforms whenever an AtmosphereState is passed.
+    if ('glareRoughness' in mood) {
+      const atm = mood as import('../types/pond').AtmosphereState;
+      u.uDirectLightStrength.value = THREE.MathUtils.lerp(
+        u.uDirectLightStrength.value as number,
+        atm.directLightStrength,
+        lerpFactor,
+      );
+      u.uGlareRoughness.value = THREE.MathUtils.lerp(
+        u.uGlareRoughness.value as number,
+        atm.glareRoughness,
+        lerpFactor,
+      );
+      u.uCloudCover.value = THREE.MathUtils.lerp(
+        u.uCloudCover.value as number,
+        atm.cloudCover,
+        lerpFactor,
+      );
+      u.uCloudShadowStrength.value = THREE.MathUtils.lerp(
+        u.uCloudShadowStrength.value as number,
+        atm.cloudShadowStrength,
+        lerpFactor,
+      );
+      u.uWindStrength.value = THREE.MathUtils.lerp(
+        u.uWindStrength.value as number,
+        atm.windStrength,
+        lerpFactor,
+      );
+      const windDir = u.uWindDir.value as THREE.Vector2;
+      windDir.x = THREE.MathUtils.lerp(windDir.x, atm.windDirX, lerpFactor);
+      windDir.y = THREE.MathUtils.lerp(windDir.y, atm.windDirZ, lerpFactor);
+      if (windDir.lengthSq() > 0.0001) windDir.normalize();
+
+      u.uUnderwaterLightIntensity.value = THREE.MathUtils.lerp(
+        u.uUnderwaterLightIntensity.value as number,
+        atm.underwaterLightIntensity,
+        lerpFactor,
+      );
+      (u.uUnderwaterLightColor.value as THREE.Color).lerp(
+        this.tmpColor.setHex(atm.underwaterLightColor),
+        lerpFactor,
+      );
+    }
   }
 
   public dispose(): void {

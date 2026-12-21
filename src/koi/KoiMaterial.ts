@@ -164,6 +164,10 @@ const KOI_FRAGMENT = /* glsl */ `
   uniform float uCausticStrength;
   uniform float uExposure;
   uniform float uMetallic;
+  uniform float uUnderwaterLightIntensity;
+  uniform vec3 uUnderwaterLightColor;
+  uniform vec3 uUnderwaterLightPos[3];
+  uniform float uLightningFlash;
 
   varying vec2 vUv;
   varying vec3 vNormal;
@@ -259,7 +263,29 @@ const KOI_FRAGMENT = /* glsl */ `
     float caust = voronoiCaustic(vWorldPos.xz * 1.15 + vec2(uTime * 0.07, uTime * 0.05), uTime);
     vec3 causticLight = uSunColor * caust * uCausticStrength * causticMask * 0.40 * (1.0 - finFlat * 0.45);
 
-    vec3 lit = (diffuse + spec + causticLight) * uExposure;
+    // 3b. Evening & night warm underwater pond lamps illuminating koi from beneath!
+    //     Bathes koi gliding over the 3 light pools with warm flank & translucent fin glow.
+    vec3 underGlow = vec3(0.0);
+    if (uUnderwaterLightIntensity > 0.005) {
+      float sideRim = pow(1.0 - clamp(abs(Nbase.y), 0.0, 1.0), 1.6);
+      for (int i = 0; i < 3; i++) {
+        vec3 toFish = vWorldPos - uUnderwaterLightPos[i];
+        float horizSq = dot(toFish.xz, toFish.xz);
+        float atten = exp(-horizSq * 0.34) * (1.0 / (0.85 + abs(toFish.y) * 0.32));
+        vec3 lightDir = normalize(-toFish);
+        float wrap = clamp(dot(N, lightDir) * 0.55 + 0.55, 0.0, 1.0);
+        // Translucent fins and curved flanks catch warm upward light brightly.
+        float finBacklit = finFlat * 0.72 + sideRim * 0.52 + 0.28;
+        underGlow += skinColor * uUnderwaterLightColor * atten * wrap * finBacklit * 0.58;
+      }
+      // Subtle ambient underwater scatter so koi outside the pools remain serenely visible at night.
+      underGlow += skinColor * mix(uWaterShallowColor * 2.0, uUnderwaterLightColor, 0.45) * (0.09 + finFlat * 0.09);
+      underGlow *= uUnderwaterLightIntensity;
+    }
+
+    vec3 lightningKoi = (skinColor * 0.35 + vec3(0.24, 0.34, 0.46) * specDepthAtten) * uLightningFlash * 0.55;
+
+    vec3 lit = (diffuse + spec + causticLight) * uExposure + underGlow + lightningKoi;
 
     // 4. Clear spring-water spectral Beer-Lambert attenuation & depth layering:
     //    - Red light absorbs gently faster than jade/cyan with depth, just like crystal-clear water
@@ -272,7 +298,8 @@ const KOI_FRAGMENT = /* glsl */ `
       uWaterDeepColor * 0.90,
       clamp(depth * 0.58, 0.0, 1.0)
     );
-    vec3 finalColor = mix(lit * mix(vec3(1.0), spectralTransmit, 0.62), waterVeil, turbidity);
+    // Underwater pond lights slightly reduce night turbidity veil so illuminated koi shine cleanly.
+    vec3 finalColor = mix(lit * mix(vec3(1.0), spectralTransmit, 0.62), waterVeil, turbidity * (1.0 - uUnderwaterLightIntensity * 0.22));
 
     // 5. Crisp wet surface-break sheen & meniscus rim when rising to gulp pellets.
     float wetCrownSpec = pow(max(dot(N, H), 0.0), 120.0) * emergence * 0.42 * (1.0 - finFlat);
@@ -355,6 +382,7 @@ export function createKoiMaterial(
   scale: number,
   mood: MoodPreset,
   metallic: number,
+  underwaterLightPositions: readonly THREE.Vector3[],
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: KOI_VERTEX,
@@ -376,6 +404,10 @@ export function createKoiMaterial(
       uCausticStrength: { value: mood.causticStrength },
       uExposure: { value: mood.exposure },
       uMetallic: { value: metallic },
+      uUnderwaterLightIntensity: { value: 0.0 },
+      uUnderwaterLightColor: { value: new THREE.Color(0xffb85e) },
+      uUnderwaterLightPos: { value: underwaterLightPositions },
+      uLightningFlash: { value: 0.0 },
     },
     transparent: true,
     depthWrite: true,

@@ -69,6 +69,9 @@ const STREAM_FRAGMENT = /* glsl */ `
   uniform vec3 uSkyReflectColor;
   uniform vec3 uWaterShallowColor;
   uniform vec3 uWaterDeepColor;
+  uniform float uUnderwaterLightIntensity;
+  uniform vec3 uUnderwaterLightColor;
+  uniform float uLightningFlash;
 
   varying vec2 vUv;
   varying vec3 vWorldPos;
@@ -134,12 +137,17 @@ const STREAM_FRAGMENT = /* glsl */ `
     vec3 baseColor = mix(waterCore, skyGlass, clamp(0.16 + fresnel * 0.78, 0.0, 0.86));
     baseColor = mix(baseColor, aeratedTint, clamp(streakRibbon + impactFoam * 0.42, 0.0, 0.82));
 
+    // Evening/night underwater pond lamp shines warmly up along the plunging water column!
+    float lowerGlow = smoothstep(0.20, 1.0, vUv.y);
+    vec3 upLampGlow = uUnderwaterLightColor * uUnderwaterLightIntensity * (0.16 + lowerGlow * 0.48 + filaments * 0.22);
+
     // Matching GGX liquid specular + delicate HDR sunlight glints along the curved water column.
     vec3 H = normalize(L + V);
     float ndoth = max(dot(microN, H), 0.0);
     float ribbonSpec = ggx(ndoth, 0.070) * 0.055;
     float glintSpike = ggx(ndoth, 0.024) * 0.022 * (0.35 + filaments * 0.95) * uGlitterStrength;
     vec3 specular = mix(uSunColor, vec3(1.0, 0.99, 0.96), 0.32) * min(2.4, ribbonSpec + glintSpike);
+    specular += vec3(0.76, 0.86, 1.05) * uLightningFlash * (0.35 + glassRim * 0.65);
 
     // Translucent liquid-glass alpha: clear in the middle, crisper along Fresnel edges, streaks, and plunge.
     float entryAlpha = smoothstep(0.0, 0.14, vUv.y);
@@ -147,7 +155,7 @@ const STREAM_FRAGMENT = /* glsl */ `
     float bodyAlpha = 0.24 + glassRim * 0.46 + streakRibbon * 0.34 + impactFoam * 0.26 + specAlpha;
     float alpha = clamp(entryAlpha * bodyAlpha, 0.0, 0.88);
 
-    gl_FragColor = vec4(baseColor + specular, alpha);
+    gl_FragColor = vec4(baseColor + upLampGlow + specular, alpha);
   }
 `;
 
@@ -172,6 +180,9 @@ const FOAM_FRAGMENT = /* glsl */ `
   uniform vec3 uSunColor;
   uniform vec3 uSkyReflectColor;
   uniform vec3 uWaterShallowColor;
+  uniform float uUnderwaterLightIntensity;
+  uniform vec3 uUnderwaterLightColor;
+  uniform float uLightningFlash;
 
   varying vec2 vUv;
   varying vec3 vWorldPos;
@@ -228,11 +239,14 @@ const FOAM_FRAGMENT = /* glsl */ `
     float alpha = foamMask * edgeFade * 0.64;
     if (alpha < 0.01) discard;
 
-    // Luminous sunlit foam crown harmonizing with the active mood's sky & water tint.
+    // Luminous sunlit foam crown harmonizing with the active mood's sky & water tint,
+    // plus warm golden back-illumination from the submerged fountain pond lamp at evening/night!
     vec3 jadeFoam = mix(uWaterShallowColor * 1.55, uSkyReflectColor, 0.62);
     vec3 brightFoam = mix(jadeFoam, mix(uSunColor, vec3(1.0, 0.99, 0.97), 0.50), 0.55);
     float crownSparkle = pow(max(0.0, boil2 * (core + collar)), 2.8) * 1.15 * uGlitterStrength;
-    vec3 color = mix(jadeFoam, brightFoam, clamp(core + collar * 0.80, 0.0, 1.0)) + uSunColor * crownSparkle;
+    vec3 upGlow = uUnderwaterLightColor * uUnderwaterLightIntensity * (0.38 + core * 0.55);
+    vec3 flash = vec3(0.72, 0.84, 1.05) * uLightningFlash * 0.45;
+    vec3 color = mix(jadeFoam, brightFoam, clamp(core + collar * 0.80, 0.0, 1.0)) + uSunColor * crownSparkle + upGlow + flash;
 
     gl_FragColor = vec4(color, alpha);
   }
@@ -257,6 +271,9 @@ const DROPLET_FRAGMENT = /* glsl */ `
   uniform vec3 uSunDir;
   uniform vec3 uSkyReflectColor;
   uniform float uGlitterStrength;
+  uniform float uUnderwaterLightIntensity;
+  uniform vec3 uUnderwaterLightColor;
+  uniform float uLightningFlash;
 
   varying vec3 vWorldNormal;
   varying vec3 vWorldPos;
@@ -272,7 +289,9 @@ const DROPLET_FRAGMENT = /* glsl */ `
     float spec = pow(max(dot(N, H), 0.0), 42.0) * (1.2 + 0.9 * uGlitterStrength);
 
     vec3 body = mix(uSkyReflectColor * 0.95, vec3(1.0, 0.99, 0.97), 0.45);
-    vec3 color = body * (0.72 + 0.42 * fresnel) + uSunColor * spec;
+    vec3 upGlow = uUnderwaterLightColor * uUnderwaterLightIntensity * (0.32 + 0.35 * fresnel);
+    vec3 flash = vec3(0.75, 0.86, 1.08) * uLightningFlash * 0.55;
+    vec3 color = body * (0.72 + 0.42 * fresnel) + uSunColor * spec + upGlow + flash;
     float alpha = clamp(0.46 + fresnel * 0.44 + spec * 0.25, 0.0, 0.92);
 
     gl_FragColor = vec4(color, alpha);
@@ -372,6 +391,9 @@ export class JapaneseFountain {
         uSkyReflectColor: { value: new THREE.Color(mood.skyReflectColor) },
         uWaterShallowColor: { value: new THREE.Color(mood.waterShallowColor) },
         uWaterDeepColor: { value: new THREE.Color(mood.waterDeepColor) },
+        uUnderwaterLightIntensity: { value: 0.0 },
+        uUnderwaterLightColor: { value: new THREE.Color(0xffb85e) },
+        uLightningFlash: { value: 0.0 },
       },
       transparent: true,
       depthWrite: false,
@@ -388,6 +410,9 @@ export class JapaneseFountain {
         uSunColor: { value: new THREE.Color(mood.sunColor) },
         uSkyReflectColor: { value: new THREE.Color(mood.skyReflectColor) },
         uWaterShallowColor: { value: new THREE.Color(mood.waterShallowColor) },
+        uUnderwaterLightIntensity: { value: 0.0 },
+        uUnderwaterLightColor: { value: new THREE.Color(0xffb85e) },
+        uLightningFlash: { value: 0.0 },
       },
       transparent: true,
       depthWrite: false,
@@ -401,6 +426,9 @@ export class JapaneseFountain {
         uSunDir: { value: sunDir.clone() },
         uSkyReflectColor: { value: new THREE.Color(mood.skyReflectColor) },
         uGlitterStrength: { value: mood.glitterStrength },
+        uUnderwaterLightIntensity: { value: 0.0 },
+        uUnderwaterLightColor: { value: new THREE.Color(0xffb85e) },
+        uLightningFlash: { value: 0.0 },
       },
       transparent: true,
       depthWrite: false,
@@ -595,11 +623,30 @@ export class JapaneseFountain {
       lerpFactor,
     );
 
+    if ('underwaterLightIntensity' in mood) {
+      const atm = mood as import('../types/pond').AtmosphereState;
+      const underCol = new THREE.Color(atm.underwaterLightColor);
+      for (const uniforms of [su, fu, du]) {
+        uniforms.uUnderwaterLightIntensity.value = THREE.MathUtils.lerp(
+          uniforms.uUnderwaterLightIntensity.value as number,
+          atm.underwaterLightIntensity,
+          lerpFactor,
+        );
+        (uniforms.uUnderwaterLightColor.value as THREE.Color).lerp(underCol, lerpFactor);
+      }
+    }
+
     const subStoneTint = deepCol.clone().lerp(new THREE.Color(0x4a6660), 0.35);
     this.underwaterStoneMaterial.color.lerp(subStoneTint, lerpFactor);
 
     this.updateSunOffset(mood);
     this.syncShadowTransform();
+  }
+
+  public setLightningFlash(flash: number): void {
+    this.streamMaterial.uniforms.uLightningFlash.value = flash;
+    this.foamMaterial.uniforms.uLightningFlash.value = flash;
+    this.dropletMaterial.uniforms.uLightningFlash.value = flash;
   }
 
   public dispose(): void {

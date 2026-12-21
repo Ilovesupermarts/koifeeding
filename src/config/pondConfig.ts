@@ -1,4 +1,4 @@
-import type { KoiVariety, MoodId, MoodPreset } from '../types/pond';
+import type { KoiVariety, MoodId, MoodPreset, TimePresetId, WeatherCondition } from '../types/pond';
 
 /**
  * Central configuration for the koi pond simulation.
@@ -38,8 +38,10 @@ export const POND_CONFIG = {
      * strongest near the middle, leaving a calm centre once it settles.
      */
     splash: {
-      /** Simultaneous splash sources (extra splashes fall back to a single drop). */
-      maxSources: 24,
+      /** Simultaneous splash sources (12 reserved for pellets/koi/fountain + up to 24 for rain). */
+      maxSources: 36,
+      /** Number of splash source slots reserved for non-rain interactive/fountain splashes. */
+      reservedInteractiveSlots: 12,
       /** Source lifetime in fixed steps for a size-1 splash. */
       durationSteps: 72,
       /** Emitted wave frequency (cycles per fixed step) at the start and end of the splash. */
@@ -241,7 +243,70 @@ export const POND_CONFIG = {
     /** Number of pooled 3D airborne splash droplets ejecting around the impact crown. */
     dropletCount: 40,
   },
+
+  /** Weather effects (3D falling raindrops, splash crowns, mist, wind, lightning) and underwater lamps. */
+  weather: {
+    /** Refresh interval (ms) for live location & weather polling when in Live mode. */
+    refreshIntervalMs: 15 * 60 * 1000,
+    /** Network timeout (ms) for geolocation/weather fetches before graceful fallback. */
+    fetchTimeoutMs: 5500,
+    /** Maximum simultaneous 3D falling raindrop streaks (InstancedMesh capacity). */
+    maxRaindrops: 220,
+    /** Maximum simultaneous water-surface raindrop splash crowns (InstancedMesh capacity). */
+    maxSplashCrowns: 72,
+    /** Height above water where raindrops spawn before falling toward y = 0. */
+    rainSpawnHeight: 6.4,
+    /** Raindrop downward speed range (world units / s) from light drizzle to downpour. */
+    rainFallSpeedMin: 11.5,
+    rainFallSpeedMax: 18.5,
+    /** Raindrop splash ripple duration multiplier relative to normal splashes (crisp high-freq rings). */
+    rainSplashDurationScale: 0.56,
+    /** Thunderstorm lightning flash interval bounds (seconds). */
+    lightningIntervalMin: 8.5,
+    lightningIntervalMax: 18.0,
+    /** Normalized XZ anchors (fraction of pond halfWidth / halfHeight) for the 3 submerged evening/night pond uplights. */
+    underwaterLightAnchors: [
+      [0.54, -0.52],  // Near the corner bamboo fountain stone footing — uplights the pouring stream & aeration
+      [-0.58, 0.14],  // Left garden bank stone ledge
+      [0.24, 0.62],   // Lower-right cove illuminating deep cruisers
+    ] as readonly (readonly [number, number])[],
+  },
 } as const;
+
+export interface WeatherOptionMeta {
+  readonly id: WeatherCondition;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly jpLabel: string;
+}
+
+export const WEATHER_OPTIONS: readonly WeatherOptionMeta[] = [
+  { id: 'clear', label: 'Clear', shortLabel: 'Clear', jpLabel: '快晴' },
+  { id: 'partlyCloudy', label: 'Partly Cloudy', shortLabel: 'Cloudy', jpLabel: '薄曇り' },
+  { id: 'overcast', label: 'Overcast', shortLabel: 'Overcast', jpLabel: '曇天' },
+  { id: 'mist', label: 'Mist', shortLabel: 'Mist', jpLabel: '霧' },
+  { id: 'windy', label: 'Windy', shortLabel: 'Windy', jpLabel: '風' },
+  { id: 'drizzle', label: 'Drizzle', shortLabel: 'Drizzle', jpLabel: '小雨' },
+  { id: 'rain', label: 'Rain', shortLabel: 'Rain', jpLabel: '雨' },
+  { id: 'heavyRain', label: 'Heavy Rain', shortLabel: 'Downpour', jpLabel: '大雨' },
+  { id: 'thunderstorm', label: 'Thunderstorm', shortLabel: 'Storm', jpLabel: '雷雨' },
+];
+
+export interface TimePresetMeta {
+  readonly id: TimePresetId;
+  readonly label: string;
+  readonly jpLabel: string;
+  readonly hours: number;
+}
+
+export const TIME_PRESETS: readonly TimePresetMeta[] = [
+  { id: 'dawn', label: 'Dawn', jpLabel: '黎明', hours: 5.75 },
+  { id: 'morning', label: 'Morning', jpLabel: '朝', hours: 9.0 },
+  { id: 'noon', label: 'Noon', jpLabel: '正午', hours: 12.75 },
+  { id: 'sunset', label: 'Sunset', jpLabel: '夕暮れ', hours: 17.75 },
+  { id: 'evening', label: 'Evening', jpLabel: '宵', hours: 19.75 },
+  { id: 'night', label: 'Night', jpLabel: '夜', hours: 22.5 },
+];
 
 /** Curated 10 classic Nishikigoi varieties matching the reference collection. */
 export const DEFAULT_KOI_ROSTER: readonly KoiVariety[] = [

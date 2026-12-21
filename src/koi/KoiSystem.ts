@@ -114,8 +114,20 @@ export class KoiSystem {
   private readonly tmpFwd = new THREE.Vector3();
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3();
+  private readonly underwaterLightPositions: readonly THREE.Vector3[];
+  private weatherDepthBias = 0;
 
-  constructor(bounds: PondBounds, mood: MoodPreset, initialCount = POND_CONFIG.koi.defaultCount) {
+  constructor(
+    bounds: PondBounds,
+    mood: MoodPreset,
+    initialCount = POND_CONFIG.koi.defaultCount,
+    underwaterLightPositions: readonly THREE.Vector3[] = [
+      new THREE.Vector3(),
+      new THREE.Vector3(),
+      new THREE.Vector3(),
+    ],
+  ) {
+    this.underwaterLightPositions = underwaterLightPositions;
     this.sharedGeometry = createKoiGeometry();
     this.sharedShadowGeometry = createKoiShadowGeometry();
     this.sharedScaleNormalMap = createKoiScaleNormalMap();
@@ -760,12 +772,29 @@ export class KoiSystem {
     }
   }
 
+  public setLightningFlash(flash: number): void {
+    for (const koi of this.agents) {
+      koi.material.uniforms.uLightningFlash.value = flash;
+    }
+  }
+
   public applyMood(mood: MoodPreset, lerpFactor = 1): void {
     this.updateSunShadowOffset(mood);
     const sunColor = new THREE.Color(mood.sunColor);
     const sunDir = new THREE.Vector3(...mood.sunDirection).normalize();
     const deepColor = new THREE.Color(mood.waterDeepColor);
     const shallowColor = new THREE.Color(mood.waterShallowColor);
+    const hasAtm = 'underwaterLightIntensity' in mood;
+    const atm = hasAtm ? (mood as import('../types/pond').AtmosphereState) : null;
+    const underColor = atm ? new THREE.Color(atm.underwaterLightColor) : null;
+
+    if (atm) {
+      this.weatherDepthBias = THREE.MathUtils.lerp(
+        this.weatherDepthBias,
+        atm.koiDepthBias,
+        lerpFactor,
+      );
+    }
 
     for (const koi of this.agents) {
       const u = koi.material.uniforms;
@@ -783,6 +812,15 @@ export class KoiSystem {
         mood.exposure,
         lerpFactor,
       );
+
+      if (atm && underColor) {
+        u.uUnderwaterLightIntensity.value = THREE.MathUtils.lerp(
+          u.uUnderwaterLightIntensity.value as number,
+          atm.underwaterLightIntensity,
+          lerpFactor,
+        );
+        (u.uUnderwaterLightColor.value as THREE.Color).lerp(underColor, lerpFactor);
+      }
 
       (koi.shadowMaterial.uniforms.uSunOffset.value as THREE.Vector2).lerp(
         this.sunOffset,
@@ -929,7 +967,11 @@ export class KoiSystem {
 
   private sampleTierDepth(tier: number): number {
     const [minY, maxY] = DEPTH_TIER_RANGES[tier % DEPTH_TIER_RANGES.length];
-    return THREE.MathUtils.lerp(minY, maxY, Math.random());
+    return THREE.MathUtils.clamp(
+      THREE.MathUtils.lerp(minY, maxY, Math.random()) + this.weatherDepthBias,
+      POND_CONFIG.koi.cruiseDepthMin,
+      POND_CONFIG.koi.cruiseDepthMax,
+    );
   }
 
   private createAgent(
@@ -981,6 +1023,7 @@ export class KoiSystem {
       scale,
       mood,
       metallic,
+      this.underwaterLightPositions,
     );
     const mesh = new THREE.Mesh(this.sharedGeometry, material);
     mesh.frustumCulled = false;

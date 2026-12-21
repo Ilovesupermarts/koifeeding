@@ -32,6 +32,103 @@ export interface MoodPreset {
   readonly backgroundColor: number;
 }
 
+/** Supported pond weather conditions (snow intentionally excluded). */
+export type WeatherCondition =
+  | 'clear'
+  | 'partlyCloudy'
+  | 'overcast'
+  | 'mist'
+  | 'windy'
+  | 'drizzle'
+  | 'rain'
+  | 'heavyRain'
+  | 'thunderstorm';
+
+/** Quick time-of-day presets for settings customization. */
+export type TimePresetId = 'dawn' | 'morning' | 'noon' | 'sunset' | 'evening' | 'night';
+
+/** Snapshot of real-time geolocation & live local weather fetched for the user. */
+export interface LiveLocationWeather {
+  /** Human-readable city / area label displayed in the HUD corner badge. */
+  readonly locationName: string;
+  /** How the location was resolved. */
+  readonly source: 'gps' | 'ip' | 'timezone';
+  /** Current air temperature in °C when live weather was fetched (`null` offline). */
+  readonly temperatureC: number | null;
+  /** Mapped pond weather condition. */
+  readonly weather: WeatherCondition;
+  /** Short weather label (e.g. "Clear", "Light Rain"). */
+  readonly weatherLabel: string;
+  /** Wind speed in km/h (used to scale breeze chop and leaf drift). */
+  readonly windSpeedKmh: number;
+  /** Meteorological wind direction in degrees (0 = North). */
+  readonly windDirectionDeg: number;
+  /** Fractional cloud cover (0..1). */
+  readonly cloudCover: number;
+  /** Local sunrise hour in decimal hours (e.g. 6.25 = 06:15). */
+  readonly sunriseHour: number;
+  /** Local sunset hour in decimal hours (e.g. 18.85 = 18:51). */
+  readonly sunsetHour: number;
+  /** Resolution status for UI feedback. */
+  readonly status: 'locating' | 'live' | 'fallback';
+  /** Epoch ms when this snapshot was produced. */
+  readonly updatedAt: number;
+}
+
+/** User-customizable timing and weather settings (each axis can be live or custom). */
+export interface EnvironmentSettings {
+  readonly timeMode: 'live' | 'custom';
+  /** Custom local time in decimal hours [0, 24). */
+  readonly customTimeHours: number;
+  readonly weatherMode: 'live' | 'custom';
+  readonly customWeather: WeatherCondition;
+}
+
+/**
+ * Fully evaluated continuous lighting, glare, underwater illumination, and weather state
+ * fed to all pond shaders, physics systems, effects, and audio each frame.
+ * Extends `MoodPreset` so existing subsystems stay seamlessly compatible.
+ */
+export interface AtmosphereState extends MoodPreset {
+  readonly timeHours: number;
+  readonly weather: WeatherCondition;
+  /** Normalized solar elevation (-1 midnight .. +1 zenith). */
+  readonly sunElevation: number;
+  /** Smooth 0 (day) -> 1 (full night) factor across twilight. */
+  readonly nightFactor: number;
+  /** Direct directional sun/moon light intensity for specular glare & shadows (0..1.3). */
+  readonly directLightStrength: number;
+  /** GGX glare roughness (tight sharp glints on clear day, broad soft sky sheen on overcast/rain). */
+  readonly glareRoughness: number;
+  /** Fractional sky cloud cover (0..1). */
+  readonly cloudCover: number;
+  /** Intensity of drifting overhead cloud shadows on water & riverbed (0..1). */
+  readonly cloudShadowStrength: number;
+  /** Rain strength (0 dry, ~0.26 drizzle, ~0.58 rain, ~0.90 heavy rain, 1.0 storm). */
+  readonly rainStrength: number;
+  /** Atmospheric pond-skimming mist/fog veil density (0..1). */
+  readonly mistStrength: number;
+  /** Normalized surface breeze strength driving wave chop & leaf/pellet drift (0..1). */
+  readonly windStrength: number;
+  /** Unit XZ wind drift direction across the pond. */
+  readonly windDirX: number;
+  readonly windDirZ: number;
+  /** Thunderstorm lightning & distant thunder factor (0..1). */
+  readonly thunderStrength: number;
+  /** Evening & night upward underwater pond lamp illumination intensity (0..1.25). */
+  readonly underwaterLightIntensity: number;
+  /** Warm underwater lamp light hex color. */
+  readonly underwaterLightColor: number;
+  /** Scene ambient fill color & intensity for surface/underwater Three.js lights. */
+  readonly ambientLightColor: number;
+  readonly ambientLightIntensity: number;
+  readonly sunLightIntensity: number;
+  /** Target UnrealBloomPass strength. */
+  readonly bloomStrength: number;
+  /** Subtle calm depth offset for cruising koi during heavy rain / storms (<= 0). */
+  readonly koiDepthBias: number;
+}
+
 /** Traditional Japanese Nishikigoi pattern varieties supported by the procedural texture generator. */
 export type KoiVariety =
   | 'kohaku'
@@ -113,6 +210,8 @@ export interface RippleSplashSource {
   /** Emitted frequency (cycles per fixed step) at birth and at the end of life. */
   startFrequency: number;
   endFrequency: number;
+  /** True for ambient raindrop splashes so they never starve interactive pellet/koi/fountain splashes. */
+  isAmbient?: boolean;
 }
 
 /** Queued ripple impulse injected into the GPU wave simulation on the next tick. */
