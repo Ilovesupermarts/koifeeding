@@ -7,6 +7,7 @@ import type {
   PondRock,
   ShelterSpot,
 } from '../types/pond';
+import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
 import { createRng, createRockShape } from './rockGeometry';
 
 /** Gentle natural depth variation of the pond floor (world y offset from `-bedDepth`). */
@@ -140,8 +141,6 @@ export class PondHabitat {
     this.forageSpots.length = 0;
     this.shelterSpots.length = 0;
     this.bedY = -bounds.bedDepth;
-    const hw = bounds.halfWidth;
-    const hh = bounds.halfHeight;
     const fx = fountain.stoneCenterX;
     const fz = fountain.stoneCenterZ;
     const nearFountain = (x: number, z: number, r: number) =>
@@ -150,8 +149,7 @@ export class PondHabitat {
 
     // 1. Feature stones (fixed layout).
     for (const [u, v, radius, height, moss, seed] of cfg.rocks) {
-      const x = u * hw;
-      const z = v * hh;
+      const { x, z } = pondXZFromNorm(bounds, u, v);
       if (nearFountain(x, z, radius * 0.5)) continue;
       this.addRock(id++, 'feature', x, z, radius, height, moss, seed, 3);
     }
@@ -160,8 +158,9 @@ export class PondHabitat {
     const rng = createRng(9137);
     let placed = 0;
     for (let attempt = 0; attempt < cfg.cobbleCount * 8 && placed < cfg.cobbleCount; attempt++) {
-      const x = (rng() * 2 - 1) * hw * 1.05;
-      const z = (rng() * 2 - 1) * hh * 1.05;
+      const u = (rng() * 2 - 1) * 1.05;
+      const v = (rng() * 2 - 1) * 1.05;
+      const { x, z } = pondXZFromNorm(bounds, u, v);
       const radius = THREE.MathUtils.lerp(cfg.cobbleRadiusMin, cfg.cobbleRadiusMax, rng());
       const seed = 500 + attempt;
       if (nearFountain(x, z, radius) || this.overlapsRock(x, z, radius + 0.08)) continue;
@@ -169,30 +168,34 @@ export class PondHabitat {
       placed++;
     }
 
-    // 3. Bank stones lining the pond walls (seen on the bed beyond the surface view).
+    // 3. Bank stones lining the pond walls (seen on the bed beyond the surface view), along the
+    //    visible trapezoid's outline grown by `bankStoneNormOffset`: top, right, bottom, left.
     const off = cfg.bankStoneNormOffset;
-    const ex = hw * off;
-    const ez = hh * off;
-    const perimeter = 4 * (ex + ez);
+    const topX = bounds.topHalfWidth * off;
+    const botX = bounds.bottomHalfWidth * off;
+    const topZ = bounds.topZ * off;
+    const botZ = bounds.bottomZ * off;
+    const sideLen = Math.hypot(topX - botX, botZ - topZ);
+    const perimeter = 2 * (topX + botX + sideLen);
     const count = Math.min(cfg.bankStoneMax, Math.ceil(perimeter / cfg.bankStoneSpacing));
     const bankRng = createRng(4201);
     for (let i = 0; i < count; i++) {
       let t = ((i + 0.5 + (bankRng() - 0.5) * 0.5) / count) * perimeter;
       let x: number;
       let z: number;
-      if (t < 2 * ex) {
-        x = -ex + t;
-        z = -ez;
-      } else if ((t -= 2 * ex) < 2 * ez) {
-        x = ex;
-        z = -ez + t;
-      } else if ((t -= 2 * ez) < 2 * ex) {
-        x = ex - t;
-        z = ez;
+      if (t < 2 * topX) {
+        x = -topX + t;
+        z = topZ;
+      } else if ((t -= 2 * topX) < sideLen) {
+        x = THREE.MathUtils.lerp(topX, botX, t / sideLen);
+        z = THREE.MathUtils.lerp(topZ, botZ, t / sideLen);
+      } else if ((t -= sideLen) < 2 * botX) {
+        x = botX - t;
+        z = botZ;
       } else {
-        t -= 2 * ex;
-        x = -ex;
-        z = ez - t;
+        t -= 2 * botX;
+        x = THREE.MathUtils.lerp(-botX, -topX, t / sideLen);
+        z = THREE.MathUtils.lerp(botZ, topZ, t / sideLen);
       }
       x += (bankRng() - 0.5) * 0.35;
       z += (bankRng() - 0.5) * 0.35;
@@ -204,8 +207,7 @@ export class PondHabitat {
 
     // 4. Water-plant beds.
     cfg.plants.forEach(([u, v, kind, radius, height], index) => {
-      const x = u * hw;
-      const z = v * hh;
+      const { x, z } = pondXZFromNorm(bounds, u, v);
       this.plantBeds.push({
         index,
         kind,
@@ -308,11 +310,14 @@ export class PondHabitat {
 
   /** Grazing and hiding spots inside the koi's swimming area, away from the fountain. */
   private buildSpots(bounds: PondBounds, fountain: Readonly<FountainDisturbance>): void {
-    const marginX = Math.max(1.05, bounds.halfWidth * 0.8) * 0.94;
-    const marginZ = Math.max(1.45, bounds.halfHeight * 0.8) * 0.94;
+    // The koi steering margins (KoiSystem), slightly tightened.
+    const minZ = Math.min(-1.45, bounds.topZ * 0.8) * 0.94;
+    const maxZ = Math.max(1.45, bounds.bottomZ * 0.8) * 0.94;
+    const maxXAt = (z: number) => Math.max(1.05, pondHalfWidthAtZ(bounds, z) * 0.8) * 0.94;
     const inside = (x: number, z: number) =>
-      Math.abs(x) < marginX &&
-      Math.abs(z) < marginZ &&
+      z > minZ &&
+      z < maxZ &&
+      Math.abs(x) < maxXAt(z) &&
       Math.hypot(x - fountain.impactX, z - fountain.impactZ) > fountain.disturbanceRadius + 0.3 &&
       Math.hypot(x - fountain.stoneCenterX, z - fountain.stoneCenterZ) > fountain.stoneRadius + 0.9;
     const clear = POND_CONFIG.koi.forage.mouthClearance;
@@ -418,8 +423,10 @@ export class PondHabitat {
 
     // A few open-floor silt spots so grazing also happens away from the stones.
     for (let k = 0; k < 4; k++) {
-      const x = (rng() * 2 - 1) * marginX * 0.8;
-      const z = (rng() * 2 - 1) * marginZ * 0.8;
+      const u = (rng() * 2 - 1) * 0.8;
+      const v = (rng() * 2 - 1) * 0.8;
+      const z = v < 0 ? -v * minZ : v * maxZ;
+      const x = u * maxXAt(z);
       if (!inside(x, z) || this.rockHeightAt(x, z) > -Infinity) continue;
       this.forageSpots.push({
         kind: 'silt',

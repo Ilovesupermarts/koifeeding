@@ -7,16 +7,15 @@ const NL = POND_CONFIG.nightLighting;
 
 const WATER_VERTEX = /* glsl */ `
   varying vec2 vUv;
-  varying vec2 vScreenUv;
+  varying vec4 vClipPos;
   varying vec3 vWorldPos;
 
   void main() {
     vUv = uv;
     vec4 worldPosition = modelMatrix * vec4(position, 1.0);
     vWorldPos = worldPosition.xyz;
-    vec4 clipPos = projectionMatrix * viewMatrix * worldPosition;
-    vScreenUv = clipPos.xy / clipPos.w * 0.5 + 0.5;
-    gl_Position = clipPos;
+    vClipPos = projectionMatrix * viewMatrix * worldPosition;
+    gl_Position = vClipPos;
   }
 `;
 
@@ -62,7 +61,7 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform vec3 uSunDir;
 
   varying vec2 vUv;
-  varying vec2 vScreenUv;
+  varying vec4 vClipPos;
   varying vec3 vWorldPos;
 
   const float PI = 3.14159265359;
@@ -154,6 +153,10 @@ const WATER_FRAGMENT = /* glsl */ `
   }
 
   void main() {
+    // Divided per pixel: w varies across the tilted plane, so a per-vertex divide would misplace
+    // the refracted underwater image.
+    vec2 screenUv = vClipPos.xy / vClipPos.w * 0.5 + 0.5;
+
     // 1. Sample 3x3 Scharr gradient from the isotropic GPU wave solver (square texels in world space).
     //    Gradients are the world-space normal tilt (-dh/dx, -dh/dz). Ripple UV v grows toward -Z
     //    (v = 0.5 - z / span), so -dh/dz = +dh/dv: the "up" (+v) samples come first in gy.
@@ -209,9 +212,9 @@ const WATER_FRAGMENT = /* glsl */ `
     //    uRefractAspect keeps the shift the same world length on both screen axes (round rings).
     vec2 baseRefract = vec2(-macroNormal.x, macroNormal.z) * uRefractAspect * uRefractionStrength;
     float dispersion = uDispersionBase + smoothstep(0.03, 0.42, rippleSlope) * uDispersionRipple;
-    vec2 uvR = clamp(vScreenUv + baseRefract * (1.0 + dispersion), 0.001, 0.999);
-    vec2 uvG = clamp(vScreenUv + baseRefract, 0.001, 0.999);
-    vec2 uvB = clamp(vScreenUv + baseRefract * (1.0 - dispersion), 0.001, 0.999);
+    vec2 uvR = clamp(screenUv + baseRefract * (1.0 + dispersion), 0.001, 0.999);
+    vec2 uvG = clamp(screenUv + baseRefract, 0.001, 0.999);
+    vec2 uvB = clamp(screenUv + baseRefract * (1.0 - dispersion), 0.001, 0.999);
 
     vec3 underwater = vec3(
       texture2D(uUnderwaterMap, uvR).r,
@@ -234,14 +237,14 @@ const WATER_FRAGMENT = /* glsl */ `
 
     // Sample the 100% seamlessly tileable sky/cloud dome using hardware RepeatWrapping (never fract()
     // in shader, which breaks mipmap derivatives and creates a 1px seam line on wrap boundaries).
-    vec2 envUv = vScreenUv * 0.78 + vec2(0.11)
+    vec2 envUv = screenUv * 0.78 + vec2(0.11)
       + reflectDir.xz * 0.34
       - uEnvOffset;
     vec4 envSample = texture2D(uEnvReflectMap, envUv);
 
     // Soft overhanging garden canopy framing anchored organically around the pond perimeter
     // (swaying gently with the breeze rather than sliding across the center of the water).
-    vec2 edgeCoord = (vScreenUv - 0.5) * 2.0 + reflectDir.xz * 0.18;
+    vec2 edgeCoord = (screenUv - 0.5) * 2.0 + reflectDir.xz * 0.18;
     float edgeNoise = texture2D(uNoiseTex, edgeCoord * 0.15 + vec2(sin(uTime * 0.18) * 0.02, cos(uTime * 0.15) * 0.02)).g;
     float perimeterCanopy = smoothstep(0.68, 1.32, length(edgeCoord) + (edgeNoise - 0.5) * 0.38) * 0.56;
     float skyOpen = clamp(envSample.r * (1.0 - perimeterCanopy), 0.0, 1.0);
@@ -464,7 +467,8 @@ export class WaterSurface {
 
   /**
    * Screen-UV scale that turns a world-space refraction shift into equal on-screen lengths on
-   * both axes. The water plane has the screen's aspect, so its span ratio is the screen's.
+   * both axes. The water plane's span ratio is `aspect · cos(tilt)` (`PondEngine.waterSpanFor`):
+   * the screen's aspect with the tilted camera's foreshortening along Z.
    */
   private static refractAspect(width: number, height: number, out: THREE.Vector2): THREE.Vector2 {
     const shorter = Math.min(width, height);

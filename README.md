@@ -1,6 +1,6 @@
 # Koi Pond — Meditative Japanese Koi Feeding PWA
 
-A realistic, therapeutic top-down Japanese garden koi pond designed as an installable mobile Progressive Web App (PWA) using **Three.js**, custom **GLSL shaders**, and **procedural Web Audio**.
+A realistic, therapeutic Japanese garden koi pond, seen as if standing at the water's edge and leaning slightly over it, designed as an installable mobile Progressive Web App (PWA) using **Three.js**, custom **GLSL shaders**, and **procedural Web Audio**.
 
 ## Features
 

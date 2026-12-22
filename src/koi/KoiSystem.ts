@@ -13,6 +13,7 @@ import type {
   PondBounds,
   ShelterSpot,
 } from '../types/pond';
+import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
 import {
   createKoiGeometry,
   createKoiShadowGeometry,
@@ -300,8 +301,10 @@ export class KoiSystem {
 
       const snout = koi.baseSpine[0];
       const shoulder = koi.baseSpine[3];
-      const marginX = Math.max(1.05, bounds.halfWidth * 0.80);
-      const marginZ = Math.max(1.45, bounds.halfHeight * 0.80);
+      // Steering margins inside the visible trapezoid (PondHabitat.buildSpots() uses the same).
+      const minZ = Math.min(-1.45, bounds.topZ * 0.80);
+      const maxZ = Math.max(1.45, bounds.bottomZ * 0.80);
+      const marginX = Math.max(1.05, pondHalfWidthAtZ(bounds, snout.z) * 0.80);
       if (koi.restCooldown > 0) koi.restCooldown = Math.max(0, koi.restCooldown - dt);
       if (koi.forageCooldown > 0) koi.forageCooldown = Math.max(0, koi.forageCooldown - dt);
 
@@ -382,7 +385,7 @@ export class KoiSystem {
       // Rest ends when its time is up, near the pond edge, or in the fountain's disturbed water.
       if (koi.state === 'rest') {
         koi.restTimer -= dt;
-        const nearEdge = Math.abs(snout.x) > marginX || Math.abs(snout.z) > marginZ;
+        const nearEdge = Math.abs(snout.x) > marginX || snout.z < minZ || snout.z > maxZ;
         const inFountain =
           fountain !== undefined &&
           (koi.fountainStartleTimer > 0 ||
@@ -674,7 +677,7 @@ export class KoiSystem {
           koi.restCooldown <= 0 &&
           koi.fountainStartleTimer <= 0 &&
           koi.fountainInspectTimer <= 0
-            ? this.canStartRest(koi, snout, marginX, marginZ, dt, fountain)
+            ? this.canStartRest(koi, snout, marginX, minZ, maxZ, dt, fountain)
             : 'none';
         if (settle !== 'none') {
           // Often a koi goes to hide beside a stone or among the weeds rather than hover in the
@@ -941,8 +944,8 @@ export class KoiSystem {
         const overflow = (Math.abs(snout.x) - marginX) * 1.75;
         desiredDirX -= Math.sign(snout.x) * (1.1 + overflow);
       }
-      if (!holdsStation && Math.abs(snout.z) > marginZ) {
-        const overflow = (Math.abs(snout.z) - marginZ) * 1.75;
+      if (!holdsStation && (snout.z < minZ || snout.z > maxZ)) {
+        const overflow = (snout.z < minZ ? minZ - snout.z : snout.z - maxZ) * 1.75;
         desiredDirZ -= Math.sign(snout.z) * (1.1 + overflow);
       }
 
@@ -1050,10 +1053,9 @@ export class KoiSystem {
         }
       }
 
-      const hardX = bounds.halfWidth + 1.5;
-      const hardZ = bounds.halfHeight + 1.5;
+      snout.z = THREE.MathUtils.clamp(snout.z, bounds.topZ - 1.5, bounds.bottomZ + 1.5);
+      const hardX = pondHalfWidthAtZ(bounds, snout.z) + 1.5;
       snout.x = THREE.MathUtils.clamp(snout.x, -hardX, hardX);
-      snout.z = THREE.MathUtils.clamp(snout.z, -hardZ, hardZ);
 
       this.solveFlexibleSpineChain(koi, dt, isRushing);
 
@@ -1352,13 +1354,16 @@ export class KoiSystem {
     koi: KoiAgent,
     snout: THREE.Vector3,
     marginX: number,
-    marginZ: number,
+    minZ: number,
+    maxZ: number,
     dt: number,
     fountain?: Readonly<FountainDisturbance>,
   ): 'none' | 'open' | 'shelterOnly' {
     const rc = POND_CONFIG.koi.rest;
     const interior =
-      Math.abs(snout.x) <= marginX * rc.interiorFraction && Math.abs(snout.z) <= marginZ * rc.interiorFraction;
+      Math.abs(snout.x) <= marginX * rc.interiorFraction &&
+      snout.z >= minZ * rc.interiorFraction &&
+      snout.z <= maxZ * rc.interiorFraction;
     if (!interior && !this.habitat) return 'none';
     if (
       fountain &&
@@ -1554,8 +1559,11 @@ export class KoiSystem {
 
     const angle = (id / POND_CONFIG.koi.maxCount) * Math.PI * 2 + 0.45;
     const radiusFrac = 0.22 + ((id * 53) % 100) / 100 * 0.48;
-    const startX = Math.cos(angle) * bounds.halfWidth * radiusFrac;
-    const startZ = Math.sin(angle) * bounds.halfHeight * radiusFrac;
+    const { x: startX, z: startZ } = pondXZFromNorm(
+      bounds,
+      Math.cos(angle) * radiusFrac,
+      Math.sin(angle) * radiusFrac,
+    );
     const heading = angle + Math.PI * 0.55;
 
     const baseSpine: THREE.Vector3[] = [];

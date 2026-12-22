@@ -21,7 +21,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
-| **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **ACTIVE — Implement Now** |
+| **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Implemented — Awaiting Director Review** (2026-12-22, see `docs/PROGRESS.md`) |
 | **Phase 2** | **Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | Planned (Director will finalize spec after Phase 1 review) |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery & Habitat/Lily-Pad Enrichment** | Planned (Director will finalize spec after Phase 2 review) |
 | **Phase 4** | **Option 2 Smoked-Glass HUD, Vertically Stacked Controls & Final Visual Polish** | Planned (Director will finalize spec after Phase 3 review) |
@@ -29,6 +29,13 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 ---
 
 ## Phase 1 Specification — Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds
+
+> **Status: Implemented — Awaiting Director Review.** Differences from the text below, for the Director:
+> 1. **Added:** `WaterSurface` now divides the screen UV by `w` per fragment. The old per-vertex divide is only right for a straight-down camera; under the tilt it misplaced the whole refracted image and smeared the bottom and side edges.
+> 2. **Tuned (step 6):** fountain insets are now portrait `0.30 / 0.44`, landscape `0.48 / 0.61` (X / Z), so the standpipe and stones stay in view.
+> 3. **Step 8:** side-entry leaves use the exact `topZ` / `bottomZ` edge instead of `halfHeight` (same result at zero tilt).
+> 4. **Step 11:** the flick range limit (`distanceToBounds()`) follows the trapezoid's slanted sides.
+> 5. **Step 5:** `uHalfSize` was left as `(halfWidth, halfHeight)`; the far edge did not look over-darkened.
 
 ### Objective
 Upgrade the camera from pure straight-down `(0, 10.6, 0)` to a subtle standing-edge angle (`11°` forward tilt from vertical, still centered on `(0, 0, 0)`) and make every bounds- or camera-dependent subsystem mathematically frustum-accurate in both portrait and landscape—establishing clean, reusable frustum helpers for Phases 2 & 3.

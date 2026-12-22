@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { FountainDisturbance, MoodPreset, PondBounds } from '../types/pond';
+import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
 import {
   FallingLeaves,
   LEAF_CURL,
@@ -242,8 +243,9 @@ export class PondFoliage implements FallingLeafHost {
     const { position, velocity, quaternion } = landing;
     // Blown past the edge of the pond: nobody sees it land.
     if (
-      Math.abs(position.x) > this.bounds.halfWidth + 0.4 ||
-      Math.abs(position.z) > this.bounds.halfHeight + 0.4
+      Math.abs(position.x) > pondHalfWidthAtZ(this.bounds, position.z) + 0.4 ||
+      position.z < this.bounds.topZ - 0.4 ||
+      position.z > this.bounds.bottomZ + 0.4
     ) {
       return;
     }
@@ -455,8 +457,8 @@ export class PondFoliage implements FallingLeafHost {
     }
 
     // 2. Integrate drifting autumn ginkgo & momiji leaves riding a coherent pond surface current.
-    const wrapX = bounds.halfWidth + 0.95;
-    const wrapZ = bounds.halfHeight + 0.95;
+    const wrapMinZ = bounds.topZ - 0.95;
+    const wrapMaxZ = bounds.bottomZ + 0.95;
     const dragAlpha = 1 - Math.exp(-cfg.leafWaterDrag * dt);
     const angularDragAlpha = 1 - Math.exp(-cfg.leafAngularDrag * dt);
 
@@ -538,19 +540,22 @@ export class PondFoliage implements FallingLeafHost {
       leaf.rotation += leaf.angularVelocity * dt;
 
       // Soft toroidal wrap off-screen so autumn leaves drift endlessly across the pond.
+      // (Z first: the visible width depends on it.)
       let wrapped = false;
+      if (leaf.position.y > wrapMaxZ) {
+        leaf.position.y = wrapMinZ + 0.1;
+        wrapped = true;
+      } else if (leaf.position.y < wrapMinZ) {
+        leaf.position.y = wrapMaxZ - 0.1;
+        wrapped = true;
+      }
+      const viewHalfX = pondHalfWidthAtZ(bounds, leaf.position.y);
+      const wrapX = viewHalfX + 0.95;
       if (leaf.position.x > wrapX) {
         leaf.position.x = -wrapX + 0.1;
         wrapped = true;
       } else if (leaf.position.x < -wrapX) {
         leaf.position.x = wrapX - 0.1;
-        wrapped = true;
-      }
-      if (leaf.position.y > wrapZ) {
-        leaf.position.y = -wrapZ + 0.1;
-        wrapped = true;
-      } else if (leaf.position.y < -wrapZ) {
-        leaf.position.y = wrapZ - 0.1;
         wrapped = true;
       }
       if (wrapped && this.leaves.length > initialLeafCount) {
@@ -564,11 +569,11 @@ export class PondFoliage implements FallingLeafHost {
           if (other === leaf) continue;
           const minClear = leaf.boundRadius + other.boundRadius + 0.05;
           if (Math.hypot(leaf.position.x - other.position.x, leaf.position.y - other.position.y) < minClear) {
-            if (Math.abs(leaf.position.x) > bounds.halfWidth) {
+            if (Math.abs(leaf.position.x) > viewHalfX) {
               leaf.position.y = THREE.MathUtils.clamp(
                 leaf.position.y + (leaf.position.y >= 0 ? -minClear : minClear),
-                -wrapZ + 0.2,
-                wrapZ - 0.2,
+                wrapMinZ + 0.2,
+                wrapMaxZ - 0.2,
               );
             } else {
               leaf.position.x = THREE.MathUtils.clamp(
@@ -1020,8 +1025,9 @@ export class PondFoliage implements FallingLeafHost {
     if (index < 0) return;
     const leaf = this.leaves[index];
     const inView =
-      Math.abs(leaf.position.x) < bounds.halfWidth + leaf.boundRadius &&
-      Math.abs(leaf.position.y) < bounds.halfHeight + leaf.boundRadius;
+      Math.abs(leaf.position.x) < pondHalfWidthAtZ(bounds, leaf.position.y) + leaf.boundRadius &&
+      leaf.position.y > bounds.topZ - leaf.boundRadius &&
+      leaf.position.y < bounds.bottomZ + leaf.boundRadius;
     if (inView) this.sinkingLeaves.sink(leaf.mesh, leaf.rotation, leaf.phase);
     this.removeFloatingLeaf(index);
   }
@@ -1122,8 +1128,9 @@ export class PondFoliage implements FallingLeafHost {
     this.disposableMaterials.push(matA, matB, shadowMat);
 
     // Artfully frame the pond corners/edges so the center stays serene & open for koi feeding.
-    const hw = Math.max(bounds.halfWidth, 2.4);
-    const hh = Math.max(bounds.halfHeight, 3.6);
+    // Very narrow screens spread the layout over at least 2.4 x 3.6 half-extents (partly off-screen).
+    const spreadX = Math.max(1, 2.4 / bounds.halfWidth);
+    const spreadZ = Math.max(1, 3.6 / bounds.halfHeight);
     const clusters: Array<{ nx: number; nz: number; scale: number; rot: number; bud?: boolean }> = [
       { nx: -0.78, nz: -0.78, scale: 1.05, rot: 0.6, bud: true },
       { nx: -0.56, nz: -0.88, scale: 0.72, rot: 2.1 },
@@ -1137,12 +1144,15 @@ export class PondFoliage implements FallingLeafHost {
 
     const count = Math.min(POND_CONFIG.foliage.lilyPadCount, clusters.length);
     const padRadiusBase = POND_CONFIG.foliage.lilyPadCollisionRadius;
-    const anchors = clusters.slice(0, count).map((c) => ({
-      x: c.nx * hw,
-      z: c.nz * hh,
-      radius: padRadiusBase * c.scale,
-      weight: c.bud ? 0.25 : 1.0,
-    }));
+    const anchors = clusters.slice(0, count).map((c) => {
+      const p = pondXZFromNorm(bounds, c.nx, c.nz);
+      return {
+        x: p.x * spreadX,
+        z: p.z * spreadZ,
+        radius: padRadiusBase * c.scale,
+        weight: c.bud ? 0.25 : 1.0,
+      };
+    });
 
     // Gently relax cluster anchors so adjacent pads nestle edge-to-edge without overlapping on narrow screens.
     for (let pass = 0; pass < 14; pass++) {
@@ -1402,8 +1412,8 @@ export class PondFoliage implements FallingLeafHost {
     };
 
     const cfg = POND_CONFIG.foliage;
-    const approxFountainX = bounds.halfWidth - 0.55;
-    const approxFountainZ = -bounds.halfHeight + 0.55;
+    const approxFountainX = bounds.topHalfWidth - 0.55;
+    const approxFountainZ = bounds.topZ + 0.55;
     const approxFountainR = POND_CONFIG.fountain.stoneObstacleRadius + 0.35;
 
     const isClearSpawn = (cx: number, cz: number, boundRadius: number, margin: number): boolean => {
@@ -1430,11 +1440,14 @@ export class PondFoliage implements FallingLeafHost {
       const scale = kind === 'ginkgo' ? 0.78 + rand() * 0.34 : 0.85 + rand() * 0.38;
       const boundRadius = (kind === 'ginkgo' ? GINKGO_BOUND_RADIUS : MOMIJI_BOUND_RADIUS) * scale;
 
-      let x = (rand() * 2 - 1) * bounds.halfWidth * 0.92;
-      let z = (rand() * 2 - 1) * bounds.halfHeight * 0.92;
+      const pos = { x: 0, z: 0 };
+      const samplePos = () => {
+        const u = (rand() * 2 - 1) * 0.92;
+        return pondXZFromNorm(bounds, u, (rand() * 2 - 1) * 0.92, pos);
+      };
+      let { x, z } = samplePos();
       for (let attempt = 0; attempt < 48; attempt++) {
-        const candX = (rand() * 2 - 1) * bounds.halfWidth * 0.92;
-        const candZ = (rand() * 2 - 1) * bounds.halfHeight * 0.92;
+        const { x: candX, z: candZ } = samplePos();
         if (isClearSpawn(candX, candZ, boundRadius, attempt < 28 ? 0.14 : 0.03)) {
           x = candX;
           z = candZ;

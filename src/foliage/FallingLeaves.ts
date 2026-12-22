@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { FountainDisturbance, PondBounds } from '../types/pond';
+import {
+  pondFrustumCenterZAtY,
+  pondHalfWidthAtZ,
+  pondViewScaleAtY,
+  pondZFromNorm,
+} from '../utils/pondFrustum';
 import { LeafFlight, type LeafBreeze } from './leafFlight';
 import { LEAF_UNDERSIDE_GLSL } from './leafTexture';
 
@@ -347,38 +353,42 @@ export class FallingLeaves {
     let targetX = 0;
     let targetZ = 0;
     for (let attempt = 0; attempt < 24; attempt++) {
-      targetX = (Math.random() * 2 - 1) * bounds.halfWidth * 0.84;
-      targetZ = (Math.random() * 2 - 1) * bounds.halfHeight * 0.84;
+      targetZ = pondZFromNorm(bounds, (Math.random() * 2 - 1) * 0.84);
+      targetX = (Math.random() * 2 - 1) * pondHalfWidthAtZ(bounds, targetZ) * 0.84;
       if (this.host.isOpenWater(targetX, targetZ, radius + 0.15)) break;
     }
 
-    // Visible half-size of the pond view at height y (0 at the camera, full size at the water).
-    const cameraY = POND_CONFIG.cameraHeight;
+    // At height y the view is the water-level trapezoid scaled by `view` (0 at the camera, full
+    // size at the water) around the camera's centre ray at `centerZ`.
     let x: number;
     let y: number;
     let z: number;
     if (Math.random() < cfg.nearLensShare) {
       // Shed right in front of the viewer: starts within the narrow view near the lens.
-      y = THREE.MathUtils.lerp(cfg.nearStartYMin, cfg.nearStartYMax, Math.random());
-      const view = 1 - y / cameraY;
-      x = (Math.random() * 2 - 1) * bounds.halfWidth * view * 1.1;
-      z = (Math.random() * 2 - 1) * bounds.halfHeight * view * 1.1;
+      y = Math.min(
+        THREE.MathUtils.lerp(cfg.nearStartYMin, cfg.nearStartYMax, Math.random()),
+        bounds.cameraY - 0.7,
+      );
+      const view = pondViewScaleAtY(bounds, y) * 1.1;
+      const waterZ = pondZFromNorm(bounds, Math.random() * 2 - 1);
+      x = (Math.random() * 2 - 1) * pondHalfWidthAtZ(bounds, waterZ) * view;
+      z = pondFrustumCenterZAtY(bounds, y) + waterZ * view;
     } else {
       // Blows in from just outside the frame, mostly from upwind.
       y = THREE.MathUtils.lerp(cfg.sideStartYMin, cfg.sideStartYMax, Math.random());
-      const view = 1 - y / cameraY;
+      const view = pondViewScaleAtY(bounds, y);
       const lean = 0.35 + windStrength;
       const angle = Math.random() * Math.PI * 2;
       const dirX = Math.cos(angle) - windDirX * lean;
       const dirZ = Math.sin(angle) - windDirZ * lean;
-      const edgeX = bounds.halfWidth * view + 0.55;
-      const edgeZ = bounds.halfHeight * view + 0.55;
+      const edgeX = bounds.topHalfWidth * view + 0.55;
+      const edgeZ = (dirZ < 0 ? -bounds.topZ : bounds.bottomZ) * view + 0.55;
       const toEdge = Math.min(
         edgeX / Math.max(Math.abs(dirX), 1e-3),
         edgeZ / Math.max(Math.abs(dirZ), 1e-3),
       );
       x = dirX * toEdge;
-      z = dirZ * toEdge;
+      z = pondFrustumCenterZAtY(bounds, y) + dirZ * toEdge;
     }
 
     leaf.flight.launch(x, y, z, targetX, targetZ);
@@ -406,14 +416,14 @@ export class FallingLeaves {
   /** Projects the leaf's pose toward the camera and sizes its quad, blur, fade and shadow. */
   private syncLeaf(leaf: FallingLeaf, elapsedTime: number): void {
     const cfg = POND_CONFIG.foliage.falling;
-    const cameraY = POND_CONFIG.cameraHeight;
+    const { cameraY, cameraZ } = this.host.bounds;
     const { flight, uniforms, mesh, shadow } = leaf;
     const p = flight.position;
 
     const ax = this.tmpX.set(1, 0, 0).applyQuaternion(flight.quaternion);
     const ay = this.tmpY.copy(flight.normal);
     const az = this.tmpZ.set(0, 0, 1).applyQuaternion(flight.quaternion);
-    const view = this.tmpView.set(p.x, p.y - cameraY, p.z).normalize();
+    const view = this.tmpView.set(p.x, p.y - cameraY, p.z - cameraZ).normalize();
 
     // A real leaf is never a perfect plane: seen edge-on it keeps a thin sliver.
     const facing = ay.dot(view);
@@ -462,7 +472,7 @@ export class FallingLeaves {
     // Draw nearer leaves over farther ones; below the mist veil draw with the floating leaves.
     mesh.renderOrder = p.y > 0.28 ? 21 + p.y : 13;
     leaf.material.opacity = THREE.MathUtils.smoothstep(
-      cameraY - p.y,
+      Math.hypot(p.x, cameraY - p.y, p.z - cameraZ),
       cfg.nearFadeStart,
       cfg.nearFadeEnd,
     );

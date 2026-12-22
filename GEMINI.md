@@ -1,6 +1,6 @@
 # GEMINI.md — Co-Development Guide
 
-This repository is a meditative, top-down **Japanese Koi Feeding PWA** built with **Three.js + TypeScript + Vite (`vite-plugin-pwa`)**.
+This repository is a meditative **Japanese Koi Feeding PWA**, seen standing over the pond's edge (a gentle 11° tilt from straight down), built with **Three.js + TypeScript + Vite (`vite-plugin-pwa`)**.
 It is designed for **mobile-first portrait & landscape play**: calm sunlit crystal jade-teal Japanese garden pond, 6–10 serene Nishikigoi koi, a corner mossy-stone & bamboo *kakehi* fountain with pouring water and splash disturbances, floating lily pads, autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves fluttering down from above and drifting on the water, a natural pond floor (silt, gravel, sunken leaves, mossy stones and swaying water plants) where koi graze and hide, GPU water ripples with photorealistic sunlight glitter & live floor caustics, and procedural Web Audio.
 
 ---
@@ -26,6 +26,7 @@ src/
 ├── types/pond.ts                # Shared TS interfaces (MoodPreset, AtmosphereState, WeatherCondition, LiveLocationWeather, EnvironmentSettings, KoiVariety, Pellet, RippleImpulse, FountainDisturbance, PondRock, ForageSpot, ShelterSpot, ForageNibbleEvent, PondBounds)
 ├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer (MSAA HDR targets), 60 fps frame cap & adaptive resolution, live weather/time orchestration, perimeter night-lighting fixtures, raycasting & resize
 ├── utils/noiseTexture.ts        # Shared 256x256 RGBA seamless periodic C² quintic noise DataTexture (eliminates mobile GPU GLSL hash cutoff seams)
+├── utils/pondFrustum.ts         # Pure helpers for the tilted view: normalized position -> visible water trapezoid, half-width at z, view centre & scale at height y
 ├── utils/nightLightingGlsl.ts   # Shared GLSL for the designed night koi-show lighting (`uUnderwaterLight*` uniforms, `NIGHT_LIGHT_COUNT`, `nightFixtureBeam()`)
 ├── utils/underwaterShadingGlsl.ts # Shared uniforms (`UnderwaterShadingUniforms`) + GLSL for everything on the pond floor (bed, stones, plants): mod256 hash, texFbm, caustics, cloud shadow, `floorDayLight()` water veil
 ├── weather/
@@ -75,8 +76,9 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 1. **World Coordinate System**
    - Water surface is strictly at `y = 0`.
    - Pond bed lies around `y = -POND_CONFIG.bedDepth` (`-2.65`).
-   - Camera sits at `(0, 10.6, 0)` looking straight down `-Y` with `FOV = 42°` (gives natural standing depth parallax between deep and surface koi).
-   - Visible pond bounds (`PondBounds`) are computed dynamically from `aspect` on init and resize.
+   - Camera stands at the near (`+Z`) edge at `(0, 10.4, 2.02)` (`cameraHeight`, `z = tan(cameraTiltDeg) · cameraHeight`), looking at `(0, 0, 0)` with an `11°` forward tilt from straight down and `FOV = 42°` (3D relief on stones & bamboo, depth parallax between deep and surface koi). Screen up is world `-Z`, screen right is `+X`.
+   - The visible water is a **trapezoid**, wider and further from the centre along the far (top) edge. `PondBounds` (`topZ`, `bottomZ`, `topHalfWidth`, `bottomHalfWidth`, `cameraY`, `cameraZ`, plus centre `halfWidth` and average `halfHeight`) is computed by exact ray-plane intersections on init and resize. Never test or place things with `±halfWidth` / `±halfHeight`: use `src/utils/pondFrustum.ts` (`pondXZFromNorm()`, `pondZFromNorm()`, `pondHalfWidthAtZ()`; `pondFrustumCenterZAtY()` & `pondViewScaleAtY()` above or below the water). With `cameraTiltDeg = 0` they reduce to the straight-down rectangle; keep it that way.
+   - The water plane and ripple grid stay centred at `(0, 0)`; their span is `2.25 ×` the furthest visible edge per axis. View-dependent shading uses `cameraPosition`, never a hard-coded up vector, and screen UVs are divided by `w` **per fragment** (`w` varies across the tilted plane).
 
 2. **Linear HDR Two-Pass + Selective Bloom Pipeline (`PondEngine.renderFrame`)**
    - **Pass 1 (`underwaterScene` -> linear HDR `underwaterTarget`):** `PondBed.group` (the natural floor, `PondRocks` and `WaterPlants`, all sharing `UnderwaterShadingUniforms`: live `uRippleMap` caustics, drifting cloud shadows & the perimeter night-lighting wall wash), `DebrisPuffSystem.mesh`, `JapaneseFountain.underwaterGroup` (submerged stone footings & pond-bed shadows), `PondFoliage.shadowGroup` (leaf & pad shadows, plus sinking waterlogged leaves), `KoiSystem.group` (with the night koi-show lighting), plus one submerged `PointLight` per night fixture.
@@ -113,7 +115,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - Food beats everything: a grazing (`forage`), hiding (`shelter`) or resting koi that senses a pellet leaves its spot at once (`leaveHabitatSpot()` frees `ForageSpot`/`ShelterSpot.occupant`).
 
 8. **Pond Floor Habitat (`PondHabitat`, `PondBed`, `PondRocks`, `WaterPlants`)**
-   - Layout lives in `POND_CONFIG.habitat` with positions normalized to the visible pond (fraction of `halfWidth`/`halfHeight`), sizes in world units; `PondHabitat.resize(bounds, fountainState)` re-lays it (after `JapaneseFountain.resize()`, before `PondBed.resize()`) and bumps `version`, which makes renderers rebuild their merged geometry and `KoiSystem` drop spots from the old layout. Stones keep `fountainClearance` from the corner fountain; spots stay inside the koi steering margins and outside the fountain's disturbance.
+   - Layout lives in `POND_CONFIG.habitat` with positions normalized to the visible pond trapezoid (`pondXZFromNorm()`), sizes in world units; `PondHabitat.resize(bounds, fountainState)` re-lays it (after `JapaneseFountain.resize()`, before `PondBed.resize()`) and bumps `version`, which makes renderers rebuild their merged geometry and `KoiSystem` drop spots from the old layout. Stones keep `fountainClearance` from the corner fountain; spots stay inside the koi steering margins and outside the fountain's disturbance.
    - Floor materials share one `UnderwaterShadingUniforms` object owned by `PondBed` (update it once; never copy values per material) and include `UNDERWATER_SHADING_GLSL`; stones and plants are opaque and drawn before the floor (`renderOrder` 3/4 vs 8) so hidden floor pixels are depth-rejected.
    - A ground plane change must go through `bedUndulation()` (shared by the floor mesh and `PondHabitat.bedHeightAt()`) so koi clamping matches what is drawn.
 
@@ -130,7 +132,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 9. **Falling Leaves (`POND_CONFIG.foliage.falling`, `FallingLeaves`, `leafFlight`, `SinkingLeaves`)**
    - A leaf's life: `FallingLeaves` slot (airborne) → `PondFoliage.onLeafLanded()` creates a floating `DriftingLeafItem` → `SinkingLeaves` slot (or removed when it drifts out of view). Keep the floating count bounded (`maxFloating`): leaves arrive forever.
    - The path comes from `LeafFlight`'s plate aerodynamics, never from scripted sine offsets; only the *air* around the leaf (breeze, swirl, guidance toward the landing spot, fountain avoidance) may be steered.
-   - Focus is on the water: the blur disc is `lensAperture` at the camera and shrinks linearly to 0 at `focusDepth`. A leaf must reach `y = 0` with zero blur, `LEAF_CURL` curl and the same texture, roughness and underside shading (`leafUnderside()`) as the floating material, or the hand-over pops.
+   - Focus is on the water: the blur disc is `lensAperture` at the camera and shrinks linearly to 0 at `focusDepth`. Projection, blur and near fade use the live `PondBounds.cameraY/cameraZ`. A leaf must reach `y = 0` with zero blur, `LEAF_CURL` curl and the same texture, roughness and underside shading (`leafUnderside()`) as the floating material, or the hand-over pops.
    - Falling leaves are drawn on a camera-facing (horizontal) quad with the tilted, curled leaf projected in the fragment shader; each slot has its own material (uniforms), all sharing one program (`customProgramCacheKey`), compiled in the first frame.
    - A leaf that lands on a pad or another leaf is `settling`: lifted on top and slid off gently (`landingSlideRate`) with no contact impulses until its overlap is gone.
 

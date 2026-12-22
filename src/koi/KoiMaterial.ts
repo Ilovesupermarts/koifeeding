@@ -246,7 +246,7 @@ const KOI_FRAGMENT = /* glsl */ `
     vec3 N = normalize(Nbase + (B * mapN.x + T * mapN.y) * bumpStrength);
 
     vec3 L = normalize(uSunDir);
-    vec3 V = normalize(vec3(0.0, 1.0, 0.05));
+    vec3 V = normalize(cameraPosition - vWorldPos);
 
     // 2. Underwater color & contrast softening (clear spring water Mie scattering).
     float luma = dot(tex.rgb, vec3(0.299, 0.587, 0.114));

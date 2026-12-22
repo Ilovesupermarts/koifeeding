@@ -15,6 +15,11 @@ const NL = POND_CONFIG.nightLighting;
 /** Stones (feature stones + cobbles) whose contact shade & sun shadow the bed shader draws. */
 const MAX_BED_ROCKS = 28;
 const MAX_BED_PLANTS = 12;
+/**
+ * Floor mesh size relative to the water plane. The tilted view reaches ~1.37x further on the bed
+ * than on the surface along the far edge (z ≈ -6.14), plus room for refraction shifts.
+ */
+const FLOOR_OVERSCAN = 1.7;
 
 const BED_VERTEX = /* glsl */ `
   varying vec3 vWorldPos;
@@ -260,8 +265,8 @@ export class PondBed {
     for (let i = 0; i < MAX_BED_PLANTS; i++) this.plantSlots.push(new THREE.Vector4());
 
     // Gently undulating floor (sized generously for refraction overscan).
-    this.floorSpanX = halfWidth * 3.1;
-    this.floorSpanZ = halfHeight * 3.1;
+    this.floorSpanX = waterSpanX * FLOOR_OVERSCAN;
+    this.floorSpanZ = waterSpanZ * FLOOR_OVERSCAN;
     this.floorMaterial = new THREE.ShaderMaterial({
       vertexShader: BED_VERTEX,
       fragmentShader: BED_FRAGMENT,
@@ -296,8 +301,8 @@ export class PondBed {
     this.shared.uWaterSpan.value.set(waterSpanX, waterSpanZ);
 
     // Rebuild floor geometry if device rotation / viewport resize expands beyond the current mesh span.
-    const neededX = halfWidth * 3.1;
-    const neededZ = halfHeight * 3.1;
+    const neededX = waterSpanX * FLOOR_OVERSCAN;
+    const neededZ = waterSpanZ * FLOOR_OVERSCAN;
     if (neededX > this.floorSpanX * 0.96 || neededZ > this.floorSpanZ * 0.96) {
       this.floorSpanX = Math.max(this.floorSpanX, neededX);
       this.floorSpanZ = Math.max(this.floorSpanZ, neededZ);
@@ -328,7 +333,7 @@ export class PondBed {
   }
 
   private static createFloorGeometry(spanX: number, spanZ: number): THREE.PlaneGeometry {
-    const floorGeo = new THREE.PlaneGeometry(spanX, spanZ, 40, 40);
+    const floorGeo = new THREE.PlaneGeometry(spanX, spanZ, 44, 44);
     floorGeo.rotateX(-Math.PI / 2);
     const pos = floorGeo.attributes.position;
     for (let i = 0; i < pos.count; i++) {

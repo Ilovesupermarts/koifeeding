@@ -4,12 +4,20 @@ import type { KoiVariety, MoodId, MoodPreset, TimePresetId, WeatherCondition } f
  * Central configuration for the koi pond simulation.
  * All spatial units are in arbitrary Three.js world meters:
  * - Water surface lies at y = 0.
- * - Pond bed lies around y = -2.2 (with gentle natural depth variation).
- * - Camera looks straight down from y = +13.5 along -Y.
+ * - Pond bed lies around y = -2.65 (`bedDepth`, with gentle natural depth variation).
+ * - Camera stands at the near (+Z) edge, `cameraHeight` (10.4) above the water, looking at
+ *   (0, 0, 0) tilted `cameraTiltDeg` (11°) forward from straight down. -Z is the top of the
+ *   screen; the visible water is a trapezoid (see `PondBounds` & `src/utils/pondFrustum.ts`).
  */
 export const POND_CONFIG = {
-  /** Camera vertical height above the water surface (closer natural standing perspective for true depth scale cues). */
-  cameraHeight: 10.6,
+  /** Camera vertical height above the water surface (world units). */
+  cameraHeight: 10.4,
+  /**
+   * Forward tilt from straight-down vertical (degrees; 0 = pure top-down).
+   * Positions the viewer at the near (+Z) edge leaning slightly over the pond looking at (0, 0, 0),
+   * revealing 3D boulder relief, bamboo spout angle, and vertical parallax without distorting feeding.
+   */
+  cameraTiltDeg: 11,
   /** Camera vertical field-of-view in degrees (natural standing eye perspective over a real garden pond). */
   cameraFov: 42,
   /** Average depth of the dark-olive pond bed below y = 0. */
@@ -309,7 +317,7 @@ export const POND_CONFIG = {
 
   /**
    * Natural pond habitat on the floor (`PondHabitat`, `PondRocks`, `WaterPlants`, `PondBed`).
-   * Positions are normalized to the visible pond (fraction of halfWidth / halfHeight) so the
+   * Positions are normalized to the visible pond trapezoid (`pondXZFromNorm()`) so the
    * layout fits portrait and landscape screens; sizes are world units.
    */
   habitat: {
@@ -473,8 +481,8 @@ export const POND_CONFIG = {
       /** Share of leaves that start right in front of the viewer (the rest blow in from the side). */
       nearLensShare: 0.62,
       /** Start height ranges (the camera is at `cameraHeight`). */
-      nearStartYMin: 9.1,
-      nearStartYMax: 9.7,
+      nearStartYMin: 8.9,
+      nearStartYMax: 9.5,
       sideStartYMin: 5.2,
       sideStartYMax: 8.0,
 
@@ -574,7 +582,7 @@ export const POND_CONFIG = {
    */
   nightLighting: {
     /**
-     * Recessed wall fixtures: normalized XZ on the pond rim (fraction of halfWidth / halfHeight),
+     * Recessed wall fixtures: normalized XZ on the visible pond rim (`pondXZFromNorm()`),
      * each aimed horizontally at the pond centre. Staggered so no two face each other head-on.
      * The first sits beside the corner fountain and also uplights its stream.
      */

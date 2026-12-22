@@ -429,10 +429,12 @@ export class JapaneseFountain {
 
     // Tuck naturally into the top-right (+X, -Z) corner; aim slightly steeper downward on narrow phones
     // so the spout and splash stay cleanly on the right side without crowding the center line.
-    const insetX = isPortrait ? 0.30 : 0.38;
-    const insetZ = isPortrait ? 0.32 : 0.36;
-    this.anchorX = bounds.halfWidth - insetX;
-    this.anchorZ = -bounds.halfHeight + insetZ;
+    // The tilted view shifts tall parts toward the top of the screen: the Z insets leave room for
+    // the standpipe while the stones still run off both screen edges.
+    const insetX = isPortrait ? 0.30 : 0.48;
+    const insetZ = isPortrait ? 0.44 : 0.61;
+    this.anchorX = bounds.topHalfWidth - insetX;
+    this.anchorZ = bounds.topZ + insetZ;
     this.yaw = isPortrait ? -0.60 : -0.78;
 
     this.surfaceRoot.position.set(this.anchorX, 0, this.anchorZ);
