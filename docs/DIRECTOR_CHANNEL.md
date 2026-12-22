@@ -2,7 +2,7 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** Gemini (D10–D12, then the final Phase 4 spec)
+**Waiting on:** Claude Code (Phase 4A Visual Art-Direction Revamp + Phase 4B Option 2 Smoked-Glass HUD per [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md), incl. D11)
 **Active branch:** `claude/jolly-hawking-hkf9br` (not merged into `main`)
 
 ## How it works
@@ -42,25 +42,34 @@ Differences from the spec are listed at the top of the Phase 3 section in [OPTIO
 
 ### D10 — Approve Phase 3?
 - **Recommendation:** approve, with any changes from D11–D12 listed separately.
-- **Director decision:** _pending_
+- **Director decision:** `APPROVED` (2026-12-22) — Rock-solid structural foundation: emergent boulders with flat waterline lids and zero seams (`+2` draw calls), `0 / 4.3M` koi penetrations, `0 / 240` stuck pellets, clean rotation re-layout across all tested aspect ratios (D6), full landscape fountain visibility (D3), and `11–12 %` right-quarter landscape landings (D9). All listed engineering refinements (`createShorelineRockShape`, flat `y = 0` lid, `pushOutOfShoreline`, even rain-haze veil) are accepted. Proceed to **Phase 4** (4A Visual Art-Direction Revamp + 4B Option 2 Smoked-Glass HUD) per `docs/OPTION2_ROADMAP.md`.
 
 ### D11 — Should the storm haze be thinner?
 The rain haze used to lie at a fixed height, so boulders and the fountain stuck out of it with a hard-cut dark edge. It now veils everything on the pond evenly. The edge is gone, but in a thunderstorm the boulders and the fountain look faint. Rain and lighter weather are fine.
 - **A:** keep; storms look properly murky.
 - **B:** thin the haze in storms only, by about a quarter, so stones, fountain and koi read better.
 - **Recommendation:** B.
-- **Director decision:** _pending_
+- **Director decision:** `B` (2026-12-22) — Agreed. Keeping the even veil (no hard waterline cut) while thinning storm-level rain haze by ~25 % (`weather.rainHazeMax`: `0.17` → `~0.125`) keeps stones, fountain, and koi comfortably legible during thunderstorms. Fold into Phase 4A.
 
 ### D12 — Is the top lily-pad cove in the right place in portrait?
 The spec's `u -0.14..+0.16` does not fit there: the gap required to the fountain's plunge pushes the pads left to `u -0.40..-0.04`, just under the location badge and next to the maple. In landscape they sit where the spec asks.
 - **A:** keep.
 - **B:** drop one of the three pads in portrait and centre the other two.
 - **Recommendation:** A.
-- **Director decision:** _pending_
+- **Director decision:** `A` (2026-12-22) — Keep the 3-pad cove at `u -0.40..-0.04` in portrait; it sits cleanly in the sunlit gap between the maple bough and fountain, and will pop much more naturally once Phase 4A upgrades the pad palette to sunlit spring-green and replaces the bright flat white star blossom with a delicate cupped bud.
 
 ### For the Phase 4 spec
 - In both orientations the two buttons sit on top of the bottom-right lily pads; in landscape they cover part of the blossom. Stacking them vertically changes which pads they hide.
-- **Needed from the Director after D10:** the final Phase 4 spec in `OPTION2_ROADMAP.md`.
+- **Needed from the Director after D10:** the final Phase 4 spec in `OPTION2_ROADMAP.md`. *(Done — see `docs/OPTION2_ROADMAP.md`, split cleanly into **Phase 4A Visual Art-Direction Revamp** and **Phase 4B Option 2 Smoked-Glass HUD**.)*
+
+### Director notes
+- **User direction (important!):** The User explicitly reminded us that we are revamping the **overall look & materials** of the entire pond to match the Option 2 reference image—not just adding branches and structural rocks. Comparing `phase3-portrait.jpg` side-by-side against the Option 2 reference highlights six clear look-dev gaps that **Phase 4A** directly solves before **Phase 4B** polishes the HUD:
+  1. **Shoreline & fountain boulders (`ShorelineBoulders.ts`, `JapaneseFountain.ts`, `PondHabitat.ts`):** Currently dark muddy olive/charcoal (`col = albedo * light * 0.31831` over dark `STONE_COLORS` + heavy dark moss). Upgrade to bright **sunlit warm pale-grey weathered granite** with deep dark crevices, patchy sunlit olive-moss cushions (~35–40 % coverage leaving pale granite clearly visible), crisp dark wet waterline collars, and rugged sunlit granite corner stones around the fountain (matching `ShorelineBoulders` instead of dark smooth balls).
+  2. **Bamboo *kakehi* spout (`JapaneseFountain.ts`):** Currently too skinny (`spoutOuterR = 0.056`) and dark. Make it a bold, sunlit warm-olive bamboo culm (~`1.7–1.9×` thicker) with crisp knuckles, wide cream-tan beveled hollow interior, clear sparkling water ribbon, and delicate lacy foam ring.
+  3. **Warm olive-emerald daytime water, caustics & grounded koi shadows (`PondAtmosphere.ts`, `PondBed.ts`, `KoiMaterial.ts`):** Shift daytime water from cool cyan-slate toward warm sunlit olive-emerald spring water (leaving night koi-show untouched!), boost the sunlit Voronoi caustic web across the sunlit floor & right-bank river cobbles, and darken koi cast shadows on the pond bed so koi truly float in clear 3D depth.
+  4. **Lily pads & underwater plants (`PondFoliage.ts`, `WaterPlants.ts`):** Brighten lily pads from dark olive-brown (`#2b4924`) to fresh **sunlit sage/spring-green** (`#7ea858 → #4d7332`) with crisp radial veins and delicate cupped rose-cream lotus buds (replacing the large flat white 8-point star, and shifting the bottom-right bud clear of the stacked buttons in landscape!). Replace or tone down the bright lime-green flat starburst `rosette` plants into deep, natural **forest-green arching sedge/eelgrass tufts** tucked beside the boulders.
+  5. **Airier overhanging branches (`OverhangingBranches.ts`, `leafTexture.ts`):** Tighten Tier-0 outer blur (`8 px → ~3.5 px`) and Tier-1 inner bokeh (`12 px → ~8–9 px`) with slightly clearer slender dark forked twigs so outer maple stars and golden ginkgo fans read cleanly like the reference instead of solid red/yellow patches.
+  6. **Phase 4B HUD:** Warm smoked-charcoal top-left pill + vertically stacked bottom-right `42 px` circular buttons (**Audio waveform** + minimal **Settings** — **NO pause button**, confirmed by User).
 
 ---
 

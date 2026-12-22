@@ -23,8 +23,8 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | :--- | :--- | :--- |
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Implemented — Awaiting Director Review** (2026-12-22, D10–D12 in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 4** | **Option 2 Smoked-Glass HUD, Vertically Stacked Controls (Audio + Settings; no pause button per User) & Final Visual Polish** | Planned (Director will finalize spec after Phase 3 review) |
+| **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Approved** (2026-12-22, D10–D12 answered in `docs/DIRECTOR_CHANNEL.md`) |
+| **Phase 4** | **Phase 4A: Option 2 Visual Art-Direction Revamp (Stones, Stout Bamboo Spout, Warm Emerald Water/Caustics/Koi Shadows, Spring-Green Lily Pads, Dark Grass Tufts, Airier Branches, D11 Storm Haze) + Phase 4B: Smoked-Glass HUD (Audio + Settings; no pause)** | **ACTIVE — Implement Now** |
 
 ---
 
@@ -501,7 +501,7 @@ Before stopping for Director + User review, Claude Code must verify and report i
 
 ## Phase 3 Specification — Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)
 
-> **Status: Implemented — Awaiting Director Review** (2026-12-22, report in `docs/DIRECTOR_CHANNEL.md`).
+> **Status: APPROVED (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D10–D12) for recorded decisions. Refinements accepted as part of Phase 3:
 >
 > **Differences from the spec below:**
 > - *Waterline cut:* `PondRocks` closes the boulders with a flat lid at `y = 0` instead of discarding above `0.015`, so refraction never looks into a hollow stone.
@@ -620,3 +620,139 @@ Before stopping for Director + User review, Claude Code must verify and report i
    - **D9 Landscape leaf spread:** Verify over 20 simulated minutes in landscape that right-hand quarter landings rise meaningfully above Phase 2's 3–4 % while portrait retains ~70 % branch detachment.
    - **Draw call count:** Report total draw calls vs Phase 2's 170 (target ≤ 172).
 4. **Docs & Director Channel:** Update `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `CLAUDE.md`, `GEMINI.md`, `README.md`, mark Phase 3 as **Implemented — Awaiting Director Review** in `docs/OPTION2_ROADMAP.md`, post Phase 3 report + screenshots + any open decisions in `docs/DIRECTOR_CHANNEL.md`, and set `**Waiting on:** Gemini`.
+
+---
+
+## Phase 4 Specification — Option 2 Visual Art-Direction Revamp (4A) + Smoked-Glass Minimal HUD (4B)
+
+> **Status: ACTIVE — Implement Now.**
+> **Recommended Commit Split:** Land **Phase 4A** (Visual Art-Direction Revamp + D11 storm haze) as one clean commit and **Phase 4B** (Option 2 Smoked-Glass HUD) as a second clean commit on `claude/jolly-hawking-hkf9br`, then produce one unified pair of contact sheets (`docs/review/phase4-portrait.jpg` & `docs/review/phase4-landscape.jpg`) for final Director + User review.
+> **Visual North Star:** Compare directly against the Option 2 reference screenshot: sunlit pale-grey weathered granite boulders with patchy olive moss and dark wet waterline collars, a bold sunlit warm-olive bamboo *kakehi* spout with cream beveled interior, warm sunlit olive-emerald spring water with bold golden-white Voronoi caustics and darker grounded koi shadows, fresh sunlit spring-green veined lily pads with cupped rose-cream lotus buds, deep forest-green arching grass tufts beside boulders (no neon starburst rosettes), airier maple & ginkgo bokeh with clearer outer leaves and slender dark twigs, and warm smoked-charcoal glass HUD with vertically stacked bottom-right Audio waveform + Settings buttons (**no pause button**).
+
+---
+
+### Part 4A — Visual Art-Direction Revamp (Closing Every Remaining Gap to Option 2)
+
+#### 1. Sunlit Pale-Grey Weathered Granite Boulders & Fountain Stonework — `src/pond/ShorelineBoulders.ts`, `src/pond/PondHabitat.ts`, `src/pond/PondRocks.ts`, `src/fountain/JapaneseFountain.ts`, `src/config/pondConfig.ts`
+In `phase3-portrait.jpg`, emergent shoreline boulders read as very dark olive-black mounds because `ShorelineBoulders.ts` multiplies dark `STONE_COLORS` by `0.31831` (`1/π`) under heavy dark moss, while `JapaneseFountain` uses small smooth dark balls.
+- **Bright sunlit weathered pale-grey granite (`PondHabitat.ts` + `ShorelineBoulders.ts`):**
+  - Give `kind === 'shoreline'` stones a dedicated lighter warm-granite palette in `PondHabitat.ts` (e.g., `[0xb2afa5, 0xa8a397, 0x9b9990, 0xbdb9ae, 0x9e9587]` instead of dark `0x46484a..0x7a6550`), keeping submerged `feature` / `cobble` stones warm sunlit olive-grey/tan so right-bank river cobbles read clearly through the water!
+  - In `ShorelineBoulders.ts`:
+    - Lift sunlit granite radiance (e.g., scale diffuse light appropriately — removing or compensating the dark `0.31831` crush so sunlit boulder faces reach warm pale grey `~0.42–0.58` linear while crevice `vOcc` drops to deep dark charcoal `~0.10–0.16`, creating crisp sunlit-stone-vs-deep-crevice contrast like the reference!).
+    - Make moss **patchy & sunlit** rather than blanketing the whole crown: tighten the moss coverage threshold so ~55–65 % of each boulder's sunlit pale-grey granite stays clearly visible, and shift `mossColor` toward natural sunlit olive-emerald (`vec3(0.09, 0.16, 0.035)` → `vec3(0.24, 0.34, 0.08)` linear) so it catches daylight warmly instead of looking black-green!
+    - Keep the **dark glossy wet waterline rim** (`wetDarken`, meniscus darkening, tight sun glint) high-contrast against the pale dry granite crown above it—this wet-vs-dry contrast is what makes shoreline boulders look photorealistic!
+    - Verify night lighting (`NIGHT_LIGHTING_GLSL`): ensure the brighter stone albedo doesn't make boulders brighter than the koi at night (scale `nightWashGain`/`nightKeyFill` down slightly if needed so night boulders stay moody and koi stay brightest).
+- **Fountain Stonework (`JapaneseFountain.ts` `buildStoneBank()`):**
+  - Upgrade `createMossyGraniteTexture()` & `dryStoneMat` / `wetStoneMat` to match the exact **sunlit pale-grey weathered granite + crisp dark crevices + warm sunlit olive moss cushions** of `ShorelineBoulders` (replacing the dark smooth spheres!), and sculpt slightly bolder, rugged boulders cradling the thicker bamboo spout so the fountain rocks and adjacent `ShorelineBoulders` read as one continuous garden stone bank!
+- **Submerged right-bank cobbles (`PondHabitat.ts`, `PondRocks.ts`):**
+  - Add a few warm olive-brown rounded river cobbles (`kind === 'cobble'` or low feature stones) along the right-hand submerged floor (`u ≈ +0.62..+0.92`, `v ≈ -0.15..+0.55`) catching bright sun caustics, echoing the smooth submerged stones along the right bank of the Option 2 reference.
+
+#### 2. Stout, Sunlit Warm-Olive Bamboo *Kakehi* Spout — `src/fountain/JapaneseFountain.ts`
+In `phase3-portrait.jpg`, the bamboo spout (`spoutOuterR = 0.056`) looks too thin and dark compared to the reference's bold, sunlit bamboo culm.
+- **Thicker, bolder culm proportions (`buildBambooKakehi()`):**
+  - Increase `spoutOuterR` from `0.056` → `~0.096–0.105` and `spoutInnerR` from `0.044` → `~0.076–0.084` (~`1.75×` wider!), with proportional culm knuckle rings (`spoutNodeGeo`), proportional vertical standpipe/lashing (or tucked naturally across the rugged corner boulders), and a slightly more generous beveled open cut lip so the **warm cream-tan hollow bamboo interior** is clearly visible from the 11° standing view!
+  - Warm up `createBambooTexture()` from dark forest-green to **sunlit warm olive-bamboo** (`#7d9646` / `#647c34` with fine pale vertical bamboo fibers and crisp pale/dark node rings) and `createBambooInnerTexture()` to crisp **warm cream-tan** (`#d9c89a` → `#b69e6a`).
+  - Scale the pouring water stream width slightly (`~1.25×` at exit, tapering organically as gravity accelerates it) and keep the stream translucent sparkling glass (avoiding a solid flat opaque white stick!) pouring into a delicate lacy aerated foam ring.
+  - Re-verify `localImpactZ`, `anchorX/Z`, and both portrait & landscape framing so the thicker spout stays tucked cleanly into the top-right corner with zero clipping or gap behind it.
+
+#### 3. Warm Sunlit Olive-Emerald Daytime Water, Bolder Caustics, Grounded Koi Shadows & D11 Thinner Storm Haze — `src/weather/PondAtmosphere.ts`, `src/pond/PondBed.ts`, `src/koi/KoiMaterial.ts`, `src/config/pondConfig.ts`
+- **Warm olive-emerald spring water (daytime only — `PondAtmosphere.ts`):**
+  - Shift the **Morning (`8.8`)** and **Midday (`12.8`)** keyframes (and afternoon equivalent) slightly warmer from cool cyan-teal (`0x0f444c` / `0x267a78`) toward Option 2's **crystal olive-emerald garden spring water** (e.g., Midday `waterDeep: 0x133b33`, `waterShallow: 0x2f6f58`, `background: 0x10332d`, `sunColor: 0xfff8e6`; Morning `waterDeep: 0x143931`, `waterShallow: 0x2d6852`).
+  - Keep **Evening, Dusk, and Night** keyframes cool indigo-teal so the designed night koi-show lighting remains unchanged!
+- **Bolder sunlit Voronoi caustic web & sun-vs-shade contrast (`PondBed.ts`, `PondRocks.ts`):**
+  - In `PondBed.ts` (line 185), raise the sunlit ambient Voronoi caustic contribution from `ambientC * 0.15` → `ambientC * 0.38–0.44` (keeping `liveCaustic * 0.85` crisp on ripples!) and slightly boost `PondRocks` ambient caustics (`0.2` → `0.34`) so the sunlit pond floor and submerged right-bank cobbles display Option 2's iconic luminous golden-white water caustic net in clear midday sun!
+  - Slightly strengthen bank & boulder shade contrast (`bankShade` + boulder `sunShadow`) so the sunlit open centre glows vividly against darker mossy banks.
+- **Darker, well-defined grounded koi cast shadows (`KoiMaterial.ts`):**
+  - In `SHADOW_VERTEX` (`KoiMaterial.ts:390`), raise cast shadow opacity from `clamp(0.56 - heightAboveBed * 0.13, 0.16, 0.52)` → `clamp(0.72 - heightAboveBed * 0.11, 0.34, 0.68)` and pass a `uShadowStrength` uniform driven by `clamp(directLightStrength, 0.15, 1.0) * (1.0 - cloudCover * 0.55) * (1.0 - nightFactor * 0.65)` (updated in `KoiSystem.applyMood()`) so koi cast crisp, grounded dark shadows on the sunlit bed during clear sun—giving immediate 3D floating depth like Option 2—while softening naturally on overcast/rainy days and at night!
+- **D11 Thinner Storm Haze (`src/config/pondConfig.ts`):**
+  - Reduce `weather.rainHazeMax` from `0.17` → `0.125` (~26 % thinner) so boulders, bamboo fountain, and koi remain clearly readable during thunderstorms while preserving the seamless, hard-edge-free rain veil.
+
+#### 4. Sunlit Spring-Green Lily Pads, Cupped Lotus Buds & Natural Forest-Green Grass Tufts — `src/foliage/PondFoliage.ts`, `src/pond/WaterPlants.ts`, `src/config/pondConfig.ts`
+- **Fresh sunlit spring-green lily pads (`PondFoliage.ts` `createLilyPadTexture()`):**
+  - Upgrade the dark olive-brown gradient (`#3e5e2e → #2b4924 → #213a1c`) to **fresh sunlit spring/sage green** matching Option 2:
+    - Center `#86b25c` → mid `#669342` → outer `#4d7632`, with subtle reddish-bronze rim tint on the warm variant (`#7a5432`) and crisper pale-sage radial veins (`rgba(182, 214, 134, 0.38)`).
+  - **Replace the large flat bright-white 8-point star lotus (`createWaterLilyFlower()`):**
+    - Sculpt a smaller, delicate **upright cupped pale-blush/cream lotus bud** (narrower closed/half-open teardrop petals in soft `#f7e8df` / `#d9968c` rose-cream resting gently on the pad, matching Option 2's tiny organic lotus bud instead of a bright white geometric star!).
+    - On the bottom-right lily pad pocket, attach the bud to a pad positioned slightly **inward/left** of the bottom-right stacked HUD buttons so the vertically stacked buttons in Phase 4B never cover the blossom in either portrait or landscape!
+- **Natural dark-forest arching grass tufts instead of bright lime rosette stars (`WaterPlants.ts`, `pondConfig.ts`):**
+  - In `phase3-portrait.jpg`, the 3 `rosette` (`kind 1`) beds look like bright lime-green flat cartoon stars scattered in the open pond floor.
+  - Darken and enrich `WaterPlants.ts` tints across eelgrass & rosettes to deep natural **forest-emerald / dark olive sedge** (lowering overly bright neon-lime `glow` in `PLANT_FRAGMENT` line 146 by ~45 % and muting bright lime vertex tints toward rich `#1d3c22`–`#2e522c`), convert or replace the open-center starburst `rosette` beds in `POND_CONFIG.habitat.plants` into lush, slender arching **eelgrass / sedge tufts** nestled tightly beside the mid-left, bottom-left, and lower-right boulders (keeping 1 subtle dark-olive low rosette near a rock edge if desired for grazing variety, never bright neon green in the center!). Ensure `ForageSpot`s still generate cleanly for `plant` grazing.
+
+#### 5. Airier Overhanging Maple & Ginkgo Branches — `src/foliage/OverhangingBranches.ts`, `src/foliage/leafTexture.ts`, `src/config/pondConfig.ts`
+In `phase3-portrait.jpg`, the left-margin overhanging leaves look slightly too blurred into dense solid red/yellow patches, with slender woody twigs barely peeking through.
+- **Graded crisp-to-soft bokeh matching Option 2 (`leafTexture.ts`, `pondConfig.ts`):**
+  - Tighten `OverhangingBranches` pre-convolved bokeh radii (`createBokehLeafTexture`):
+    - **Tier 0 (outer/lower tips, `y ≈ 5.5–6.1`):** reduce blur from `8 px` → `~3.5–4.5 px` so outer 7-lobed *momiji* stars and scalloped golden *ichō* fans remain clearly recognizable botanical silhouettes with just a soft photographic edge!
+    - **Tier 1 (inner/upper leaves closest to lens, `y ≈ 6.2–7.1`):** reduce blur from `12 px` → `~8–9 px` so foreground leaves stay dreamy bokeh without turning into featureless blobs.
+  - Slightly increase visibility & contrast of the **slender dark-bark forked twigs** lacing through the clusters (slightly crisper wood ribbon width/opacity + clearer forks) and give outer leaves slightly more airy spacing so sunlight, water, and dark shadows peek naturally between leaves—while strictly keeping the `≤ 30 %` portrait / `≤ 20 %` landscape reach limits and seamless detachment hand-over (`FallingLeaves` matches the updated Tier-0/1 blur cleanly!).
+  - *(Optional polish if cheap/clean):* slightly enhance the subtle dark canopy-reflection pocket along the shaded left edge in `WaterSurface.ts` (`perimeterCanopy` biased slightly left) to echo the dark reflected foliage on the water beneath the left boughs in Option 2.
+
+---
+
+### Part 4B — Option 2 Smoked-Glass Minimal HUD (`src/ui/HudOverlay.ts`, `src/styles/main.css`)
+
+> **User preference confirmed:** **NO pause button.** Bottom-right controls stay **Audio** (top) + **Settings** (bottom), stacked vertically in sleek smoked-glass circles.
+
+#### 1. Warm Smoked-Charcoal Glass Palette — `src/styles/main.css`
+Update the HUD glass custom properties in `:root` from cool dark teal (`rgba(14, 38, 42, 0.52)`) to Option 2's **neutral warm smoked-charcoal glass**:
+- `--glass-bg: rgba(24, 24, 22, 0.44);`
+- `--glass-bg-hover: rgba(34, 34, 31, 0.62);`
+- `--glass-border: rgba(255, 252, 244, 0.22);`
+- `--text-primary: rgba(252, 251, 248, 0.95);`
+- `--text-muted: rgba(232, 232, 226, 0.74);`
+- Increase `backdrop-filter: blur(14px)` (with `-webkit-backdrop-filter: blur(14px)`) and add a delicate subtle shadow (`0 2px 10px rgba(0, 0, 0, 0.22)`) on `.hud-location-badge` and `.hud-icon-btn` so they read cleanly over both bright sunlit water and dark blurred maple foliage!
+- Keep `--safe-top` (`PondStatusBar`) untouched and intact (Conventions: never replace `var(--safe-top)` with `env(safe-area-inset-top)` directly!).
+
+#### 2. Top-Left Location & Weather Pill — `src/ui/HudOverlay.ts`, `src/styles/main.css`
+- Keep all existing functionality (location pin, city name, weather icon, live temp / weather label, live/custom status dot, tap to open settings).
+- Refine styling toward Option 2: slightly crisper neutral-white pin icon (`color: var(--text-primary)` with opacity `0.9` instead of warm yellow so it harmonizes with the clean white typography), balanced `padding: 0.46rem 0.86rem`, clean dot separator, and smooth contrast across noon, overcast, storm, and night.
+
+#### 3. Vertically Stacked Bottom-Right Circular Controls — `src/ui/HudOverlay.ts`, `src/styles/main.css`
+- Change `.hud-controls` from horizontal row to **vertical stack**:
+  ```css
+  .hud-controls {
+    position: absolute;
+    right: calc(1rem + env(safe-area-inset-right, 0px));
+    bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    pointer-events: auto;
+  }
+  ```
+- **Top button (`#btn-sound`) — Audio Waveform Icon:**
+  - Replace the speaker cone SVG in `renderSoundIcon(muted)` with Option 2's sleek **5-bar vertical audio waveform SVG** (`viewBox="0 0 24 24"`, symmetric rounded vertical bars of heights `4, 9, 14, 9, 4` centred on `y = 12`, `stroke-width="1.85"`, `stroke-linecap="round"`).
+  - When **muted**, show a clean muted state (flattened/shortened quiet bars + delicate diagonal slash, slightly reduced opacity) so mute vs live sound is unmistakable at a glance!
+- **Bottom button (`#btn-menu`) — Minimal Settings Icon (NO pause button):**
+  - Keep it wired to `this.toggleMenu()` opening `#pond-settings-panel` (live/custom time, weather, koi school count).
+  - Style with a refined minimal circular sliders / sun-settings SVG matching the exact `1.75–1.85` stroke weight and visual delicacy of the waveform icon above it.
+- **Responsive Popover & Feeding Hint Adjustment (`src/styles/main.css`):**
+  - Because `.hud-controls` is now `42px` wide × `93px` tall (`42 + 9 + 42`) instead of `92px` wide × `42px` tall:
+    - **Portrait (`#pond-settings-panel`):** Position neatly to the **left of** or **above** the stacked buttons (`right: calc(1rem + 42px + 0.65rem + env(safe-area-inset-right, 0px))` on wider screens, or `bottom: calc(1rem + 93px + 0.7rem + env(safe-area-inset-bottom, 0px))` on narrow portrait phones `≤ 420px` so the `296px` panel never gets cramped horizontally — verify `max-height` still clears the top-left badge and `--safe-top` with zero overlap!).
+    - **Short landscape (`@media (orientation: landscape) and (max-height: 540px)`):** Update the horizontal clearance next to the corner buttons from `92px` → `42px` (`right: calc(1rem + 42px + 0.65rem + ...)`), giving the two-column landscape settings panel an extra `50px` of breathing room!
+    - **Feeding hint (`.pond-hint`):** Because the stacked buttons only take `42px` on the right edge, verify `.pond-hint` stays cleanly centred at the bottom without colliding with the stacked buttons even on `320px` / `375px` / `390px` portrait screens (use `max-width: calc(100vw - 2rem - 56px)` or sit slightly higher only below `360px` if needed). Also tone `.pond-hint` to the same warm smoked-charcoal glass palette.
+
+---
+
+### Critical Invariants to Preserve (Contracts 1–10)
+- **Zero GLSL `hash21` / `fract(sin(...))`** anywhere (Contract 6).
+- **Draw-call budget:** Phase 4A/4B must add **0** net new draw calls (same `≤ 166` draw calls as Phase 3; still 1 texture fetch/pixel for canopy leaves).
+- **Night koi-show lighting preserved (Contract 7):** Brighter daytime granite, bamboo, lily pads, and olive-emerald water must **not** brighten the night bed/boulders above the glowing koi—verify 22:00 Night explicitly!
+- **System bars convention intact:** Never call `requestFullscreen`; top-edge UI uses `var(--safe-top)`.
+- **Touchdown invariant (Contract 9):** Detached leaves still match updated Tier-0/1 canopy bokeh and arrive at `y = 0` with `uBlur === 0` and zero hand-over pop.
+- **Zero console/page errors, zero leaked GPU resources, strict `npm run typecheck && npm run build`.**
+
+---
+
+### Verification & Director Review Checklist for Phase 4
+Before stopping for final Director + User review, Claude Code must verify and report in `docs/DIRECTOR_CHANNEL.md`:
+1. **Build:** `npm run typecheck && npm run build` passes cleanly (record precache KiB and main bundle size).
+2. **Headless Chromium Visual Contact Sheets** (save to `docs/review/phase4-portrait.jpg` and `docs/review/phase4-landscape.jpg`, seeded `Math.random`):
+   - **Portrait (`390×844`):** 12:45 Clear (side-by-side comparison vs Option 2 reference!), 12:45 Overcast, 12:45 Storm (verifying D11 thinner storm haze), 17:45 Sunset (verifying warm evening transition), and 22:00 Night (verifying koi remain brightest hero).
+   - **Landscape (`844×390`):** 12:45 Clear, 12:45 Windy, 12:45 Storm, 22:00 Night — confirming stacked HUD buttons never cover the lotus bud, stout bamboo spout + pale granite boulders look cohesive, and landscape settings panel fits cleanly.
+   - **HUD Popover check (`docs/review/phase4-hud.jpg`):** Capture settings panel open in portrait (`390×844` and narrow `320×568`) and short landscape (`844×390`), plus muted vs unmuted waveform icon state — confirm zero overlap with top-left badge, zero overlap with stacked buttons, zero scrollbar in landscape, and clean dismissal on water tap / Escape without throwing food.
+3. **Regression checks:**
+   - Hand-over mean diff for updated Tier-0/1 canopy blur (`OverhangingBranches` → `FallingLeaves`) stays `< 1.0 / 255` with 0 blinks.
+   - Draw call count stays `≤ 166` (0 added draw calls).
+   - Rotation & dispose: 0 leaked geometries/textures/materials.
+4. **Docs & Director Channel:** Update `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `CLAUDE.md`, `GEMINI.md`, `README.md`, mark Phase 4 as **Implemented — Awaiting Director Review** in `docs/OPTION2_ROADMAP.md`, post Phase 4 report + screenshots + any open decisions in `docs/DIRECTOR_CHANNEL.md`, and set `**Waiting on:** Gemini`.
