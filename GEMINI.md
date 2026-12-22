@@ -62,7 +62,7 @@ src/
 ├── audio/
 │   └── PondAudio.ts             # Zero-asset procedural Web Audio (ambient water hush, fountain trickle, rain patter, garden wind, distant thunder, pellet plips, koi gulps)
 ├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (top-left location/weather badge, fade-away hint, sound toggle, live/custom timing & weather & count popover)
-├── ui/PondStatusBar.ts          # Time & battery drawn on the water in the camera-cutout strip, only while the installed app covers the whole screen
+├── ui/PondStatusBar.ts          # Time & battery drawn on the water while the installed app hides the system bars; fades the pond's edge into Chrome's black camera strip
 └── styles/main.css              # Mobile-first safe-area CSS, touch-action locks, matte dark-glass HUD & location badge
 ```
 
@@ -151,7 +151,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 ## Conventions
 
 - TypeScript strict mode (`noUnusedLocals`, `noUnusedParameters`) must pass via `npm run typecheck`.
-- **System bars:** never call the Fullscreen API (`requestFullscreen`): the browser then shows its own "to exit full screen…" notice, which a page cannot suppress. Keep the manifest at `display: 'fullscreen'` (the only setting that hides Android's navigation bar; `'standalone'` brings it back). Position top-edge UI with `var(--safe-top)`, never `env(safe-area-inset-top)` directly, so it clears the pond-drawn clock.
+- **System bars:** never call the Fullscreen API (`requestFullscreen`): the browser then shows its own "to exit full screen…" notice, which a page cannot suppress. Keep the manifest at `display: 'fullscreen'` (the only setting that hides Android's navigation bar; `'standalone'` brings it back). Position top-edge UI with `var(--safe-top)`, never `env(safe-area-inset-top)` directly, so it clears the pond-drawn clock. The app is shared by link: never rely on users changing browser flags or phone settings.
 - Centralize magic numbers and visual tuning palettes in `src/config/pondConfig.ts`.
 - See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for detailed subsystem behavior, AI state transitions, and shader uniform tables.
 

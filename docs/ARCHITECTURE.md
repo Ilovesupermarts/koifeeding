@@ -194,8 +194,9 @@ All tuning lives in `POND_CONFIG.foliage.falling`.
 
 ### `PondStatusBar` (`src/ui/PondStatusBar.ts`)
 - `new PondStatusBar()` (mounted by `main.ts`), `dispose()`. Draws the phone's real time (locale 12/24 h style, no AM/PM, repainted just after each minute, paused while hidden) and battery level/charging bolt (`navigator.getBattery`, left out where unsupported) over the water. No plate behind it and no pointer events: taps there still feed.
-- **Why:** with manifest `display: 'fullscreen'` Chrome on Android hides all system bars, clock included, and by default leaves the camera-cutout strip as a black bar outside the page. Only Chrome's flag `chrome://flags/#web-app-short-edges-cutout-mode` (off by default, Chromium issue 407420295) lets the page cover it. A web app can't have Android's own transparent status bar together with a hidden navigation bar.
-- **Shown only when** `(display-mode: fullscreen)` matches **and** `innerHeight` reaches `screen.height` (with the black strip the page is shorter). It then sets `:root.pond-fills-screen`, which raises `--safe-top` to at least `28px`; the badge and settings panel are placed with `--safe-top`.
+- **Why:** with manifest `display: 'fullscreen'` Chrome on Android hides all system bars, clock included, and leaves the camera-cutout strip near-black outside the page, where a page can neither draw nor set the colour (Chromium issue 407420295). A web app can't have Android's own transparent status bar together with a hidden navigation bar.
+- **Active when** `(display-mode: fullscreen)` matches and page and screen differ by at most `MAX_STRIP_PX` (`64`; more means split screen). Sets `:root.pond-status-active`, which raises `--safe-top` to at least `28px`; the badge and settings panel are placed with `--safe-top`.
+- **Black strip:** a gap between page and screen sets `:root.pond-strip-top` (portrait) or `-left` / `-right` (landscape, by `screen.orientation.angle`), and `#pond-root::after` fades the pond's outer `72px` into the strip's measured colour `rgb(29 29 31)`. No gap (no cutout, or a Chrome that lets the page cover it): no fade, the water fills the screen.
 
 ---
 

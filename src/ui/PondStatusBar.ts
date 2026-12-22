@@ -5,15 +5,24 @@ interface BatteryManagerLike extends EventTarget {
 }
 
 const BATTERY_EVENTS = ['levelchange', 'chargingchange'] as const;
-const FILLED_CLASS = 'pond-fills-screen';
+const ACTIVE_CLASS = 'pond-status-active';
+/** Set on the root element for the screen side where Chrome left the camera strip black. */
+const STRIP_CLASSES = {
+  top: 'pond-strip-top',
+  left: 'pond-strip-left',
+  right: 'pond-strip-right',
+} as const;
+/** A larger gap (CSS px) between page and screen is split screen or a window, not a camera strip. */
+const MAX_STRIP_PX = 64;
 
 /**
  * The phone's time and battery, drawn straight onto the pond.
  *
  * The installed app launches with the system bars hidden (manifest `display: 'fullscreen'`), so
- * Android shows no clock. This draws one in the strip beside the camera cutout, but only while
- * the pond really covers that strip: Chrome leaves it as a black bar outside the page unless
- * `chrome://flags/#web-app-short-edges-cutout-mode` is enabled, and a page can't change that.
+ * Android shows no clock. Chrome also keeps the page out of the strip beside the camera cutout
+ * and paints it near-black; a page can neither draw there nor colour it. The pond's edge then
+ * fades into that strip (`.pond-strip-*` in main.css), so it reads as shade at the pond's rim
+ * rather than a bar. Where Chrome does let the page cover the strip, the water simply fills it.
  * In a browser tab the phone's own status bar is visible, so nothing is drawn.
  */
 export class PondStatusBar {
@@ -46,10 +55,10 @@ export class PondStatusBar {
     this.root.append(this.timeEl, this.batteryEl);
     document.body.appendChild(this.root);
 
-    this.fullscreenQuery.addEventListener('change', this.syncVisibility);
-    window.addEventListener('resize', this.syncVisibility);
+    this.fullscreenQuery.addEventListener('change', this.syncLayout);
+    window.addEventListener('resize', this.syncLayout);
     document.addEventListener('visibilitychange', this.tickClock);
-    this.syncVisibility();
+    this.syncLayout();
     this.tickClock();
     void this.connectBattery();
   }
@@ -57,21 +66,30 @@ export class PondStatusBar {
   public dispose(): void {
     this.disposed = true;
     window.clearTimeout(this.clockTimer);
-    this.fullscreenQuery.removeEventListener('change', this.syncVisibility);
-    window.removeEventListener('resize', this.syncVisibility);
+    this.fullscreenQuery.removeEventListener('change', this.syncLayout);
+    window.removeEventListener('resize', this.syncLayout);
     document.removeEventListener('visibilitychange', this.tickClock);
     for (const type of BATTERY_EVENTS) this.battery?.removeEventListener(type, this.renderBattery);
-    document.documentElement.classList.remove(FILLED_CLASS);
+    document.documentElement.classList.remove(ACTIVE_CLASS, ...Object.values(STRIP_CLASSES));
     this.root.remove();
   }
 
-  /** Shown only without system bars and with the page reaching the screen's top edge. */
-  private readonly syncVisibility = (): void => {
-    // With the strip left black, the page is shorter than the screen by the strip's height.
-    const fills =
-      this.fullscreenQuery.matches && window.innerHeight >= window.screen.height - 1;
-    this.root.hidden = !fills;
-    document.documentElement.classList.toggle(FILLED_CLASS, fills);
+  /** Shows the clock while the system bars are hidden, and fades the edge beside a black strip. */
+  private readonly syncLayout = (): void => {
+    const gapY = window.screen.height - window.innerHeight;
+    const gapX = window.screen.width - window.innerWidth;
+    const active =
+      this.fullscreenQuery.matches && gapY <= MAX_STRIP_PX && gapX <= MAX_STRIP_PX;
+    // Turned a quarter one way the camera is on the left, the other way on the right.
+    const side = window.screen.orientation?.angle === 270 ? 'right' : 'left';
+    const strip = !active ? null : gapY > 1 ? 'top' : gapX > 1 ? side : null;
+
+    this.root.hidden = !active;
+    const { classList } = document.documentElement;
+    classList.toggle(ACTIVE_CLASS, active);
+    for (const key of ['top', 'left', 'right'] as const) {
+      classList.toggle(STRIP_CLASSES[key], key === strip);
+    }
   };
 
   /** Repaints the clock now and again just after each minute turns (paused while hidden). */
