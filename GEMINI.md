@@ -21,7 +21,7 @@ npm run preview    # Preview built PWA locally
 
 ```text
 src/
-├── main.ts                      # Entry point: mounts PondEngine + HudOverlay + Vite HMR disposal
+├── main.ts                      # Entry point: mounts PondEngine + HudOverlay + PondStatusBar + Vite HMR disposal
 ├── config/pondConfig.ts         # Single source of truth for all tunable constants, WEATHER_OPTIONS, TIME_PRESETS & MoodPreset palettes
 ├── types/pond.ts                # Shared TS interfaces (MoodPreset, AtmosphereState, WeatherCondition, LiveLocationWeather, EnvironmentSettings, KoiVariety, Pellet, RippleImpulse, FountainDisturbance, PondRock, ForageSpot, ShelterSpot, ForageNibbleEvent, PondBounds)
 ├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer (MSAA HDR targets), 60 fps frame cap & adaptive resolution, live weather/time orchestration, perimeter night-lighting fixtures, raycasting & resize
@@ -62,6 +62,7 @@ src/
 ├── audio/
 │   └── PondAudio.ts             # Zero-asset procedural Web Audio (ambient water hush, fountain trickle, rain patter, garden wind, distant thunder, pellet plips, koi gulps)
 ├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (top-left location/weather badge, fade-away hint, sound toggle, live/custom timing & weather & count popover)
+├── ui/PondStatusBar.ts          # Time & battery drawn on the water while the installed app hides the system bars; fades the pond's edge into Chrome's black camera strip
 └── styles/main.css              # Mobile-first safe-area CSS, touch-action locks, matte dark-glass HUD & location badge
 ```
 
@@ -150,7 +151,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 ## Conventions
 
 - TypeScript strict mode (`noUnusedLocals`, `noUnusedParameters`) must pass via `npm run typecheck`.
-- **Never call the Fullscreen API** (`requestFullscreen`): the browser then shows its own "to exit full screen…" notice, which a page cannot suppress. Full screen comes only from the manifest (`display: 'fullscreen'`) when the app is installed.
+- **System bars:** never call the Fullscreen API (`requestFullscreen`): the browser then shows its own "to exit full screen…" notice, which a page cannot suppress. Keep the manifest at `display: 'fullscreen'` (the only setting that hides Android's navigation bar; `'standalone'` brings it back). Position top-edge UI with `var(--safe-top)`, never `env(safe-area-inset-top)` directly, so it clears the pond-drawn clock. The app is shared by link: never rely on users changing browser flags or phone settings.
 - Centralize magic numbers and visual tuning palettes in `src/config/pondConfig.ts`.
 - See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for detailed subsystem behavior, AI state transitions, and shader uniform tables.
 

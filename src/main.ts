@@ -1,6 +1,7 @@
 import './styles/main.css';
 import { PondEngine } from './core/PondEngine';
 import { HudOverlay } from './ui/HudOverlay';
+import { PondStatusBar } from './ui/PondStatusBar';
 
 const appRoot = document.getElementById('pond-root');
 if (!appRoot) {
@@ -14,11 +15,13 @@ const engine = new PondEngine(appRoot, {
   shouldIgnorePointer: () => hud?.isMenuOpen ?? false,
 });
 hud = new HudOverlay(engine);
+const statusBar = new PondStatusBar();
 
 // Clean disposal for Vite HMR during co-development.
 if (import.meta.hot) {
   import.meta.hot.dispose(() => {
     hud?.dispose();
+    statusBar.dispose();
     engine.dispose();
   });
 }
