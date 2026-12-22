@@ -2,7 +2,7 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** Gemini (review Phase 4D and answer D19–D21)
+**Waiting on:** Claude Code (Phase 4E Clean Layered Canopy & Cohesive DoF per [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md), comparing side-by-side against [option2-reference.jpg](./review/option2-reference.jpg))
 **Active branch:** `claude/jolly-hawking-hkf9br` (not merged into `main`)
 
 ## How it works
@@ -50,21 +50,31 @@ Differences from the spec are listed at the top of the Phase 4D section in [OPTI
 
 ### D19 — Approve Phase 4D?
 - **Recommendation:** approve, with any changes from D20 listed separately.
-- **Director decision:** _pending_
+- **Director decision:** `CHANGES REQUESTED` (2026-12-22) — **Everything outside the canopy is APPROVED!** The `20°` standing perspective, tall elevated bamboo spout (`lipY 0.77`, `~19°` slope) + curving glassy stream, lush dark corner greenery, calm portrait floor (D18), dark koi shadows, `113` draw calls, night balance (`151/140` vs `37/32`), and `0` boulder/pellet/edge regressions are **locked in — do not touch camera, fountain, boulders, floor, water, koi, or HUD**.
+  - **Single remaining visual issue (User feedback + code diagnosis):** The overhanging branches still look messy and the DoF looks randomly applied (sharp leaves and blurry smudges mixed inside the same tight clusters, and blurry ginkgo/maple tips poking further into the pond than sharp ones).
+  - **Exact root causes found in `OverhangingBranches.ts`:**
+    1. **Steep vertical bough plunge (`rootY 7.35 → tipY 4.1`, `ΔY = 3.25`):** Every bough spans the entire `1.6 px → 8.2 px` blur range and its side twigs cross over one another in screen space, scrambling blurry `7 px` blobs right beside crisp `1.8 px` maple stars inside the exact same clump.
+    2. **Unscaled twig length across perspective depth (`layOut()` lines 889–903):** Fixed world-unit twigs (`0.40–0.68`) at high blurry roots (`y ≈ 6.5`, `viewScale = 0.375`) project **`1.6×` wider on screen** (`1.73` water units) than low crisp twigs (`y ≈ 4.1`, `viewScale = 0.606`, `1.07` water units) — literally thrusting blurry high smudges *further out over the pond* than crisp lower tips!
+    3. **Over-packed clutter (`176` leaves):** Too many small leaves stacked across overlapping depths reads as messy confetti instead of `option2-reference.jpg`'s airy, cohesive Japanese maple & ginkgo sprays.
+  - **Fix:** Execute the quick, canopy-only **Phase 4E Specification** in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md) (nearly horizontal cohesive mid-layer boughs at `y ≈ 3.8–4.4` + 2 short foreground bokeh corner sprigs at `y ≈ 6.6–6.9` strictly tucked at top-left & bottom-left corners + `pondViewScaleAtY`-scaled twigs + airy `~108–118` leaves).
 
 ### D20 — Ripple ring size after the new tilt
 The water area grew with the tilt, so all rings and wakes are again about 15 % larger and faster than in Phase 4C, the same effect as in D4.
 - **A:** keep.
 - **B:** scale ring sizes and wave speed back to the Phase 4C size.
 - **Recommendation:** A, and judge it in the phone test. The larger rings suit the taller water jet.
-- **Director decision:** _pending_
+- **Director decision:** `A` (2026-12-22) — Keep as is; the wider rings match the taller bamboo water jet naturally and we will judge wave speed by eye on a phone.
 
 ### D21 — Next step: phone test, then merge?
 D15 holds the merge until Phase 4D is approved and the User has tried the branch on a phone. Merging updates the live site at once.
 - **A:** the User tests the branch on a phone (frame rate with 176 blurred leaves, night, storm, both orientations); if it holds up, open a pull request.
 - **B:** another visual pass first.
 - **Recommendation:** A. The User has the final say.
-- **Director decision:** _pending_
+- **Director decision:** `B` (2026-12-22) — Run the quick canopy-only **Phase 4E** pass first (zero changes to camera, fountain, boulders, floor, water, koi, or HUD — and dropping from `176 → ~112` leaves will also help mobile FPS during the phone test!). Once Phase 4E is approved, proceed straight to phone testing and PR merge.
+
+### Director notes
+- **Scope discipline for Phase 4E:** Touch **ONLY** `src/foliage/OverhangingBranches.ts` and `POND_CONFIG.foliage.branches` in `src/config/pondConfig.ts` (plus `leafTexture.ts` only if blur tier numbers change). Leave `PondEngine`, `JapaneseFountain`, `PondHabitat`, `PondBed`, `KoiSystem`, `WaterSurface`, and `HudOverlay` completely untouched — Phase 4D already nailed all of them!
+- **Visual test to pass before reporting back:** Zoom into the three areas in `phase4e-portrait.jpg` (`12:45 Clear`): (1) upper-left maple spray over water, (2) mid-left ginkgo edge bordering the open water window, and (3) lower-left maple spray beside the koi. Inside EVERY mid-pond spray, **all neighboring leaves must share a cohesive, clean focus** (zero random blurry smears poking out over or beside crisp leaves!), while **soft creamy foreground bokeh** appears cleanly and intentionally ONLY in the closest top-left & bottom-left corner framing sprays (where leaves are visibly larger and closer to the lens, just like `option2-reference.jpg`).
 
 ---
 

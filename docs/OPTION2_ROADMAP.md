@@ -24,7 +24,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Approved** (2026-12-22, D10–D12 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 4** | **4A/4C Visual Revamp (Approved: Shadows, Boulders, Caustics, Pads/Buds) + 4B Smoked-Glass HUD (Approved) + Phase 4D: Standing Perspective (`cameraTiltDeg ~20°`), Elevated Steep Bamboo Spout, 4-Tier Continuous Leaf/Wood DoF & D18 Calm Portrait Floor** | **Phase 4B & 4C Core Approved; Phase 4D Implemented — Awaiting Director Review** (2026-12-22, D19–D21 in `docs/DIRECTOR_CHANNEL.md`) |
+| **Phase 4** | **4A–4D Core Approved (`20°` standing tilt, elevated steep bamboo spout, calm portrait floor, shadows, boulders, caustics, pads/buds, HUD) + Phase 4E: Canopy-Only Clean Layered Branches & Cohesive DoF** | **Phase 4A–4D Core Approved; Phase 4E ACTIVE — Implement Now** (2026-12-22, D19–D21 in `docs/DIRECTOR_CHANNEL.md`) |
 
 ---
 
@@ -851,7 +851,7 @@ Compare top-right and left margins of `phase4-portrait.jpg` against `docs/review
 
 ## Phase 4D Specification — Standing Perspective, Elevated Bamboo Spout & Consistent Optical DoF
 
-> **Status: Implemented — Awaiting Director Review (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D19–D21). Differences from the spec:
+> **Status: Camera (`20°`), tall bamboo spout, corner greenery, calm portrait floor (D18) & 113 draw calls APPROVED; Canopy-only DoF layering fix → Phase 4E ACTIVE below (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D19–D21). Differences from the spec:
 > - **Oval ripples:** the fountain's rings foreshorten to 0.86 : 1 in portrait and 0.85 : 1 in landscape, not `~0.75 : 1`. A 20° tilt cannot give more at that spot; even the far edge only reaches 0.81.
 > - **Leaves:** 176 instead of 152, and 1.25× larger in landscape, because lower leaves look smaller. `maxReachWorldAtY` grew to 2.9 so the canopy still reaches the approved width.
 > - **Hand-over blur:** `FallingLeaves` takes the blur the leaf was drawn with (`blurPx`, from its resting height) instead of recomputing it from its height at that moment, which would differ slightly while the leaf sways.
@@ -920,3 +920,66 @@ Compare top-right and left margins of `phase4-portrait.jpg` against `docs/review
    - Leaf hand-over mean diff `< 1.0 / 255`, `0` blinks, every leaf lands sharp.
    - Draw calls `≤ 120`, night koi-show balance intact (koi brightest), `0` koi boulder penetrations, `0` stuck pellets, `0` leaked resources on rotation/dispose, `0` console errors.
 4. **Docs & Director Channel:** Update `CLAUDE.md` & `GEMINI.md` (Contract 1 `cameraTiltDeg` & `cameraZ` values, keeping them identical except line 1), `docs/ARCHITECTURE.md`, `docs/PROGRESS.md`, `README.md`, post Phase 4D report + screenshots + any open decisions in `docs/DIRECTOR_CHANNEL.md`, and set `**Waiting on:** Gemini`.
+
+---
+
+## Phase 4E Specification — Canopy-Only Clean Layered Branches & Cohesive Depth of Field
+
+> **Status: ACTIVE — Implement Now (2026-12-22).**
+> **Scope lock:** Touch **ONLY** `src/foliage/OverhangingBranches.ts` and `POND_CONFIG.foliage.branches` in `src/config/pondConfig.ts` (do **not** modify `PondEngine`, `JapaneseFountain`, `PondHabitat`, `PondBed`, `KoiSystem`, `WaterSurface`, or `HudOverlay` — Phase 4D's camera, spout, floor, shadows, boulders, caustics, night balance, and HUD are all **APPROVED**).
+> **Reference image:** Compare side-by-side against **[docs/review/option2-reference.jpg](./review/option2-reference.jpg)**.
+
+### Why Phase 4D's Canopy Looked Messy & Randomly Blurred (Exact Root Causes)
+1. **Steep vertical plunge per bough (`rootY 7.35 → tipY 4.1`, `ΔY = 3.25`):** Every bough plunged 3+ units straight down across the entire `1.6 → 8.2 px` blur span, so twigs from the high blurry half (`y ≈ 6.5`) and twigs from the low crisp half (`y ≈ 4.2`) overlapped in the **same tight screen clusters** — mixing blurry red/yellow smudges directly beside razor-sharp leaves!
+2. **Perspective magnification bug on fixed-length twigs (`layOut()` lines 889–903):** Fixed world-unit twigs (`0.40–0.68`) sprouting from high roots (`y ≈ 6.5`, `viewScale = 0.375`) project **`1.6×` wider on screen** (`1.73` water units) than twigs at low tips (`y ≈ 4.1`, `viewScale = 0.606`, `1.07` water units). As a result, heavily blurred high twigs literally poked **further right over the open pond** than the crisp low tips!
+3. **Cluttered density (`176` leaves):** 176 overlapping leaves packed across colliding depths read like messy confetti instead of `option2-reference.jpg`'s clean, airy Japanese maple & ginkgo sprays.
+
+### Exact Phase 4E Fix (3 Clean Rules — Still 3 Draw Calls, Faster Mobile FPS!)
+
+#### 1. Nearly Horizontal, Depth-Separated Bough Layers (Zero Random Sharp/Blurry Mixing!)
+Replace the 5 steep-diving boughs with **two clean optical depth planes**, where every single bough is **nearly horizontal** (`|rootY - tipY| ≤ 0.35`, and twig vertical droop `≤ 0.10`!) so **every leaf and twig on a given spray shares one cohesive, uniform focus**:
+
+- **Layer A — 5 Main Sweeping Mid-Canopy Boughs (`y ≈ 3.85–4.35`, cohesive gentle softness `~1.0–1.8 px` blur):**
+  These form the graceful, airy maple & ginkgo sprays sweeping over the pond (leaving the mid-left boulder window `v ≈ -0.26..+0.18` open):
+  1. **Upper-left top maple** (`zone: 'upper'`, `rootV: -0.96 → tipV: -0.78`, **`rootY: 4.35 → tipY: 4.05`**, `tipReach: 0.96`, `leaves: ~22`, `twigs: 5`): arches across the top-left corner behind the badge.
+  2. **Upper-left sweeping maple** (`zone: 'upper'`, `rootV: -0.68 → tipV: -0.34`, **`rootY: 4.15 → tipY: 3.85`**, `tipReach: 0.94`, `leaves: ~22`, `twigs: 5`): sweeps gracefully down-right over the open water with airy maple stars & visible dark forked twigs.
+  3. **Mid-lower golden ginkgo** (`zone: 'lower'`, `rootV: 0.36 → tipV: 0.22`, **`rootY: 4.10 → tipY: 3.85`**, `tipReach: 0.72`, `leaves: ~16`, `twigs: 4`): cohesive golden ginkgo fan cluster — **zero** blurry smudges poking into the open mid-left window!
+  4. **Lower-left scarlet maple** (`zone: 'lower'`, `rootV: 0.64 → tipV: 0.50`, **`rootY: 4.25 → tipY: 3.95`**, `tipReach: 0.90`, `leaves: ~20`, `twigs: 5`): cohesive vivid crimson/coral maple spray — **zero** blurry blobs mixed inside the crisp maple stars!
+  5. **Bottom-left golden ginkgo** (`zone: 'lower'`, `rootV: 0.92 → tipV: 0.84`, **`rootY: 4.35 → tipY: 4.10`**, `tipReach: 0.82`, `leaves: ~14`, `twigs: 3`): clean golden fans framing the bottom-left boulder.
+
+- **Layer B — ONLY 2 Short, Sparse Foreground Bokeh Corner Sprigs (`y ≈ 6.6–6.9`, creamy foreground bokeh `~5.8–7.6 px` blur, tucked STRICTLY into the near-left corners!):**
+  These replicate `option2-reference.jpg`'s authentic macro-foreground corner bokeh (visibly larger because they are close to the lens, framing ONLY the extreme edge/corners, **never** reaching over the mid-pond sprays or open water!):
+  6. **Top-left corner foreground bokeh maple** (`zone: 'upper'`, `rootV: -0.98 → tipV: -0.76`, **`rootY: 6.90 → tipY: 6.65`**, **strictly short `tipReach: 0.34`** of reach, `leaves: ~9`, `twigs: 2`, crimson/coral momiji): stays tightly tucked in the extreme top-left corner behind/beside the location pill, never hanging down over the upper-left koi!
+  7. **Bottom-left corner foreground bokeh ginkgo/maple** (`zone: 'lower'`, `rootV: 0.96 → tipV: 0.76`, **`rootY: 6.90 → tipY: 6.65`**, **strictly short `tipReach: 0.38`** of reach, `leaves: ~9`, `twigs: 2`, golden ginkgo + warm maple): stays tightly tucked over the extreme bottom-left corner boulder, giving creamy near-lens depth framing just like `option2-reference.jpg`!
+
+- **Enforce strict per-bough reach clamp for Layer B:** Clamp Layer B twigs and leaves to **`bough.spec.tipReach * reachAt(edge)`** (NOT the full canopy `reachAt(edge)`!) so a foreground bokeh twig or leaf can **never** wander past its corner reach out over Layer A's crisp sprays or the open water!
+
+#### 2. Scale Twig Lengths by `pondViewScaleAtY(bounds, y)` (Fixes the `1.6×` High-Twig Projection Bug!)
+- In `OverhangingBranches.layOut()` (line 889), multiply twig `length` by `pondViewScaleAtY(this.bounds, a.y) / pondViewScaleAtY(this.bounds, CFG.heightMin)` (or define twig length in **water-plane projected units** multiplied by `pondViewScaleAtY(this.bounds, a.y)`):
+  - Now twigs at `y = 6.7` and twigs at `y = 4.0` have predictable, proportional screen-space reach — high bokeh twigs can **never** shoot `1.6×` further across the screen than low crisp twigs!
+- Keep twig vertical drop tiny (`between(0.01, 0.09)` instead of `0.02..0.24`), so every twig stays in its bough's cohesive optical focus plane.
+
+#### 3. Airier Botanical Composition (~108–118 Leaves Instead of Cluttered 176!) & Tuned Blur Curve
+- Reduce `leafCountTarget` from **`176` → `~112`** (`94` across the 5 main Layer-A sprays + `18` across the 2 Layer-B foreground corner sprigs — ~36 % fewer canopy quads for cleaner look **and** better phone FPS!).
+- Slightly refine Layer-A leaf sizing (`momijiScaleMin/Max: 0.46–0.62`, `ginkgoScaleMin/Max: 0.40–0.52`; Layer-B leaves at `y ≈ 6.7` automatically appear `~1.7×` larger in perspective, or apply a gentle `0.78×` scale cap on `y > 6.0` if any single corner bokeh leaf feels oversized) so every Layer-A maple star and ginkgo fan reads clearly with graceful open water gaps and slender dark forks between them!
+- Tune `blurRadiusPx`: **`[1.2, 2.8, 5.2, 7.6]`** across `heightMin: 3.8` → `heightMax: 7.0`:
+  - Layer A (`y = 3.85–4.35`) sits cleanly at **`~1.2–1.6 px`** (crisp, natural optical softness — NOT harsh 0-px digital stickers, NOT blurry smudges!).
+  - Layer B (`y = 6.65–6.90`) sits cleanly at **`~6.6–7.4 px`** (creamy foreground corner bokeh!).
+  - Keep the exact same 4-tier continuous `canopyBlurPxAt(y)` shader interpolation, `woodBlurMatch`, and `FallingLeaves` continuous hand-over blur (`< 1.0 / 255` diff, `0` blinks).
+
+---
+
+### Verification & Director Review Checklist for Phase 4E
+1. **Build:** `npm run typecheck && npm run build` passes cleanly.
+2. **Side-by-side contact sheets (`docs/review/phase4e-portrait.jpg` & `docs/review/phase4e-landscape.jpg`):**
+   - Each starts with `option2-reference.jpg` side-by-side against `12:45 Clear`, followed by Overcast, Storm, Sunset (portrait) / Windy, Storm (landscape), and 22:00 Night.
+   - **Explicitly inspect the 3 problem zones from Phase 4D:**
+     1. Upper-left maple spray over water: cohesive crisp-soft focus across the whole spray, zero random blurry smears hanging down over the koi!
+     2. Mid-left ginkgo edge bordering the open boulder window: clean golden fans, zero blurry smudge poking out into open water!
+     3. Lower-left scarlet maple spray beside the koi: cohesive red maple stars with slender dark twigs & airy gaps, zero random blurry blobs mixed into the clump!
+   - Confirm creamy foreground bokeh (`~6.6–7.4 px`, visibly larger leaves) frames **only** the extreme top-left & bottom-left corners cleanly like `option2-reference.jpg`.
+   - Confirm Storm and Night panels stay clean (no sharp vector twigs cutting through blurred corner leaves, night koi still brightest).
+3. **Regression checks:**
+   - Leaf hand-over mean diff `< 1.0 / 255`, `0` blinks, every leaf lands sharp; branch detach share stays `~70–75 %` portrait / `~50 %` landscape; storm reach stays `≤ 50 %` portrait / `≤ 24 %` landscape.
+   - Draw calls remain `≤ 115` (`0` added), `0` leaked resources on rotation/dispose, `0` console errors.
+4. **Docs & Director Channel:** Update `docs/PROGRESS.md`, `docs/DIRECTOR_CHANNEL.md` (report + `phase4e-*.jpg` + any open decision), mark Phase 4E implemented in `docs/OPTION2_ROADMAP.md`, and set `**Waiting on:** Gemini`.
