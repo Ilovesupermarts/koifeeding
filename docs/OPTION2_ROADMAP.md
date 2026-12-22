@@ -21,8 +21,8 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
-| **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Implemented — Awaiting Director Review** (2026-12-22, see `docs/PROGRESS.md`) |
-| **Phase 2** | **Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | Planned (Director will finalize spec after Phase 1 review) |
+| **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
+| **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **ACTIVE — Implement Now** |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery & Habitat/Lily-Pad Enrichment** | Planned (Director will finalize spec after Phase 2 review) |
 | **Phase 4** | **Option 2 Smoked-Glass HUD, Vertically Stacked Controls & Final Visual Polish** | Planned (Director will finalize spec after Phase 3 review) |
 
@@ -30,7 +30,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 
 ## Phase 1 Specification — Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds
 
-> **Status: Implemented — Awaiting Director Review.** Open decisions: [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md). Differences from the text below, for the Director:
+> **Status: APPROVED (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D1–D6) for recorded decisions. Differences from the spec accepted as part of Phase 1:
 > 1. **Added:** `WaterSurface` now divides the screen UV by `w` per fragment. The old per-vertex divide is only right for a straight-down camera; under the tilt it misplaced the whole refracted image and smeared the bottom and side edges.
 > 2. **Tuned (step 6):** fountain insets are now portrait `0.30 / 0.44`, landscape `0.48 / 0.61` (X / Z), so the standpipe and stones stay in view.
 > 3. **Step 8:** side-entry leaves use the exact `topZ` / `bottomZ` edge instead of `halfHeight` (same result at zero tilt).
@@ -311,3 +311,181 @@ Before stopping for Director + User review, Claude Code must verify and report:
    - **Interactive sanity check:** Simulate taps near all 4 corners (top-left, top-right near fountain, bottom-left, bottom-right) and confirm pellets land accurately at the tapped screen coordinates; confirm falling leaves enter smoothly, sharpen to `0` blur at `y = 0`, and land cleanly without popping or disappearing near the top edge.
    - **Resize / Rotation check:** Resize `390×844 → 844×390 → 390×844` and confirm zero console/page errors, intact ripples, re-anchored fountain, and rebuilt habitat.
 4. **Docs updated in the same commit:** `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `CLAUDE.md`, `GEMINI.md`, and mark Phase 1 status in this file (`docs/OPTION2_ROADMAP.md`) as **Implemented — Awaiting Director Review**.
+
+---
+
+## Pre-Phase-2 Prep (Decision D5) — Midday Clear Sun-Glare Tuning
+
+> **Execute as a small, focused commit right before Phase 2** (no separate Director stop needed — include 12:45 Clear in the Phase 2 contact sheets so D5 and Phase 2 are reviewed together).
+
+### Problem Observed in Phase 1 Contact Sheets
+At **12:45 Clear**, `sunDir` is nearly overhead and aligns closely with `viewDir` across the pond centre, pushing `ndothMacro`/`ndothMicro`/`ndothGlint ≈ 1.0`. In `src/water/WaterSurface.ts` (lines ~304–349):
+- `ggxRippleRibbon = ggxDistribution(ndothMicro, specRough) * 0.024` (with `specRough ≈ 0.048`, `ggx(1, 0.048) ≈ 138`) + `rippleSpecGain` baseline (`0.22`) pushes broad calm meso-swells to `2.0–2.8` HDR.
+- `ggxNeedle` + `sharpCrestPinpoint` with `glitterMask` calm baseline (`0.28`) + `totalSlope` (`0.65`) pushes calm water to `3.0–4.6` HDR.
+- Because `UnrealBloomPass` threshold is `1.04`, those broad calm-water highlights bloom into a giant white cloud covering ~50–60 % of the koi.
+
+### Exact Tuning Target (`src/water/WaterSurface.ts`)
+1. **Separate calm swells from active ripple crests:**
+   - Lower the calm-water floor on `rippleSpecGain` (`0.22` → `~0.05–0.07`) and keep active `rippleSlope` as the main driver so calm water stays transparent jade-teal while fountain rings, koi wakes, rain rings, and pellet splashes still catch crisp sky/sun glints.
+   - Lower the calm-water floor on `glitterMask` (`0.28` → `~0.03–0.05`) and reduce the `totalSlope` (`mesoBreezeGrad`) contribution (`0.65` → `~0.18–0.25`) so gentle background swells only produce sparse, delicate pinpoints instead of solid glare sheets.
+2. **Keep broad specular ribbon below bloom threshold at high sun:**
+   - Scale down `ggxRippleRibbon` (`0.024` → `~0.011–0.014`) and `ggxSoftSheen` (`0.015` → `~0.006–0.008`) and cap `liquidSpec` (e.g. `min(0.95, ...)` instead of `2.8` on clear/high-sun water, or scale down when `sunDir.y > 0.65`) so broad swells never trigger `UnrealBloomPass` (`1.04`).
+   - Tighten `diamondGlitter` (`ggxNeedle` `0.0085` → `~0.0035`, `sharpCrestPinpoint` exponent tighter / gain `3.6` → `~1.8–2.2`, cap `min(2.2, ...)`) so bloom fires **selectively** on crisp individual ripple-crest sparkles, not wide patches.
+3. **Preserve other lighting states:**
+   - Sunset/dawn grazing golden warmth (lower `sunDir.y`), overcast/rain diffused sky sheen (`diffusedGlare`), and night koi-show/moonlight glints must remain natural and balanced.
+4. **Acceptance criterion:** In 12:45 Clear screenshots (portrait & landscape), **every koi, mossy stone, and golden sun caustic across the pond centre is clearly legible** (comparable to Overcast and the Option 2 mockup), with only fine sparkling highlights on the fountain rings and wave crests.
+
+---
+
+## Phase 2 Specification — Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Shallow-DoF Bokeh & Live Leaf Shedding
+
+> **Status: ACTIVE — Implement Now** (after the D5 midday-glare commit).
+> **Reference:** Option 2 visual mockup (high-canopy overhanging maple & ginkgo boughs hugging the left margin in lush foreground bokeh, casting dappled shadows below and shedding leaves that sharpen as they fall onto the pond).
+
+### Objective
+Add living overhanging Japanese maple (*momiji*) and golden ginkgo (*ichō*) tree branches protruding from the **left edge** of the screen at high canopy height (`y ≈ 5.5–7.2`), rendered in photographic shallow depth-of-field bokeh at **60 fps on mobile (1 texture fetch/pixel)**, animated by **real-world 3-tier coupled wind physics**, shedding leaves directly from swaying twig tips into the existing `FallingLeaves` aerodynamic simulation, and casting swaying dappled shadows onto the pond floor below.
+
+### Strict Non-Goals for Phase 2
+- **Do NOT** add emergent above-water shoreline boulders, bank greenery, or re-lay lily pads yet (Phase 3 — including D3 landscape fountain framing and D6 lily-pad rotation).
+- **Do NOT** modify HUD layout, button stacking, icons, or CSS yet (Phase 4).
+
+---
+
+### Exact Implementation Steps
+
+#### 1. Extract & Share Leaf Canvases + Pre-Convolved Bokeh Textures — `src/foliage/leafTexture.ts` & `src/foliage/PondFoliage.ts`
+To guarantee zero color/shape mismatch between canopy leaves, falling leaves, and floating leaves—and **1 texture fetch per pixel** for ~120 overlapping canopy leaves:
+- Move the procedural leaf canvas painters out of `PondFoliage.ts` into `src/foliage/leafTexture.ts` (exported):
+  - `paintGinkgoLeafCanvas(lightGold: string, deepGold: string): HTMLCanvasElement`
+  - `paintMomijiLeafCanvas(brightRed: string, deepRed: string): HTMLCanvasElement`
+  - `PondFoliage.createLeafTextures()` calls these painters and passes the resulting canvases to `createLeafTextureFromCanvas()` (existing sharp mipmapped textures unchanged) **and** retains/passes the painted canvases to `OverhangingBranches` (so canvases are painted once at startup).
+- Add `createBokehLeafTexture(srcCanvas: HTMLCanvasElement, blurRadiusPx: number): THREE.DataTexture` in `src/foliage/leafTexture.ts`:
+  - Renders `srcCanvas` centered into a `256×256` padded scratch canvas (scaled to `~0.76` of the frame so the blur disc never clips against the UV edges!).
+  - Performs a **pure-JS premultiplied-alpha bokeh blur** on the pixel buffer (e.g., 2-pass separable Gaussian or a disc kernel on a `128×128` downsampled working buffer; **do NOT rely on `ctx.filter`** because iOS/older WebKit support is inconsistent and black-edge fringes occur without premultiplication).
+  - Unpremultiplies RGB where `a > 0` and fills transparent texels (`a < 8`) with the leaf's mean colour (same fringe-free technique as `createLeafTextureFromCanvas`), returning a `THREE.DataTexture` (`SRGBColorSpace`, `LinearMipmapLinearFilter`, `LinearFilter`, `generateMipmaps = true`).
+  - Pre-bake **2 depth-tier bokeh textures per variant** matching `FallingLeaves`'s thin-lens blur formula (`lensAperture * (y - focusDepth) / (cameraY - focusDepth)`):
+    - **Tier 0 (outer/lower twig tips, `y ≈ 5.5–6.1`):** soft bokeh (`blurRadiusPx ≈ 6–8` on the `128` working grid — gently blurred edges, leaf lobes/ginkgo fans clearly recognizable).
+    - **Tier 1 (inner/upper canopy closer to lens, `y ≈ 6.2–7.2`):** lush foreground bokeh (`blurRadiusPx ≈ 11–14` — creamy glowing Option 2 bokeh framing the screen margin).
+- Add `createCanopyShadowClusterTexture(canvases: readonly HTMLCanvasElement[]): THREE.DataTexture` (or `CanvasTexture`) in `src/foliage/leafTexture.ts`:
+  - Stamps 4–5 rotated leaves + thin twig strokes into a `128×128` soft silhouette canvas and applies a soft penumbra blur (pre-blurred sun shadow for high-altitude branches) — reused across all dappled canopy shadow instances in `underwaterScene`.
+
+#### 2. Configuration Block — `src/config/pondConfig.ts`
+Add `POND_CONFIG.foliage.branches` with all tunable parameters centralized:
+- Canopy elevation range: `heightMin: 5.5`, `heightMax: 7.1` (tier split at `blurTierSplitY: 6.15`).
+- Portrait & landscape max inward reach: `portraitReachFrac: 0.30`, `landscapeReachFrac: 0.20`, `maxReachWorldAtY: 1.65` (so wide screens don't stretch giant branches across the pond).
+- Leaf sizing & density: `leafCountTarget` (~`105–135` total across all boughs, kept crisp and light on mobile fill-rate), `momijiScaleMin/Max`, `ginkgoScaleMin/Max`, `quadPadScale` (accounts for the `0.76` canvas inset padding so canopy leaves match `LEAF_PLANE_SIZE` in world units when they detach!).
+- 3-tier wind tuning:
+  - `calmBreezeAmp`: subtle breathing sway even when `windStrength ≈ 0.08` (`clear` weather).
+  - `boughFreqMin/Max` (`0.34–0.52` Hz), `boughDamping` (`0.40`), `boughBendGain` (tip deflection scales quadratically `s²` with `windStrength` + gust).
+  - `twigFreqMin/Max` (`0.82–1.30` Hz), `twigLagGain`, `twigBendGain`.
+  - `leafFlutterFreqMin/Max` (`1.6–2.9` Hz), `leafFlutterAmpCalm`, `leafFlutterAmpWind`.
+  - `gustIntervalMin/Max` (`4.5–11.5` s, shorter in wind), `gustDurationMin/Max` (`1.8–4.2` s), `gustStrengthWindGain`.
+- Detachment & regrowth:
+  - `branchDetachShare: 0.72` (fraction of `FallingLeaves.spawn()` calls that detach directly from a visible swaying branch leaf; remaining `0.28` keep existing off-screen / near-lens spawns).
+  - `detachCooldownSec: 18` (minimum wait before a detached socket starts budding back), `regrowDurationSec: 28` (slow smooth scale-in `0 → 1` so branches stay full over long sessions).
+  - `gustRecoilKick`: brief subtle recoil impulse on the twig when a leaf snaps free.
+- Canopy shadow & lighting:
+  - `shadowOpacityMax: 0.34` (scaled by `directLightStrength * (1 - cloudCover * 0.72) * (1 - nightFactor)`), `shadowSunReachScale: 0.24`, `backlitTranslucency: 0.42`, `nightRimGain: 0.55`.
+
+#### 3. Hierarchical Branch Architecture & Wind Simulation — `src/foliage/OverhangingBranches.ts` *(new module)*
+Build a self-contained, zero-per-frame-allocation module owned by `PondFoliage`:
+- **Public API:**
+  - `public readonly surfaceGroup = new THREE.Group()` (Pass 2, added to `PondFoliage.surfaceGroup`).
+  - `public readonly shadowGroup = new THREE.Group()` (Pass 1, added to `PondFoliage.shadowGroup`).
+  - `constructor(bounds: PondBounds, leafCanvases: Readonly<Record<LeafKind, readonly HTMLCanvasElement[]>>, mood: MoodPreset, underwaterLightPositions: readonly THREE.Vector3[], noiseTexture: THREE.Texture)`
+  - `resize(bounds: PondBounds): void` — re-anchors all boughs to the new left frustum edge (portrait ↔ landscape) cleanly without leaking GPU resources.
+  - `setWind(strength: number, dirX: number, dirZ: number): void`
+  - `applyMood(mood: MoodPreset, lerpFactor?: number): void`
+  - `setLightningFlash(flash: number): void`
+  - `update(dt: number, elapsedTime: number, bounds: PondBounds): void`
+  - `tryDetachLeaf(preferredKind?: LeafKind): Readonly<BranchLeafDetachment> | null` — returns a reused scratch object `{ kind, variant, scale, position, velocity, quaternion, branchZone: 'upper' | 'lower' }`, hides the detached canopy leaf, and applies a small recoil impulse to its twig.
+  - `dispose(): void`
+- **Option 2 Left-Edge Composition (4 seeded boughs, deterministic PRNG):**
+  1. **Upper-left primary Japanese maple (*momiji*):** Anchored off the upper-left edge (`u = -1.08`, `v = -0.82`, root `y = 6.95` sloping gently to tip `y = 5.85`), arching inward and slightly downward (`+X, +Z`), bearing 4–5 forked secondary twigs and ~45 crimson/vermilion/warm-orange maple leaves (with a slight golden-amber leaf accent mixed in).
+  2. **Upper-left companion maple shoot:** Anchored slightly lower (`u = -1.08`, `v = -0.52`, root `y = 6.55` → tip `y = 5.65`), extending gracefully inward with 3 twigs and ~25 maple leaves, framing the upper-left pond corner while keeping the centre completely open.
+  3. *(Open mid-left breathing pocket around `v ∈ [-0.15, +0.20]` — koi and left stones remain clearly visible between upper and lower boughs, matching Option 2!)*
+  4. **Lower-left golden ginkgo (*ichō*) bough:** Anchored off the lower-left edge (`u = -1.08`, `v = +0.58`, root `y = 6.35` → tip `y = 5.55`), arching gently up-right (`+X, -Z`) with 3–4 twigs and ~30 golden fan-shaped ginkgo leaves.
+  5. **Lower-left crimson maple accent bough:** Anchored slightly higher/overlapping (`u = -1.08`, `v = +0.76`, root `y = 6.85` → tip `y = 5.95`), curving inward with 2–3 twigs and ~22 vivid scarlet maple leaves layered naturally above the ginkgo fans (mirroring Option 2's warm red+gold lower-left cluster!).
+  - Anchor every bough root using `pondFrustum.ts`:
+    - `z0 = pondZFromNorm(bounds, v)`
+    - `scale = pondViewScaleAtY(bounds, rootY)`
+    - `rootX = u * pondHalfWidthAtZ(bounds, z0) * scale`
+    - `rootZ = pondFrustumCenterZAtY(bounds, rootY) + z0 * scale`
+  - Ensure no bough ever protrudes past `30%` width in portrait or `20%` width in landscape (`Math.min(visibleWidthAtY * reachFrac, maxReachWorldAtY)`).
+- **Wood / Bark Geometry & Soft Bokeh Silhouette:**
+  - Build a single merged `BufferGeometry` (`DynamicDrawUsage` on `position`/`normal`, ~400–600 vertices total across all boughs & forked twigs) deformed on CPU each frame from the live 3-tier skeletal nodes (`< 0.05 ms/frame`).
+  - Tapering dark weathered bark (`ShaderMaterial` in `surfaceScene`, `transparent: true`, `depthWrite: false` or alpha-feathered edges, `renderOrder = 28`):
+    - Samples shared `uNoiseTex` (Contract 6 — **zero** `hash21`) for subtle bark grain.
+    - Soft optical bokeh edge fade (`smoothstep(0.0, edgeSoftness, abs(dot(N, V)))` scaled by the vertex's height tier) so limbs and fine twigs read with matching photographic depth of field rather than razor-sharp polygons next to blurred leaves!
+    - Lit by sun diffuse, ambient fill, `NIGHT_LIGHTING_GLSL` soft underglow from the left wall fixtures at night, and `uLightningFlash`.
+- **Leaf Instances & Backlit Translucency Shader:**
+  - Group canopy leaves by `(kind, variant, blurTier)` into compact `InstancedMesh`es (or a single texture atlas → 2 `InstancedMesh`es, one per blur tier, `frustumCulled = false`, `depthWrite: false`, `transparent: true`, `renderOrder = 29` for Tier 0 lower tips and `30` for Tier 1 upper bokeh).
+  - **1 texture fetch per pixel** sampling the pre-convolved bokeh leaf textures!
+  - Fragment shader:
+    - Samples bokeh texture, discards `a < 0.01`.
+    - Supports `LEAF_UNDERSIDE_GLSL` when tilted underside-up.
+    - **Warm backlit translucency** (Option 2 signature look): sunlight filtering through translucent autumn leaves (`backlit = uSunColor * leafAlbedo * uDirectLightStrength * backlitTranslucency * (0.55 + 0.45 * skyWrap)`), dimmed smoothly on overcast/rain/dusk and dropping to `0` at night.
+    - **Night lighting (`NIGHT_LIGHTING_GLSL`):** subtle upward aqua-warm catchlight on lower leaves near the left perimeter fixtures (`nightRimGain`), keeping upper canopy a rich dark nighttime silhouette so the lit koi stay the star.
+    - **Lightning:** brief cool rim gleam via `uLightningFlash`.
+    - Linear HDR output (no manual gamma encoding — Contract 2).
+- **3-Tier Coupled Wind Physics (Real Tree Feel):**
+  - Maintain a traveling **gust field** (`gustWave(x, z, elapsedTime)`) along `(windDirX, windDirZ)`: combines 2–3 incommensurate slow swells + intermittent stochastic gusts (more frequent & stronger as `windStrength` rises from `0.08` clear → `0.55` windy → `0.85+` storm), so upper-left and lower-left boughs sway organically out of phase rather than moving as a single rigid block.
+  - **Tier 1 (Primary bough):** 2nd-order damped spring (`sway`, `swayVel`) driven by wind force along `windDir` + gust surge; node deflection scales as `s²` (cantilever beam: anchored root moves `0`, tip swings smoothly with subtle vertical lift/dip).
+  - **Tier 2 (Secondary twigs):** Each twig has its own faster damped spring (`twigSway`, `twigVel`) inheriting its parent anchor's live position, tangent, and velocity plus higher-frequency lateral flex & gentle twist.
+  - **Tier 3 (Individual leaves):** Each leaf sits at its live twig socket, adding rapid petiole pitch/roll/yaw flutter (`sin/cos` harmonics scaled by `windStrength` + instantaneous gust) and leaning slightly downwind during strong gusts. Compute each socket's instantaneous world velocity `(pos - prevPos) / dt` (only on detachment or lazily tracked on twig tips) so detached leaves inherit true twig momentum!
+- **Swaying Dappled Canopy Shadows (`shadowGroup`, Pass 1):**
+  - One `InstancedMesh` (`renderOrder = 2`, `frustumCulled = false`, `transparent: true`, `depthWrite: false`) with ~16–24 dappled shadow clusters mapped 1-to-1 to the secondary twigs and bough tips, using `createCanopyShadowClusterTexture`.
+  - Every frame, project each twig's live swaying world `(x, y, z)` along `(sunOffsetX, sunOffsetZ)` onto `y = -bounds.bedDepth + 0.11` with reach `(bounds.bedDepth + y) * shadowSunReachScale`.
+  - Modulate shadow material opacity smoothly by `shadowOpacityMax * clamp(directLightStrength, 0, 1) * (1 - cloudCover * 0.72) * (1 - nightFactor)` so crisp dappled shadows dance on the pond bed in midday sun and dissolve naturally in overcast, rain, and night.
+
+#### 4. Seamless Live Leaf Detachment — `src/foliage/FallingLeaves.ts`, `src/foliage/leafFlight.ts`, `src/foliage/PondFoliage.ts`
+- **`src/foliage/leafFlight.ts`:**
+  - Extend `launch(...)` with optional `initialVelocity?: THREE.Vector3` and `initialQuaternion?: THREE.Quaternion` parameters:
+    - When provided (detaching from a branch), initialize `this.quaternion.copy(initialQuaternion)` and `this.velocity.copy(initialVelocity)` (adding only a tiny gentle downward release nudge so the leaf peels naturally off the twig with zero visual pop!).
+    - When omitted (off-screen/near-lens spawn), preserve existing random pose/velocity behavior identically.
+- **`src/foliage/FallingLeaves.ts`:**
+  - Extend `FallingLeafHost` with optional `tryDetachBranchLeaf?: (preferredKind?: LeafKind) => Readonly<BranchLeafDetachment> | null`.
+  - In `spawn()`:
+    - With probability `POND_CONFIG.foliage.branches.branchDetachShare` (`0.72`), call `host.tryDetachBranchLeaf?.()`.
+    - When a branch leaf detaches:
+      - Copy its exact `kind`, `variant`, `scale`, starting `position`, `velocity`, and `quaternion`!
+      - **Pond-wide landing distribution (addressing Claude's Phase 1 `+X/+Z` drift note):**
+        - If `branchZone === 'upper'` (upper-left maple), pick an open-water landing target over `u ∈ [-0.45, +0.78]`, `v ∈ [-0.76, +0.40]` via `pondXZFromNorm` (so leaves gently glide across the upper and central pond, not all piled at the bottom-left!).
+        - If `branchZone === 'lower'` (lower-left ginkgo/maple), pick an open-water landing target over `u ∈ [-0.45, +0.75]`, `v ∈ [-0.15, +0.76]`.
+      - Call `leaf.flight.launch(pos.x, pos.y, pos.z, targetX, targetZ, velocity, quaternion)`.
+      - Immediately call `syncLeaf(leaf, elapsedTime)` on the spawn frame so the leaf renders on the exact frame the canopy leaf hides (zero 1-frame blink!).
+    - Keep `renderOrder` layering coherent: falling leaves above `y > 0.28` use `21 + p.y` (so a leaf detached at `y = 5.8` draws at `26.8`, neatly **beneath** twigs `28` and bokeh canopy leaves `29–30`, emerging naturally from under the foliage as it drops!).
+- **`src/foliage/PondFoliage.ts` & `src/core/PondEngine.ts`:**
+  - Update `PondFoliage` constructor to accept `underwaterLightPositions: readonly THREE.Vector3[]` and `noiseTexture: THREE.Texture`.
+  - Instantiate `this.branches = new OverhangingBranches(...)`, add `this.branches.surfaceGroup` to `this.surfaceGroup` and `this.branches.shadowGroup` to `this.shadowGroup`.
+  - Add `PondFoliage.resize(bounds: PondBounds)` (forwards to `this.branches.resize(bounds)`) and call it from `PondEngine.applyResize()`.
+  - Add `PondFoliage.setLightningFlash(flash: number)` (forwards to `this.branches.setLightningFlash(flash)`) and call it from `PondEngine.stepSimulation()`.
+  - Forward `setWind(...)`, `applyMood(...)`, `update(...)`, and `dispose()` to `this.branches`.
+  - Implement `tryDetachBranchLeaf` on `PondFoliage` (fulfilling `FallingLeafHost`).
+
+---
+
+### Critical Invariants to Preserve (Contracts 1–9)
+- **Zero GLSL `hash21` / `fract(sin(...))`** in any new branch/leaf/shadow shader (Contract 6 — use shared `uNoiseTex` only).
+- **1 texture fetch per pixel** for all overhanging canopy leaves (startup pre-convolved bokeh textures; never a 24-tap loop on ~120 leaves).
+- **Zero per-frame heap allocations** inside `OverhangingBranches.update()` and `tryDetachLeaf()` (reuse scratch vectors/quaternions/matrices).
+- **Clean `dispose()`** of every new `BufferGeometry`, `Material`, and `DataTexture` (HMR & rotation leak check = 0 leaked resources).
+- **Unobstructed interaction & water:** Branches stay strictly in the left margin (`≤ 30%` portrait, `≤ 20%` landscape), never covering the centre feeding pool, top-right bamboo fountain, or bottom-right HUD buttons; taps underneath the blurred canopy still hit the water plane cleanly (`OverhangingBranches` is not raycast).
+- **Touchdown invariant (Contract 9):** Every detached branch leaf reaches `y = 0` with `uBlur === 0`, `LEAF_CURL`, and zero pop into floating leaves.
+- **Docs in sync:** Update `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `README.md`, and identically update `CLAUDE.md` & `GEMINI.md` (module map + new Contract 10 *Overhanging Branches*).
+
+---
+
+### Verification & Director Review Checklist for Phase 2
+Before stopping for Director + User review, Claude Code must verify and report in `docs/DIRECTOR_CHANNEL.md`:
+1. **Build:** `npm run typecheck && npm run build` passes cleanly (record bundle size / precache KiB).
+2. **D5 Midday Glare Check:** Confirm 12:45 Clear water is crystal clear with all central koi, stones, and caustics legible (no broad white bloom clouds hiding koi), while preserving crisp pinpoint sparkle on fountain rings and wave crests.
+3. **Headless Chromium Visual Contact Sheets** (save to `docs/review/phase2-portrait.jpg` and `docs/review/phase2-landscape.jpg`, seeded `Math.random`):
+   - **Portrait (`390×844`):** 12:45 Clear (verifying D5 + sunlit backlit maple/ginkgo bokeh + dappled bed shadows), 12:45 Windy (visible branch lean & detached mid-air leaves), 12:45 Overcast (soft shadows faded), 12:45 Storm (strong lean + rain + lightning compatibility), and 22:00 Night (dark atmospheric canopy with subtle left-fixture underglow, koi still the bright hero).
+   - **Landscape (`844×390`):** 12:45 Clear, Windy, Storm, Night — confirming branches stay gracefully tucked on the left margin (≤ 20% width), never floating disconnected or crowding the pond.
+4. **Detachment & Wind Simulation Checks (scripted in headless Chromium):**
+   - Run 20 simulated minutes across `clear` and `windy`: verify `~65–80%` of falling leaves detach directly from live branch sockets, zero 1-frame blinks/pops, `100%` arrive at `y = 0` with `uBlur === 0`, landing distribution covers upper, mid, and lower pond (no bottom-left pile-up), and canopy leaves regrow smoothly so branches never stay bare.
+   - Verify wind-strength response: tip displacement and leaf flutter amplitude are visibly calmer in `clear` (`windStrength ≈ 0.08`) than in `windy` (`≈ 0.55`) and `thunderstorm` (`≈ 0.85+`), with upper and lower boughs moving out of phase (not rigidly locked).
+   - Verify `390×844 → 844×390 → 390×844` rotation re-anchors branches cleanly and `dispose()` leaves 0 leaked geometries/textures/materials.
+   - Report draw call count added by `OverhangingBranches` (target: ≤ 10 draw calls total for wood + leaves + shadows).
+5. **Docs & Director Channel:** Update `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `CLAUDE.md`, `GEMINI.md`, `README.md`, mark Phase 2 as **Implemented — Awaiting Director Review** in `docs/OPTION2_ROADMAP.md`, post Phase 2 report + screenshots + any open decisions in `docs/DIRECTOR_CHANNEL.md`, and set `**Waiting on:** Gemini`.
