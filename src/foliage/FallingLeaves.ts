@@ -196,7 +196,9 @@ const NORMAL_FRAGMENT = /* glsl */ `
 const CANOPY_LIGHT_FRAGMENT = /* glsl */ `
   if (uCanopyShare > 0.0) {
     vec3 canopyN = normalize(leafNormal * uFace);
-    outgoingLight += diffuseColor.rgb * (uCanopyShare * canopyBacklight(canopyN) + vCanopyRim);
+    outgoingLight += uCanopyShare
+      * canopyBacklight(diffuseColor.rgb, leafQ / uLeafSize, canopyN, uCanopyShade);
+    outgoingLight += diffuseColor.rgb * vCanopyRim;
     outgoingLight *= mix(1.0, uCanopyShade, uCanopyShare);
   }
   #include <opaque_fragment>

@@ -36,13 +36,12 @@ interface WorldCircle {
  * on the 0.46×0.46 plane (canvas top -> -z, canvas bottom -> +z). Prevents invisible-gap repulsion.
  */
 const GINKGO_SHAPE: readonly LocalCircle[] = [
-  { x: 0.0, z: 0.068, r: 0.032 }, // Fan base near petiole
-  { x: -0.062, z: -0.024, r: 0.054 }, // Left inner fan lobe
-  { x: 0.062, z: -0.024, r: 0.054 }, // Right inner fan lobe
-  { x: -0.126, z: -0.028, r: 0.038 }, // Left upper-outer fan lobe
-  { x: 0.126, z: -0.028, r: 0.038 }, // Right upper-outer fan lobe
-  { x: -0.158, z: -0.004, r: 0.026 }, // Left outer wing corner
-  { x: 0.158, z: -0.004, r: 0.026 }, // Right outer wing corner
+  { x: 0.0, z: 0.058, r: 0.022 }, // Fan base near petiole
+  { x: 0.0, z: -0.002, r: 0.046 }, // Middle of the fan
+  { x: -0.050, z: -0.058, r: 0.038 }, // Left half, up to the rim
+  { x: 0.050, z: -0.058, r: 0.038 }, // Right half, up to the rim
+  { x: -0.090, z: -0.030, r: 0.029 }, // Left corner
+  { x: 0.090, z: -0.030, r: 0.029 }, // Right corner
 ];
 
 /**
@@ -50,20 +49,20 @@ const GINKGO_SHAPE: readonly LocalCircle[] = [
  * leaf contour on the 0.46×0.46 plane so leaves only interact when actual lobes make physical contact.
  */
 const MOMIJI_SHAPE: readonly LocalCircle[] = [
-  { x: 0.0, z: 0.026, r: 0.042 }, // Central palm hub
-  { x: 0.0, z: -0.049, r: 0.032 }, // Center lobe belly
-  { x: 0.0, z: -0.112, r: 0.022 }, // Center lobe mid
-  { x: 0.0, z: -0.155, r: 0.011 }, // Center lobe tip
-  { x: -0.047, z: -0.032, r: 0.029 }, // Upper-left lobe belly
-  { x: 0.047, z: -0.032, r: 0.029 }, // Upper-right lobe belly
-  { x: -0.081, z: -0.089, r: 0.017 }, // Upper-left lobe tip
-  { x: 0.081, z: -0.089, r: 0.017 }, // Upper-right lobe tip
-  { x: -0.070, z: 0.012, r: 0.024 }, // Mid-left lobe belly
-  { x: 0.070, z: 0.012, r: 0.024 }, // Mid-right lobe belly
-  { x: -0.116, z: -0.010, r: 0.014 }, // Mid-left lobe tip
-  { x: 0.116, z: -0.010, r: 0.014 }, // Mid-right lobe tip
-  { x: -0.058, z: 0.057, r: 0.017 }, // Lower-left lobe
-  { x: 0.058, z: 0.057, r: 0.017 }, // Lower-right lobe
+  { x: 0.0, z: 0.036, r: 0.03 }, // Where the lobes meet
+  { x: 0.0, z: -0.044, r: 0.027 }, // Centre lobe belly
+  { x: 0.0, z: -0.098, r: 0.020 }, // Centre lobe middle
+  { x: 0.0, z: -0.139, r: 0.009 }, // Centre lobe tip
+  { x: -0.051, z: -0.019, r: 0.025 }, // Upper lobe belly, left
+  { x: 0.051, z: -0.019, r: 0.025 }, // Upper lobe belly, right
+  { x: -0.083, z: -0.057, r: 0.019 }, // Upper lobe middle, left
+  { x: 0.083, z: -0.057, r: 0.019 }, // Upper lobe middle, right
+  { x: -0.065, z: 0.029, r: 0.021 }, // Middle lobe belly, left
+  { x: 0.065, z: 0.029, r: 0.021 }, // Middle lobe belly, right
+  { x: -0.104, z: 0.019, r: 0.016 }, // Middle lobe middle, left
+  { x: 0.104, z: 0.019, r: 0.016 }, // Middle lobe middle, right
+  { x: -0.043, z: 0.065, r: 0.014 }, // Lower lobe belly, left
+  { x: 0.043, z: 0.065, r: 0.014 }, // Lower lobe belly, right
 ];
 
 function computeShapeBoundRadius(shape: readonly LocalCircle[]): number {
@@ -1423,14 +1422,16 @@ export class PondFoliage implements FallingLeafHost {
   private static paintLeafCanvases(): Record<LeafKind, HTMLCanvasElement[]> {
     return {
       ginkgo: [
-        paintGinkgoLeafCanvas('#c99650', '#9c6c2e'),
-        paintGinkgoLeafCanvas('#d3a662', '#aa7b3a'),
-      ],
+        { light: '#d3a152', deep: '#a06f2d' }, // warm honey-gold
+        { light: '#bd8b41', deep: '#835c25' }, // antique ochre-olive
+        { light: '#dfb164', deep: '#b07c31' }, // sunlit pale amber
+      ].map(paintGinkgoLeafCanvas),
       momiji: [
-        paintMomijiLeafCanvas('#98302e', '#601a1b'), // crimson
-        paintMomijiLeafCanvas('#c0594c', '#90302c'), // scarlet to coral
-        paintMomijiLeafCanvas('#bf7c42', '#984a26'), // amber
-      ],
+        { centre: '#d2605a', mid: '#b63438', tip: '#741b24' }, // sunlit coral-scarlet
+        { centre: '#b02d30', mid: '#821920', tip: '#4a0d14' }, // deep crimson
+        { centre: '#e39a4e', mid: '#c6552c', tip: '#7e2219' }, // vermilion-amber
+        { centre: '#7d2125', mid: '#511318', tip: '#2e090c' }, // wine-burgundy, in the shade
+      ].map(paintMomijiLeafCanvas),
     };
   }
 

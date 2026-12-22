@@ -613,7 +613,7 @@ export const POND_CONFIG = {
        * Lens blur (pixels of a 128 px leaf) baked at heights evenly spaced from `heightMin` to
        * `heightMax`. Leaves and wood in between take the blur in between (`canopyBlurPxAt()`).
        */
-      blurRadiusPx: [1.2, 2.8, 5.2, 7.6] as readonly number[],
+      blurRadiusPx: [2.0, 3.4, 5.0, 6.6] as readonly number[],
       /** Blur of the wood as a share of the blur of a leaf at the same height. */
       woodBlurMatch: 0.9,
       /** Furthest reach from the left edge: share of the visible width, and a world-unit cap. */
@@ -624,11 +624,11 @@ export const POND_CONFIG = {
       swayRoom: 0.12,
 
       /** Leaves on all boughs together, and their size (× `LEAF_PLANE_SIZE`). */
-      leafCountTarget: 112,
-      momijiScaleMin: 0.6,
-      momijiScaleMax: 0.8,
-      ginkgoScaleMin: 0.5,
-      ginkgoScaleMax: 0.64,
+      leafCountTarget: 136,
+      momijiScaleMin: 0.58,
+      momijiScaleMax: 0.78,
+      ginkgoScaleMin: 0.38,
+      ginkgoScaleMax: 0.5,
       /** Size of the corner sprigs' leaves: so close to the lens they still look the largest. */
       foregroundLeafScale: 0.76,
       /** Extra leaf size on wide screens, which show more of the pond and so every leaf smaller. */
@@ -681,10 +681,10 @@ export const POND_CONFIG = {
       shadowClusterSize: 1.75,
       shadowBlurPx: 3.5,
       /** Sunlight glowing through the leaves, and the night fixtures' faint underglow. */
-      backlitTranslucency: 0.42,
+      backlitTranslucency: 0.3,
       nightRimGain: 0.55,
       /** Light lost by leaves deep under others (0..1): gives the foliage its depth. */
-      canopyShadeMax: 0.6,
+      canopyShadeMax: 0.72,
     },
 
     /**

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
+import { createRng } from '../pond/rockGeometry';
 import { glslFloat } from '../utils/nightLightingGlsl';
 
 /** Paler, slightly washed-out underside, shared by floating and falling leaves (they must match). */
@@ -10,154 +11,380 @@ export const LEAF_UNDERSIDE_GLSL = /* glsl */ `
   }
 `;
 
-/** Paints an authentic wide pleated fan-shaped golden Japanese ginkgo (Ichō) leaf. */
-export function paintGinkgoLeafCanvas(lightGold: string, deepGold: string): HTMLCanvasElement {
-  const size = 256;
+/** Side of every painted leaf canvas (pixels). */
+const LEAF_CANVAS_SIZE = 256;
+
+type Point = readonly [number, number];
+
+/** Autumn colours of a painted maple leaf, from where the lobes meet out to their tips. */
+export interface MomijiPalette {
+  readonly centre: string;
+  readonly mid: string;
+  readonly tip: string;
+}
+
+/** Colours of a painted ginkgo leaf: sunlit pleats, and the valleys between them. */
+export interface GinkgoPalette {
+  readonly light: string;
+  readonly deep: string;
+}
+
+function createLeafCanvas(): CanvasRenderingContext2D {
   const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
+  canvas.width = LEAF_CANVAS_SIZE;
+  canvas.height = LEAF_CANVAS_SIZE;
   const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, size, size);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  return ctx;
+}
+
+function tracePolygon(ctx: CanvasRenderingContext2D, points: readonly Point[]): void {
+  ctx.beginPath();
+  points.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+  ctx.closePath();
+}
+
+/** A line along `points` that thins from `from` to `to` pixels: petioles, midribs and veins. */
+function strokeTapered(
+  ctx: CanvasRenderingContext2D,
+  points: readonly Point[],
+  from: number,
+  to: number,
+): void {
+  for (let i = 1; i < points.length; i++) {
+    ctx.lineWidth = from + ((to - from) * (i - 1)) / Math.max(points.length - 2, 1);
+    ctx.beginPath();
+    ctx.moveTo(...points[i - 1]);
+    ctx.lineTo(...points[i]);
+    ctx.stroke();
+  }
+}
+
+/** Points along a quadratic curve. */
+function curvePoints(a: Point, control: Point, b: Point, steps: number): Point[] {
+  return Array.from({ length: steps + 1 }, (_, i) => {
+    const t = i / steps;
+    const u = 1 - t;
+    return [
+      u * u * a[0] + 2 * u * t * control[0] + t * t * b[0],
+      u * u * a[1] + 2 * u * t * control[1] + t * t * b[1],
+    ] as const;
+  });
+}
+
+/** Uneven autumn pigment: soft blotches, painted inside the current clip. */
+function paintMottling(
+  ctx: CanvasRenderingContext2D,
+  rng: () => number,
+  tints: readonly string[],
+  count: number,
+  strength: number,
+): void {
+  const size = LEAF_CANVAS_SIZE;
+  for (let i = 0; i < count; i++) {
+    const x = size * (0.12 + 0.76 * rng());
+    const y = size * (0.1 + 0.74 * rng());
+    const radius = size * (0.03 + 0.09 * rng());
+    const tint = tints[Math.floor(rng() * tints.length)];
+    const blotch = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    blotch.addColorStop(0, `rgba(${tint}, ${strength * (0.4 + 0.6 * rng())})`);
+    blotch.addColorStop(1, `rgba(${tint}, 0)`);
+    ctx.fillStyle = blotch;
+    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+  }
+}
+
+/**
+ * Paints a delicate pleated ginkgo (Ichō) fan: concave sides sweeping out of a slender petiole,
+ * a ruffled rim with a soft central cleft, and light and shadow alternating over its folds.
+ * `variant` seeds the small irregularities that keep neighbours from looking stamped.
+ */
+export function paintGinkgoLeafCanvas(palette: GinkgoPalette, variant: number): HTMLCanvasElement {
+  const ctx = createLeafCanvas();
+  const size = LEAF_CANVAS_SIZE;
+  const rng = createRng(5209 + variant * 97);
+  const between = (a: number, b: number): number => a + (b - a) * rng();
 
   const cx = size * 0.5;
   const baseY = size * 0.74;
+  const radius = size * 0.52;
+  const halfAngle = between(0.8, 0.86);
+  const lean = between(-0.05, 0.05);
+  const cleftAt = 0.5 + between(-0.04, 0.04);
+  const cleftDepth = between(0.13, 0.24);
+  const lopsided = between(-0.035, 0.035);
+  // Broad enough to still read through the canopy's soft focus.
+  const pleats = 11;
+  // Uneven folds: borders between pleats, as shares of the spread (0..1).
+  const folds = Array.from({ length: pleats + 1 }, (_, i) =>
+    i === 0 || i === pleats ? i / pleats : (i + between(-0.22, 0.22)) / pleats,
+  );
+  const wavePhase = between(0, 6);
 
-  // Slender golden-brown stem (petiole)
-  ctx.strokeStyle = '#9c6e1b';
-  ctx.lineWidth = 3.2;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(cx - 2, size * 0.94);
-  ctx.quadraticCurveTo(cx - 5, size * 0.83, cx, baseY);
-  ctx.stroke();
-
-  // Fan-shaped blade: concave sides sweeping out of the stem, a wavy margin and a central cleft.
-  ctx.save();
-  const fanRadius = size * 0.5;
-  const halfAngle = 1.06;
-  const rim = (t: number): readonly [number, number] => {
-    const a = -Math.PI * 0.5 + (t * 2 - 1) * halfAngle;
-    const cleft = Math.exp(-(((t - 0.5) / 0.035) ** 2)) * 0.34;
-    const wave = Math.sin(t * Math.PI * 9 + 0.6) * 0.022 + Math.sin(t * Math.PI * 21) * 0.012;
-    // The outer corners are rounded off.
-    const corner = 0.13 * Math.pow(Math.abs(t * 2 - 1), 5);
-    const r = fanRadius * (0.98 - cleft + wave - corner);
+  const angleAt = (t: number): number => -Math.PI * 0.5 + lean + (t * 2 - 1) * halfAngle;
+  const rimAt = (t: number): number => {
+    const across = t * 2 - 1;
+    const cleft = cleftDepth * Math.exp(-(((t - cleftAt) / 0.045) ** 2));
+    const ruffle = 0.016 * Math.sin(t * Math.PI * 7 + wavePhase) + 0.009 * Math.sin(t * Math.PI * 19 + wavePhase * 2);
+    // Outer corners round off; one side is a little fuller than the other.
+    const corner = 0.2 * Math.abs(across) ** 5;
+    return radius * (0.96 - cleft + ruffle - corner + lopsided * across);
+  };
+  const place = (t: number, r: number): Point => {
+    const a = angleAt(t);
     return [cx + Math.cos(a) * r, baseY + Math.sin(a) * r];
   };
-  const left = rim(0);
-  ctx.beginPath();
-  ctx.moveTo(cx, baseY);
-  ctx.quadraticCurveTo(cx - fanRadius * 0.3, baseY - fanRadius * 0.38, left[0], left[1]);
-  for (let i = 1; i <= 60; i++) ctx.lineTo(...rim(i / 60));
-  ctx.quadraticCurveTo(cx + fanRadius * 0.3, baseY - fanRadius * 0.38, cx, baseY);
-  ctx.closePath();
 
-  const grad = ctx.createRadialGradient(cx, baseY, 10, cx, baseY - fanRadius * 0.55, fanRadius);
-  grad.addColorStop(0.0, '#94792e'); // Hints of olive-amber near stem base
-  grad.addColorStop(0.28, deepGold);
-  grad.addColorStop(0.75, lightGold);
-  grad.addColorStop(1.0, '#c39038'); // Slightly browned crispy autumn outer rim
-  ctx.fillStyle = grad;
-  ctx.fill();
+  // Slender petiole, sage where it leaves the twig and gold where it opens into the blade.
+  ctx.strokeStyle = '#8d7434';
+  strokeTapered(
+    ctx,
+    curvePoints([cx - 3, size * 0.945], [cx - 6 + between(-2, 6), size * 0.84], [cx, baseY - 2], 10),
+    2.4,
+    3.4,
+  );
 
-  // Fine parallel dichotomous veins radiating across the pleated fan.
-  ctx.clip();
-  ctx.strokeStyle = 'rgba(120, 74, 20, 0.34)';
-  ctx.lineWidth = 1.2;
-  for (let i = -14; i <= 14; i++) {
-    const a = -Math.PI * 0.5 + i * 0.078;
-    ctx.beginPath();
-    ctx.moveTo(cx, baseY);
-    ctx.lineTo(cx + Math.cos(a) * fanRadius * 1.1, baseY + Math.sin(a) * fanRadius * 1.1);
-    ctx.stroke();
+  const rim: Point[] = [];
+  const rimSteps = 90;
+  for (let i = 0; i <= rimSteps; i++) rim.push(place(i / rimSteps, rimAt(i / rimSteps)));
+  // Side margins: hugging the petiole first, then curving out to the corners.
+  const side = (corner: Point, sign: number): Point[] =>
+    curvePoints([cx + sign * 1.6, baseY + 1], [cx + sign * radius * 0.24, baseY - radius * 0.34], corner, 40);
+  let outline = [...side(rim[0], -1), ...rim.slice(1, -1), ...side(rim[rimSteps], 1).reverse()];
+  // Soften the corners and the cleft: living margins have no sharp turns.
+  for (let pass = 0; pass < 12; pass++) {
+    outline = outline.map(([x, y], i): Point => {
+      if (i === 0 || i === outline.length - 1) return [x, y];
+      const [px, py] = outline[i - 1];
+      const [qx, qy] = outline[i + 1];
+      return [(px + 2 * x + qx) / 4, (py + 2 * y + qy) / 4];
+    });
   }
-  ctx.restore();
 
-  return canvas;
-}
+  ctx.save();
+  tracePolygon(ctx, outline);
+  const blade = ctx.createRadialGradient(cx, baseY, radius * 0.04, cx, baseY, radius);
+  blade.addColorStop(0, '#7f7434');
+  blade.addColorStop(0.3, palette.deep);
+  blade.addColorStop(0.66, palette.light);
+  blade.addColorStop(0.86, palette.light);
+  blade.addColorStop(1, palette.deep);
+  ctx.fillStyle = blade;
+  ctx.fill();
+  ctx.clip();
 
-/** Paints an authentic finely serrated 7-lobed Japanese maple (Momiji / Acer palmatum) leaf. */
-export function paintMomijiLeafCanvas(brightRed: string, deepRed: string): HTMLCanvasElement {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-  ctx.clearRect(0, 0, size, size);
-
-  const cx = size * 0.5;
-  const cy = size * 0.60;
-
-  // Slender woody maple petiole
-  ctx.strokeStyle = '#6b1812';
-  ctx.lineWidth = 3.0;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(cx + 2, size * 0.94);
-  ctx.quadraticCurveTo(cx + 5, size * 0.78, cx, cy);
-  ctx.stroke();
-
-  const lobes = [
-    { angle: -Math.PI * 0.5, len: 0.49, width: 0.074 },
-    { angle: -Math.PI * 0.5 - 0.54, len: 0.44, width: 0.068 },
-    { angle: -Math.PI * 0.5 + 0.54, len: 0.44, width: 0.068 },
-    { angle: -Math.PI * 0.5 - 1.12, len: 0.35, width: 0.058 },
-    { angle: -Math.PI * 0.5 + 1.12, len: 0.35, width: 0.058 },
-    { angle: -Math.PI * 0.5 - 1.76, len: 0.22, width: 0.044 },
-    { angle: -Math.PI * 0.5 + 1.76, len: 0.22, width: 0.044 },
-  ];
-
-  const grad = ctx.createRadialGradient(cx, cy, 8, cx, cy - 22, size * 0.49);
-  grad.addColorStop(0.0, deepRed);
-  grad.addColorStop(0.55, brightRed);
-  grad.addColorStop(0.92, '#c4532e');
-  grad.addColorStop(1.0, '#7c2418');
-
-  ctx.fillStyle = grad;
-  for (const lobe of lobes) {
-    const cosA = Math.cos(lobe.angle);
-    const sinA = Math.sin(lobe.angle);
-    const perpX = -sinA;
-    const perpY = cosA;
-
-    // Finely serrated tapering maple lobe contour.
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    const steps = 14;
-    for (let i = 1; i <= steps; i++) {
-      const s = i / steps;
-      const env = Math.sin(Math.pow(s, 0.72) * Math.PI);
-      const tooth = i < steps ? (i % 2 === 0 ? 1.18 : 0.84) : 0;
-      const w = size * lobe.width * env * tooth;
-      const dist = size * lobe.len * s;
-      ctx.lineTo(cx + cosA * dist + perpX * w, cy + sinA * dist + perpY * w);
-    }
-    for (let i = steps - 1; i >= 1; i--) {
-      const s = i / steps;
-      const env = Math.sin(Math.pow(s, 0.72) * Math.PI);
-      const tooth = i % 2 === 0 ? 1.18 : 0.84;
-      const w = size * lobe.width * env * tooth;
-      const dist = size * lobe.len * s;
-      ctx.lineTo(cx + cosA * dist - perpX * w, cy + sinA * dist - perpY * w);
-    }
-    ctx.closePath();
+  // Accordion pleats: each fold has a sunlit ridge falling off into a warm shaded valley.
+  for (let i = 0; i < pleats; i++) {
+    const from = folds[i];
+    const to = folds[i + 1];
+    const far = radius * 1.05;
+    const a = place(from, far);
+    const b = place(to, far);
+    const depth = between(0.75, 1.15);
+    const relief = ctx.createLinearGradient(...place(from, far * 0.62), ...place(to, far * 0.62));
+    relief.addColorStop(0, `rgba(255, 236, 182, ${0.36 * depth})`);
+    relief.addColorStop(0.42, 'rgba(255, 232, 170, 0.04)');
+    relief.addColorStop(0.6, 'rgba(112, 72, 18, 0.05)');
+    relief.addColorStop(1, `rgba(96, 58, 14, ${0.42 * depth})`);
+    ctx.fillStyle = relief;
+    tracePolygon(ctx, [[cx, baseY], a, b]);
     ctx.fill();
   }
 
-  // Delicate dark crimson veins along each lobe.
-  ctx.strokeStyle = 'rgba(58, 10, 8, 0.42)';
-  ctx.lineWidth = 1.25;
-  for (const lobe of lobes) {
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(
-      cx + Math.cos(lobe.angle) * size * lobe.len * 0.86,
-      cy + Math.sin(lobe.angle) * size * lobe.len * 0.86,
-    );
-    ctx.stroke();
+  paintMottling(ctx, rng, ['118, 82, 24', '255, 226, 150', '140, 120, 48'], 16, 0.2);
+
+  // Fine veins forking in two on their way to the rim, as only ginkgo veins do.
+  for (let i = 0; i < 15; i++) {
+    const t = (i + 0.5 + between(-0.2, 0.2)) / 15;
+    const fork = between(0.38, 0.6);
+    ctx.strokeStyle = 'rgba(112, 74, 22, 0.3)';
+    strokeTapered(ctx, [place(t, radius * 0.08), place(t, radius * fork)], 1, 1);
+    for (const turn of [-0.014, 0.014]) {
+      strokeTapered(ctx, [place(t, radius * fork), place(t + turn, rimAt(t))], 0.8, 0.8);
+    }
   }
 
-  return canvas;
+  // Toasted margin.
+  tracePolygon(ctx, outline);
+  ctx.strokeStyle = 'rgba(132, 82, 26, 0.42)';
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(112, 66, 20, 0.4)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+  return ctx.canvas;
+}
+
+/** Lobes of a maple leaf from its left base round to its right: turn from the tip lobe, length, half width. */
+const MOMIJI_LOBES: ReadonlyArray<readonly [number, number, number]> = [
+  [-1.98, 0.225, 0.037],
+  [-1.3, 0.365, 0.056],
+  [-0.66, 0.45, 0.067],
+  [0, 0.49, 0.072],
+  [0.66, 0.45, 0.067],
+  [1.3, 0.365, 0.056],
+  [1.98, 0.225, 0.037],
+];
+
+/**
+ * Paints a slender Japanese maple (Momiji / Acer palmatum) leaf: seven deeply divided lobes
+ * drawn out to fine tips, each folded along a pale midrib with one half catching the light.
+ * The blade is one closed outline split into lobe halves, so no seams show where lobes meet.
+ * `variant` seeds the bends and pigment that keep neighbours from looking stamped.
+ */
+export function paintMomijiLeafCanvas(palette: MomijiPalette, variant: number): HTMLCanvasElement {
+  const ctx = createLeafCanvas();
+  const size = LEAF_CANVAS_SIZE;
+  const rng = createRng(3121 + variant * 131);
+  const between = (a: number, b: number): number => a + (b - a) * rng();
+  const cx = size * 0.5;
+  const cy = size * 0.6;
+  const steps = 26;
+
+  const lobes = MOMIJI_LOBES.map(([turn, len, width]) => ({
+    angle: -Math.PI * 0.5 + turn + between(-0.055, 0.055),
+    len: size * len * between(0.94, 1.03),
+    width: size * width * between(0.92, 1.08),
+    bend: between(-0.13, 0.13) + Math.sign(turn) * 0.05,
+  }));
+  type Lobe = (typeof lobes)[number];
+  /** Point `s` (0..1) along a lobe's midrib and `off` pixels to its side. */
+  const along = (lobe: Lobe, s: number, off: number): Point => {
+    const a = lobe.angle + lobe.bend * s * s;
+    const r = lobe.len * s;
+    return [cx + Math.cos(a) * r - Math.sin(a) * off, cy + Math.sin(a) * r + Math.cos(a) * off];
+  };
+  /** Half width at `s`: broadest low on the lobe, then drawn out into a fine tip; small forward teeth. */
+  const halfWidth = (lobe: Lobe, s: number): number => {
+    const broadest = 0.37;
+    const belly =
+      s < broadest
+        ? Math.sin((Math.PI / 2) * (s / broadest)) ** 0.8
+        : Math.cos((Math.PI / 2) * Math.min((s - broadest) / (1 - broadest), 1)) ** 1.25;
+    const tooth = ((s * steps * 0.5) % 1) - 0.5;
+    return lobe.width * belly * (1 + 0.11 * tooth * Math.min(1, (1 - s) * 4));
+  };
+
+  // Petiole: slender, olive-crimson, thickest at the twig.
+  ctx.strokeStyle = '#6d3a24';
+  strokeTapered(
+    ctx,
+    curvePoints([cx + 2, size * 0.945], [cx + between(1, 9), size * 0.79], [cx, cy], 12),
+    3,
+    2,
+  );
+
+  // A lobe's edge starts where it comes clear of its neighbour, half way round to it.
+  const edge = (lobe: Lobe, side: 1 | -1, neighbour: Lobe | undefined): Point[] => {
+    const border = neighbour ? Math.abs(neighbour.angle - lobe.angle) / 2 : Math.PI;
+    const points: Point[] = [];
+    for (let i = 0; i <= steps * 2; i++) {
+      const s = 0.12 + 0.88 * (i / (steps * 2));
+      const off = halfWidth(lobe, s);
+      const turn = Math.atan2(off, lobe.len * s) + side * lobe.bend * s * s;
+      if (points.length > 0 || turn < border - 0.02) points.push(along(lobe, s, side * off));
+    }
+    return points;
+  };
+  const base: Point = [cx, cy + size * 0.02];
+  const rims = lobes.map((lobe, i) => [edge(lobe, -1, lobes[i - 1]), edge(lobe, 1, lobes[i + 1])] as const);
+  // Bays between neighbouring lobes, close to the centre.
+  const bays = lobes.slice(1).map((lobe, i): Point => {
+    const reach = ([x, y]: Point): number => Math.hypot(x - cx, y - cy);
+    const r = 0.94 * Math.min(reach(rims[i][1][0]), reach(rims[i + 1][0][0]));
+    const a = (lobes[i].angle + lobe.angle) / 2;
+    return [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+  });
+  // Each half: centre, bay, outer edge up to the tip, and back down the midrib.
+  const halves = lobes.flatMap((lobe, i) =>
+    ([-1, 1] as const).map((side) => ({
+      lobe,
+      side,
+      bay: (side < 0 ? bays[i - 1] : bays[i]) ?? base,
+      rim: rims[i][side < 0 ? 0 : 1],
+    })),
+  );
+  const outline: Point[] = [base];
+  for (const { side, bay, rim } of halves) {
+    if (side < 0) outline.push(bay, ...rim);
+    else outline.push(...rim.slice(0, -1).reverse());
+  }
+
+  ctx.save();
+  tracePolygon(ctx, outline);
+  ctx.fillStyle = palette.mid;
+  ctx.fill();
+  ctx.clip();
+
+  for (const { lobe, side, bay, rim } of halves) {
+    const rib = Array.from({ length: 9 }, (_, i) => along(lobe, 1 - i / 8, 0));
+    tracePolygon(ctx, [[cx, cy], bay, ...rim, ...rib]);
+    const [tipX, tipY] = along(lobe, 1, 0);
+    const pigment = ctx.createLinearGradient(cx, cy, tipX, tipY);
+    pigment.addColorStop(0, palette.centre);
+    pigment.addColorStop(0.16, palette.centre);
+    pigment.addColorStop(0.55, palette.mid);
+    pigment.addColorStop(1, palette.tip);
+    ctx.fillStyle = pigment;
+    ctx.fill();
+    // Fold relief: the half turned to the light glows toward its edge, the other falls into shade.
+    const a = lobe.angle + lobe.bend * 0.3;
+    const lit = (-Math.sin(a) * -0.62 + Math.cos(a) * -0.78) * side;
+    const from = along(lobe, 0.5, 0);
+    const to = along(lobe, 0.5, side * lobe.width * 1.15);
+    const relief = ctx.createLinearGradient(...from, ...to);
+    if (lit > 0) {
+      relief.addColorStop(0, `rgba(255, 206, 164, ${0.02 + 0.06 * lit})`);
+      relief.addColorStop(1, `rgba(255, 196, 146, ${0.08 + 0.17 * lit})`);
+    } else {
+      relief.addColorStop(0, `rgba(44, 2, 14, ${0.2 - 0.18 * lit})`);
+      relief.addColorStop(1, `rgba(44, 2, 14, ${0.05 - 0.06 * lit})`);
+    }
+    ctx.fillStyle = relief;
+    ctx.fill();
+  }
+
+  paintMottling(ctx, rng, ['64, 6, 18', '255, 176, 96', '150, 24, 26'], 18, 0.2);
+
+  for (const lobe of lobes) {
+    // Feather veins: a dark crease with a pale line beside it.
+    const pairs = Math.round(3 + (lobe.len / size) * 7);
+    for (let k = 0; k < pairs; k++) {
+      const s = 0.26 + (0.56 * (k + between(0, 0.4))) / pairs;
+      for (const side of [-1, 1] as const) {
+        const reach = halfWidth(lobe, s + 0.1) * 0.86;
+        const vein = curvePoints(along(lobe, s, 0), along(lobe, s + 0.05, side * reach * 0.62), along(lobe, s + 0.13, side * reach), 4);
+        ctx.strokeStyle = 'rgba(52, 4, 14, 0.15)';
+        strokeTapered(ctx, vein, 1.3, 0.6);
+        ctx.strokeStyle = 'rgba(255, 196, 150, 0.16)';
+        strokeTapered(ctx, vein.map(([x, y]) => [x - 0.7, y - 0.7] as const), 0.8, 0.4);
+      }
+    }
+    // Luminous midrib, fading toward the tip.
+    const rib = Array.from({ length: 13 }, (_, i) => along(lobe, (i / 12) * 0.9, 0));
+    ctx.strokeStyle = 'rgba(48, 2, 12, 0.24)';
+    strokeTapered(ctx, rib.map(([x, y]) => [x + 0.9, y + 0.9] as const), 2.2, 0.8);
+    for (let i = 1; i < rib.length; i++) {
+      const fade = 1 - i / rib.length;
+      ctx.strokeStyle = `rgba(255, 200, 152, ${0.12 + 0.3 * fade})`;
+      strokeTapered(ctx, [rib[i - 1], rib[i]], 0.8 + 1.1 * fade, 0.8);
+    }
+  }
+
+  // Olive-crimson junction where the petiole fans out into the midribs, and a darker margin.
+  const junction = ctx.createRadialGradient(cx, cy, 0, cx, cy, size * 0.05);
+  junction.addColorStop(0, 'rgba(104, 74, 34, 0.62)');
+  junction.addColorStop(1, 'rgba(104, 60, 34, 0)');
+  ctx.fillStyle = junction;
+  ctx.fillRect(0, 0, size, size);
+  tracePolygon(ctx, outline);
+  ctx.strokeStyle = 'rgba(58, 6, 14, 0.3)';
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+  ctx.restore();
+  return ctx.canvas;
 }
 
 /** Uniforms of `CANOPY_LIGHT_GLSL`, owned by `OverhangingBranches`. */
@@ -171,16 +398,20 @@ export interface CanopyLightUniforms {
 }
 
 /**
- * Extra light on leaves up in the canopy (multiplied by the leaf's colour), shared by the
- * branches and the leaves they shed so nothing changes when one lets go: sunlight glowing
- * through the blade, and at night a faint cool underglow from the pond's wall fixtures.
- * Needs `NIGHT_LIGHTING_GLSL` before it.
+ * Extra light on leaves up in the canopy, shared by the branches and the leaves they shed so
+ * nothing changes when one lets go. `canopyBacklight()` is sunlight coming through the blade: it
+ * takes on the leaf's own colour, warmed, and is strongest in the thin outer blade and on leaves
+ * no others shade (`plane`: position on the painted leaf, ±0.5; `shade`: its share of the light).
+ * `canopyNightRim()` is a faint cool underglow from the pond's wall fixtures, to be multiplied
+ * by the leaf's colour. Needs `NIGHT_LIGHTING_GLSL` before it.
  */
 export const CANOPY_LIGHT_GLSL = /* glsl */ `
   uniform vec3 uCanopySun;
 
-  vec3 canopyBacklight(vec3 n) {
-    return uCanopySun * (0.55 + 0.45 * (0.5 + 0.5 * n.y));
+  vec3 canopyBacklight(vec3 albedo, vec2 plane, vec3 n, float shade) {
+    vec3 through = pow(max(albedo, vec3(0.001)), vec3(0.75)) * vec3(1.22, 0.86, 0.56);
+    float thin = 0.65 + 0.55 * min(length(plane), 0.6);
+    return uCanopySun * through * (thin * shade * (0.55 + 0.45 * (0.5 + 0.5 * n.y)));
   }
 
   vec3 canopyNightRim(vec3 p) {
@@ -267,7 +498,7 @@ export function addLeafUnderside(material: THREE.MeshStandardMaterial): void {
 export const BOKEH_LEAF_INSET = 0.72;
 /** Blur radii are measured in pixels of a leaf texture this wide. */
 export const BOKEH_BLUR_UNIT = 128;
-/** Side of the bokeh leaves (texels): nearly sharp leaves are seen close up. */
+/** Side of the bokeh leaves (texels): the lowest leaves are only gently blurred. */
 const BOKEH_SIZE = 256;
 /** Side of the canopy-shadow cluster texture (texels). */
 const CLUSTER_SIZE = 128;

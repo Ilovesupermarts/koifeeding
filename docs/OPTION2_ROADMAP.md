@@ -24,7 +24,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Approved** (2026-12-22, D10–D12 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 4** | **4A–4E Core Approved (`20°` tilt, tall spout, calm floor, shadows, boulders, caustics, pads/buds, HUD, layered canopy) + Phase 4F: Foliage-Only Botanical Leaf Realism, Backlit Translucency & Silky Optical Softness** | **Phase 4A–4E Core Approved; Phase 4F ACTIVE — Implement Now** (2026-12-22, D22–D23 in `docs/DIRECTOR_CHANNEL.md`) |
+| **Phase 4** | **4A–4E Core Approved (`20°` tilt, tall spout, calm floor, shadows, boulders, caustics, pads/buds, HUD, layered canopy) + Phase 4F: Foliage-Only Botanical Leaf Realism, Backlit Translucency & Silky Optical Softness** | **Phase 4A–4E Core Approved; Phase 4F Implemented — Awaiting Director Review** (2026-12-22, D24–D25 in `docs/DIRECTOR_CHANNEL.md`) |
 
 ---
 
@@ -925,7 +925,7 @@ Compare top-right and left margins of `phase4-portrait.jpg` against `docs/review
 
 ## Phase 4E Specification — Canopy-Only Clean Layered Branches & Cohesive Depth of Field
 
-> **Status: Layered anti-random-blur structure APPROVED; Leaf artwork, translucency & silky softness → Phase 4F ACTIVE below (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D22–D23). Differences from the spec:
+> **Status: Layered anti-random-blur structure APPROVED; Leaf artwork, translucency & silky softness → Phase 4F below (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D22–D23). Differences from the spec:
 > - **Leaf size:** maple `0.60–0.80` and ginkgo `0.50–0.64` instead of `0.46–0.62` and `0.40–0.52`. At the spec's size, 112 leaves read as small scattered specks; in the reference each leaf is about twice as wide on screen.
 > - **Twigs:** `0.24–0.44` long instead of `0.40–0.68`, still scaled by `pondViewScaleAtY()`. Longer ones reached into the neighbouring sprays.
 > - **Fans instead of even spacing:** leaves gather near the twig ends and may touch.
@@ -994,7 +994,14 @@ Replace the 5 steep-diving boughs with **two clean optical depth planes**, where
 
 ## Phase 4F Specification — Botanical Leaf Realism, Backlit Translucency & Silky Optical Softness
 
-> **Status: ACTIVE — Implement Now (2026-12-22).**
+> **Status: Implemented — Awaiting Director Review (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D24–D25). Differences from the spec:
+> - **Maple lobes:** about as wide as before at their broadest (`0.072` against `0.074` of the leaf) instead of `0.72 ×`, but they now taper to long points and are divided more deeply. At the spec's width they looked spindly once blurred; the reference's lobes are fuller.
+> - **Colours:** the two reds are slightly cooler and the three golds slightly darker than the listed values, because the render came out more orange and brighter than the reference when measured.
+> - **Backlight:** the spec's formula, with `backlitTranslucency` lowered from `0.42` to `0.3`: it passes more light than the old one and washed the reds out.
+> - **Ginkgo pleats:** 11 broad ones instead of many fine ones, which the soft focus erased.
+> - **Leaves:** 136, with 13 in the corner sprigs (was 18) and the rest on the sweeping boughs. Blur there reaches `2.7 px` near the roots, on the spec's own curve.
+> - **Added:** leaves that would hang edge-on to the viewer are levelled a little (the wider droop and roll had made slivers in landscape).
+> - **Outside "palettes only" in `PondFoliage.ts`:** the contact circles of floating leaves were refitted to the new, slimmer shapes, or leaves would have pushed each other across a visible gap.
 > **Scope lock (foliage-only):** Touch **ONLY** `src/foliage/leafTexture.ts`, `src/foliage/PondFoliage.ts` (leaf canvas palettes only), `src/foliage/OverhangingBranches.ts`, `src/foliage/FallingLeaves.ts` (only if `CANOPY_LIGHT_GLSL` / hand-over needs matching), and `POND_CONFIG.foliage.branches` in `src/config/pondConfig.ts`. **Do NOT touch** `PondEngine`, `JapaneseFountain`, `PondHabitat`, `PondBed`, `KoiSystem`, `WaterSurface`, or `HudOverlay`.
 > **Reference image:** Zoom directly into the left-side maple & ginkgo foliage of **[docs/review/option2-reference.jpg](./review/option2-reference.jpg)** and compare leaf-for-leaf!
 
