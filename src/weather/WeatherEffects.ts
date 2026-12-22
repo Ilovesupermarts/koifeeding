@@ -420,6 +420,9 @@ export class WeatherEffects {
       },
       transparent: true,
       depthWrite: false,
+      // Between everything low over the pond and the camera: boulders and the fountain must not
+      // stick out of the layer with a hard edge where they rise through its height.
+      depthTest: false,
     });
 
     this.mistMesh = new THREE.Mesh(mistGeo, this.mistMaterial);

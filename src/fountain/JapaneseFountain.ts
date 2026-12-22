@@ -318,6 +318,15 @@ export class JapaneseFountain {
   private bubbleTimer = 0.14;
   private flowIntensity = 1.0;
 
+  private windStrength = 0.16;
+  private windDirX = 0.7;
+  private windDirZ = 0.7;
+  private readonly greeneryUniforms = {
+    uTime: { value: 0 },
+    /** Wind in the fountain's own axes (direction x strength). */
+    uWind: { value: new THREE.Vector2() },
+  };
+
   private readonly disturbanceState: FountainDisturbance = {
     stoneCenterX: 0,
     stoneCenterZ: 0,
@@ -408,6 +417,7 @@ export class JapaneseFountain {
 
     this.buildStoneBank();
     this.buildBambooKakehi();
+    this.buildBankGreenery();
     this.buildWaterStreamAndFoam();
     this.dropletMesh = this.buildSplashDroplets();
     this.buildPondBedShadows();
@@ -421,6 +431,13 @@ export class JapaneseFountain {
     return this.disturbanceState;
   }
 
+  /** Live weather breeze swaying the bank greenery. */
+  public setWind(strength: number, dirX: number, dirZ: number): void {
+    this.windStrength = strength;
+    this.windDirX = dirX;
+    this.windDirZ = dirZ;
+  }
+
   /** Repositions the corner fountain cleanly into the top-right corner on init or viewport resize. */
   public resize(bounds: PondBounds): void {
     this.bedDepth = bounds.bedDepth;
@@ -431,8 +448,9 @@ export class JapaneseFountain {
     // so the spout and splash stay cleanly on the right side without crowding the center line.
     // The tilted view shifts tall parts toward the top of the screen: the Z insets leave room for
     // the standpipe while the stones still run off both screen edges.
-    const insetX = isPortrait ? 0.30 : 0.48;
-    const insetZ = isPortrait ? 0.44 : 0.61;
+    const [insetX, insetZ] = isPortrait
+      ? POND_CONFIG.fountain.insetPortrait
+      : POND_CONFIG.fountain.insetLandscape;
     this.anchorX = bounds.topHalfWidth - insetX;
     this.anchorZ = bounds.topZ + insetZ;
     this.yaw = isPortrait ? -0.60 : -0.78;
@@ -471,6 +489,13 @@ export class JapaneseFountain {
       Math.sin(elapsedTime * 2.15) * 0.055 +
       Math.sin(elapsedTime * 5.4 + 1.1) * 0.028;
     this.disturbanceState.flowIntensity = this.flowIntensity;
+
+    const cosYaw = Math.cos(this.yaw);
+    const sinYaw = Math.sin(this.yaw);
+    this.greeneryUniforms.uTime.value = elapsedTime;
+    this.greeneryUniforms.uWind.value
+      .set(this.windDirX * cosYaw - this.windDirZ * sinYaw, this.windDirX * sinYaw + this.windDirZ * cosYaw)
+      .multiplyScalar(this.windStrength);
 
     this.streamMaterial.uniforms.uTime.value = elapsedTime;
     this.streamMaterial.uniforms.uFlowIntensity.value = this.flowIntensity;
@@ -849,6 +874,140 @@ export class JapaneseFountain {
       coil.renderOrder = 14;
       this.surfaceRoot.add(coil);
     }
+  }
+
+  // =========================================================================
+  // Bank Greenery (Mondo Grass *Ryu-no-hige* & Ferns *Shida*) Among the Stones
+  // =========================================================================
+  private buildBankGreenery(): void {
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const colors: number[] = [];
+    const sway: number[] = [];
+    const indices: number[] = [];
+    const root = new THREE.Color(0x1c3417);
+    const tint = new THREE.Color();
+    const p = new THREE.Vector3();
+    const side = new THREE.Vector3();
+    const n = new THREE.Vector3();
+
+    const vertex = (v: THREE.Vector3, lit: number, tipColor: THREE.Color, bend: number, phase: number): number => {
+      positions.push(v.x, v.y, v.z);
+      normals.push(n.x, n.y, n.z);
+      tint.copy(root).lerp(tipColor, lit);
+      colors.push(tint.r, tint.g, tint.b);
+      sway.push(bend, phase);
+      return positions.length / 3 - 1;
+    };
+
+    for (const [cx, cy, cz, size, seed, kind] of POND_CONFIG.fountain.greenery) {
+      let s = seed * 7717;
+      const rand = () => {
+        s = (s * 16807) % 2147483647;
+        return (s - 1) / 2147483646;
+      };
+      const fern = kind === 1;
+      const stems = fern ? 9 : 28;
+      for (let k = 0; k < stems; k++) {
+        // Stems rise from a small crown, fan out all round and arch over under their own weight.
+        const yaw = ((k + rand() * 0.8) / stems) * Math.PI * 2 * (fern ? 1 : 5);
+        const outX = Math.cos(yaw);
+        const outZ = Math.sin(yaw);
+        const length = size * (0.62 + rand() * 0.5);
+        const rise = 0.5 + rand() * 0.55;
+        const width = (fern ? 0.007 : 0.015) * (0.8 + rand() * 0.5);
+        const phase = rand() * Math.PI * 2;
+        const crown = rand() * 0.05;
+        const tip = new THREE.Color().setHSL(0.26 + rand() * 0.05, 0.46 + rand() * 0.14, 0.13 + rand() * 0.08);
+        side.set(-outZ, 0, outX);
+        const segments = fern ? 10 : 6;
+        let prevA = -1;
+        let prevB = -1;
+        for (let i = 0; i <= segments; i++) {
+          const t = i / segments;
+          const reach = crown + length * (0.25 * t + 0.55 * t * t);
+          const lift = length * rise * (1.25 * t - 0.95 * t * t);
+          p.set(cx + outX * reach, cy + lift, cz + outZ * reach);
+          // Lit like a soft cushion: mostly upward, leaning outward with the arch.
+          n.set(outX * (0.25 + 0.5 * t), 1, outZ * (0.25 + 0.5 * t)).normalize();
+          const w = width * (fern ? 1 - 0.7 * t : 1.05 - t * t);
+          const lit = 0.12 + 0.88 * t;
+          const bend = t * t * length;
+          const a = vertex(this.tmpDir.copy(p).addScaledVector(side, -w), lit, tip, bend, phase);
+          const b = vertex(this.tmpDir.copy(p).addScaledVector(side, w), lit, tip, bend, phase);
+          if (i > 0) indices.push(prevA, prevB, a, prevB, b, a);
+          prevA = a;
+          prevB = b;
+          if (!fern || i === 0) continue;
+          // Paired leaflets, longest a third of the way up the frond.
+          const leaflet = length * 0.36 * Math.sin(Math.PI * Math.pow(1 - t * 0.94, 1.4));
+          const chord = (length / segments) * 0.42;
+          for (const dir of [-1, 1]) {
+            const base = vertex(p, lit * 0.7, tip, bend, phase);
+            this.tmpDir.copy(p).addScaledVector(side, dir * leaflet * 0.5);
+            this.tmpDir.x += outX * (leaflet * 0.12 + chord);
+            this.tmpDir.z += outZ * (leaflet * 0.12 + chord);
+            const front = vertex(this.tmpDir, lit, tip, bend, phase);
+            this.tmpDir.x -= outX * chord * 1.7;
+            this.tmpDir.z -= outZ * chord * 1.7;
+            const back = vertex(this.tmpDir, lit * 0.8, tip, bend, phase);
+            this.tmpDir.copy(p).addScaledVector(side, dir * leaflet);
+            this.tmpDir.x += outX * leaflet * 0.3;
+            this.tmpDir.y -= leaflet * 0.18;
+            this.tmpDir.z += outZ * leaflet * 0.3;
+            const end = vertex(this.tmpDir, lit, tip, bend, phase);
+            indices.push(base, front, back, front, end, back);
+          }
+        }
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setAttribute('aSway', new THREE.Float32BufferAttribute(sway, 2));
+    geo.setIndex(indices);
+    this.disposableGeometries.push(geo);
+
+    const { greenerySwayCalm, greenerySwayWind } = POND_CONFIG.fountain;
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.68,
+      metalness: 0,
+      side: THREE.DoubleSide,
+    });
+    mat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, this.greeneryUniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+          attribute vec2 aSway; // how far this point bends (world units), stem phase
+          uniform float uTime;
+          uniform vec2 uWind;`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          float wind = length(uWind);
+          vec2 calm = vec2(sin(uTime * 0.9 + aSway.y), cos(uTime * 0.7 + aSway.y * 1.7));
+          float gust = 0.6 + 0.4 * sin(uTime * 1.7 + position.x * 2.0) + 0.25 * sin(uTime * 4.3 + aSway.y);
+          vec2 push = calm * (${greenerySwayCalm.toFixed(3)} + 0.06 * wind) + uWind * gust * ${(greenerySwayWind * 4).toFixed(3)};
+          transformed.xz += push * aSway.x;
+          transformed.y -= dot(push, push) * aSway.x * 0.5;`,
+        );
+      // Thin blades are lit the same from both sides.
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <normal_fragment_begin>',
+        '#include <normal_fragment_begin>\n  normal = normalize(vNormal);',
+      );
+    };
+    this.disposableMaterials.push(mat);
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.renderOrder = 14;
+    this.surfaceRoot.add(mesh);
   }
 
   // =========================================================================

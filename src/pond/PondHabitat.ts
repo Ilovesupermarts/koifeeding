@@ -6,9 +6,16 @@ import type {
   PondBounds,
   PondRock,
   ShelterSpot,
+  ShorelineCollider,
 } from '../types/pond';
 import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
-import { createRng, createRockShape } from './rockGeometry';
+import {
+  createRng,
+  createRockShape,
+  createShorelineRockShape,
+  SHORELINE_PROFILE_STEPS,
+  type RockShape,
+} from './rockGeometry';
 
 /** Gentle natural depth variation of the pond floor (world y offset from `-bedDepth`). */
 export function bedUndulation(x: number, z: number): number {
@@ -37,15 +44,18 @@ export interface RockInstance {
   readonly color: THREE.Color;
   /** Top-surface height grid for feature stones (world y, -Infinity outside the stone). */
   readonly heightGrid: Float32Array | null;
+  /** Collision radius by depth for shoreline boulders (`ShorelineShape.radiusProfile`). */
+  readonly radiusProfile: Float32Array | null;
 }
 
 const GRID = 9;
+const SHORELINE_GRANITE = new THREE.Color(0x6b6e6a);
 const STONE_COLORS = [0x6f6a60, 0x7a6550, 0x46484a, 0x5c6658, 0x7e5e48, 0x8a8478, 0x5a5048];
 
 /**
  * The natural pond floor habitat: water-worn stones (feature stones in loose clusters, scattered
- * cobbles and bank stones along the walls), water-plant beds, and the spots where koi graze
- * (`ForageSpot`) or hide (`ShelterSpot`). Pure layout and queries, rebuilt on resize (positions are
+ * cobbles, bank stones along the walls and shoreline boulders standing out of the water),
+ * water-plant beds, and the spots where koi graze (`ForageSpot`) or hide (`ShelterSpot`). Pure layout and queries, rebuilt on resize (positions are
  * normalized to the visible pond); `PondRocks`, `WaterPlants` and `PondBed` render it, and
  * `KoiSystem` steers around the stones, clamps koi above them and uses the spots.
  */
@@ -54,9 +64,12 @@ export class PondHabitat {
   public readonly plantBeds: PlantBed[] = [];
   public readonly forageSpots: ForageSpot[] = [];
   public readonly shelterSpots: ShelterSpot[] = [];
+  private readonly shoreline: RockInstance[] = [];
+  private readonly shorelineColliders: ShorelineCollider[] = [];
   /** Incremented on every rebuild so renderers know to rebuild their geometry. */
   public version = 0;
   private bedY = -POND_CONFIG.bedDepth;
+  private readonly tmpPoint = new THREE.Vector3();
 
   constructor(bounds: PondBounds, fountain: Readonly<FountainDisturbance>) {
     this.rebuild(bounds, fountain);
@@ -72,12 +85,70 @@ export class PondHabitat {
     return this.bedY + bedUndulation(x, z);
   }
 
-  /** Highest stone surface at (x, z), or -Infinity where no stone is. */
+  /** Waterline circles of the shoreline boulders (same array for the habitat's whole life). */
+  public getShorelineColliders(): readonly ShorelineCollider[] {
+    return this.shorelineColliders;
+  }
+
+  /** Collision radius of a stone for something at height `y` (boulders widen toward the floor). */
+  public static radiusAt(inst: RockInstance, y: number): number {
+    const profile = inst.radiusProfile;
+    if (!profile) return inst.rock.radius;
+    const t = THREE.MathUtils.clamp(y / Math.min(inst.rock.baseY, -0.1), 0, 1);
+    return profile[Math.ceil(t * (SHORELINE_PROFILE_STEPS - 1))];
+  }
+
+  /** Slides a point under water sideways out of any shoreline boulder, `clearance` from its flank. */
+  public pushOutOfShoreline(p: THREE.Vector3, clearance: number): void {
+    let last: RockInstance | null = null;
+    let lastMin = 0;
+    // Boulders may touch, so the way out of one can lead into its neighbour.
+    for (let pass = 0; pass < 4; pass++) {
+      let moved = false;
+      for (const inst of this.shoreline) {
+        const { x, z } = inst.rock;
+        const dx = p.x - x;
+        const dz = p.z - z;
+        const min = PondHabitat.radiusAt(inst, p.y) + clearance;
+        const distSq = dx * dx + dz * dz;
+        if (distSq >= min * min - 1e-6) continue;
+        const dist = Math.sqrt(distSq);
+        if (dist < 1e-4) continue;
+        moved = true;
+        p.x = x + (dx / dist) * min;
+        p.z = z + (dz / dist) * min;
+        if (last && last !== inst) {
+          // In the notch between two boulders: the near corner where their outlines cross.
+          const ax = x - last.rock.x;
+          const az = z - last.rock.z;
+          const gap = Math.hypot(ax, az);
+          if (gap < min + lastMin && gap > Math.abs(min - lastMin)) {
+            const along = (gap * gap + lastMin * lastMin - min * min) / (2 * gap);
+            const across = Math.sqrt(Math.max(0, lastMin * lastMin - along * along));
+            const ux = ax / gap;
+            const uz = az / gap;
+            const side = (p.x - last.rock.x) * -uz + (p.z - last.rock.z) * ux < 0 ? -1 : 1;
+            p.x = last.rock.x + ux * along - uz * across * side;
+            p.z = last.rock.z + uz * along + ux * across * side;
+          }
+        }
+        last = inst;
+        lastMin = min;
+      }
+      if (!moved) return;
+    }
+  }
+
+  /**
+   * Highest stone surface at (x, z), or -Infinity where no stone is. Shoreline boulders are left
+   * out: nothing swims over them, so they push sideways instead (`pushOutOfShoreline()`).
+   */
   public rockHeightAt(x: number, z: number): number {
     let best = -Infinity;
     for (let i = 0; i < this.rocks.length; i++) {
       const inst = this.rocks[i];
       const r = inst.rock;
+      if (r.kind === 'shoreline') continue;
       const dx = x - r.x;
       const dz = z - r.z;
       if (dx * dx + dz * dz >= r.radius * r.radius) continue;
@@ -101,6 +172,8 @@ export class PondHabitat {
   public dispose(): void {
     for (const r of this.rocks) r.geometry.dispose();
     this.rocks.length = 0;
+    this.shoreline.length = 0;
+    this.shorelineColliders.length = 0;
   }
 
   private static sampleRockHeight(inst: RockInstance, dx: number, dz: number): number {
@@ -154,7 +227,15 @@ export class PondHabitat {
       this.addRock(id++, 'feature', x, z, radius, height, moss, seed, 3);
     }
 
-    // 2. Scattered half-buried cobbles in the open floor.
+    // 2. Boulders standing out of the water along the edge. They may touch the fountain's stones.
+    const landscape = bounds.halfWidth > bounds.halfHeight;
+    for (const [u, v, radius, emergent, moss, seed, only] of cfg.shoreline.boulders) {
+      if (only && only !== (landscape ? 'landscape' : 'portrait')) continue;
+      const { x, z } = pondXZFromNorm(bounds, u, v);
+      this.addShorelineBoulder(id++, x, z, radius, emergent, moss, seed);
+    }
+
+    // 3. Scattered half-buried cobbles in the open floor.
     const rng = createRng(9137);
     let placed = 0;
     for (let attempt = 0; attempt < cfg.cobbleCount * 8 && placed < cfg.cobbleCount; attempt++) {
@@ -168,7 +249,7 @@ export class PondHabitat {
       placed++;
     }
 
-    // 3. Bank stones lining the pond walls (seen on the bed beyond the surface view), along the
+    // 4. Bank stones lining the pond walls (seen on the bed beyond the surface view), along the
     //    visible trapezoid's outline grown by `bankStoneNormOffset`: top, right, bottom, left.
     const off = cfg.bankStoneNormOffset;
     const topX = bounds.topHalfWidth * off;
@@ -205,9 +286,13 @@ export class PondHabitat {
       this.addRock(id++, 'bank', x, z, radius, height, 0.5 + bankRng() * 0.5, 900 + i, 2);
     }
 
-    // 4. Water-plant beds.
+    // 5. Water-plant beds, rooted beside the shoreline boulders, never inside them.
+    const root = this.tmpPoint;
     cfg.plants.forEach(([u, v, kind, radius, height], index) => {
-      const { x, z } = pondXZFromNorm(bounds, u, v);
+      const at = pondXZFromNorm(bounds, u, v);
+      root.set(at.x, this.bedY, at.z);
+      this.pushOutOfShoreline(root, radius * cfg.shoreline.plantClearance);
+      const { x, z } = root;
       this.plantBeds.push({
         index,
         kind,
@@ -222,6 +307,23 @@ export class PondHabitat {
 
     this.buildSpots(bounds, fountain);
     this.version++;
+  }
+
+  private addShorelineBoulder(
+    id: number,
+    x: number,
+    z: number,
+    radius: number,
+    emergentHeight: number,
+    mossiness: number,
+    seed: number,
+  ): void {
+    const { footFlare, detail } = POND_CONFIG.habitat.shoreline;
+    const depth = -this.bedHeightAt(x, z);
+    const shape = createShorelineRockShape(seed, radius, emergentHeight, depth, footFlare, detail);
+    this.pushRock(id, 'shoreline', x, z, shape, shape.footprint, mossiness, seed, shape.radiusProfile);
+    this.shoreline.push(this.rocks[this.rocks.length - 1]);
+    this.shorelineColliders.push({ x, z, radius, height: emergentHeight });
   }
 
   private overlapsRock(x: number, z: number, r: number): boolean {
@@ -243,14 +345,27 @@ export class PondHabitat {
     detail: number,
   ): void {
     const shape = createRockShape(seed, radius, height, detail);
+    this.pushRock(id, kind, x, z, shape, Math.max(shape.footprint, radius * 0.5) * 1.04, mossiness, seed, null);
+  }
+
+  private pushRock(
+    id: number,
+    kind: PondRock['kind'],
+    x: number,
+    z: number,
+    shape: RockShape,
+    radius: number,
+    mossiness: number,
+    seed: number,
+    radiusProfile: Float32Array | null,
+  ): void {
     const baseY = this.bedHeightAt(x, z);
-    const footprint = Math.max(shape.footprint, radius * 0.5);
     const rock: PondRock = {
       id,
       x,
       z,
       baseY,
-      radius: footprint * 1.04,
+      radius,
       height: shape.top,
       topY: baseY + shape.top,
       mossiness,
@@ -260,8 +375,17 @@ export class PondHabitat {
     const color = new THREE.Color(STONE_COLORS[Math.floor(crng() * STONE_COLORS.length)]).multiplyScalar(
       0.85 + crng() * 0.3,
     );
+    // Boulders above the water sit next to the fountain's grey granite.
+    if (kind === 'shoreline') color.lerp(SHORELINE_GRANITE, 0.65);
     const heightGrid = kind === 'feature' ? PondHabitat.buildHeightGrid(shape.geometry, rock) : null;
-    this.rocks.push({ rock, geometry: shape.geometry, occlusion: shape.occlusion, color, heightGrid });
+    this.rocks.push({
+      rock,
+      geometry: shape.geometry,
+      occlusion: shape.occlusion,
+      color,
+      heightGrid,
+      radiusProfile,
+    });
   }
 
   /** Max-of-vertices height field over the stone's footprint (world y), gaps filled from neighbours. */
@@ -319,7 +443,10 @@ export class PondHabitat {
       z < maxZ &&
       Math.abs(x) < maxXAt(z) &&
       Math.hypot(x - fountain.impactX, z - fountain.impactZ) > fountain.disturbanceRadius + 0.3 &&
-      Math.hypot(x - fountain.stoneCenterX, z - fountain.stoneCenterZ) > fountain.stoneRadius + 0.9;
+      Math.hypot(x - fountain.stoneCenterX, z - fountain.stoneCenterZ) > fountain.stoneRadius + 0.9 &&
+      this.shoreline.every(
+        ({ rock }) => Math.hypot(x - rock.x, z - rock.z) > rock.radius + POND_CONFIG.habitat.shoreline.spotClearance,
+      );
     const clear = POND_CONFIG.koi.forage.mouthClearance;
     const rng = createRng(7717);
 

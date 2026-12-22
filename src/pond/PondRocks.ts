@@ -3,6 +3,7 @@ import { POND_CONFIG } from '../config/pondConfig';
 import { glslFloat as f } from '../utils/nightLightingGlsl';
 import { UNDERWATER_SHADING_GLSL, type UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import type { PondHabitat } from './PondHabitat';
+import { WEATHERED_STONE_GLSL } from './stoneShadingGlsl';
 
 const NL = POND_CONFIG.nightLighting;
 
@@ -31,6 +32,7 @@ const ROCK_VERTEX = /* glsl */ `
 const ROCK_FRAGMENT = /* glsl */ `
   precision highp float;
   ${UNDERWATER_SHADING_GLSL}
+  ${WEATHERED_STONE_GLSL}
 
   varying vec3 vWorldPos;
   varying vec3 vNormal;
@@ -43,14 +45,7 @@ const ROCK_FRAGMENT = /* glsl */ `
     vec3 N = normalize(vNormal);
     float above = p.y - vBaseY;
 
-    // Weathered stone: grain blended over three projections, fine mineral flecks, darker crevices.
-    vec3 an = abs(N);
-    an /= (an.x + an.y + an.z);
-    float grain = texFbm(p.xz * 7.0) * an.y + texFbm(p.zy * 7.0 + 3.1) * an.x + texFbm(p.xy * 7.0 - 1.7) * an.z;
-    vec4 fl = texture2D(uNoiseTex, p.xz * 1.9 + vec2(p.y * 0.7, -p.y * 0.5));
-    vec3 stone = vStone.rgb * (0.68 + 0.64 * grain) * 1.45;
-    stone = mix(stone, stone * 1.32, smoothstep(0.74, 0.92, fl.a) * 0.6);
-    stone = mix(stone, stone * 0.62, smoothstep(0.78, 0.95, fl.b) * 0.5);
+    vec3 stone = weatheredStone(p, N, vStone.rgb);
 
     // Moss & algae on the lit upper faces, patchy, never right at the silted foot.
     float mossNoise = texFbm(p.xz * 3.4 + vec2(p.y * 2.1, 5.3));
@@ -107,8 +102,8 @@ const ROCK_FRAGMENT = /* glsl */ `
 `;
 
 /**
- * Water-worn natural stones on the pond floor (feature stones, cobbles and bank stones from
- * `PondHabitat`), merged into one static world-space mesh: weathered grain and mineral flecks,
+ * Water-worn natural stones on the pond floor (feature stones, cobbles, bank stones and the
+ * submerged part of the shoreline boulders from `PondHabitat`), merged into one static world-space mesh: weathered grain and mineral flecks,
  * patchy moss and algae on the lit upper faces, silt banked round the foot, live ripple caustics,
  * cloud shadows and the night wall fixtures. Rendered in the underwater pass.
  */
@@ -159,7 +154,8 @@ export class PondRocks {
       }
       for (let k = 0; k < pos.count; k++, v++) {
         positions[v * 3] = pos.getX(k) + r.x;
-        positions[v * 3 + 1] = pos.getY(k) + r.baseY;
+        // Shoreline boulders end in a flat lid at the waterline: refraction never looks into them.
+        positions[v * 3 + 1] = Math.min(pos.getY(k) + r.baseY, 0);
         positions[v * 3 + 2] = pos.getZ(k) + r.z;
         normals[v * 3] = nrm.getX(k);
         normals[v * 3 + 1] = nrm.getY(k);

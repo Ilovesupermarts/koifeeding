@@ -6,6 +6,7 @@ import type {
   Pellet,
   PelletSplashEvent,
   PondBounds,
+  ShorelineCollider,
 } from '../types/pond';
 import { pondHalfWidthAtZ } from '../utils/pondFrustum';
 
@@ -340,7 +341,8 @@ export class PelletSystem {
     koiPositions: ReadonlyArray<{ x: number; y: number; z: number; speed: number }>,
     lilyPads: ReadonlyArray<{ x: number; z: number; radius: number }>,
     onSplash: (event: PelletSplashEvent) => void,
-    fountain?: Readonly<FountainDisturbance>,
+    fountain: Readonly<FountainDisturbance> | undefined,
+    boulders: readonly ShorelineCollider[],
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
     this.lastElapsedTime = elapsedTime;
@@ -409,6 +411,35 @@ export class PelletSystem {
             p.airVelocity = Math.max(0.95, Math.abs(p.airVelocity) * 0.38);
             p.velocity.x = p.velocity.x * 0.35 + nx * 1.35;
             p.velocity.y = p.velocity.y * 0.35 + nz * 1.35;
+          }
+        }
+
+        // Bounce off the domed tops of the shoreline boulders, always toward the open water.
+        if (p.airVelocity < 0) {
+          for (const stone of boulders) {
+            const dx = p.position.x - stone.x;
+            const dz = p.position.z - stone.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist >= stone.radius) continue;
+            const q = dist / stone.radius;
+            const surface = stone.height * Math.sqrt(1 - q * q);
+            if (p.airHeight > surface + 0.02) continue;
+            const toMiddle = Math.hypot(stone.x, stone.z) || 1;
+            let nx = (dist > 0.001 ? dx / dist : 0) - (stone.x / toMiddle) * 0.7;
+            let nz = (dist > 0.001 ? dz / dist : 0) - (stone.z / toMiddle) * 0.7;
+            const nLen = Math.hypot(nx, nz) || 1;
+            nx /= nLen;
+            nz /= nLen;
+            p.airHeight = surface + 0.03;
+            p.airVelocity = Math.max(0.85, Math.abs(p.airVelocity) * 0.34);
+            p.velocity.x = p.velocity.x * 0.35 + nx * 1.2;
+            p.velocity.y = p.velocity.y * 0.35 + nz * 1.2;
+            p.angularVelocity.set(
+              (Math.random() - 0.5) * 14,
+              (Math.random() - 0.5) * 12,
+              (Math.random() - 0.5) * 14,
+            );
+            break;
           }
         }
 
@@ -667,6 +698,24 @@ export class PelletSystem {
         if (Math.abs(p.position.x) > limX) {
           p.position.x = Math.sign(p.position.x) * limX;
           p.velocity.x *= -0.42;
+        }
+
+        // Slide round the shoreline boulders (after the banks, so a pellet never ends up in one).
+        for (const stone of boulders) {
+          const dx = p.position.x - stone.x;
+          const dz = p.position.z - stone.z;
+          const dist = Math.hypot(dx, dz);
+          const minR = stone.radius + cfg.boulderClearance;
+          if (dist >= minR || dist < 0.001) continue;
+          const nx = dx / dist;
+          const nz = dz / dist;
+          p.position.x = stone.x + nx * minR;
+          p.position.z = stone.z + nz * minR;
+          const vn = p.velocity.x * nx + p.velocity.y * nz;
+          if (vn < 0) {
+            p.velocity.x -= nx * vn * 1.25;
+            p.velocity.y -= nz * vn * 1.25;
+          }
         }
 
         // G. Damped spring buoyancy + wave surface height + end-of-life gentle sinking.

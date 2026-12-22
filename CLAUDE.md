@@ -23,7 +23,7 @@ npm run preview    # Preview built PWA locally
 src/
 ├── main.ts                      # Entry point: mounts PondEngine + HudOverlay + PondStatusBar + Vite HMR disposal
 ├── config/pondConfig.ts         # Single source of truth for all tunable constants, WEATHER_OPTIONS, TIME_PRESETS & MoodPreset palettes
-├── types/pond.ts                # Shared TS interfaces (MoodPreset, AtmosphereState, WeatherCondition, LiveLocationWeather, EnvironmentSettings, KoiVariety, Pellet, RippleImpulse, FountainDisturbance, PondRock, ForageSpot, ShelterSpot, ForageNibbleEvent, PondBounds)
+├── types/pond.ts                # Shared TS interfaces (MoodPreset, AtmosphereState, WeatherCondition, LiveLocationWeather, EnvironmentSettings, KoiVariety, Pellet, RippleImpulse, FountainDisturbance, PondRock, ShorelineCollider, ForageSpot, ShelterSpot, ForageNibbleEvent, PondBounds)
 ├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer (MSAA HDR targets), 60 fps frame cap & adaptive resolution, live weather/time orchestration, perimeter night-lighting fixtures, raycasting & resize
 ├── utils/noiseTexture.ts        # Shared 256x256 RGBA seamless periodic C² quintic noise DataTexture (eliminates mobile GPU GLSL hash cutoff seams)
 ├── utils/pondFrustum.ts         # Pure helpers for the tilted view: normalized position -> visible water trapezoid, half-width at z, view centre & scale at height y
@@ -38,12 +38,14 @@ src/
 │   └── WaterSurface.ts          # Scharr-normal GGX refractive/glittering water plane (dynamic time/weather glare, cloud cover, wind chop & lit-wall night water glow) + 1024x1024 sky/canopy dome
 ├── pond/
 │   ├── PondBed.ts               # Natural floor shader (silt, sand drifts, algae film, sparse pebbles & gravel, sunken leaves, stone contact shade & sun shadows, mulm under plants) + caustics, cloud shadows & night wall wash; owns PondRocks & WaterPlants and their shared uniforms
-│   ├── PondHabitat.ts           # Floor habitat layout & queries: feature stones, cobbles, bank stones, plant beds, koi grazing (`ForageSpot`) & hiding (`ShelterSpot`) spots, `floorHeightAt()`; re-laid on resize
+│   ├── PondHabitat.ts           # Floor habitat layout & queries: feature stones, shoreline boulders (+ waterline colliders), cobbles, bank stones, plant beds, koi grazing (`ForageSpot`) & hiding (`ShelterSpot`) spots, `floorHeightAt()`; re-laid on resize
 │   ├── PondRocks.ts             # Merged water-worn stones: grain, mineral flecks, patchy moss & algae on lit faces, silted feet, caustics & night wash
+│   ├── ShorelineBoulders.ts     # Dry crowns of the shoreline boulders in the surface pass: granite, dark wet waterline rim, velvet moss, night wash (1 draw call)
+│   ├── stoneShadingGlsl.ts      # `weatheredStone()` GLSL shared by PondRocks & ShorelineBoulders so grain runs on across the waterline
 │   ├── WaterPlants.ts           # Eelgrass ribbons, arrowhead rosettes & hornwort whorls swaying in a slow current, parted by koi bodies, tugged by nibbling koi
-│   └── rockGeometry.ts          # Seeded PRNG + FBM-warped, plane-cut, half-buried stone shapes with crevice occlusion
+│   └── rockGeometry.ts          # Seeded PRNG + FBM-warped, plane-cut, half-buried stone shapes with crevice occlusion; shoreline boulders rising through the surface
 ├── fountain/
-│   └── JapaneseFountain.ts      # Top-right corner bamboo kakehi fountain, water-worn mossy stones, HDR pouring stream, foam crown & 3D splash droplets (lit by the night fixtures)
+│   └── JapaneseFountain.ts      # Top-right corner bamboo kakehi fountain, water-worn mossy stones, HDR pouring stream, foam crown, 3D splash droplets & swaying bank grass and ferns (lit by the night fixtures)
 ├── koi/
 │   ├── KoiGeometry.ts           # Spline-skinned 3D koi mesh (body, gossamer fins, barbels) + curved shadow ribbon
 │   ├── KoiTextureGenerator.ts   # Crisp 1024x1024 Nishikigoi painter (11 varieties) + aligned scale normal map
@@ -52,7 +54,7 @@ src/
 ├── food/
 │   └── PelletSystem.ts          # Instanced tap/flick/drag koi-esa pellets with 3D ballistics, buoyancy, fountain outflow, wind drift, wave coupling & shadows
 ├── foliage/
-│   ├── PondFoliage.ts           # Mottled lily pads (+ lotus buds) & drifting autumn ginkgo/momiji riding current + weather wind + shadows; takes over landed leaves, owns OverhangingBranches, FallingLeaves & SinkingLeaves
+│   ├── PondFoliage.ts           # Mottled lily pads (+ lotus buds) in three pockets, re-laid on resize, & drifting autumn ginkgo/momiji riding current + weather wind + shadows; takes over landed leaves, owns OverhangingBranches, FallingLeaves & SinkingLeaves
 │   ├── OverhangingBranches.ts   # Out-of-focus maple & ginkgo boughs over the left edge: bough → twig → leaf wind springs, travelling gusts, live leaf shedding & regrowth, dappled floor shade
 │   ├── FallingLeaves.ts         # Leaves falling from the branches & from above: random/gust scheduling, lens-blur (depth of field) leaf shader, pond-bed shadow, touchdown hand-over
 │   ├── leafFlight.ts            # 3D light-plate flight physics (flutter, glide, stall, spiral, tumble) for one falling leaf
@@ -83,7 +85,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 
 2. **Linear HDR Two-Pass + Selective Bloom Pipeline (`PondEngine.renderFrame`)**
    - **Pass 1 (`underwaterScene` -> linear HDR `underwaterTarget`):** `PondBed.group` (the natural floor, `PondRocks` and `WaterPlants`, all sharing `UnderwaterShadingUniforms`: live `uRippleMap` caustics, drifting cloud shadows & the perimeter night-lighting wall wash), `DebrisPuffSystem.mesh`, `JapaneseFountain.underwaterGroup` (submerged stone footings & pond-bed shadows), `PondFoliage.shadowGroup` (leaf & pad shadows, dappled branch shade, plus sinking waterlogged leaves), `KoiSystem.group` (with the night koi-show lighting), plus one submerged `PointLight` per night fixture.
-   - **Pass 2 (`surfaceScene` -> `EffectComposer`: `RenderPass` -> `UnrealBloomPass` -> `OutputPass`):** `WaterSurface` (refracts `underwaterTarget` with chromatic RGB dispersion, time/weather-responsive GGX specular glare, cloud cover, wind chop, faint night in-scatter glow along the lit walls, and HDR wave-crest glitter using `RippleSimulation.texture` + `uEnvReflectMap`), `PelletSystem.shadowMesh`, then `PondFoliage.surfaceGroup` (pads, floating and falling leaves, overhanging branches), `JapaneseFountain.surfaceGroup` (mossy stones, bamboo *kakehi*, Linear HDR pouring stream, foam crown & 3D splash droplets), `PelletSystem.mesh`, `BubbleSystem.mesh`, `WeatherEffects.group` (3D falling raindrops, impact splash crowns, drifting mist veil), plus one `PointLight` per night fixture illuminating above-water foliage & stonework at evening/night. `OutputPass` performs single-pass `ACESFilmicToneMapping` + linear-to-sRGB encoding.
+   - **Pass 2 (`surfaceScene` -> `EffectComposer`: `RenderPass` -> `UnrealBloomPass` -> `OutputPass`):** `WaterSurface` (refracts `underwaterTarget` with chromatic RGB dispersion, time/weather-responsive GGX specular glare, cloud cover, wind chop, faint night in-scatter glow along the lit walls, and HDR wave-crest glitter using `RippleSimulation.texture` + `uEnvReflectMap`), `PelletSystem.shadowMesh`, then `PondFoliage.surfaceGroup` (pads, floating and falling leaves, overhanging branches), `ShorelineBoulders.mesh` (dry boulder crowns, `renderOrder 14`), `JapaneseFountain.surfaceGroup` (mossy stones, bank greenery, bamboo *kakehi*, Linear HDR pouring stream, foam crown & 3D splash droplets), `PelletSystem.mesh`, `BubbleSystem.mesh`, `WeatherEffects.group` (3D falling raindrops, impact splash crowns, drifting mist veil), plus one `PointLight` per night fixture illuminating above-water foliage & stonework at evening/night. `OutputPass` performs single-pass `ACESFilmicToneMapping` + linear-to-sRGB encoding.
    - *Rule:* Anything **under** water (or shadows cast on the pond floor) goes into `underwaterScene`. Anything floating **on top** of water (or falling/drifting in air above `y = 0`) goes into `surfaceScene` (`y > 0`) so water refraction doesn't distort dry floating leaves/pellets/rain. Custom fragment shaders in both passes output linear HDR values (do not manually gamma-encode).
 
 3. **Koi 12-Joint Spine Skinning, Depth Layering & Texture Contract**
@@ -118,6 +120,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 8. **Pond Floor Habitat (`PondHabitat`, `PondBed`, `PondRocks`, `WaterPlants`)**
    - Layout lives in `POND_CONFIG.habitat` with positions normalized to the visible pond trapezoid (`pondXZFromNorm()`), sizes in world units; `PondHabitat.resize(bounds, fountainState)` re-lays it (after `JapaneseFountain.resize()`, before `PondBed.resize()`) and bumps `version`, which makes renderers rebuild their merged geometry and `KoiSystem` drop spots from the old layout. Stones keep `fountainClearance` from the corner fountain; spots stay inside the koi steering margins and outside the fountain's disturbance.
    - Floor materials share one `UnderwaterShadingUniforms` object owned by `PondBed` (update it once; never copy values per material) and include `UNDERWATER_SHADING_GLSL`; stones and plants are opaque and drawn before the floor (`renderOrder` 3/4 vs 8) so hidden floor pixels are depth-rejected.
+   - **Shoreline boulders** (`habitat.shoreline`, kind `'shoreline'`) stand on the floor and rise out of the water. `PondRocks` draws them up to a flat lid at `y = 0`, `ShorelineBoulders` draws the crowns above it; both use `weatheredStone()` and the floor's uniforms. They are obstacles **sideways only**: `rockHeightAt()` / `floorHeightAt()` leave them out (a koi must never be lifted over one), koi joints go through `pushOutOfShoreline()` after every other clamp, and pellets, floating & falling leaves and lily pads use `getShorelineColliders()`. Resize order: `fountain` → `habitat` → `pondBed` → `shorelineBoulders.syncGeometry()` → `foliage`.
    - A ground plane change must go through `bedUndulation()` (shared by the floor mesh and `PondHabitat.bedHeightAt()`) so koi clamping matches what is drawn.
 
 6. **Mobile-Safe Shader Noise & Seamless UV Wrapping (`src/utils/noiseTexture.ts`)**

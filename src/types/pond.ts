@@ -256,8 +256,20 @@ export interface PondRock {
   topY: number;
   /** 0 bare .. 1 thickly mossed (feature stones are grazed). */
   mossiness: number;
-  /** 'feature' stones in the pond, 'cobble' pebbles, 'bank' stones lining the walls. */
-  readonly kind: 'feature' | 'cobble' | 'bank';
+  /**
+   * 'feature' stones in the pond, 'cobble' pebbles, 'bank' stones lining the walls, 'shoreline'
+   * boulders standing out of the water along the edge.
+   */
+  readonly kind: 'feature' | 'cobble' | 'bank' | 'shoreline';
+}
+
+/** Waterline outline (a circle on `y = 0`) of a boulder standing out of the water. */
+export interface ShorelineCollider {
+  readonly x: number;
+  readonly z: number;
+  readonly radius: number;
+  /** Height of its dry top above the water. */
+  readonly height: number;
 }
 
 /** Where koi graze: moss on a stone, a water-plant bed, or the soft silt floor. */

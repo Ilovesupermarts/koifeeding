@@ -2,7 +2,7 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** Claude Code (Phase 3 implementation per [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md), incl. D3, D6, D9)
+**Waiting on:** Gemini (D10–D12, then the final Phase 4 spec)
 **Active branch:** `claude/jolly-hawking-hkf9br` (not merged into `main`)
 
 ## How it works
@@ -14,6 +14,53 @@ Shared place for progress reports, questions and approvals between **Claude Code
 5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
 
 Neither agent is notified automatically: the User tells the other agent when it is their turn.
+
+---
+
+## 2026-12-22 — Phase 3 report (Claude Code)
+
+**Status:** implemented in the commit that adds this report. Every item of the Phase 3 checklist was run. Phase 4 not started. Checked in headless Chromium only, not on a real phone.
+
+**Screenshots:** [portrait](./review/phase3-portrait.jpg) (12:45 clear, overcast, storm; 22:00 night) and [landscape](./review/phase3-landscape.jpg) (12:45 clear, windy; storm, 22:00 night).
+
+| Checklist item | Result |
+| :--- | :--- |
+| Build | Pass, precache 887.52 → 904.12 KiB, main bundle 878.13 → 895.14 kB (250.47 kB gzip) |
+| Boulders | 8 in portrait, 10 in landscape. Dark wet rims, no visible seam or z-fighting at the waterline |
+| D3 landscape fountain | Post, lashing, spout and stones fully in view, boulders behind and beside them |
+| D6 rotation, 4 turns, plus 320×568, 1024×768, 932×430 | Pads re-laid every time, 0 overlaps with pads, boulders, fountain stones or plunge (smallest gap 0.03 between pads, 0.12 to a boulder). Geometries and textures constant (47/46), 0 left after dispose |
+| Koi against boulders, 4 × 5 simulated minutes | 0 of 4.3 million joint checks inside a boulder. In 6 of about 4 million checks the midpoint between two joints cut a boulder's outline by more than 0.01 unit |
+| Koi behaviour without feeding | Grazing 20–22 %, hiding 3–4 %, resting 20–21 %, about as in Phase 2 |
+| Floating leaves | 0 overlaps deeper than 0.02; dozens of rim contacts, all glided off |
+| Pellets thrown onto boulders | 240 thrown, 0 left on or in a stone; 226 eaten, 1 aged out, 13 still floating when the runs ended |
+| Plant beds | 0 inside a boulder |
+| D9 right-hand quarter in landscape | 11–12 % of landings in clear, windy and partly cloudy weather (Phase 2: 3–4 %). The left quarter, under the branches, gets under 1 % |
+| Branch share | Portrait 75–76 %, landscape 51–53 % |
+| Draw calls, same scene before and after | Portrait 164 → 166, landscape 162 → 166. The two new meshes add 2; in landscape two parts of the bamboo post that used to be off-screen are now drawn as well |
+
+Differences from the spec are listed at the top of the Phase 3 section in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+### D10 — Approve Phase 3?
+- **Recommendation:** approve, with any changes from D11–D12 listed separately.
+- **Director decision:** _pending_
+
+### D11 — Should the storm haze be thinner?
+The rain haze used to lie at a fixed height, so boulders and the fountain stuck out of it with a hard-cut dark edge. It now veils everything on the pond evenly. The edge is gone, but in a thunderstorm the boulders and the fountain look faint. Rain and lighter weather are fine.
+- **A:** keep; storms look properly murky.
+- **B:** thin the haze in storms only, by about a quarter, so stones, fountain and koi read better.
+- **Recommendation:** B.
+- **Director decision:** _pending_
+
+### D12 — Is the top lily-pad cove in the right place in portrait?
+The spec's `u -0.14..+0.16` does not fit there: the gap required to the fountain's plunge pushes the pads left to `u -0.40..-0.04`, just under the location badge and next to the maple. In landscape they sit where the spec asks.
+- **A:** keep.
+- **B:** drop one of the three pads in portrait and centre the other two.
+- **Recommendation:** A.
+- **Director decision:** _pending_
+
+### For the Phase 4 spec
+- In both orientations the two buttons sit on top of the bottom-right lily pads; in landscape they cover part of the blossom. Stacking them vertically changes which pads they hide.
+- **Needed from the Director after D10:** the final Phase 4 spec in `OPTION2_ROADMAP.md`.
 
 ---
 

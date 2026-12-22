@@ -338,6 +338,9 @@ export const POND_CONFIG = {
     /** Minimum height of spine joints above the floor or a stone (snout / body). */
     floorClearanceSnout: 0.05,
     floorClearanceBody: 0.13,
+    /** Sideways distance (× scale) of the snout and body spine from boulders in the shoreline. */
+    boulderClearanceSnout: 0.12,
+    boulderClearanceBody: 0.16,
   },
 
   /**
@@ -365,6 +368,58 @@ export const POND_CONFIG = {
       [-0.8, 0.6, 0.2, 0.28, 0.7, 33],
       [0.12, 0.1, 0.3, 0.3, 0.95, 41],
     ] as readonly (readonly [number, number, number, number, number, number])[],
+    /** Mossy boulders standing out of the water along the pond's edge. */
+    shoreline: {
+      /**
+       * [u, v, waterline radius, height above the water, mossiness 0..1, seed, orientation?].
+       * They hug the edge (further in on wide screens, whose sides are seen at a slant), leaving
+       * the middle, the top left (location badge) and the bottom right (lily pads, buttons) open.
+       */
+      boulders: [
+        // Top bank, leading into the corner fountain.
+        [0.2, -0.98, 0.4, 0.26, 0.75, 71, 'portrait'],
+        [0.5, -1.0, 0.46, 0.38, 0.88, 62, 'portrait'],
+        [0.5, -0.98, 0.7, 0.42, 0.9, 62, 'landscape'],
+        [0.585, -0.9, 0.42, 0.22, 0.7, 71, 'landscape'],
+        [0.76, -1.0, 0.6, 0.34, 0.75, 63, 'landscape'],
+        [0.99, -0.94, 0.62, 0.36, 0.9, 72, 'landscape'],
+        // Shoulder stone below the fountain.
+        [0.98, -0.5, 0.42, 0.28, 0.8, 74, 'portrait'],
+        [0.965, -0.4, 0.5, 0.3, 0.8, 74, 'landscape'],
+        // Mid-left pair in the gap between the maple and ginkgo boughs.
+        [-0.95, 0.07, 0.52, 0.34, 0.85, 65, 'portrait'],
+        [-1.0, -0.13, 0.4, 0.2, 0.75, 66, 'portrait'],
+        [-0.95, 0.06, 0.62, 0.36, 0.85, 65, 'landscape'],
+        [-0.965, -0.2, 0.46, 0.22, 0.75, 66, 'landscape'],
+        // Lower left, under the ginkgo; right shoulder; bottom edge.
+        [-0.95, 0.95, 0.5, 0.28, 0.8, 67],
+        [1.0, 0.19, 0.4, 0.18, 0.7, 68, 'portrait'],
+        [0.975, 0.22, 0.44, 0.2, 0.7, 68, 'landscape'],
+        [0.12, 1.0, 0.36, 0.14, 0.7, 69],
+      ] as readonly (readonly [
+        number,
+        number,
+        number,
+        number,
+        number,
+        number,
+        ('portrait' | 'landscape')?,
+      ])[],
+      /** How much wider a boulder is at its foot than on the waterline (share of its radius). */
+      footFlare: 0.55,
+      /** Icosphere subdivision: these outlines are seen close up, unlike the floor stones. */
+      detail: 9,
+      /** Wet band above the water (world units) and how dark soaked stone gets. */
+      wetLine: 0.095,
+      wetDarken: 0.58,
+      /** Night: spill from the wall fixtures on the crowns, and a faint fill (koi stay brightest). */
+      nightWashGain: 0.5,
+      nightKeyFill: 0.05,
+      /** Free water between a boulder's foot and grazing or hiding spots (world units). */
+      spotClearance: 0.35,
+      /** Distance of a plant bed from a boulder's foot (share of the bed's radius). */
+      plantClearance: 0.5,
+    },
     /** Small half-buried cobbles scattered across the floor (random, fixed seed). */
     cobbleCount: 14,
     cobbleRadiusMin: 0.07,
@@ -384,12 +439,12 @@ export const POND_CONFIG = {
      */
     plants: [
       [-0.84, -0.54, 0, 0.42, 1.45],
-      [0.42, 0.72, 0, 0.38, 1.25],
-      [-0.82, 0.48, 0, 0.32, 1.15],
+      [0.46, 0.7, 0, 0.42, 1.35],
+      [-0.66, 0.25, 0, 0.38, 1.3],
       [-0.32, -0.04, 1, 0.36, 0.28],
       [-0.18, 0.62, 1, 0.32, 0.24],
       [0.32, 0.22, 1, 0.28, 0.22],
-      [0.9, 0.34, 2, 0.34, 0.92],
+      [0.84, 0.42, 2, 0.34, 0.92],
       [-0.5, -0.64, 2, 0.3, 0.8],
       [0.06, 0.94, 2, 0.3, 0.72],
     ] as readonly (readonly [number, number, number, number, number])[],
@@ -418,6 +473,8 @@ export const POND_CONFIG = {
     tapSpreadRadius: 0.56,
     /** Lifetime in seconds before an uneaten pellet gently softens and sinks. */
     maxAgeSeconds: 42,
+    /** Gap between a floating pellet's centre and a shoreline boulder's rim (a koi's lips fit in). */
+    boulderClearance: 0.12,
     /** Minimum time (ms) between drag-scatter spawns while finger slides slowly in water. */
     dragSpawnIntervalMs: 155,
     /** Downward gravitational acceleration (world units / s^2) for airborne arcs. */
@@ -463,7 +520,24 @@ export const POND_CONFIG = {
 
   /** Botanical surface elements (lily pads, ginkgo, momiji) and realistic water-damped leaf physics. */
   foliage: {
-    lilyPadCount: 8,
+    /**
+     * Lily pads: [u, v, scale, rotation, lotus bud?]. Three pockets around the open centre: a cove
+     * at the top, just left of the middle, the bottom-right corner and one small pad on the right.
+     */
+    lilyPads: [
+      [0.0, -0.78, 0.86, 0.6, true],
+      [-0.14, -0.67, 0.64, 2.1],
+      [0.14, -0.82, 0.56, -1.1],
+      [0.74, 0.76, 1.08, 3.4, true],
+      [0.56, 0.9, 0.74, 1.4],
+      [0.9, 0.62, 0.66, -2.4],
+      [0.9, 0.9, 0.6, 0.2],
+      [0.86, -0.08, 0.6, 2.6],
+    ] as readonly (readonly [number, number, number, number, boolean?])[],
+    /** Free water (world units) a pad keeps from boulders, the fountain's stones and its plunge. */
+    lilyPadBoulderGap: 0.12,
+    lilyPadStoneGap: 0.14,
+    lilyPadPlungeGap: 0.18,
     ginkgoLeafCount: 5,
     momijiLeafCount: 6,
     /** Contact radius (× baseScale) matching the painted rim of a floating lily pad. */
@@ -538,6 +612,8 @@ export const POND_CONFIG = {
 
       /** Share of falling leaves that let go of a branch (the rest blow in or fall from above). */
       branchDetachShare: 0.72,
+      /** The same in landscape, where shed leaves cannot drift as far as the right-hand side. */
+      branchDetachShareLandscape: 0.52,
       /** Seconds before a bare spot buds again, and for the new leaf to reach full size. */
       detachCooldownSec: 18,
       regrowDurationSec: 28,
@@ -563,6 +639,8 @@ export const POND_CONFIG = {
      * while close to the screen), flutter down, land, float, and finally get waterlogged & sink.
      */
     falling: {
+      /** Speed (world units / s) of a leaf sliding off a shoreline boulder it came down on. */
+      stoneSlideSpeed: 0.55,
       /** Leaves in the air at the same time (each one has its own blur material). */
       maxAirborne: 5,
       /** Seconds before the first leaf after the app opens. */
@@ -582,6 +660,11 @@ export const POND_CONFIG = {
       gustStaggerMax: 1.5,
       /** Share of leaves that start right in front of the viewer (the rest blow in from the side). */
       nearLensShare: 0.62,
+      /** The same on wide screens, whose sides a leaf starting at the lens cannot reach. */
+      nearLensShareLandscape: 0.25,
+      /** Wide screens: leftmost landing spot (normalized) and how far across a leaf may glide. */
+      landscapeTargetMin: -0.4,
+      landscapeGlide: 2.4,
       /** Start height ranges (the camera is at `cameraHeight`). */
       nearStartYMin: 8.9,
       nearStartYMax: 9.5,
@@ -668,6 +751,22 @@ export const POND_CONFIG = {
     plungeRadius: 0.88,
     /** Radius (world units) of the corner stone cluster that koi, pellets, and leaves steer clear of. */
     stoneObstacleRadius: 0.92,
+    /**
+     * Bank greenery among the corner stones, in the fountain's own axes (+z = the way the water
+     * flows): [x, y, z, size, seed, kind]. kind 0 = mondo grass tuft, 1 = fern.
+     */
+    greenery: [
+      [-0.6, 0.18, 0.14, 0.36, 5, 0],
+      [0.03, 0.3, -0.2, 0.42, 6, 1],
+      [0.5, 0.16, 0.16, 0.34, 7, 0],
+      [-0.34, 0.26, -0.36, 0.42, 8, 0],
+    ] as readonly (readonly [number, number, number, number, number, number])[],
+    /** Sway of the greenery tips (share of their length): in still air, and extra per unit of wind. */
+    greenerySwayCalm: 0.03,
+    greenerySwayWind: 0.16,
+    /** Distance of the fountain from the top-right corner of the view [x, z]. */
+    insetPortrait: [0.3, 0.44] as readonly [number, number],
+    insetLandscape: [0.95, 0.86] as readonly [number, number],
     /** Number of pooled 3D airborne splash droplets ejecting around the impact crown. */
     dropletCount: 40,
     /** Ripple from a falling spray droplet: a tiny, short single ring. */

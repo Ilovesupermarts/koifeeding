@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
-import type { FountainDisturbance, PondBounds } from '../types/pond';
+import type { FountainDisturbance, PondBounds, ShorelineCollider } from '../types/pond';
 import { NIGHT_LIGHTING_GLSL } from '../utils/nightLightingGlsl';
 import {
   pondFrustumCenterZAtY,
@@ -48,6 +48,8 @@ export interface FallingLeafHost {
   readonly windDirX: number;
   readonly windDirZ: number;
   readonly fountain: Readonly<FountainDisturbance> | null;
+  /** Boulders standing out of the water (waterline circles). */
+  readonly shorelineColliders: readonly ShorelineCollider[];
   readonly floatingLeafCount: number;
   /** True when a leaf of this radius would land on open water. */
   isOpenWater(x: number, z: number, radius: number): boolean;
@@ -319,19 +321,15 @@ export class FallingLeaves {
       const { position, normal } = leaf.flight;
       this.breeze.x = windX;
       this.breeze.z = windZ;
+      // Air slips round the bamboo and stonework: keeps leaves from falling through them.
       if (fountain) {
-        // Air slips round the bamboo and stonework: keeps leaves from falling through them.
-        const dx = position.x - fountain.stoneCenterX;
-        const dz = position.z - fountain.stoneCenterZ;
-        const dist = Math.hypot(dx, dz);
-        const reach = fountain.stoneRadius + 1.1;
-        if (dist > 1e-3 && dist < reach && position.y < 5) {
-          const push = (2.4 * (1 - dist / reach)) / Math.min(1, Math.max(position.y, 1) / 6);
-          this.breeze.x += (dx / dist) * push;
-          this.breeze.z += (dz / dist) * push;
-        }
+        this.slipRound(position, fountain.stoneCenterX, fountain.stoneCenterZ, fountain.stoneRadius + 1.1, 5);
+      }
+      for (const stone of host.shorelineColliders) {
+        this.slipRound(position, stone.x, stone.z, stone.radius + 0.6, 2.5);
       }
       leaf.flight.step(dt, this.breeze);
+      for (const stone of host.shorelineColliders) this.slideOffStone(leaf.flight, stone, dt);
 
       // A tilted leaf touches the water with its lower edge first.
       const lean = Math.sqrt(Math.max(0, 1 - normal.y * normal.y));
@@ -342,6 +340,35 @@ export class FallingLeaves {
       this.syncLeaf(leaf, elapsedTime);
     }
     this.warmedUp = true;
+  }
+
+  /** Bends the air round an obstacle for a leaf within `reach` of it and below `maxY`. */
+  private slipRound(position: THREE.Vector3, x: number, z: number, reach: number, maxY: number): void {
+    const dx = position.x - x;
+    const dz = position.z - z;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= 1e-3 || dist >= reach || position.y >= maxY) return;
+    const push = (2.4 * (1 - dist / reach)) / Math.min(1, Math.max(position.y, 1) / 6);
+    this.breeze.x += (dx / dist) * push;
+    this.breeze.z += (dz / dist) * push;
+  }
+
+  /** A leaf that still comes down on a boulder's crown slides over it and into the water. */
+  private slideOffStone(flight: LeafFlight, stone: ShorelineCollider, dt: number): void {
+    const { position, velocity } = flight;
+    const dx = position.x - stone.x;
+    const dz = position.z - stone.z;
+    const dist = Math.hypot(dx, dz);
+    const rim = stone.radius + 0.12;
+    if (dist >= rim || dist < 1e-3) return;
+    const q = dist / rim;
+    const surface = (stone.height + 0.04) * Math.sqrt(1 - q * q);
+    if (position.y > surface) return;
+    position.y = surface;
+    velocity.multiplyScalar(Math.max(0, 1 - dt * 6));
+    const slide = POND_CONFIG.foliage.falling.stoneSlideSpeed * (0.4 + 0.6 * q) * dt;
+    position.x += (dx / dist) * slide;
+    position.z += (dz / dist) * slide;
   }
 
   public dispose(): void {
@@ -387,7 +414,9 @@ export class FallingLeaves {
     if (!leaf) return;
     const { bounds, windDirX, windDirZ, windStrength } = this.host;
 
-    if (Math.random() < POND_CONFIG.foliage.branches.branchDetachShare) {
+    const { branchDetachShare, branchDetachShareLandscape } = POND_CONFIG.foliage.branches;
+    const landscape = bounds.halfWidth > bounds.halfHeight;
+    if (Math.random() < (landscape ? branchDetachShareLandscape : branchDetachShare)) {
       const shed = this.host.tryDetachBranchLeaf?.();
       if (shed) {
         this.launchFromBranch(leaf, shed, elapsedTime);
@@ -405,13 +434,14 @@ export class FallingLeaves {
     leaf.curlPhase = Math.random() * Math.PI * 2;
     leaf.material.map = this.textures[leaf.kind][leaf.variant];
 
-    // Aim for a patch of open water.
+    // Aim for a patch of open water. On wide screens the branches already strew the left side.
     const radius = 0.24 * leaf.scale;
+    const leftmost = landscape ? cfg.landscapeTargetMin : -0.84;
     let targetX = 0;
     let targetZ = 0;
     for (let attempt = 0; attempt < 24; attempt++) {
       targetZ = pondZFromNorm(bounds, (Math.random() * 2 - 1) * 0.84);
-      targetX = (Math.random() * 2 - 1) * pondHalfWidthAtZ(bounds, targetZ) * 0.84;
+      targetX = THREE.MathUtils.lerp(leftmost, 0.84, Math.random()) * pondHalfWidthAtZ(bounds, targetZ);
       if (this.host.isOpenWater(targetX, targetZ, radius + 0.15)) break;
     }
 
@@ -420,7 +450,7 @@ export class FallingLeaves {
     let x: number;
     let y: number;
     let z: number;
-    if (Math.random() < cfg.nearLensShare) {
+    if (Math.random() < (landscape ? cfg.nearLensShareLandscape : cfg.nearLensShare)) {
       // Shed right in front of the viewer: starts within the narrow view near the lens.
       y = Math.min(
         THREE.MathUtils.lerp(cfg.nearStartYMin, cfg.nearStartYMax, Math.random()),
@@ -446,6 +476,15 @@ export class FallingLeaves {
       );
       x = dirX * toEdge;
       z = pondFrustumCenterZAtY(bounds, y) + dirZ * toEdge;
+      if (landscape) {
+        // A wide view is further across than a leaf can glide: let it in over the far or near edge
+        // abreast of its target, or past the side edge where the target lies beyond that.
+        const reach = cfg.landscapeGlide;
+        x = targetX + THREE.MathUtils.clamp(x - targetX, -reach, reach);
+        if (Math.abs(x) < edgeX) {
+          z = pondFrustumCenterZAtY(bounds, y) + (dirZ < 0 ? -edgeZ : edgeZ);
+        }
+      }
     }
 
     leaf.flight.launch(x, y, z, targetX, targetZ);

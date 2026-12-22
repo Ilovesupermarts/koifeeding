@@ -7,6 +7,7 @@ import { PondAudio } from '../audio/PondAudio';
 import { POND_CONFIG } from '../config/pondConfig';
 import { BubbleSystem } from '../effects/BubbleSystem';
 import { DebrisPuffSystem } from '../effects/DebrisPuffSystem';
+import { ShorelineBoulders } from '../pond/ShorelineBoulders';
 import { PondFoliage } from '../foliage/PondFoliage';
 import { PelletSystem } from '../food/PelletSystem';
 import { JapaneseFountain } from '../fountain/JapaneseFountain';
@@ -108,6 +109,7 @@ export class PondEngine {
   private readonly noiseTexture: THREE.DataTexture;
   private readonly pondBed: PondBed;
   private readonly habitat: PondHabitat;
+  private readonly shorelineBoulders: ShorelineBoulders;
   private readonly debrisPuffs: DebrisPuffSystem;
   private readonly koiSystem: KoiSystem;
   private readonly waterSurface: WaterSurface;
@@ -363,6 +365,7 @@ export class PondEngine {
       this.noiseTexture,
       this.cloudDriftOffset,
     );
+    this.shorelineBoulders = new ShorelineBoulders(this.habitat, this.pondBed.shared);
     this.koiSystem = new KoiSystem(
       this.bounds,
       this.targetAtmosphere,
@@ -377,6 +380,8 @@ export class PondEngine {
       this.onLeafTouchdown,
       this.underwaterLightPositions,
       this.noiseTexture,
+      this.fountain.getState(),
+      this.habitat.getShorelineColliders(),
     );
     this.pellets = new PelletSystem(this.targetAtmosphere);
     this.bubbles = new BubbleSystem();
@@ -416,6 +421,11 @@ export class PondEngine {
     this.koiSystem.applyMood(this.targetAtmosphere, 1);
     this.waterSurface.applyMood(this.targetAtmosphere, 1);
     this.fountain.applyMood(this.targetAtmosphere, 1);
+    this.fountain.setWind(
+      this.targetAtmosphere.windStrength,
+      this.targetAtmosphere.windDirX,
+      this.targetAtmosphere.windDirZ,
+    );
     this.foliage.setWind(
       this.targetAtmosphere.windStrength,
       this.targetAtmosphere.windDirX,
@@ -440,6 +450,7 @@ export class PondEngine {
     this.surfaceScene.add(this.waterSurface.mesh);
     this.surfaceScene.add(this.pellets.shadowMesh);
     this.surfaceScene.add(this.foliage.surfaceGroup);
+    this.surfaceScene.add(this.shorelineBoulders.mesh);
     this.surfaceScene.add(this.fountain.surfaceGroup);
     this.surfaceScene.add(this.pellets.mesh);
     this.surfaceScene.add(this.bubbles.mesh);
@@ -649,6 +660,7 @@ export class PondEngine {
     this.noiseTexture.dispose();
     this.pondBed.dispose();
     this.habitat.dispose();
+    this.shorelineBoulders.dispose();
     this.debrisPuffs.dispose();
     this.koiSystem.dispose();
     this.waterSurface.dispose();
@@ -945,7 +957,8 @@ export class PondEngine {
     this.fountain.resize(this.bounds);
     this.habitat.resize(this.bounds, this.fountain.getState());
     this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight, this.waterSpanX, this.waterSpanZ);
-    this.foliage.resize(this.bounds);
+    this.shorelineBoulders.syncGeometry();
+    this.foliage.resize(this.bounds, this.fountain.getState(), this.habitat.getShorelineColliders());
     this.weatherEffects.resize(this.waterSpanX, this.waterSpanZ);
     this.atmosphereDirty = true;
     this.resetFrameStats(performance.now());
@@ -1165,6 +1178,7 @@ export class PondEngine {
       this.koiSystem.applyMood(atm, 1);
       this.waterSurface.applyMood(atm, 1);
       this.fountain.applyMood(atm, 1);
+      this.fountain.setWind(atm.windStrength, atm.windDirX, atm.windDirZ);
       this.foliage.applyMood(atm);
       this.foliage.setWind(atm.windStrength, atm.windDirX, atm.windDirZ);
       this.pellets.applyMood(atm);
@@ -1199,6 +1213,7 @@ export class PondEngine {
     const flash = this.weatherEffects.lightningFlash;
     this.underwaterSun.intensity = atm.sunLightIntensity * 0.84;
     this.surfaceSun.intensity = atm.sunLightIntensity + flash * 1.45;
+    this.shorelineBoulders.syncLight(this.surfaceAmbient, this.surfaceSun);
     this.renderer.toneMappingExposure = atm.exposure;
     this.bloomPass.strength = atm.bloomStrength;
 
@@ -1256,6 +1271,7 @@ export class PondEngine {
       this.foliage.getLilyPadColliders(),
       this.onPelletSplash,
       fountainState,
+      this.habitat.getShorelineColliders(),
     );
 
     // 4. Step koi school AI, steering, fountain reactions, wakes, and surface gulps.

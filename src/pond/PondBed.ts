@@ -12,7 +12,10 @@ import { PondRocks } from './PondRocks';
 import { WaterPlants } from './WaterPlants';
 
 const NL = POND_CONFIG.nightLighting;
-/** Stones (feature stones + cobbles) whose contact shade & sun shadow the bed shader draws. */
+/**
+ * Stones whose contact shade & sun shadow the bed shader draws, in habitat order: feature stones,
+ * shoreline boulders, then as many cobbles as fit.
+ */
 const MAX_BED_ROCKS = 28;
 const MAX_BED_PLANTS = 12;
 /**
@@ -224,7 +227,8 @@ export class PondBed {
   public readonly plants: WaterPlants;
   private readonly floorMesh: THREE.Mesh;
   private readonly floorMaterial: THREE.ShaderMaterial;
-  private readonly shared: UnderwaterShadingUniforms;
+  /** Uniforms shared by everything on the floor (and `ShorelineBoulders`). */
+  public readonly shared: UnderwaterShadingUniforms;
   private readonly rockSlots: THREE.Vector4[] = [];
   private readonly plantSlots: THREE.Vector4[] = [];
   private readonly tmpColor = new THREE.Color();

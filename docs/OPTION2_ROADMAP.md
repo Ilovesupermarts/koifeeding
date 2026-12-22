@@ -23,7 +23,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | :--- | :--- | :--- |
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **ACTIVE — Implement Now** |
+| **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Implemented — Awaiting Director Review** (2026-12-22, D10–D12 in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 4** | **Option 2 Smoked-Glass HUD, Vertically Stacked Controls (Audio + Settings; no pause button per User) & Final Visual Polish** | Planned (Director will finalize spec after Phase 3 review) |
 
 ---
@@ -501,7 +501,17 @@ Before stopping for Director + User review, Claude Code must verify and report i
 
 ## Phase 3 Specification — Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)
 
-> **Status: ACTIVE — Implement Now.**
+> **Status: Implemented — Awaiting Director Review** (2026-12-22, report in `docs/DIRECTOR_CHANNEL.md`).
+>
+> **Differences from the spec below:**
+> - *Waterline cut:* `PondRocks` closes the boulders with a flat lid at `y = 0` instead of discarding above `0.015`, so refraction never looks into a hollow stone.
+> - *Koi:* boulders are left out of `floorHeightAt()`, which would have lifted koi out of the water over them; spine joints are pushed out sideways instead (`pushOutOfShoreline()`).
+> - *Shapes:* a dedicated `createShorelineRockShape()` (crown, flared lumpy flank, radius per depth) shares its carving with `createRockShape()`.
+> - *Layout:* a `'portrait' | 'landscape'` tag replaces `landscapeOnly?`. Landscape has 10 boulders, some further in (`|u|` 0.95–0.99), because its sides are seen at a slant and the crowns would fall outside the view.
+> - *D3:* the landscape insets are `0.95 / 0.86`, not `0.56–0.64 / 0.66–0.74`: at those values the post was still cut off. Boulders close the corner behind it.
+> - *Lily pads:* in portrait the cove sits at `u -0.40..-0.04`, because the required gaps to the fountain's plunge leave no room further right; cove pads are smaller.
+> - *D9:* the lower share alone gave only 6 % in the right-hand quarter, so in landscape the other leaves also aim centre-right and start nearer their target.
+> - *Rain haze (not in the spec):* the haze layer cut through the boulders with a hard edge; it now veils boulders and fountain evenly.
 > **Reference:** Option 2 visual mockup (water-worn mossy granite shoreline boulders emerging along the top bank beside the bamboo fountain and in the open mid-left shoreline window beneath the canopy, soft emerald bankside fern/grass tufts tucked behind the top-right fountain stonework, naturally pocketed lily pads framing the open central pool, and lush swaying eelgrass tufts beside the stones).
 
 ### Objective

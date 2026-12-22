@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DEFAULT_KOI_ROSTER, POND_CONFIG } from '../config/pondConfig';
-import type { PondHabitat } from '../pond/PondHabitat';
+import { PondHabitat } from '../pond/PondHabitat';
 import type {
   ForageNibbleEvent,
   ForageSpot,
@@ -918,7 +918,11 @@ export class KoiSystem {
           const rock = inst.rock;
           if (rock.id === ignoreRockId || rock.kind === 'cobble') continue;
           if (rock.topY < snout.y - 0.18) continue;
-          const clear = rock.radius + cfg.rockClearance * koi.scale;
+          // Boulders standing out of the water: a feeding koi may nose right up to the rim.
+          const emergent = rock.kind === 'shoreline';
+          const clear =
+            PondHabitat.radiusAt(inst, snout.y) +
+            cfg.rockClearance * koi.scale * (emergent && isRushing ? 0.3 : 1);
           for (let k = 0; k < 2; k++) {
             const px = k === 0 ? snout.x : aheadX;
             const pz = k === 0 ? snout.z : aheadZ;
@@ -934,7 +938,7 @@ export class KoiSystem {
             desiredDirX += (nx + -nz * side * 0.8) * push;
             desiredDirZ += (nz + nx * side * 0.8) * push;
             // A stone only a little higher than the koi: lift over it instead.
-            if (rock.topY - snout.y < 0.35) vertNudge += 0.7 * (1 - d / clear);
+            if (!emergent && rock.topY - snout.y < 0.35) vertNudge += 0.7 * (1 - d / clear);
             fountainAgilityBoost = Math.max(fountainAgilityBoost, 1.35);
           }
         }
@@ -1056,6 +1060,7 @@ export class KoiSystem {
       snout.z = THREE.MathUtils.clamp(snout.z, bounds.topZ - 1.5, bounds.bottomZ + 1.5);
       const hardX = pondHalfWidthAtZ(bounds, snout.z) + 1.5;
       snout.x = THREE.MathUtils.clamp(snout.x, -hardX, hardX);
+      habitat?.pushOutOfShoreline(snout, cfg.boulderClearanceSnout * koi.scale);
 
       this.solveFlexibleSpineChain(koi, dt, isRushing);
 
@@ -1304,6 +1309,7 @@ export class KoiSystem {
         const clear = (i <= 2 ? POND_CONFIG.koi.floorClearanceSnout + 0.03 : POND_CONFIG.koi.floorClearanceBody) * koi.scale;
         const minY = this.habitat.floorHeightAt(curr.x, curr.z) + clear;
         if (curr.y < minY) curr.y = minY;
+        this.habitat.pushOutOfShoreline(curr, POND_CONFIG.koi.boulderClearanceBody * koi.scale);
       }
     }
   }
@@ -1340,6 +1346,7 @@ export class KoiSystem {
       if (this.habitat && i >= 6) {
         const minY = this.habitat.floorHeightAt(render[i].x, render[i].z) + 0.04;
         if (render[i].y < minY) render[i].y = minY;
+        this.habitat.pushOutOfShoreline(render[i], 0.04);
       }
     }
   }
