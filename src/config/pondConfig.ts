@@ -606,14 +606,14 @@ export const POND_CONFIG = {
      * the pond floor and shed most of the falling leaves.
      */
     branches: {
-      /** Canopy height range: outer twigs hang low and nearly sharp, edge sprays close to the lens. */
+      /** Canopy height range: sweeping boughs near the bottom, corner sprigs near the top of it. */
       heightMin: 3.8,
-      heightMax: 7.4,
+      heightMax: 7.0,
       /**
        * Lens blur (pixels of a 128 px leaf) baked at heights evenly spaced from `heightMin` to
        * `heightMax`. Leaves and wood in between take the blur in between (`canopyBlurPxAt()`).
        */
-      blurRadiusPx: [1.6, 3.0, 5.2, 8.2] as readonly number[],
+      blurRadiusPx: [1.2, 2.8, 5.2, 7.6] as readonly number[],
       /** Blur of the wood as a share of the blur of a leaf at the same height. */
       woodBlurMatch: 0.9,
       /** Furthest reach from the left edge: share of the visible width, and a world-unit cap. */
@@ -624,11 +624,13 @@ export const POND_CONFIG = {
       swayRoom: 0.12,
 
       /** Leaves on all boughs together, and their size (× `LEAF_PLANE_SIZE`). */
-      leafCountTarget: 176,
-      momijiScaleMin: 0.42,
-      momijiScaleMax: 0.58,
-      ginkgoScaleMin: 0.36,
-      ginkgoScaleMax: 0.46,
+      leafCountTarget: 112,
+      momijiScaleMin: 0.6,
+      momijiScaleMax: 0.8,
+      ginkgoScaleMin: 0.5,
+      ginkgoScaleMax: 0.64,
+      /** Size of the corner sprigs' leaves: so close to the lens they still look the largest. */
+      foregroundLeafScale: 0.76,
       /** Extra leaf size on wide screens, which show more of the pond and so every leaf smaller. */
       landscapeLeafScale: 1.25,
 

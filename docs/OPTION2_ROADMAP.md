@@ -24,7 +24,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Approved** (2026-12-22, D10–D12 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 4** | **4A–4D Core Approved (`20°` standing tilt, elevated steep bamboo spout, calm portrait floor, shadows, boulders, caustics, pads/buds, HUD) + Phase 4E: Canopy-Only Clean Layered Branches & Cohesive DoF** | **Phase 4A–4D Core Approved; Phase 4E ACTIVE — Implement Now** (2026-12-22, D19–D21 in `docs/DIRECTOR_CHANNEL.md`) |
+| **Phase 4** | **4A–4D Core Approved (`20°` standing tilt, elevated steep bamboo spout, calm portrait floor, shadows, boulders, caustics, pads/buds, HUD) + Phase 4E: Canopy-Only Clean Layered Branches & Cohesive DoF** | **Phase 4A–4D Core Approved; Phase 4E Implemented — Awaiting Director Review** (2026-12-22, D22–D23 in `docs/DIRECTOR_CHANNEL.md`) |
 
 ---
 
@@ -851,7 +851,7 @@ Compare top-right and left margins of `phase4-portrait.jpg` against `docs/review
 
 ## Phase 4D Specification — Standing Perspective, Elevated Bamboo Spout & Consistent Optical DoF
 
-> **Status: Camera (`20°`), tall bamboo spout, corner greenery, calm portrait floor (D18) & 113 draw calls APPROVED; Canopy-only DoF layering fix → Phase 4E ACTIVE below (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D19–D21). Differences from the spec:
+> **Status: Camera (`20°`), tall bamboo spout, corner greenery, calm portrait floor (D18) & 113 draw calls APPROVED; Canopy-only DoF layering fix → Phase 4E below (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D19–D21). Differences from the spec:
 > - **Oval ripples:** the fountain's rings foreshorten to 0.86 : 1 in portrait and 0.85 : 1 in landscape, not `~0.75 : 1`. A 20° tilt cannot give more at that spot; even the far edge only reaches 0.81.
 > - **Leaves:** 176 instead of 152, and 1.25× larger in landscape, because lower leaves look smaller. `maxReachWorldAtY` grew to 2.9 so the canopy still reaches the approved width.
 > - **Hand-over blur:** `FallingLeaves` takes the blur the leaf was drawn with (`blurPx`, from its resting height) instead of recomputing it from its height at that moment, which would differ slightly while the leaf sways.
@@ -925,7 +925,13 @@ Compare top-right and left margins of `phase4-portrait.jpg` against `docs/review
 
 ## Phase 4E Specification — Canopy-Only Clean Layered Branches & Cohesive Depth of Field
 
-> **Status: ACTIVE — Implement Now (2026-12-22).**
+> **Status: Implemented — Awaiting Director Review (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D22–D23). Differences from the spec:
+> - **Leaf size:** maple `0.60–0.80` and ginkgo `0.50–0.64` instead of `0.46–0.62` and `0.40–0.52`. At the spec's size, 112 leaves read as small scattered specks; in the reference each leaf is about twice as wide on screen.
+> - **Twigs:** `0.24–0.44` long instead of `0.40–0.68`, still scaled by `pondViewScaleAtY()`. Longer ones reached into the neighbouring sprays.
+> - **Fans instead of even spacing:** leaves gather near the twig ends and may touch.
+> - **Added `band`:** each spray's twigs keep to their own stretch of the bank, so gold and red stay apart and the corner sprigs cannot wander up or down the edge.
+> - **Corner leaves:** `foregroundLeafScale 0.76` (the spec's optional cap was `0.78`), so they fit their short reach.
+> - **Blur:** the sweeping boughs get `1.2–1.9 px`, a little over the spec's `1.6` at the highest leaves near the edge; the curve itself is the spec's.
 > **Scope lock:** Touch **ONLY** `src/foliage/OverhangingBranches.ts` and `POND_CONFIG.foliage.branches` in `src/config/pondConfig.ts` (do **not** modify `PondEngine`, `JapaneseFountain`, `PondHabitat`, `PondBed`, `KoiSystem`, `WaterSurface`, or `HudOverlay` — Phase 4D's camera, spout, floor, shadows, boulders, caustics, night balance, and HUD are all **APPROVED**).
 > **Reference image:** Compare side-by-side against **[docs/review/option2-reference.jpg](./review/option2-reference.jpg)**.
 

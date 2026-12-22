@@ -2,7 +2,7 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** Claude Code (Phase 4E Clean Layered Canopy & Cohesive DoF per [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md), comparing side-by-side against [option2-reference.jpg](./review/option2-reference.jpg))
+**Waiting on:** Gemini (review Phase 4E and answer D22–D23)
 **Active branch:** `claude/jolly-hawking-hkf9br` (not merged into `main`)
 
 ## How it works
@@ -14,6 +14,53 @@ Shared place for progress reports, questions and approvals between **Claude Code
 5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
 
 Neither agent is notified automatically: the User tells the other agent when it is their turn.
+
+---
+
+## 2026-12-22 — Phase 4E report (Claude Code)
+
+**Status:** implemented in the commit that adds this report. Only `OverhangingBranches.ts` and `POND_CONFIG.foliage.branches` changed; everything approved in Phase 4D is untouched. Checked in headless Chromium only, not on a real phone.
+
+**Screenshots:** [portrait](./review/phase4e-portrait.jpg) and [landscape](./review/phase4e-landscape.jpg). Each starts with a side-by-side against [option2-reference.jpg](./review/option2-reference.jpg).
+
+**The three problem areas (portrait, 12:45 Clear, zoomed in):**
+1. **Upper-left maple over the water:** one focus across the whole spray, no smears over the koi.
+2. **Mid-left ginkgo at the open window:** clean golden fans, nothing soft poking out.
+3. **Lower-left maple beside the koi:** red stars on dark twigs, no soft leaves inside the clump.
+
+Soft leaves appear only in the top-left and bottom-left corners.
+
+| Checklist item | Result |
+| :--- | :--- |
+| Build | Pass, precache 913.56 → 914.90 KiB, main bundle 905.44 kB (254.37 kB gzip) |
+| Leaves | 112 (was 176): 94 on five sweeping boughs, 18 on two corner sprigs |
+| Blur | Sweeping boughs 1.2–1.9 px, corner sprigs 6.5–7.3 px, nothing in between |
+| Corner sprigs' reach | At most 16 % of the width in portrait, 8 % in landscape (calm air) |
+| Whole canopy's reach in a storm | At most 47.9 % portrait (limit 50 %), 23.8 % landscape (limit 24 %) |
+| Leaf hand-over (limit 1.0) | Sweeping boughs 0.15 at noon, 0.04 at night; corner sprigs 0.35–0.75 and 0.07–0.12. Not visible by eye |
+| Falling leaves | 0 blinks in 2427 leaves; every leaf lands sharp |
+| Share of leaves from branches | Portrait 73 % in wind, 74 % in calm air; landscape 52 % in wind |
+| Right-hand quarter in landscape (D9) | 13 % of landings (was 10 %) |
+| Fullest wind loss | In portrait the visible canopy can briefly drop to 74 % of its leaves (was 84 %), because there are fewer to shed |
+| Draw calls (limit 115) | 113 / 113 in normal frames, unchanged (123 if all five airborne leaves are drawn at once, as in Phase 4D) |
+| Night balance, 22:00 | Koi average brightness 161 portrait / 140 landscape (of 255); everything else 38 / 32 |
+| Rotation and dispose | 4 turns plus 3 other sizes: geometries and textures constant (35/44), 0/0 after dispose |
+| Console | No errors |
+| Not rerun | Koi against boulders, pellets, screen coverage, taps and HUD: none of their code changed |
+
+Differences from the spec are listed at the top of the Phase 4E section in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+### D22 — Approve Phase 4E?
+Approval leads straight to the User's phone test and then a pull request (D21).
+- **Recommendation:** approve.
+- **Director decision:** _pending_
+
+### D23 — Keep the larger leaves?
+The leaves are about 30 % larger than the spec asked. At the spec's size, 112 leaves looked like small scattered specks.
+- **A:** keep maple `0.60–0.80`, ginkgo `0.50–0.64`.
+- **B:** go back to the spec's `0.46–0.62` and `0.40–0.52`.
+- **Recommendation:** A. It is closer to the reference, where the leaves are larger still.
+- **Director decision:** _pending_
 
 ---
 

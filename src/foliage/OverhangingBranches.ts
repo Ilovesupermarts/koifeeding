@@ -40,12 +40,16 @@ export interface BranchLeafDetachment {
 
 interface BoughSpec {
   readonly zone: 'upper' | 'lower';
+  /** Corner sprig close to the lens: nothing on it may reach past `tipReach`. */
+  readonly foreground?: boolean;
   readonly rootV: number;
   readonly rootY: number;
   readonly tipV: number;
   readonly tipY: number;
-  /** Tip's distance from the left edge, as a share of the reach left for wood. */
+  /** Tip's distance from the left edge: share of the reach left for wood (corner sprig: of the whole reach). */
   readonly tipReach: number;
+  /** Stretch of the bank (normalized) its twigs keep to, so neighbouring sprays stay apart. */
+  readonly band: readonly [number, number];
   /** Sideways bow of the bough (normalized screen height; negative = toward the far edge). */
   readonly bow: number;
   readonly radius: number;
@@ -58,43 +62,50 @@ interface BoughSpec {
 /** Off-screen start of every bough (normalized; -1 is the left screen edge). */
 const ROOT_U = -1.08;
 
-/** Two upper-left maples, an open window for the mid-left boulders, then ginkgo, maple, ginkgo. */
+/**
+ * Two flat layers, so every spray has one focus of its own and sharp and soft leaves never mix:
+ * five sweeping boughs low over the water (nearly sharp; an open window for the mid-left
+ * boulders), and two short sprigs close to the lens in the left corners (soft).
+ */
 const BOUGHS: readonly BoughSpec[] = [
   {
     // Arches across the top-left corner, behind the location badge.
     zone: 'upper',
     rootV: -0.96,
-    rootY: 7.35,
+    rootY: 4.35,
     tipV: -0.78,
-    tipY: 4.7,
-    tipReach: 1,
+    tipY: 4.05,
+    tipReach: 0.96,
+    band: [-1.02, -0.72],
     bow: -0.04,
     radius: 0.022,
-    twigs: 6,
-    leaves: 32,
+    twigs: 5,
+    leaves: 22,
     foliage: [['momiji', 1, 0.4], ['momiji', 0, 0.35], ['momiji', 2, 0.25]],
   },
   {
     // Sweeps down and out over the open water, airy at its end.
     zone: 'upper',
     rootV: -0.68,
-    rootY: 7.0,
+    rootY: 4.15,
     tipV: -0.34,
-    tipY: 4.1,
-    tipReach: 0.96,
+    tipY: 3.85,
+    tipReach: 0.94,
+    band: [-0.66, -0.33],
     bow: -0.06,
-    radius: 0.026,
-    twigs: 6,
-    leaves: 32,
+    radius: 0.024,
+    twigs: 5,
+    leaves: 22,
     foliage: [['momiji', 0, 0.4], ['momiji', 1, 0.35], ['momiji', 2, 0.25]],
   },
   {
     zone: 'lower',
-    rootV: 0.38,
-    rootY: 6.7,
-    tipV: 0.24,
-    tipY: 4.2,
+    rootV: 0.36,
+    rootY: 4.1,
+    tipV: 0.22,
+    tipY: 3.85,
     tipReach: 0.72,
+    band: [0.15, 0.36],
     bow: 0.02,
     radius: 0.018,
     twigs: 4,
@@ -104,28 +115,62 @@ const BOUGHS: readonly BoughSpec[] = [
   {
     zone: 'lower',
     rootV: 0.64,
-    rootY: 7.2,
-    tipV: 0.52,
-    tipY: 4.3,
-    tipReach: 0.94,
+    rootY: 4.25,
+    tipV: 0.5,
+    tipY: 3.95,
+    tipReach: 0.9,
+    band: [0.49, 0.72],
     bow: 0.05,
-    radius: 0.024,
+    radius: 0.022,
     twigs: 5,
-    leaves: 26,
+    leaves: 20,
     foliage: [['momiji', 1, 0.5], ['momiji', 0, 0.35], ['momiji', 2, 0.15]],
   },
   {
     zone: 'lower',
     rootV: 0.92,
-    rootY: 7.0,
-    tipV: 0.86,
-    tipY: 4.5,
-    tipReach: 0.9,
+    rootY: 4.35,
+    tipV: 0.84,
+    tipY: 4.1,
+    tipReach: 0.82,
+    band: [0.84, 1.04],
     bow: 0.02,
     radius: 0.018,
-    twigs: 4,
-    leaves: 16,
+    twigs: 3,
+    leaves: 14,
     foliage: [['ginkgo', 1, 0.55], ['ginkgo', 0, 0.45]],
+  },
+  {
+    // Close to the lens: soft maple in the top-left corner.
+    zone: 'upper',
+    foreground: true,
+    rootV: -0.98,
+    rootY: 6.9,
+    tipV: -0.76,
+    tipY: 6.65,
+    tipReach: 0.34,
+    band: [-1.02, -0.78],
+    bow: 0,
+    radius: 0.014,
+    twigs: 2,
+    leaves: 9,
+    foliage: [['momiji', 1, 0.55], ['momiji', 0, 0.45]],
+  },
+  {
+    // Close to the lens: soft ginkgo with a little maple in the bottom-left corner.
+    zone: 'lower',
+    foreground: true,
+    rootV: 0.96,
+    rootY: 6.9,
+    tipV: 0.76,
+    tipY: 6.65,
+    tipReach: 0.38,
+    band: [0.78, 1.02],
+    bow: 0,
+    radius: 0.014,
+    twigs: 2,
+    leaves: 9,
+    foliage: [['ginkgo', 1, 0.45], ['ginkgo', 0, 0.25], ['momiji', 0, 0.3]],
   },
 ];
 
@@ -830,6 +875,19 @@ export class OverhangingBranches {
     return Math.min(-2 * edgeX * frac, CFG.maxReachWorldAtY) - CFG.swayRoom;
   }
 
+  /** The same for one bough: corner sprigs stay within their own, much shorter reach. */
+  private boughReach(spec: BoughSpec, edgeX: number): number {
+    return this.reachAt(edgeX) * (spec.foreground ? spec.tipReach : 1);
+  }
+
+  /** World Z at height `y` seen at normalized screen height `v`. */
+  private seenZ(v: number, y: number): number {
+    return (
+      pondFrustumCenterZAtY(this.bounds, y) +
+      pondZFromNorm(this.bounds, v) * pondViewScaleAtY(this.bounds, y)
+    );
+  }
+
   private isPortrait(): boolean {
     return this.bounds.halfWidth < this.bounds.halfHeight;
   }
@@ -845,15 +903,20 @@ export class OverhangingBranches {
     const between = (a: number, b: number): number => a + (b - a) * rng();
     // Leaves hang about this far past the wood they grow on.
     const leafLength = LEAF_PLANE_SIZE * CFG.momijiScaleMax * this.leafScale() * 0.8;
-    for (const leaf of this.leaves) leaf.scale = leaf.baseScale * this.leafScale();
+    const lengthOf = (spec: BoughSpec): number =>
+      leafLength * (spec.foreground ? CFG.foregroundLeafScale : 1);
+    for (const leaf of this.leaves) {
+      leaf.scale = leaf.baseScale * this.leafScale();
+      if (leaf.twig.bough.spec.foreground) leaf.scale *= CFG.foregroundLeafScale;
+    }
     const { tmpA: a, tmpB: b, tmpC: c } = this;
 
     for (const bough of this.boughs) {
       const { spec, rest } = bough;
       this.toWorld(ROOT_U, spec.rootV, spec.rootY, a);
       this.toWorld(-1, spec.tipV, spec.tipY, b);
-      const woodReach = Math.max(this.reachAt(b.x) - leafLength, 0.06);
-      b.x += woodReach * spec.tipReach;
+      const woodReach = Math.max(this.boughReach(spec, b.x) - lengthOf(spec), 0.06);
+      b.x += woodReach * (spec.foreground ? 1 : spec.tipReach);
       this.toWorld(ROOT_U, spec.rootV * 0.45 + spec.tipV * 0.55 + spec.bow, spec.rootY, c);
       c.x = THREE.MathUtils.lerp(a.x, b.x, 0.55);
       c.y = THREE.MathUtils.lerp(spec.rootY, spec.tipY, 0.55);
@@ -886,20 +949,28 @@ export class OverhangingBranches {
       this.nodeTangent(twig.bough.rest, BOUGH_NODES, twig.s, b);
       const heading = Math.atan2(b.z, b.x) + (leader ? between(-0.2, 0.2) : side * between(0.7, 1.15));
       side = -side;
-      const length = leader ? between(0.22, 0.32) : between(0.4, 0.68);
+      // Scaled with the view, so a twig close to the lens looks no longer than one low down.
+      const length =
+        ((leader ? between(0.16, 0.26) : between(0.24, 0.44)) * pondViewScaleAtY(this.bounds, a.y)) /
+        pondViewScaleAtY(this.bounds, CFG.heightMin);
       // End point, pulled back inside the reach and the canopy's height range.
       c.set(
         a.x + Math.cos(heading) * length,
-        THREE.MathUtils.clamp(a.y - between(0.02, 0.24), CFG.heightMin, CFG.heightMax),
+        THREE.MathUtils.clamp(a.y - between(0.01, 0.09), CFG.heightMin, CFG.heightMax),
         a.z + Math.sin(heading) * length,
       );
+      const { spec } = twig.bough;
+      const [bandTop, bandBottom] = spec.band;
+      const top = this.seenZ(bandTop, c.y);
+      const bottom = this.seenZ(bandBottom, c.y);
+      c.z = THREE.MathUtils.clamp(c.z, top, bottom);
       const edge = this.leftEdge(c.y, c.z);
-      const limit = edge + Math.max(this.reachAt(edge) - leafLength, 0.06);
+      const limit = edge + Math.max(this.boughReach(spec, edge) - lengthOf(spec), 0.06);
       if (c.x > limit) {
         // Narrow view: the twig turns along the bank instead of piling up at the limit.
         c.x = limit - between(0, 0.45) * Math.max(limit - edge, 0.1);
         const along = Math.sqrt(Math.max(length * length - (c.x - a.x) ** 2, 0.01));
-        c.z = a.z + Math.sign(Math.sin(heading)) * along;
+        c.z = THREE.MathUtils.clamp(a.z + Math.sign(Math.sin(heading)) * along, top, bottom);
       }
       const bow = between(-0.05, 0.05);
       for (let i = 0; i < TWIG_NODES; i++) {
@@ -934,13 +1005,16 @@ export class OverhangingBranches {
 
   /**
    * Picks each leaf's place on its twig (position and turn) so the blades fan out side by side
-   * with water showing between them, as leaves do to share the light, and stay within the reach.
+   * near its end, as leaves do to share the light, and stay in view, in their band and in reach.
    * Gaps are measured where the leaves appear on the water: they hang at very different heights.
    */
   private spaceLeaves(rng: () => number): void {
     const { tmpA: a, tmpB: b, leaves } = this;
     leaves.forEach((leaf, i) => {
       const { twig } = leaf;
+      const { spec } = twig.bough;
+      const bandTop = pondZFromNorm(this.bounds, spec.band[0]);
+      const bandBottom = pondZFromNorm(this.bounds, spec.band[1]);
       const terminal = leaf.t >= 1;
       const blade = LEAF_PLANE_SIZE * leaf.scale;
       let best = -Infinity;
@@ -950,8 +1024,8 @@ export class OverhangingBranches {
       let bestT = leaf.t;
       let bestTurn = leaf.turn;
       for (let k = 0; k < LEAF_PLACE_TRIES; k++) {
-        const t = terminal ? 1 : 0.12 + 0.88 * rng();
-        const turn = terminal ? (rng() - 0.5) * 0.9 : (rng() < 0.5 ? -1 : 1) * (0.5 + 1.1 * rng());
+        const t = terminal ? 1 : 0.3 + 0.7 * rng();
+        const turn = terminal ? (rng() - 0.5) * 0.9 : (rng() < 0.5 ? -1 : 1) * (0.45 + 1.05 * rng());
         this.nodeTangent(twig.rest, TWIG_NODES, t, a);
         const heading = Math.atan2(a.z, a.x) + turn;
         this.sampleNodes(twig.rest, TWIG_NODES, t, b);
@@ -960,20 +1034,22 @@ export class OverhangingBranches {
         const z = a.z + b.z + Math.sin(heading) * blade * STEM_END;
         const edge = this.leftEdge(a.y + b.y, z);
         // Off-screen leaves are wasted, leaves past the reach would cover the open water.
-        let score = -3 * Math.max(x + blade * 0.42 - edge - this.reachAt(edge), 0);
-        score -= Math.max(edge - x, 0);
+        let score = -3 * Math.max(x + blade * 0.42 - edge - this.boughReach(spec, edge), 0);
         const y = a.y + b.y;
         const view = pondViewScaleAtY(this.bounds, y);
         const seenX = x / view;
         const seenZ = (z - pondFrustumCenterZAtY(this.bounds, y)) / view;
         const seenBlade = blade / view;
-        let gap = 0.8;
+        // Blades that just touch are as good as lone ones: leaves gather into fans, not confetti.
+        let gap = 0;
         for (let j = 0; j < i; j++) {
           // `pos` holds the seen place and size of the leaves placed so far.
           const { x: ox, y: oBlade, z: oz } = leaves[j].pos;
           gap = Math.min(gap, Math.hypot(ox - seenX, oz - seenZ) - 0.45 * (seenBlade + oBlade));
         }
-        score += gap;
+        score -= 2 * Math.max((edge - x) / view, this.bounds.topZ - seenZ, seenZ - this.bounds.bottomZ, 0);
+        score -= Math.max(bandTop - seenZ, seenZ - bandBottom, 0);
+        score += gap + 0.12 * t;
         if (score <= best) continue;
         best = score;
         bestX = seenX;
@@ -991,6 +1067,15 @@ export class OverhangingBranches {
   /** Lower leaves draw first; leaves below others get less light. */
   private sortLeaves(): void {
     const order = [...this.leaves].sort((p, q) => p.pos.y - q.pos.y);
+    // Where each leaf appears on the water, and how large.
+    const seen = order.map(({ pos, scale }) => {
+      const view = pondViewScaleAtY(this.bounds, pos.y);
+      return {
+        x: pos.x / view,
+        z: (pos.z - pondFrustumCenterZAtY(this.bounds, pos.y)) / view,
+        reach: (LEAF_PLANE_SIZE * scale * 0.3) / view,
+      };
+    });
     order.forEach((leaf, slot) => {
       leaf.slot = slot;
       let above = 0;
@@ -999,10 +1084,13 @@ export class OverhangingBranches {
         if (i === slot) continue;
         const other = order[i].pos;
         const reach = LEAF_PLANE_SIZE * (leaf.scale + order[i].scale) * 0.3;
-        const d = Math.hypot(other.x - leaf.pos.x, other.z - leaf.pos.z);
-        if (d >= reach) continue;
-        if (i > slot) above += 1 - d / reach;
-        else below += 1 - d / reach;
+        if (i > slot) {
+          const d = Math.hypot(other.x - leaf.pos.x, other.z - leaf.pos.z);
+          above += Math.max(1 - d / reach, 0);
+        } else {
+          const d = Math.hypot(seen[i].x - seen[slot].x, seen[i].z - seen[slot].z);
+          below += Math.max(1 - d / (seen[i].reach + seen[slot].reach), 0);
+        }
       }
       leaf.covers = below;
       leaf.shade = 1 - CFG.canopyShadeMax * (1 - Math.exp(-0.75 * above));
@@ -1241,12 +1329,14 @@ export class OverhangingBranches {
     const write = (
       count: number,
       length: number,
+      foreground: boolean | undefined,
       radiusAt: (s: number) => number,
       yAt: (i: number) => number,
     ): void => {
       for (let i = 0; i < count; i++) {
         const s = i / (count - 1);
-        const blur = canopyBlurPxAt(yAt(i)) * worldPerPx;
+        const blur =
+          canopyBlurPxAt(yAt(i)) * worldPerPx * (foreground ? CFG.foregroundLeafScale : 1);
         for (let edge = -1; edge <= 1; edge += 2) {
           this.woodStrand.setXYZW(vertex, edge, s * length, radiusAt(s), blur);
           this.woodTip.setX(vertex, (1 - s) * length);
@@ -1258,6 +1348,7 @@ export class OverhangingBranches {
       write(
         BOUGH_NODES,
         length,
+        spec.foreground,
         (s) => THREE.MathUtils.lerp(spec.radius, 0.0095, s ** 0.8),
         (i) => rest[i * 3 + 1],
       );
@@ -1267,6 +1358,7 @@ export class OverhangingBranches {
       write(
         TWIG_NODES,
         twig.length,
+        twig.bough.spec.foreground,
         (s) => twig.radius * (1 - 0.55 * s),
         (i) => baseY + twig.rest[i * 3 + 1],
       );
