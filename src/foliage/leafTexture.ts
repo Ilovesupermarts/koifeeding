@@ -58,6 +58,25 @@ export function createLeafTextureFromCanvas(canvas: HTMLCanvasElement): THREE.Da
   return tex;
 }
 
+/** Stacks equally sized leaf textures into one array texture (one draw call for mixed leaves). */
+export function createLeafTextureArray(textures: readonly THREE.DataTexture[]): THREE.DataArrayTexture {
+  const { width, height } = textures[0].image;
+  const layerBytes = width * height * 4;
+  const data = new Uint8Array(layerBytes * textures.length);
+  textures.forEach((texture, i) => data.set(texture.image.data as Uint8Array, i * layerBytes));
+
+  const array = new THREE.DataArrayTexture(data, width, height, textures.length);
+  array.format = THREE.RGBAFormat;
+  array.type = THREE.UnsignedByteType;
+  array.colorSpace = THREE.SRGBColorSpace;
+  array.minFilter = THREE.LinearMipmapLinearFilter;
+  array.magFilter = THREE.LinearFilter;
+  array.generateMipmaps = true;
+  array.anisotropy = 4;
+  array.needsUpdate = true;
+  return array;
+}
+
 /** Makes the underside of a floating leaf's double-sided material paler, as on a real leaf. */
 export function addLeafUnderside(material: THREE.MeshStandardMaterial): void {
   material.onBeforeCompile = (shader) => {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { FountainDisturbance, PondBounds } from '../types/pond';
+import type { BreezeField, BreezeSample } from './breezeField';
 import { LeafFlight, type LeafBreeze } from './leafFlight';
 import { LEAF_UNDERSIDE_GLSL } from './leafTexture';
 
@@ -24,6 +25,19 @@ export interface LeafLanding {
   spin: number;
 }
 
+/** A leaf on an overhanging branch at the moment its stalk lets go. */
+export interface LeafRelease {
+  kind: LeafKind;
+  variant: number;
+  scale: number;
+  /** Colour multiplier it had on the branch (shade and tint). */
+  readonly tint: THREE.Color;
+  readonly position: THREE.Vector3;
+  readonly quaternion: THREE.Quaternion;
+  readonly velocity: THREE.Vector3;
+  readonly angularVelocity: THREE.Vector3;
+}
+
 /** What the falling leaves need to know about the pond (implemented by `PondFoliage`). */
 export interface FallingLeafHost {
   readonly bounds: PondBounds;
@@ -32,10 +46,13 @@ export interface FallingLeafHost {
   readonly windStrength: number;
   readonly windDirX: number;
   readonly windDirZ: number;
+  readonly breeze: BreezeField;
   readonly fountain: Readonly<FountainDisturbance> | null;
   readonly floatingLeafCount: number;
   /** True when a leaf of this radius would land on open water. */
   isOpenWater(x: number, z: number, radius: number): boolean;
+  /** True when a leaf falling straight down to this spot would come through a branch. */
+  isUnderBranches(x: number, z: number): boolean;
   onLeafLanded(landing: Readonly<LeafLanding>): void;
 }
 
@@ -52,6 +69,11 @@ interface FallingLeaf {
   scale: number;
   curl: number;
   curlPhase: number;
+  /** Seconds since the fall began. */
+  age: number;
+  /** Came off a branch in view: eases from its look on the branch into free flight. */
+  released: boolean;
+  readonly tint: THREE.Color;
 }
 
 interface LeafUniforms {
@@ -72,6 +94,9 @@ interface LeafUniforms {
 }
 
 const BLUR_TAPS = 24;
+/** Seconds for a leaf off a branch to lose the shade and tint it had there. */
+const RELEASE_EASE = 0.9;
+const WHITE = new THREE.Color(1, 1, 1);
 
 const VERTEX_PARS = /* glsl */ `
   varying vec2 vLeafPlane;
@@ -155,10 +180,19 @@ const NORMAL_FRAGMENT = /* glsl */ `
   vec3 nonPerturbedNormal = normal;
 `;
 
+/** Radius of the lens blur disc (world units) at height `y`; the camera is focused on the water. */
+export function lensBlurAt(y: number): number {
+  const { lensAperture, focusDepth } = POND_CONFIG.foliage.falling;
+  return (
+    lensAperture * THREE.MathUtils.clamp((y - focusDepth) / (POND_CONFIG.cameraHeight - focusDepth), 0, 1)
+  );
+}
+
 /**
- * Autumn leaves shed from the trees above the viewer: they appear blurred right in front of the
+ * Autumn leaves in the air. Some are shed from the trees above the viewer: they appear blurred right in front of the
  * screen (or blow in from the side), flutter down on `LeafFlight` physics while coming into
  * focus, and touch the water sharp, where `FallingLeafHost.onLeafLanded` takes them over.
+ * Others come off the overhanging branches in view (`release()`, called by `OverhangingBranches`).
  *
  * Each airborne leaf is drawn on a horizontal quad large enough for its blur disc; the fragment
  * shader projects the tilted, curled leaf onto it. `surfaceGroup` belongs in the surface scene,
@@ -171,6 +205,7 @@ export class FallingLeaves {
   private readonly slots: FallingLeaf[] = [];
   private readonly quadGeometry: THREE.PlaneGeometry;
   private readonly breeze: LeafBreeze = { x: 0, z: 0 };
+  private readonly air: BreezeSample = { dirX: 1, dirZ: 0, speed: 0, lift: 0 };
   private readonly landing: LeafLanding = {
     kind: 'ginkgo',
     variant: 0,
@@ -242,6 +277,9 @@ export class FallingLeaves {
         scale: 1,
         curl: LEAF_CURL,
         curlPhase: 0,
+        age: 0,
+        released: false,
+        tint: new THREE.Color(1, 1, 1),
       });
     }
   }
@@ -253,9 +291,6 @@ export class FallingLeaves {
     this.nextFallIn -= dt;
     if (this.nextFallIn <= 0) this.scheduleFall();
 
-    const gust = 0.8 + 0.2 * Math.sin(elapsedTime * 0.9);
-    const windX = host.windDirX * host.windStrength * cfg.windGain * gust;
-    const windZ = host.windDirZ * host.windStrength * cfg.windGain * gust;
     const fountain = host.fountain;
 
     for (const leaf of this.slots) {
@@ -264,8 +299,11 @@ export class FallingLeaves {
         continue;
       }
       const { position, normal } = leaf.flight;
-      this.breeze.x = windX;
-      this.breeze.z = windZ;
+      leaf.age += dt;
+      // The same gusts that swing the branches carry the leaves.
+      host.breeze.sample(position.x, position.z, this.air);
+      this.breeze.x = this.air.dirX * this.air.speed * cfg.windGain;
+      this.breeze.z = this.air.dirZ * this.air.speed * cfg.windGain;
       if (fountain) {
         // Air slips round the bamboo and stonework: keeps leaves from falling through them.
         const dx = position.x - fountain.stoneCenterX;
@@ -289,6 +327,55 @@ export class FallingLeaves {
       this.syncLeaf(leaf, elapsedTime);
     }
     this.warmedUp = true;
+  }
+
+  /** True when another leaf may start to fall: a free slot, and room for it on the water. */
+  public get hasRoom(): boolean {
+    const cfg = POND_CONFIG.foliage.falling;
+    return (
+      this.host.floatingLeafCount < cfg.maxFloating + cfg.maxAirborne &&
+      this.slots.some((leaf) => !leaf.active)
+    );
+  }
+
+  /** Takes over a leaf the instant it comes off a branch. Returns false when there is no room. */
+  public release(from: Readonly<LeafRelease>): boolean {
+    if (!this.hasRoom) return false;
+    const leaf = this.slots.find((l) => !l.active)!;
+    const cfg = POND_CONFIG.foliage.falling;
+    const { bounds, breeze } = this.host;
+    const { position } = from;
+
+    // It comes down roughly below, carried downwind, on open water if there is any.
+    breeze.sample(position.x, position.z, this.air);
+    const fallTime = position.y / cfg.flatFallSpeed;
+    const carry = Math.min(this.air.speed * cfg.windGain * fallTime * 0.6, 2);
+    const radius = 0.24 * from.scale;
+    let targetX = position.x;
+    let targetZ = position.z;
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const angle = Math.random() * Math.PI * 2;
+      const reach = Math.sqrt(Math.random()) * (0.7 + attempt * 0.05);
+      targetX = position.x + this.air.dirX * carry + Math.cos(angle) * reach;
+      targetZ = position.z + this.air.dirZ * carry + Math.sin(angle) * reach;
+      targetX = THREE.MathUtils.clamp(targetX, -bounds.halfWidth * 0.92, bounds.halfWidth * 0.92);
+      targetZ = THREE.MathUtils.clamp(targetZ, -bounds.halfHeight * 0.92, bounds.halfHeight * 0.92);
+      if (this.host.isOpenWater(targetX, targetZ, radius + 0.05)) break;
+    }
+
+    this.begin(leaf, from.kind, from.variant, from.scale);
+    leaf.released = true;
+    leaf.tint.copy(from.tint);
+    leaf.flight.release(
+      position,
+      from.quaternion,
+      from.velocity,
+      from.angularVelocity,
+      targetX,
+      targetZ,
+    );
+    this.syncLeaf(leaf, 0);
+    return true;
   }
 
   public dispose(): void {
@@ -329,27 +416,33 @@ export class FallingLeaves {
   private spawn(): void {
     const cfg = POND_CONFIG.foliage.falling;
     // Hold back while older leaves are still sinking to make room.
-    if (this.host.floatingLeafCount >= cfg.maxFloating + cfg.maxAirborne) return;
-    const leaf = this.slots.find((l) => !l.active);
-    if (!leaf) return;
+    if (!this.hasRoom) return;
+    const leaf = this.slots.find((l) => !l.active)!;
     const { bounds, windDirX, windDirZ, windStrength } = this.host;
 
-    leaf.kind = Math.random() < 0.45 ? 'ginkgo' : 'momiji';
-    leaf.variant = Math.floor(Math.random() * this.textures[leaf.kind].length);
-    leaf.scale =
-      leaf.kind === 'ginkgo' ? 0.78 + Math.random() * 0.34 : 0.85 + Math.random() * 0.38;
-    leaf.curl = LEAF_CURL * (1 + Math.random() * 2.2);
-    leaf.curlPhase = Math.random() * Math.PI * 2;
-    leaf.material.map = this.textures[leaf.kind][leaf.variant];
+    const kind: LeafKind = Math.random() < 0.45 ? 'ginkgo' : 'momiji';
+    this.begin(
+      leaf,
+      kind,
+      Math.floor(Math.random() * this.textures[kind].length),
+      kind === 'ginkgo' ? 0.78 + Math.random() * 0.34 : 0.85 + Math.random() * 0.38,
+    );
+    leaf.released = false;
+    leaf.tint.setScalar(1);
 
-    // Aim for a patch of open water.
+    // Aim for a patch of open water that no branch hangs over.
     const radius = 0.24 * leaf.scale;
     let targetX = 0;
     let targetZ = 0;
     for (let attempt = 0; attempt < 24; attempt++) {
       targetX = (Math.random() * 2 - 1) * bounds.halfWidth * 0.84;
       targetZ = (Math.random() * 2 - 1) * bounds.halfHeight * 0.84;
-      if (this.host.isOpenWater(targetX, targetZ, radius + 0.15)) break;
+      if (
+        this.host.isOpenWater(targetX, targetZ, radius + 0.15) &&
+        !this.host.isUnderBranches(targetX, targetZ)
+      ) {
+        break;
+      }
     }
 
     // Visible half-size of the pond view at height y (0 at the camera, full size at the water).
@@ -382,6 +475,17 @@ export class FallingLeaves {
     }
 
     leaf.flight.launch(x, y, z, targetX, targetZ);
+  }
+
+  /** Puts a slot into use with the given leaf. */
+  private begin(leaf: FallingLeaf, kind: LeafKind, variant: number, scale: number): void {
+    leaf.kind = kind;
+    leaf.variant = variant;
+    leaf.scale = scale;
+    leaf.curl = LEAF_CURL * (1 + Math.random() * 2.2);
+    leaf.curlPhase = Math.random() * Math.PI * 2;
+    leaf.material.map = this.textures[kind][variant];
+    leaf.age = 0;
     leaf.active = true;
     leaf.mesh.visible = true;
     leaf.shadow.visible = true;
@@ -443,15 +547,17 @@ export class FallingLeaves {
     uniforms.uFace.value = ay.dot(view) < 0 ? 1 : -1;
 
     // Dry leaves flex a little in the air; the curl eases to the floating leaf's at the water.
-    const airborne = THREE.MathUtils.smoothstep(p.y, 0, 1.2);
+    // One off a branch starts with the curl, shade and tint it had there.
+    const freed = leaf.released ? THREE.MathUtils.smoothstep(leaf.age, 0, RELEASE_EASE) : 1;
+    leaf.material.color.copy(leaf.tint).lerp(WHITE, freed);
+    const airborne = THREE.MathUtils.smoothstep(p.y, 0, 1.2) * freed;
     const flex = leaf.curl * (1 + 0.25 * Math.sin(elapsedTime * 5.1 + leaf.curlPhase));
     uniforms.uCurl.value = THREE.MathUtils.lerp(LEAF_CURL, flex, airborne) / leaf.scale;
     uniforms.uLeafSize.value = LEAF_PLANE_SIZE * leaf.scale;
 
     // Focused on the water: the blur disc grows linearly with distance from it, up to the full
     // lens aperture at the camera (thin-lens blur measured at the leaf's own depth).
-    const blur =
-      cfg.lensAperture * THREE.MathUtils.clamp((p.y - cfg.focusDepth) / (cameraY - cfg.focusDepth), 0, 1);
+    const blur = lensBlurAt(p.y);
     uniforms.uBlur.value = blur;
 
     // The quad must hold the whole projected leaf (corner radius, stretched off-axis) + its blur.

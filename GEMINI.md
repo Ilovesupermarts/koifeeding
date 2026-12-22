@@ -1,7 +1,7 @@
 # GEMINI.md — Co-Development Guide
 
 This repository is a meditative, top-down **Japanese Koi Feeding PWA** built with **Three.js + TypeScript + Vite (`vite-plugin-pwa`)**.
-It is designed for **mobile-first portrait & landscape play**: calm sunlit crystal jade-teal Japanese garden pond, 6–10 serene Nishikigoi koi, a corner mossy-stone & bamboo *kakehi* fountain with pouring water and splash disturbances, floating lily pads, autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves fluttering down from above and drifting on the water, a natural pond floor (silt, gravel, sunken leaves, mossy stones and swaying water plants) where koi graze and hide, GPU water ripples with photorealistic sunlight glitter & live floor caustics, and procedural Web Audio.
+It is designed for **mobile-first portrait & landscape play**: calm sunlit crystal jade-teal Japanese garden pond, 6–10 serene Nishikigoi koi, a corner mossy-stone & bamboo *kakehi* fountain with pouring water and splash disturbances, floating lily pads, maple & ginkgo branches overhanging from the sides and swaying in the breeze, autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves fluttering down from above and drifting on the water, a natural pond floor (silt, gravel, sunken leaves, mossy stones and swaying water plants) where koi graze and hide, GPU water ripples with photorealistic sunlight glitter & live floor caustics, and procedural Web Audio.
 
 ---
 
@@ -51,8 +51,11 @@ src/
 ├── food/
 │   └── PelletSystem.ts          # Instanced tap/flick/drag koi-esa pellets with 3D ballistics, buoyancy, fountain outflow, wind drift, wave coupling & shadows
 ├── foliage/
-│   ├── PondFoliage.ts           # Mottled lily pads (+ lotus buds) & drifting autumn ginkgo/momiji riding current + weather wind + shadows; takes over landed leaves, owns FallingLeaves & SinkingLeaves
-│   ├── FallingLeaves.ts         # Leaves falling from above: random/gust scheduling, lens-blur (depth of field) leaf shader, pond-bed shadow, touchdown hand-over
+│   ├── PondFoliage.ts           # Mottled lily pads (+ lotus buds) & drifting autumn ginkgo/momiji riding current + weather wind + shadows; takes over landed leaves, owns BreezeField, OverhangingBranches, FallingLeaves & SinkingLeaves
+│   ├── breezeField.ts          # Travelling gusts & lulls sampled by everything that moves in the air (branches, falling leaves)
+│   ├── branchGrowth.ts         # Seeded growth of maple (opposite, zigzag) & ginkgo (alternate, spurred) limbs, shoots, twigs and leaf poses
+│   ├── OverhangingBranches.ts  # Overhanging limbs: spring-rod sway, leaf turn/lift/flutter, gust shedding & regrowth, bark/leaf/shadow meshes
+│   ├── FallingLeaves.ts         # Leaves in the air: random/gust scheduling from above, `release()` of leaves off the branches, lens-blur (depth of field) leaf shader, pond-bed shadow, touchdown hand-over
 │   ├── leafFlight.ts            # 3D light-plate flight physics (flutter, glide, stall, spiral, tumble) for one falling leaf
 │   ├── SinkingLeaves.ts         # Waterlogged leaves slipping under & dissolving into the depths (keeps the floating count bounded)
 │   └── leafTexture.ts           # Colour-bled mipmapped leaf textures & shared leaf-underside shading
@@ -79,8 +82,8 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - Visible pond bounds (`PondBounds`) are computed dynamically from `aspect` on init and resize.
 
 2. **Linear HDR Two-Pass + Selective Bloom Pipeline (`PondEngine.renderFrame`)**
-   - **Pass 1 (`underwaterScene` -> linear HDR `underwaterTarget`):** `PondBed.group` (the natural floor, `PondRocks` and `WaterPlants`, all sharing `UnderwaterShadingUniforms`: live `uRippleMap` caustics, drifting cloud shadows & the perimeter night-lighting wall wash), `DebrisPuffSystem.mesh`, `JapaneseFountain.underwaterGroup` (submerged stone footings & pond-bed shadows), `PondFoliage.shadowGroup` (leaf & pad shadows, plus sinking waterlogged leaves), `KoiSystem.group` (with the night koi-show lighting), plus one submerged `PointLight` per night fixture.
-   - **Pass 2 (`surfaceScene` -> `EffectComposer`: `RenderPass` -> `UnrealBloomPass` -> `OutputPass`):** `WaterSurface` (refracts `underwaterTarget` with chromatic RGB dispersion, time/weather-responsive GGX specular glare, cloud cover, wind chop, faint night in-scatter glow along the lit walls, and HDR wave-crest glitter using `RippleSimulation.texture` + `uEnvReflectMap`), `PelletSystem.shadowMesh`, then `PondFoliage.surfaceGroup` (pads, floating and falling leaves), `JapaneseFountain.surfaceGroup` (mossy stones, bamboo *kakehi*, Linear HDR pouring stream, foam crown & 3D splash droplets), `PelletSystem.mesh`, `BubbleSystem.mesh`, `WeatherEffects.group` (3D falling raindrops, impact splash crowns, drifting mist veil), plus one `PointLight` per night fixture illuminating above-water foliage & stonework at evening/night. `OutputPass` performs single-pass `ACESFilmicToneMapping` + linear-to-sRGB encoding.
+   - **Pass 1 (`underwaterScene` -> linear HDR `underwaterTarget`):** `PondBed.group` (the natural floor, `PondRocks` and `WaterPlants`, all sharing `UnderwaterShadingUniforms`: live `uRippleMap` caustics, drifting cloud shadows & the perimeter night-lighting wall wash), `DebrisPuffSystem.mesh`, `JapaneseFountain.underwaterGroup` (submerged stone footings & pond-bed shadows), `PondFoliage.shadowGroup` (leaf, pad & branch shadows, plus sinking waterlogged leaves), `KoiSystem.group` (with the night koi-show lighting), plus one submerged `PointLight` per night fixture.
+   - **Pass 2 (`surfaceScene` -> `EffectComposer`: `RenderPass` -> `UnrealBloomPass` -> `OutputPass`):** `WaterSurface` (refracts `underwaterTarget` with chromatic RGB dispersion, time/weather-responsive GGX specular glare, cloud cover, wind chop, faint night in-scatter glow along the lit walls, and HDR wave-crest glitter using `RippleSimulation.texture` + `uEnvReflectMap`), `PelletSystem.shadowMesh`, then `PondFoliage.surfaceGroup` (pads, overhanging branches, floating and falling leaves), `JapaneseFountain.surfaceGroup` (mossy stones, bamboo *kakehi*, Linear HDR pouring stream, foam crown & 3D splash droplets), `PelletSystem.mesh`, `BubbleSystem.mesh`, `WeatherEffects.group` (3D falling raindrops, impact splash crowns, drifting mist veil), plus one `PointLight` per night fixture illuminating above-water foliage & stonework at evening/night. `OutputPass` performs single-pass `ACESFilmicToneMapping` + linear-to-sRGB encoding.
    - *Rule:* Anything **under** water (or shadows cast on the pond floor) goes into `underwaterScene`. Anything floating **on top** of water (or falling/drifting in air above `y = 0`) goes into `surfaceScene` (`y > 0`) so water refraction doesn't distort dry floating leaves/pellets/rain. Custom fragment shaders in both passes output linear HDR values (do not manually gamma-encode).
 
 3. **Koi 12-Joint Spine Skinning, Depth Layering & Texture Contract**
@@ -128,11 +131,17 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - Every shader that reacts to the night light includes `NIGHT_LIGHTING_GLSL` (declares `uUnderwaterLightIntensity`, `uUnderwaterLightColor`, `uUnderwaterLightPos[NIGHT_LIGHT_COUNT]` and `nightFixtureBeam()`) and loops to `NIGHT_LIGHT_COUNT`, never a hard-coded count. At night values are tiny, so even a `0.02` additive term over the whole pond reads as haze: confine added light to the walls or the koi.
 
 9. **Falling Leaves (`POND_CONFIG.foliage.falling`, `FallingLeaves`, `leafFlight`, `SinkingLeaves`)**
-   - A leaf's life: `FallingLeaves` slot (airborne) → `PondFoliage.onLeafLanded()` creates a floating `DriftingLeafItem` → `SinkingLeaves` slot (or removed when it drifts out of view). Keep the floating count bounded (`maxFloating`): leaves arrive forever.
+   - A leaf's life: `OverhangingBranches` leaf (some come from out of view above instead) → `FallingLeaves` slot (airborne) → `PondFoliage.onLeafLanded()` creates a floating `DriftingLeafItem` → `SinkingLeaves` slot (or removed when it drifts out of view). Keep the floating count bounded (`maxFloating`): leaves arrive forever.
    - The path comes from `LeafFlight`'s plate aerodynamics, never from scripted sine offsets; only the *air* around the leaf (breeze, swirl, guidance toward the landing spot, fountain avoidance) may be steered.
    - Focus is on the water: the blur disc is `lensAperture` at the camera and shrinks linearly to 0 at `focusDepth`. A leaf must reach `y = 0` with zero blur, `LEAF_CURL` curl and the same texture, roughness and underside shading (`leafUnderside()`) as the floating material, or the hand-over pops.
    - Falling leaves are drawn on a camera-facing (horizontal) quad with the tilted, curled leaf projected in the fragment shader; each slot has its own material (uniforms), all sharing one program (`customProgramCacheKey`), compiled in the first frame.
    - A leaf that lands on a pad or another leaf is `settling`: lifted on top and slid off gently (`landingSlideRate`) with no contact impulses until its overlap is gone.
+
+10. **Overhanging Branches (`POND_CONFIG.foliage.breeze` / `.branches`, `BreezeField`, `branchGrowth`, `OverhangingBranches`)**
+   - Motion is physics, never a looped animation: every limb, shoot and twig is a damped spring driven by `BreezeField` at its own position and shaken by its parent shoot (parents always precede children in the arrays). Anything new that moves in the air samples the same `BreezeField`, so gusts stay coherent across the pond.
+   - A shed leaf is handed to `FallingLeaves.release()` in its exact pose, scale, curl (`LEAF_CURL`), tint and motion, and eases into free flight; attached leaves must keep the falling leaves' geometry, roughness, underside shading and lens blur (`lensBlurAt()`), or the hand-over pops.
+   - Leaves are drawn in two instanced halves sharing matrices: the opaque blade (alpha ≥ 0.5, writes depth) and the blended rim (`renderOrder 19.5`, no depth write), lowest leaf first. One pass would let bright water show between overlapping leaves.
+   - Growth is seeded; the reach only changes when it differs by more than `regrowThreshold`, so a browser bar never grows a different tree. Roots stay out of view (`hiddenLength`), and the middle of the pond stays open for feeding.
 
 ---
 

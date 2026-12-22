@@ -449,18 +449,119 @@ export const POND_CONFIG = {
     leafCollisionIterations: 4,
 
     /**
-     * Leaves shed by the trees above: they fall past the viewer (blurred by a real lens blur
+     * The breeze moving through the garden (`BreezeField`): gusts that travel across the pond with
+     * the wind, shared by the overhanging branches and the falling leaves.
+     */
+    breeze: {
+      /** Air speed that is always there, added to the weather's wind strength. */
+      calmSpeed: 0.1,
+      /** Size of a gust (world units) and how fast it crosses the pond (+ per unit of wind). */
+      gustLength: 5.5,
+      gustTravelBase: 1.1,
+      gustTravelWind: 3.4,
+      /** Breezy and quiet spells alternate over about this long (seconds). */
+      spellPeriod: 13,
+      /** Gusts swing round by up to this much from the mean wind direction (radians). */
+      directionSwing: 0.6,
+    },
+
+    /**
+     * Branches of the garden trees reaching in over the pond from the sides of the screen
+     * (`OverhangingBranches`, grown by `branchGrowth`).
+     */
+    branches: {
+      /**
+       * Limbs: species, screen side ('left' | 'right'), position along that side (-1 top .. 1
+       * bottom), heading tilt from straight inward (radians, + = toward the bottom of the screen),
+       * reach into view (× the common reach), height above the water at the edge, seed.
+       */
+      limbs: [
+        { kind: 'momiji', side: 'left', along: -0.36, tilt: 0.3, reach: 1.0, height: 2.0, seed: 5 },
+        { kind: 'ginkgo', side: 'right', along: 0.36, tilt: -0.34, reach: 0.86, height: 1.8, seed: 9 },
+        { kind: 'momiji', side: 'left', along: 0.8, tilt: -0.42, reach: 0.6, height: 1.55, seed: 21 },
+      ] as readonly {
+        kind: 'ginkgo' | 'momiji';
+        side: 'left' | 'right';
+        along: number;
+        tilt: number;
+        reach: number;
+        height: number;
+        seed: number;
+      }[],
+      /** Reach into view: this share of the pond's visible half width, clamped (world units). */
+      reachShare: 0.62,
+      reachMin: 0.9,
+      reachMax: 2.3,
+      /** The branches keep their length until the fitted reach differs by more than this share. */
+      regrowThreshold: 0.16,
+      /** Length of each limb hidden beyond the edge of the screen (it sways there too). */
+      hiddenLength: 0.75,
+      /** Limb radius where it leaves the tree. */
+      limbRadius: 0.042,
+
+      /**
+       * Sway: every limb, shoot and twig is a springy rod that bends about its base and carries
+       * everything growing from it. Natural frequency (Hz) of a limb of length 2, rising for
+       * shorter shoots by (2 / length)^frequencyExponent up to a maximum.
+       */
+      limbFrequency: 0.42,
+      frequencyExponent: 0.72,
+      frequencyMax: 2.6,
+      /** Damping ratio in still air, and extra per unit of wind speed (drag on the leaves). */
+      damping: 0.09,
+      dampingWind: 0.16,
+      /** Bend (radians) in a wind of speed 1 square on to a limb / side shoot / twig. */
+      bend: [0.12, 0.17, 0.24] as readonly [number, number, number],
+      /** Bend grows as speed^this: below 2, because leaves fold and streamline in a strong wind. */
+      bendExponent: 1.35,
+      /** Share of the push that lifts and drops the branches (up/down draughts). */
+      liftShare: 0.55,
+      /** How strongly a swinging shoot shakes the shoots it carries. */
+      whip: 0.55,
+
+      /** Leaves on their stalks: natural frequency (Hz, random per leaf) and damping ratio. */
+      leafFrequencyMin: 1.5,
+      leafFrequencyMax: 2.8,
+      leafDamping: 0.2,
+      /** Turn toward downwind and tip-up lift (radians per unit of speed^bendExponent). */
+      leafYawGain: 0.55,
+      leafPitchGain: 0.45,
+      /** Fluttering twist about the stalk: largest amplitude (radians) and rate (Hz, + per speed). */
+      leafFlutterMax: 0.62,
+      leafFlutterRate: 1.5,
+      leafFlutterRateWind: 2.6,
+
+      /**
+       * Shedding: mean seconds between leaves let go in still air; gusts multiply the rate by
+       * (1 + shedGustGain · speed²), so leaves come down in flurries when it blows.
+       */
+      shedInterval: 20,
+      shedGustGain: 3,
+      /** Never strip a branch: at most this share of its leaf stalks may be bare at once. */
+      maxBareShare: 0.16,
+      /** Seconds before a new leaf starts to grow on a bare stalk, and the time it takes. */
+      regrowDelayMin: 25,
+      regrowDelayMax: 70,
+      regrowTime: 30,
+
+      /** Dappled shade on the pond floor: opacity of one leaf's and the wood's shadow. */
+      leafShadow: 0.2,
+      woodShadow: 0.2,
+    },
+
+    /**
+     * Leaves in the air. Those shed by the trees above fall past the viewer (blurred by a real lens blur
      * while close to the screen), flutter down, land, float, and finally get waterlogged & sink.
      */
     falling: {
       /** Leaves in the air at the same time (each one has its own blur material). */
-      maxAirborne: 5,
+      maxAirborne: 7,
       /** Seconds before the first leaf after the app opens. */
       firstDelay: 2.5,
       /** Random pause between falls: exponential around the mean, clamped (shorter in wind). */
-      intervalMean: 8,
-      intervalMin: 1.6,
-      intervalMax: 17,
+      intervalMean: 15,
+      intervalMin: 2.5,
+      intervalMax: 32,
       /** Extra fall rate per unit of weather wind strength above calm. */
       windRateGain: 1.5,
       /** Chance (+ per unit of wind) that a gust shakes several leaves loose at once. */
@@ -504,7 +605,7 @@ export const POND_CONFIG = {
       tiltDampingMax: 3.4,
       /** Peak spiralling spin (rad/s) from a leaf's own twist, random per leaf and direction. */
       spinRateMax: 2.4,
-      /** Breeze up in the air (world units/s) per unit of weather wind strength, and random gust swirl. */
+      /** Breeze on a falling leaf (world units/s) per unit of `BreezeField` speed, and random swirl. */
       windGain: 1.1,
       gustSwirl: 0.35,
       /** Strongest breeze (world units/s) guiding a leaf toward its landing spot. */

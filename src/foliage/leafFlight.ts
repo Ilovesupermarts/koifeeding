@@ -71,6 +71,22 @@ export class LeafFlight {
     this.normal.set(0, 1, 0).applyQuaternion(this.quaternion);
   }
 
+  /** Starts a fall in the pose and motion a leaf had on its branch when its stalk let go. */
+  public release(
+    position: Readonly<THREE.Vector3>,
+    quaternion: Readonly<THREE.Quaternion>,
+    velocity: Readonly<THREE.Vector3>,
+    angularVelocity: Readonly<THREE.Vector3>,
+    targetX: number,
+    targetZ: number,
+  ): void {
+    this.launch(position.x, position.y, position.z, targetX, targetZ);
+    this.quaternion.copy(quaternion);
+    this.velocity.copy(velocity);
+    this.angularVelocity.copy(angularVelocity);
+    this.normal.set(0, 1, 0).applyQuaternion(this.quaternion);
+  }
+
   public step(deltaSeconds: number, breeze: Readonly<LeafBreeze>): void {
     const steps = Math.max(1, Math.ceil(deltaSeconds / MAX_STEP));
     const h = deltaSeconds / steps;

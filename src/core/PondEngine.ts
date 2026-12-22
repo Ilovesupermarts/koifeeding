@@ -883,6 +883,7 @@ export class PondEngine {
     this.fountain.resize(this.bounds);
     this.habitat.resize(this.bounds, this.fountain.getState());
     this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight, this.waterSpanX, this.waterSpanZ);
+    this.foliage.resize(this.bounds);
     this.weatherEffects.resize(this.waterSpanX, this.waterSpanZ);
     this.atmosphereDirty = true;
     this.resetFrameStats(performance.now());

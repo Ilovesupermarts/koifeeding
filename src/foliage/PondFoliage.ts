@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
-import type { FountainDisturbance, MoodPreset, PondBounds } from '../types/pond';
+import type { AtmosphereState, FountainDisturbance, MoodPreset, PondBounds } from '../types/pond';
+import { BreezeField } from './breezeField';
 import {
   FallingLeaves,
   LEAF_CURL,
@@ -8,8 +9,14 @@ import {
   type FallingLeafHost,
   type LeafKind,
   type LeafLanding,
+  type LeafRelease,
 } from './FallingLeaves';
-import { addLeafUnderside, createLeafTextureFromCanvas } from './leafTexture';
+import {
+  addLeafUnderside,
+  createLeafTextureArray,
+  createLeafTextureFromCanvas,
+} from './leafTexture';
+import { OverhangingBranches, type BranchHost } from './OverhangingBranches';
 import { SinkingLeaves } from './SinkingLeaves';
 
 interface LocalCircle {
@@ -143,10 +150,11 @@ const STEM_FLIP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0
  * while their depth-offset soft shadows belong to `shadowGroup` (rendered on the pond bed underneath
  * so water ripples organically refract the shadows!).
  *
- * `FallingLeaves` drops new leaves from the trees above; each joins the floating leaves where it
+ * `OverhangingBranches` sway above the pond's sides and shed leaves in gusts; `FallingLeaves` flies
+ * those, and others from the trees above the viewer, down to the water, where each joins the floating leaves where it
  * lands. When too many float, the longest-floating one gets waterlogged (`SinkingLeaves`).
  */
-export class PondFoliage implements FallingLeafHost {
+export class PondFoliage implements FallingLeafHost, BranchHost {
   public readonly surfaceGroup = new THREE.Group();
   public readonly shadowGroup = new THREE.Group();
 
@@ -172,6 +180,9 @@ export class PondFoliage implements FallingLeafHost {
   private readonly leafGeometry: THREE.PlaneGeometry;
   private readonly leafShadowGeometry: THREE.PlaneGeometry;
   private readonly leafShadowMaterial: THREE.MeshBasicMaterial;
+  /** Gusts shared by the branches and every leaf in the air. */
+  public readonly breeze = new BreezeField();
+  private readonly branches: OverhangingBranches;
   private readonly fallingLeaves: FallingLeaves;
   private readonly sinkingLeaves: SinkingLeaves;
   private readonly tmpVec = new THREE.Vector3();
@@ -179,7 +190,7 @@ export class PondFoliage implements FallingLeafHost {
   /** `onLeafTouchdown` fires when a falling leaf lands on open water (world x, z). */
   constructor(
     bounds: PondBounds,
-    mood: MoodPreset,
+    mood: AtmosphereState,
     private readonly onLeafTouchdown: (x: number, z: number) => void,
   ) {
     this.bounds = bounds;
@@ -209,8 +220,27 @@ export class PondFoliage implements FallingLeafHost {
       this.leafShadowMaterial,
     );
     this.sinkingLeaves = new SinkingLeaves(this.leafGeometry, this.leafMaterials.ginkgo[0]);
-    this.surfaceGroup.add(this.fallingLeaves.surfaceGroup, this.sinkingLeaves.surfaceGroup);
-    this.shadowGroup.add(this.fallingLeaves.shadowGroup, this.sinkingLeaves.deepGroup);
+    const branchTextures = createLeafTextureArray([...leafTextures.ginkgo, ...leafTextures.momiji]);
+    this.disposableTextures.push(branchTextures);
+    this.branches = new OverhangingBranches(
+      this,
+      bounds,
+      this.leafGeometry,
+      branchTextures,
+      { ginkgo: leafTextures.ginkgo.length, momiji: leafTextures.momiji.length },
+      { ginkgo: 0, momiji: leafTextures.ginkgo.length },
+    );
+    this.branches.applyMood(mood);
+    this.surfaceGroup.add(
+      this.branches.surfaceGroup,
+      this.fallingLeaves.surfaceGroup,
+      this.sinkingLeaves.surfaceGroup,
+    );
+    this.shadowGroup.add(
+      this.branches.shadowGroup,
+      this.fallingLeaves.shadowGroup,
+      this.sinkingLeaves.deepGroup,
+    );
   }
 
   public get floatingLeafCount(): number {
@@ -235,6 +265,15 @@ export class PondFoliage implements FallingLeafHost {
       }
     }
     return true;
+  }
+
+  public isUnderBranches(x: number, z: number): boolean {
+    return this.branches.covers(x, z);
+  }
+
+  /** A leaf comes off an overhanging branch: it flies on from exactly where it hung. */
+  public onLeafShed(release: Readonly<LeafRelease>): boolean {
+    return this.fallingLeaves.release(release);
   }
 
   /** Takes over a falling leaf at the moment it touches the water. */
@@ -281,6 +320,13 @@ export class PondFoliage implements FallingLeafHost {
     this.windStrength = strength;
     this.windDirX = dirX;
     this.windDirZ = dirZ;
+    this.breeze.setWind(strength, dirX, dirZ);
+  }
+
+  /** Fits the overhanging branches to the new pond bounds. */
+  public resize(bounds: PondBounds): void {
+    this.bounds = bounds;
+    this.branches.resize(bounds);
   }
 
   /** Zero-allocation read-only positions and radii of floating lily pads for pellet deflection. */
@@ -340,6 +386,8 @@ export class PondFoliage implements FallingLeafHost {
     this.fountain = fountain ?? null;
 
     // 0. Leaves in the air (touchdowns join `leaves` below in this same frame) and under water.
+    this.breeze.update(dt);
+    this.branches.update(dt);
     this.fallingLeaves.update(dt, elapsedTime);
     if (this.leaves.length > cfg.falling.maxFloating && this.sinkingLeaves.hasRoom) {
       this.sinkOldestLeaf(bounds);
@@ -1002,11 +1050,13 @@ export class PondFoliage implements FallingLeafHost {
     }
   }
 
-  public applyMood(mood: MoodPreset, lerpFactor = 1): void {
+  public applyMood(mood: AtmosphereState, lerpFactor = 1): void {
     this.updateSunOffset(mood, lerpFactor);
+    this.branches.applyMood(mood);
   }
 
   public dispose(): void {
+    this.branches.dispose();
     this.fallingLeaves.dispose();
     this.sinkingLeaves.dispose();
     for (const t of this.disposableTextures) t.dispose();
@@ -1274,8 +1324,8 @@ export class PondFoliage implements FallingLeafHost {
   // =========================================================================
   // Drifting Autumn Ginkgo (Ichō) & Japanese Maple (Momiji) Leaves
   // =========================================================================
-  private createLeafTextures(): Record<LeafKind, THREE.Texture[]> {
-    const textures: Record<LeafKind, THREE.Texture[]> = {
+  private createLeafTextures(): Record<LeafKind, THREE.DataTexture[]> {
+    const textures: Record<LeafKind, THREE.DataTexture[]> = {
       ginkgo: [
         this.createGinkgoLeafTexture('#e8bc38', '#c88c1e'),
         this.createGinkgoLeafTexture('#f3cf52', '#d49d27'),
