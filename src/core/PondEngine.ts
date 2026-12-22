@@ -371,7 +371,13 @@ export class PondEngine {
       this.habitat,
     );
     this.debrisPuffs = new DebrisPuffSystem(this.noiseTexture);
-    this.foliage = new PondFoliage(this.bounds, this.targetAtmosphere, this.onLeafTouchdown);
+    this.foliage = new PondFoliage(
+      this.bounds,
+      this.targetAtmosphere,
+      this.onLeafTouchdown,
+      this.underwaterLightPositions,
+      this.noiseTexture,
+    );
     this.pellets = new PelletSystem(this.targetAtmosphere);
     this.bubbles = new BubbleSystem();
     this.weatherEffects = new WeatherEffects(
@@ -939,6 +945,7 @@ export class PondEngine {
     this.fountain.resize(this.bounds);
     this.habitat.resize(this.bounds, this.fountain.getState());
     this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight, this.waterSpanX, this.waterSpanZ);
+    this.foliage.resize(this.bounds);
     this.weatherEffects.resize(this.waterSpanX, this.waterSpanZ);
     this.atmosphereDirty = true;
     this.resetFrameStats(performance.now());
@@ -1283,6 +1290,7 @@ export class PondEngine {
     this.wavePhase += (0.85 + atm.windStrength * 0.95) * dt;
 
     this.fountain.setLightningFlash(flash);
+    this.foliage.setLightningFlash(flash);
     this.foliage.update(dt, this.elapsedTime, this.bounds, koiPositions, fountainState);
     this.bubbles.update(dt);
     this.ripples.update(this.renderer, dt);

@@ -38,8 +38,19 @@ export class LeafFlight {
   private readonly torque = new THREE.Vector3();
   private readonly spinVec = new THREE.Quaternion();
 
-  /** Starts a fall with a random build (damping, twist), pose and small starting motion. */
-  public launch(x: number, y: number, z: number, targetX: number, targetZ: number): void {
+  /**
+   * Starts a fall with a random build (damping, twist), pose and small starting motion. A leaf
+   * shed by a branch passes the pose and momentum it had there and peels off without a jump.
+   */
+  public launch(
+    x: number,
+    y: number,
+    z: number,
+    targetX: number,
+    targetZ: number,
+    initialVelocity?: Readonly<THREE.Vector3>,
+    initialQuaternion?: Readonly<THREE.Quaternion>,
+  ): void {
     const cfg = POND_CONFIG.foliage.falling;
     this.position.set(x, y, z);
     this.target.set(targetX, targetZ);
@@ -49,6 +60,19 @@ export class LeafFlight {
     // Most leaves turn lazily; a few are twisted enough to spiral.
     this.spinRate =
       (Math.random() < 0.5 ? -1 : 1) * cfg.spinRateMax * (0.12 + 0.88 * Math.random() ** 2);
+
+    if (initialVelocity && initialQuaternion) {
+      this.quaternion.copy(initialQuaternion);
+      this.velocity.copy(initialVelocity);
+      this.velocity.y -= cfg.releaseSpeed;
+      this.angularVelocity.set(
+        (Math.random() - 0.5) * 0.8,
+        this.spinRate * 0.2,
+        (Math.random() - 0.5) * 0.8,
+      );
+      this.normal.set(0, 1, 0).applyQuaternion(this.quaternion);
+      return;
+    }
 
     const tiltDir = Math.random() * Math.PI * 2;
     const tilt = 0.25 + Math.random() * 0.7;

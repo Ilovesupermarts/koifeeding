@@ -482,6 +482,83 @@ export const POND_CONFIG = {
     leafCollisionIterations: 4,
 
     /**
+     * Maple & ginkgo boughs reaching over the left edge of the pond, high above the water and
+     * so out of focus (same lens as the falling leaves). They sway in the weather wind, shade
+     * the pond floor and shed most of the falling leaves.
+     */
+    branches: {
+      /** Canopy height range; leaves above `blurTierSplitY` use the stronger pre-baked blur. */
+      heightMin: 5.5,
+      heightMax: 7.1,
+      blurTierSplitY: 6.15,
+      /** Lens blur baked into the two leaf tiers (texels of the 128 px bokeh textures). */
+      blurRadiusPx: [8, 12] as readonly [number, number],
+      /** Furthest reach from the left edge: share of the visible width, and a world-unit cap. */
+      portraitReachFrac: 0.3,
+      landscapeReachFrac: 0.2,
+      maxReachWorldAtY: 1.65,
+      /** Part of that reach (world units) kept free at rest: room to sway toward the pond. */
+      swayRoom: 0.12,
+
+      /** Leaves on all four boughs together, and their size (× `LEAF_PLANE_SIZE`). */
+      leafCountTarget: 126,
+      momijiScaleMin: 0.46,
+      momijiScaleMax: 0.7,
+      ginkgoScaleMin: 0.46,
+      ginkgoScaleMax: 0.62,
+
+      /** Slow breathing sway in still air (share of the bough's length). */
+      calmBreezeAmp: 0.012,
+      /** Boughs: natural frequency (Hz), damping ratio, tip bend per unit of wind and its limit. */
+      boughFreqMin: 0.34,
+      boughFreqMax: 0.52,
+      boughDamping: 0.4,
+      boughBendGain: 0.085,
+      boughBendMax: 0.17,
+      /** Twigs: quicker springs that lag behind their bough's motion. */
+      twigFreqMin: 0.82,
+      twigFreqMax: 1.3,
+      twigDamping: 0.26,
+      twigLagGain: 0.55,
+      twigBendGain: 0.12,
+      twigBendMax: 0.3,
+      /** Leaves: flutter frequency (Hz) and swing (radians), and downwind lean per unit of wind. */
+      leafFlutterFreqMin: 1.6,
+      leafFlutterFreqMax: 2.9,
+      leafFlutterAmpCalm: 0.045,
+      leafFlutterAmpWind: 0.24,
+      leafLeanGain: 0.28,
+      /** Gusts travelling across the garden (seconds; pauses shrink and strength grows with wind). */
+      gustIntervalMin: 4.5,
+      gustIntervalMax: 11.5,
+      gustDurationMin: 1.8,
+      gustDurationMax: 4.2,
+      gustStrengthWindGain: 0.95,
+      gustTravelSpeed: 1.15,
+
+      /** Share of falling leaves that let go of a branch (the rest blow in or fall from above). */
+      branchDetachShare: 0.72,
+      /** Seconds before a bare spot buds again, and for the new leaf to reach full size. */
+      detachCooldownSec: 18,
+      regrowDurationSec: 28,
+      /** Kick (world units/s) a twig gets as a leaf snaps free. */
+      gustRecoilKick: 0.09,
+      /** Height by which a shed leaf has lost the canopy's backlight (floating leaves have none). */
+      canopyGlowFadeY: 1.2,
+
+      /** Dappled shade on the pond floor, one soft cluster per twig. */
+      shadowOpacityMax: 0.36,
+      shadowSunReachScale: 0.24,
+      shadowClusterSize: 1.75,
+      shadowBlurPx: 6,
+      /** Sunlight glowing through the leaves, and the night fixtures' faint underglow. */
+      backlitTranslucency: 0.42,
+      nightRimGain: 0.55,
+      /** Light lost by leaves deep under others (0..1): gives the foliage its depth. */
+      canopyShadeMax: 0.6,
+    },
+
+    /**
      * Leaves shed by the trees above: they fall past the viewer (blurred by a real lens blur
      * while close to the screen), flutter down, land, float, and finally get waterlogged & sink.
      */
@@ -526,6 +603,8 @@ export const POND_CONFIG = {
       gravity: 3.2,
       /** Steady falling speed lying flat (world units/s; edge-on dives are faster). */
       flatFallSpeed: 1.25,
+      /** Gentle downward start of a leaf letting go of a branch (world units/s). */
+      releaseSpeed: 0.12,
       /** Drag along the leaf's face, as a fraction of the drag across it. */
       edgeDragRatio: 0.04,
       /** Centre-of-pressure lead (world units): larger = quicker, tighter sway. */

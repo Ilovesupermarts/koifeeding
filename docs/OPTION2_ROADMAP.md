@@ -22,7 +22,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **ACTIVE — Implement Now** |
+| **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Implemented — Awaiting Director Review** (2026-12-22, `docs/DIRECTOR_CHANNEL.md` D7–D9) |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery & Habitat/Lily-Pad Enrichment** | Planned (Director will finalize spec after Phase 2 review) |
 | **Phase 4** | **Option 2 Smoked-Glass HUD, Vertically Stacked Controls & Final Visual Polish** | Planned (Director will finalize spec after Phase 3 review) |
 
@@ -339,7 +339,14 @@ At **12:45 Clear**, `sunDir` is nearly overhead and aligns closely with `viewDir
 
 ## Phase 2 Specification — Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Shallow-DoF Bokeh & Live Leaf Shedding
 
-> **Status: ACTIVE — Implement Now** (after the D5 midday-glare commit).
+> **Status: Implemented — Awaiting Director Review.** Open decisions: [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D7–D9). Differences from the text below:
+> 1. **Leaves:** one array texture (`THREE.DataArrayTexture`, 5 leaves × 2 blur tiers) and one `InstancedMesh` sorted by height, instead of one mesh per tier. `createBokehLeafTexture()` therefore takes all leaves and both radii (`8` and `12` px). Same one fetch per pixel, one draw call fewer.
+> 2. **Wood:** camera-facing ribbons with the lens blur computed exactly per pixel, instead of tubes with an `N·V` edge fade.
+> 3. **Leaf size:** `0.46–0.70`, smaller than other falling leaves (D8).
+> 4. **Added for a seamless hand-over:** the detachment also carries `shade`; the falling leaf keeps the canopy's backlight, shade and baked blur and eases them out; canopy leaves have the standard material's sun sheen; leaves that cover no other leaf are likelier to fall.
+> 5. **Added to hold the 30 % / 20 % limits in a storm:** `swayRoom`, which limits the total sway toward the pond.
+> 6. **Tuned:** `shadowOpacityMax 0.36`, larger shade clusters, lower flutter, slower gust fronts. A falling leaf above the canopy (`y > 7.1`) draws in front of it.
+> 7. The `windy` preset's real wind strength is `0.86` (the text below assumes ≈ `0.55`) and `clear` is `0.16`.
 > **Reference:** Option 2 visual mockup (high-canopy overhanging maple & ginkgo boughs hugging the left margin in lush foreground bokeh, casting dappled shadows below and shedding leaves that sharpen as they fall onto the pond).
 
 ### Objective

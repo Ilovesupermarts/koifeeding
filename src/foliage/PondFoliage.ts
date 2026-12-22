@@ -10,7 +10,13 @@ import {
   type LeafKind,
   type LeafLanding,
 } from './FallingLeaves';
-import { addLeafUnderside, createLeafTextureFromCanvas } from './leafTexture';
+import {
+  addLeafUnderside,
+  createLeafTextureFromCanvas,
+  paintGinkgoLeafCanvas,
+  paintMomijiLeafCanvas,
+} from './leafTexture';
+import { OverhangingBranches, type BranchLeafDetachment } from './OverhangingBranches';
 import { SinkingLeaves } from './SinkingLeaves';
 
 interface LocalCircle {
@@ -146,6 +152,7 @@ const STEM_FLIP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0
  *
  * `FallingLeaves` drops new leaves from the trees above; each joins the floating leaves where it
  * lands. When too many float, the longest-floating one gets waterlogged (`SinkingLeaves`).
+ * `OverhangingBranches` frames the left edge with living boughs that shed most of those leaves.
  */
 export class PondFoliage implements FallingLeafHost {
   public readonly surfaceGroup = new THREE.Group();
@@ -175,6 +182,7 @@ export class PondFoliage implements FallingLeafHost {
   private readonly leafShadowMaterial: THREE.MeshBasicMaterial;
   private readonly fallingLeaves: FallingLeaves;
   private readonly sinkingLeaves: SinkingLeaves;
+  private readonly branches: OverhangingBranches;
   private readonly tmpVec = new THREE.Vector3();
 
   /** `onLeafTouchdown` fires when a falling leaf lands on open water (world x, z). */
@@ -182,12 +190,15 @@ export class PondFoliage implements FallingLeafHost {
     bounds: PondBounds,
     mood: MoodPreset,
     private readonly onLeafTouchdown: (x: number, z: number) => void,
+    underwaterLightPositions: readonly THREE.Vector3[],
+    noiseTexture: THREE.Texture,
   ) {
     this.bounds = bounds;
     this.updateSunOffset(mood);
     this.buildLilyPads(bounds);
 
-    const leafTextures = this.createLeafTextures();
+    const leafCanvases = PondFoliage.paintLeafCanvases();
+    const leafTextures = this.createLeafTextures(leafCanvases);
     this.leafGeometry = this.createLeafGeometry();
     this.leafShadowGeometry = new THREE.PlaneGeometry(0.48, 0.48);
     this.leafShadowGeometry.rotateX(-Math.PI / 2);
@@ -203,15 +214,31 @@ export class PondFoliage implements FallingLeafHost {
     this.disposableMaterials.push(this.leafShadowMaterial);
     this.buildAutumnLeaves(bounds);
 
+    this.branches = new OverhangingBranches(
+      bounds,
+      leafCanvases,
+      mood,
+      underwaterLightPositions,
+      noiseTexture,
+    );
     this.fallingLeaves = new FallingLeaves(
       this,
       leafTextures,
       this.leafShadowGeometry,
       this.leafShadowMaterial,
+      this.branches.lightUniforms,
     );
     this.sinkingLeaves = new SinkingLeaves(this.leafGeometry, this.leafMaterials.ginkgo[0]);
-    this.surfaceGroup.add(this.fallingLeaves.surfaceGroup, this.sinkingLeaves.surfaceGroup);
-    this.shadowGroup.add(this.fallingLeaves.shadowGroup, this.sinkingLeaves.deepGroup);
+    this.surfaceGroup.add(
+      this.fallingLeaves.surfaceGroup,
+      this.sinkingLeaves.surfaceGroup,
+      this.branches.surfaceGroup,
+    );
+    this.shadowGroup.add(
+      this.fallingLeaves.shadowGroup,
+      this.sinkingLeaves.deepGroup,
+      this.branches.shadowGroup,
+    );
   }
 
   public get floatingLeafCount(): number {
@@ -283,6 +310,22 @@ export class PondFoliage implements FallingLeafHost {
     this.windStrength = strength;
     this.windDirX = dirX;
     this.windDirZ = dirZ;
+    this.branches.setWind(strength, dirX, dirZ);
+  }
+
+  /** Re-anchors the overhanging branches after the visible pond changed (rotation, resize). */
+  public resize(bounds: PondBounds): void {
+    this.bounds = bounds;
+    this.branches.resize(bounds);
+  }
+
+  public setLightningFlash(flash: number): void {
+    this.branches.setLightningFlash(flash);
+  }
+
+  /** Lets a leaf go from a branch, for `FallingLeaves` to carry on (`null` when none is ready). */
+  public tryDetachBranchLeaf(preferredKind?: LeafKind): Readonly<BranchLeafDetachment> | null {
+    return this.branches.tryDetachLeaf(preferredKind);
   }
 
   /** Zero-allocation read-only positions and radii of floating lily pads for pellet deflection. */
@@ -341,7 +384,10 @@ export class PondFoliage implements FallingLeafHost {
     this.bounds = bounds;
     this.fountain = fountain ?? null;
 
-    // 0. Leaves in the air (touchdowns join `leaves` below in this same frame) and under water.
+    // 0. Branches first: a leaf shed below continues from this frame's twig position.
+    this.branches.update(dt, elapsedTime, bounds);
+
+    // Leaves in the air (touchdowns join `leaves` below in this same frame) and under water.
     this.fallingLeaves.update(dt, elapsedTime);
     if (this.leaves.length > cfg.falling.maxFloating && this.sinkingLeaves.hasRoom) {
       this.sinkOldestLeaf(bounds);
@@ -1009,9 +1055,11 @@ export class PondFoliage implements FallingLeafHost {
 
   public applyMood(mood: MoodPreset, lerpFactor = 1): void {
     this.updateSunOffset(mood, lerpFactor);
+    this.branches.applyMood(mood, lerpFactor);
   }
 
   public dispose(): void {
+    this.branches.dispose();
     this.fallingLeaves.dispose();
     this.sinkingLeaves.dispose();
     for (const t of this.disposableTextures) t.dispose();
@@ -1284,17 +1332,27 @@ export class PondFoliage implements FallingLeafHost {
   // =========================================================================
   // Drifting Autumn Ginkgo (Ichō) & Japanese Maple (Momiji) Leaves
   // =========================================================================
-  private createLeafTextures(): Record<LeafKind, THREE.Texture[]> {
-    const textures: Record<LeafKind, THREE.Texture[]> = {
+  /** Paints every leaf variant once; the canvases also feed the branches' blurred leaves. */
+  private static paintLeafCanvases(): Record<LeafKind, HTMLCanvasElement[]> {
+    return {
       ginkgo: [
-        this.createGinkgoLeafTexture('#e8bc38', '#c88c1e'),
-        this.createGinkgoLeafTexture('#f3cf52', '#d49d27'),
+        paintGinkgoLeafCanvas('#e8bc38', '#c88c1e'),
+        paintGinkgoLeafCanvas('#f3cf52', '#d49d27'),
       ],
       momiji: [
-        this.createMomijiLeafTexture('#c8281c', '#7f1210'),
-        this.createMomijiLeafTexture('#df4b1f', '#a62214'),
-        this.createMomijiLeafTexture('#d97822', '#9e2e16'),
+        paintMomijiLeafCanvas('#c8281c', '#7f1210'),
+        paintMomijiLeafCanvas('#df4b1f', '#a62214'),
+        paintMomijiLeafCanvas('#d97822', '#9e2e16'),
       ],
+    };
+  }
+
+  private createLeafTextures(
+    canvases: Readonly<Record<LeafKind, readonly HTMLCanvasElement[]>>,
+  ): Record<LeafKind, THREE.Texture[]> {
+    const textures: Record<LeafKind, THREE.Texture[]> = {
+      ginkgo: canvases.ginkgo.map(createLeafTextureFromCanvas),
+      momiji: canvases.momiji.map(createLeafTextureFromCanvas),
     };
     for (const kind of ['ginkgo', 'momiji'] as const) {
       for (const map of textures[kind]) {
@@ -1593,165 +1651,6 @@ export class PondFoliage implements FallingLeafHost {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
     return tex;
-  }
-
-  /** Paints an authentic wide pleated fan-shaped golden Japanese ginkgo (Ichō) leaf. */
-  private createGinkgoLeafTexture(lightGold: string, deepGold: string): THREE.DataTexture {
-    const size = 256;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d')!;
-    ctx.clearRect(0, 0, size, size);
-
-    const cx = size * 0.5;
-    const baseY = size * 0.74;
-
-    // Slender golden-brown stem (petiole)
-    ctx.strokeStyle = '#9c6e1b';
-    ctx.lineWidth = 3.2;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(cx - 2, size * 0.94);
-    ctx.quadraticCurveTo(cx - 5, size * 0.83, cx, baseY);
-    ctx.stroke();
-
-    // True broad wedge-fan ginkgo blade (~135° fan arc with gentle wavy scalloped edge & subtle cleft).
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(cx, baseY);
-
-    const fanRadius = size * 0.49;
-    const leftAngle = -Math.PI * 0.5 - 1.08;
-    const rightAngle = -Math.PI * 0.5 + 1.08;
-    const arcSteps = 44;
-
-    for (let i = 0; i <= arcSteps; i++) {
-      const t = i / arcSteps;
-      const a = leftAngle + t * (rightAngle - leftAngle);
-      // Natural scalloped margin + shallow authentic central cleft around t = 0.5.
-      const cleft = Math.exp(-Math.pow((t - 0.5) / 0.055, 2)) * 0.24;
-      const scallop = Math.sin(t * Math.PI * 11) * 0.018 + Math.sin(t * Math.PI * 5) * 0.016;
-      const r = fanRadius * (1.0 - cleft + scallop);
-      const px = cx + Math.cos(a) * r;
-      const py = baseY + Math.sin(a) * r;
-      ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-
-    const grad = ctx.createRadialGradient(cx, baseY, 10, cx, baseY - fanRadius * 0.55, fanRadius);
-    grad.addColorStop(0.0, '#9e7d22'); // Hints of olive-amber near stem base
-    grad.addColorStop(0.28, deepGold);
-    grad.addColorStop(0.75, lightGold);
-    grad.addColorStop(1.0, '#d89b24'); // Slightly browned crispy autumn outer rim
-    ctx.fillStyle = grad;
-    ctx.fill();
-
-    // Fine parallel dichotomous veins radiating across the pleated fan.
-    ctx.clip();
-    ctx.strokeStyle = 'rgba(130, 82, 14, 0.28)';
-    ctx.lineWidth = 1.1;
-    for (let i = -14; i <= 14; i++) {
-      const a = -Math.PI * 0.5 + i * 0.078;
-      ctx.beginPath();
-      ctx.moveTo(cx, baseY);
-      ctx.lineTo(cx + Math.cos(a) * fanRadius * 1.1, baseY + Math.sin(a) * fanRadius * 1.1);
-      ctx.stroke();
-    }
-
-    // Subtle organic amber-brown autumn spots near outer rim.
-    ctx.fillStyle = 'rgba(130, 68, 16, 0.24)';
-    ctx.beginPath();
-    ctx.arc(cx - 42, baseY - 82, 10, 0, Math.PI * 2);
-    ctx.arc(cx + 50, baseY - 76, 8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    return createLeafTextureFromCanvas(canvas);
-  }
-
-  /** Paints an authentic finely serrated 7-lobed Japanese maple (Momiji / Acer palmatum) leaf. */
-  private createMomijiLeafTexture(brightRed: string, deepRed: string): THREE.DataTexture {
-    const size = 256;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d')!;
-    ctx.clearRect(0, 0, size, size);
-
-    const cx = size * 0.5;
-    const cy = size * 0.60;
-
-    // Slender woody maple petiole
-    ctx.strokeStyle = '#6b1812';
-    ctx.lineWidth = 3.0;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(cx + 2, size * 0.94);
-    ctx.quadraticCurveTo(cx + 5, size * 0.78, cx, cy);
-    ctx.stroke();
-
-    const lobes = [
-      { angle: -Math.PI * 0.5, len: 0.49, width: 0.074 },
-      { angle: -Math.PI * 0.5 - 0.54, len: 0.44, width: 0.068 },
-      { angle: -Math.PI * 0.5 + 0.54, len: 0.44, width: 0.068 },
-      { angle: -Math.PI * 0.5 - 1.12, len: 0.35, width: 0.058 },
-      { angle: -Math.PI * 0.5 + 1.12, len: 0.35, width: 0.058 },
-      { angle: -Math.PI * 0.5 - 1.76, len: 0.22, width: 0.044 },
-      { angle: -Math.PI * 0.5 + 1.76, len: 0.22, width: 0.044 },
-    ];
-
-    const grad = ctx.createRadialGradient(cx, cy, 8, cx, cy - 22, size * 0.49);
-    grad.addColorStop(0.0, deepRed);
-    grad.addColorStop(0.55, brightRed);
-    grad.addColorStop(0.92, '#d84f22');
-    grad.addColorStop(1.0, '#852012');
-
-    ctx.fillStyle = grad;
-    for (const lobe of lobes) {
-      const cosA = Math.cos(lobe.angle);
-      const sinA = Math.sin(lobe.angle);
-      const perpX = -sinA;
-      const perpY = cosA;
-
-      // Finely serrated tapering maple lobe contour.
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      const steps = 14;
-      for (let i = 1; i <= steps; i++) {
-        const s = i / steps;
-        const env = Math.sin(Math.pow(s, 0.72) * Math.PI);
-        const tooth = i < steps ? (i % 2 === 0 ? 1.18 : 0.84) : 0;
-        const w = size * lobe.width * env * tooth;
-        const dist = size * lobe.len * s;
-        ctx.lineTo(cx + cosA * dist + perpX * w, cy + sinA * dist + perpY * w);
-      }
-      for (let i = steps - 1; i >= 1; i--) {
-        const s = i / steps;
-        const env = Math.sin(Math.pow(s, 0.72) * Math.PI);
-        const tooth = i % 2 === 0 ? 1.18 : 0.84;
-        const w = size * lobe.width * env * tooth;
-        const dist = size * lobe.len * s;
-        ctx.lineTo(cx + cosA * dist - perpX * w, cy + sinA * dist - perpY * w);
-      }
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // Delicate dark crimson veins along each lobe.
-    ctx.strokeStyle = 'rgba(58, 10, 8, 0.42)';
-    ctx.lineWidth = 1.25;
-    for (const lobe of lobes) {
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(
-        cx + Math.cos(lobe.angle) * size * lobe.len * 0.86,
-        cy + Math.sin(lobe.angle) * size * lobe.len * 0.86,
-      );
-      ctx.stroke();
-    }
-
-    return createLeafTextureFromCanvas(canvas);
   }
 
   private createSoftCircleShadowTexture(alpha: number): THREE.CanvasTexture {

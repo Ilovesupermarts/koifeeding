@@ -1,10 +1,210 @@
 import * as THREE from 'three';
+import { POND_CONFIG } from '../config/pondConfig';
+import { glslFloat } from '../utils/nightLightingGlsl';
 
 /** Paler, slightly washed-out underside, shared by floating and falling leaves (they must match). */
 export const LEAF_UNDERSIDE_GLSL = /* glsl */ `
   vec3 leafUnderside(vec3 c) {
     float l = dot(c, vec3(0.30, 0.55, 0.15));
     return mix(c, vec3(l), 0.22) * 1.12 + 0.012;
+  }
+`;
+
+/** Paints an authentic wide pleated fan-shaped golden Japanese ginkgo (Ichō) leaf. */
+export function paintGinkgoLeafCanvas(lightGold: string, deepGold: string): HTMLCanvasElement {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  const cx = size * 0.5;
+  const baseY = size * 0.74;
+
+  // Slender golden-brown stem (petiole)
+  ctx.strokeStyle = '#9c6e1b';
+  ctx.lineWidth = 3.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx - 2, size * 0.94);
+  ctx.quadraticCurveTo(cx - 5, size * 0.83, cx, baseY);
+  ctx.stroke();
+
+  // True broad wedge-fan ginkgo blade (~135° fan arc with gentle wavy scalloped edge & subtle cleft).
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(cx, baseY);
+
+  const fanRadius = size * 0.49;
+  const leftAngle = -Math.PI * 0.5 - 1.08;
+  const rightAngle = -Math.PI * 0.5 + 1.08;
+  const arcSteps = 44;
+
+  for (let i = 0; i <= arcSteps; i++) {
+    const t = i / arcSteps;
+    const a = leftAngle + t * (rightAngle - leftAngle);
+    // Natural scalloped margin + shallow authentic central cleft around t = 0.5.
+    const cleft = Math.exp(-Math.pow((t - 0.5) / 0.055, 2)) * 0.24;
+    const scallop = Math.sin(t * Math.PI * 11) * 0.018 + Math.sin(t * Math.PI * 5) * 0.016;
+    const r = fanRadius * (1.0 - cleft + scallop);
+    const px = cx + Math.cos(a) * r;
+    const py = baseY + Math.sin(a) * r;
+    ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+
+  const grad = ctx.createRadialGradient(cx, baseY, 10, cx, baseY - fanRadius * 0.55, fanRadius);
+  grad.addColorStop(0.0, '#9e7d22'); // Hints of olive-amber near stem base
+  grad.addColorStop(0.28, deepGold);
+  grad.addColorStop(0.75, lightGold);
+  grad.addColorStop(1.0, '#d89b24'); // Slightly browned crispy autumn outer rim
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  // Fine parallel dichotomous veins radiating across the pleated fan.
+  ctx.clip();
+  ctx.strokeStyle = 'rgba(130, 82, 14, 0.28)';
+  ctx.lineWidth = 1.1;
+  for (let i = -14; i <= 14; i++) {
+    const a = -Math.PI * 0.5 + i * 0.078;
+    ctx.beginPath();
+    ctx.moveTo(cx, baseY);
+    ctx.lineTo(cx + Math.cos(a) * fanRadius * 1.1, baseY + Math.sin(a) * fanRadius * 1.1);
+    ctx.stroke();
+  }
+
+  // Subtle organic amber-brown autumn spots near outer rim.
+  ctx.fillStyle = 'rgba(130, 68, 16, 0.24)';
+  ctx.beginPath();
+  ctx.arc(cx - 42, baseY - 82, 10, 0, Math.PI * 2);
+  ctx.arc(cx + 50, baseY - 76, 8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  return canvas;
+}
+
+/** Paints an authentic finely serrated 7-lobed Japanese maple (Momiji / Acer palmatum) leaf. */
+export function paintMomijiLeafCanvas(brightRed: string, deepRed: string): HTMLCanvasElement {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  const cx = size * 0.5;
+  const cy = size * 0.60;
+
+  // Slender woody maple petiole
+  ctx.strokeStyle = '#6b1812';
+  ctx.lineWidth = 3.0;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx + 2, size * 0.94);
+  ctx.quadraticCurveTo(cx + 5, size * 0.78, cx, cy);
+  ctx.stroke();
+
+  const lobes = [
+    { angle: -Math.PI * 0.5, len: 0.49, width: 0.074 },
+    { angle: -Math.PI * 0.5 - 0.54, len: 0.44, width: 0.068 },
+    { angle: -Math.PI * 0.5 + 0.54, len: 0.44, width: 0.068 },
+    { angle: -Math.PI * 0.5 - 1.12, len: 0.35, width: 0.058 },
+    { angle: -Math.PI * 0.5 + 1.12, len: 0.35, width: 0.058 },
+    { angle: -Math.PI * 0.5 - 1.76, len: 0.22, width: 0.044 },
+    { angle: -Math.PI * 0.5 + 1.76, len: 0.22, width: 0.044 },
+  ];
+
+  const grad = ctx.createRadialGradient(cx, cy, 8, cx, cy - 22, size * 0.49);
+  grad.addColorStop(0.0, deepRed);
+  grad.addColorStop(0.55, brightRed);
+  grad.addColorStop(0.92, '#d84f22');
+  grad.addColorStop(1.0, '#852012');
+
+  ctx.fillStyle = grad;
+  for (const lobe of lobes) {
+    const cosA = Math.cos(lobe.angle);
+    const sinA = Math.sin(lobe.angle);
+    const perpX = -sinA;
+    const perpY = cosA;
+
+    // Finely serrated tapering maple lobe contour.
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    const steps = 14;
+    for (let i = 1; i <= steps; i++) {
+      const s = i / steps;
+      const env = Math.sin(Math.pow(s, 0.72) * Math.PI);
+      const tooth = i < steps ? (i % 2 === 0 ? 1.18 : 0.84) : 0;
+      const w = size * lobe.width * env * tooth;
+      const dist = size * lobe.len * s;
+      ctx.lineTo(cx + cosA * dist + perpX * w, cy + sinA * dist + perpY * w);
+    }
+    for (let i = steps - 1; i >= 1; i--) {
+      const s = i / steps;
+      const env = Math.sin(Math.pow(s, 0.72) * Math.PI);
+      const tooth = i % 2 === 0 ? 1.18 : 0.84;
+      const w = size * lobe.width * env * tooth;
+      const dist = size * lobe.len * s;
+      ctx.lineTo(cx + cosA * dist - perpX * w, cy + sinA * dist - perpY * w);
+    }
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Delicate dark crimson veins along each lobe.
+  ctx.strokeStyle = 'rgba(58, 10, 8, 0.42)';
+  ctx.lineWidth = 1.25;
+  for (const lobe of lobes) {
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(
+      cx + Math.cos(lobe.angle) * size * lobe.len * 0.86,
+      cy + Math.sin(lobe.angle) * size * lobe.len * 0.86,
+    );
+    ctx.stroke();
+  }
+
+  return canvas;
+}
+
+/** Uniforms of `CANOPY_LIGHT_GLSL`, owned by `OverhangingBranches`. */
+export interface CanopyLightUniforms {
+  [name: string]: THREE.IUniform;
+  /** Sunlight passing through leaves: sun colour × strength (0 under cloud and at night). */
+  uCanopySun: { value: THREE.Color };
+  uUnderwaterLightIntensity: { value: number };
+  uUnderwaterLightColor: { value: THREE.Color };
+  uUnderwaterLightPos: { value: readonly THREE.Vector3[] };
+}
+
+/**
+ * Extra light on leaves up in the canopy (multiplied by the leaf's colour), shared by the
+ * branches and the leaves they shed so nothing changes when one lets go: sunlight glowing
+ * through the blade, and at night a faint cool underglow from the pond's wall fixtures.
+ * Needs `NIGHT_LIGHTING_GLSL` before it.
+ */
+export const CANOPY_LIGHT_GLSL = /* glsl */ `
+  uniform vec3 uCanopySun;
+
+  vec3 canopyBacklight(vec3 n) {
+    return uCanopySun * (0.55 + 0.45 * (0.5 + 0.5 * n.y));
+  }
+
+  vec3 canopyNightRim(vec3 p) {
+    vec3 glow = vec3(0.0);
+    if (uUnderwaterLightIntensity > 0.005) {
+      // The beams spread upward: the lit water below reaches further than a bare lamp would.
+      vec3 low = vec3(p.x, p.y * 0.3, p.z);
+      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
+        vec3 toLamp;
+        glow += nightFixtureBeam(low, uUnderwaterLightPos[i], toLamp);
+      }
+      glow *= NIGHT_RIM_TINT * uUnderwaterLightColor
+            * (uUnderwaterLightIntensity * ${glslFloat(POND_CONFIG.foliage.branches.nightRimGain)});
+    }
+    return glow;
   }
 `;
 
@@ -70,4 +270,188 @@ export function addLeafUnderside(material: THREE.MeshStandardMaterial): void {
       );
   };
   material.customProgramCacheKey = () => 'floating-leaf';
+}
+
+/** Share of a bokeh texture's side taken by the leaf; the rest is room for its blur. */
+export const BOKEH_LEAF_INSET = 0.76;
+/** Side of the bokeh and canopy-shadow textures (texels); blur radii are measured in these. */
+export const BOKEH_SIZE = 128;
+
+const SRGB_TO_LINEAR = new Float32Array(256);
+for (let i = 0; i < 256; i++) {
+  const c = i / 255;
+  SRGB_TO_LINEAR[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+}
+const linearToSrgbByte = (c: number): number =>
+  Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055));
+
+/**
+ * Out-of-focus copy of a canvas as an open lens sees it: every pixel is spread over a uniform
+ * disc, in linear light with premultiplied alpha (no dark fringes), like the live lens blur of
+ * the falling leaves. Pure JS: `ctx.filter` is missing on older iOS. Each output pixel sums the
+ * disc's rows from running totals, so the cost grows with the radius, not the disc's area.
+ * Returns straight-alpha sRGB bytes with v = 0 at the bottom of the canvas.
+ */
+function discBlur(canvas: HTMLCanvasElement, radius: number): Uint8Array {
+  const { width: w, height: h } = canvas;
+  const src = canvas.getContext('2d')!.getImageData(0, 0, w, h).data;
+  // Running row totals of premultiplied linear RGBA.
+  const row = (w + 1) * 4;
+  const totals = new Float32Array(row * h);
+  let meanR = 0;
+  let meanG = 0;
+  let meanB = 0;
+  let sum = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const t = y * row + x * 4;
+      const a = src[i + 3] / 255;
+      const r = SRGB_TO_LINEAR[src[i]] * a;
+      const g = SRGB_TO_LINEAR[src[i + 1]] * a;
+      const b = SRGB_TO_LINEAR[src[i + 2]] * a;
+      totals[t + 4] = totals[t] + r;
+      totals[t + 5] = totals[t + 1] + g;
+      totals[t + 6] = totals[t + 2] + b;
+      totals[t + 7] = totals[t + 3] + a;
+      meanR += r;
+      meanG += g;
+      meanB += b;
+      sum += a;
+    }
+  }
+  const inv = 1 / Math.max(sum, 1e-4);
+  const fillR = linearToSrgbByte(meanR * inv);
+  const fillG = linearToSrgbByte(meanG * inv);
+  const fillB = linearToSrgbByte(meanB * inv);
+
+  const reach = Math.floor(radius);
+  const spans = new Int32Array(reach * 2 + 1);
+  let area = 0;
+  for (let dy = -reach; dy <= reach; dy++) {
+    const span = Math.round(Math.sqrt(Math.max(radius * radius - dy * dy, 0)));
+    spans[dy + reach] = span;
+    area += span * 2 + 1;
+  }
+
+  const out = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    const to = (h - 1 - y) * w * 4;
+    const y0 = Math.max(0, y - reach);
+    const y1 = Math.min(h - 1, y + reach);
+    for (let x = 0; x < w; x++) {
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+      for (let yy = y0; yy <= y1; yy++) {
+        const span = spans[yy - y + reach];
+        const from = yy * row + Math.max(0, x - span) * 4;
+        const upTo = yy * row + Math.min(w, x + span + 1) * 4;
+        r += totals[upTo] - totals[from];
+        g += totals[upTo + 1] - totals[from + 1];
+        b += totals[upTo + 2] - totals[from + 2];
+        a += totals[upTo + 3] - totals[from + 3];
+      }
+      const o = to + x * 4;
+      const alpha = Math.round((255 * Math.max(a, 0)) / area);
+      // Nearly clear texels carry the leaf's mean colour, so mip levels have no fringe either.
+      const bleed = alpha < 8;
+      out[o] = bleed ? fillR : linearToSrgbByte(Math.max(r, 0) / a);
+      out[o + 1] = bleed ? fillG : linearToSrgbByte(Math.max(g, 0) / a);
+      out[o + 2] = bleed ? fillB : linearToSrgbByte(Math.max(b, 0) / a);
+      out[o + 3] = alpha;
+    }
+  }
+  return out;
+}
+
+function createBokehCanvas(): CanvasRenderingContext2D {
+  const canvas = document.createElement('canvas');
+  canvas.width = BOKEH_SIZE;
+  canvas.height = BOKEH_SIZE;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  ctx.imageSmoothingQuality = 'high';
+  return ctx;
+}
+
+function finishBokehTexture(tex: THREE.DataTexture | THREE.DataArrayTexture): void {
+  tex.format = THREE.RGBAFormat;
+  tex.type = THREE.UnsignedByteType;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+}
+
+/**
+ * Pre-blurred leaves for the canopy: one texture layer per blur radius and leaf, ordered
+ * `radius index × leaf count + leaf index`, so all canopy leaves share a single draw call and
+ * each pixel costs one fetch however strong its blur is.
+ */
+export function createBokehLeafTexture(
+  leaves: readonly HTMLCanvasElement[],
+  blurRadiiPx: readonly number[],
+): THREE.DataArrayTexture {
+  const layerBytes = BOKEH_SIZE * BOKEH_SIZE * 4;
+  const data = new Uint8Array(layerBytes * leaves.length * blurRadiiPx.length);
+  const ctx = createBokehCanvas();
+  const side = BOKEH_SIZE * BOKEH_LEAF_INSET;
+  const inset = (BOKEH_SIZE - side) / 2;
+  leaves.forEach((leaf, i) => {
+    ctx.clearRect(0, 0, BOKEH_SIZE, BOKEH_SIZE);
+    ctx.drawImage(leaf, inset, inset, side, side);
+    blurRadiiPx.forEach((radius, tier) => {
+      data.set(discBlur(ctx.canvas, radius), (tier * leaves.length + i) * layerBytes);
+    });
+  });
+  const tex = new THREE.DataArrayTexture(
+    data,
+    BOKEH_SIZE,
+    BOKEH_SIZE,
+    leaves.length * blurRadiiPx.length,
+  );
+  finishBokehTexture(tex);
+  return tex;
+}
+
+/** Soft sun shadow of a twig with a handful of leaves (twig along the texture's vertical). */
+export function createCanopyShadowClusterTexture(
+  leaves: readonly HTMLCanvasElement[],
+  blurRadiusPx: number,
+): THREE.DataTexture {
+  const ctx = createBokehCanvas();
+  const S = BOKEH_SIZE;
+  // Leaf stems meet the twig; each entry: position along & beside the twig, turn, size.
+  const stamps = [
+    [0.3, -0.13, -1.0, 0.36],
+    [0.36, 0.14, 0.9, 0.34],
+    [0.52, -0.12, -0.7, 0.38],
+    [0.6, 0.13, 0.75, 0.35],
+    [0.74, 0.0, 0.1, 0.38],
+  ] as const;
+  ctx.strokeStyle = '#000';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(S * 0.5, S * 0.86);
+  ctx.quadraticCurveTo(S * 0.47, S * 0.55, S * 0.5, S * 0.28);
+  ctx.stroke();
+  stamps.forEach(([along, beside, turn, size], i) => {
+    ctx.save();
+    ctx.translate(S * (0.5 + beside), S * (0.98 - along));
+    ctx.rotate(turn);
+    ctx.drawImage(leaves[i % leaves.length], -S * size * 0.5, -S * size * 0.5, S * size, S * size);
+    ctx.restore();
+  });
+  const data = discBlur(ctx.canvas, blurRadiusPx);
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = 2;
+    data[i + 1] = 7;
+    data[i + 2] = 4;
+  }
+  const tex = new THREE.DataTexture(data, S, S);
+  finishBokehTexture(tex);
+  return tex;
 }
