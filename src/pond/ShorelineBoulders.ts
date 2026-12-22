@@ -48,6 +48,9 @@ const BOULDER_FRAGMENT = /* glsl */ `
     vec3 N = normalize(vNormal);
     vec3 V = normalize(cameraPosition - p);
     vec3 L = normalize(uSunDir);
+    // Slanted a little further than the sun, like the koi shadows: a high noon sun would leave the
+    // stones without a shaded side.
+    vec3 slanted = normalize(L + vec3(${f(-POND_CONFIG.koi.shadowSlant[0] * 1.6)}, 0.0, ${f(-POND_CONFIG.koi.shadowSlant[1] * 1.6)}) * smoothstep(0.4, 0.8, L.y));
 
     // Fine relief: slope of the noise field, read at three points.
     vec2 q = p.xz * 13.0 + p.y * 5.0;
@@ -63,15 +66,15 @@ const BOULDER_FRAGMENT = /* glsl */ `
     // Velvet moss (koke) in patches over the dry crown, thinning out on steep faces: more than
     // half of the pale granite stays bare.
     float patchNoise = texFbm(p.xz * 2.7 + vec2(p.y * 2.1, 5.3));
-    float moss = smoothstep(0.5, 0.68, N.y * 0.3 + (patchNoise - 0.5) * 2.1 + vStone.a * 0.3 + (relief - 0.5) * 0.35);
+    float moss = smoothstep(0.52, 0.66, N.y * 0.3 + (patchNoise - 0.5) * 1.9 + vStone.a * 0.3 + (relief - 0.5) * 1.3);
     moss *= smoothstep(0.045, 0.12, height + ragged);
     float mossTone = smoothstep(0.3, 0.72, relief * 0.65 + texFbm(p.xz * 5.0 + 2.7) * 0.35);
-    vec3 mossColor = mix(vec3(0.09, 0.16, 0.035), vec3(0.24, 0.34, 0.08), mossTone);
+    vec3 mossColor = mix(vec3(0.085, 0.13, 0.03), vec3(0.24, 0.3, 0.075), mossTone);
     mossColor *= 0.62 + 0.38 * vOcc;
 
     // Dark lines where the granite is cracked and dented.
     vec3 albedo = weatheredStone(p, N, vStone.rgb);
-    float crack = 1.0 - smoothstep(0.0, 0.05, abs(texFbm(p.xz * 1.7 + vec2(p.y * 1.3, 8.9)) - 0.5));
+    float crack = 1.0 - smoothstep(0.0, 0.022, abs(texFbm(p.xz * 1.7 + vec2(p.y * 1.3, 8.9)) - 0.5));
     float crevice = max(1.0 - smoothstep(0.3, 0.62, vOcc), crack * 0.5);
     albedo *= mix(vec3(1.0), vec3(0.3, 0.28, 0.25), crevice);
     // Olive algae stain just above the water, then the darkening of soaked stone.
@@ -83,7 +86,7 @@ const BOULDER_FRAGMENT = /* glsl */ `
     vec3 n = normalize(N - vec3(slope.x, 0.0, slope.y) * mix(1.1, 2.2, moss));
     float ao = mix(0.55, 1.0, vOcc) * mix(0.88, 1.0, smoothstep(0.0, 0.16, height));
     vec3 sun = uSun * mix(1.0, cloudSunMaskAt(p.xz), 0.6);
-    vec3 light = uAmbient * (0.72 + 0.28 * n.y) * ao + sun * max(dot(n, L), 0.0) * mix(0.75, 1.0, ao);
+    vec3 light = uAmbient * (0.62 + 0.28 * n.y) * ao + sun * pow(max(dot(n, slanted), 0.0), 1.2) * mix(0.75, 1.0, ao) * 1.1;
     vec3 col = albedo * light * 0.31831;
 
     // Wet granite sheen: a tight sun glint and a trace of sky toward grazing angles.

@@ -55,59 +55,74 @@ interface BoughSpec {
 /** Off-screen start of every bough (normalized; -1 is the left screen edge). */
 const ROOT_U = -1.08;
 
-/** Upper-left maples, an open pocket around the middle, lower-left ginkgo with a scarlet maple above. */
+/** Two upper-left maples, an open window for the mid-left boulders, then ginkgo, maple, ginkgo. */
 const BOUGHS: readonly BoughSpec[] = [
   {
+    // Arches across the top-left corner, behind the location badge.
     zone: 'upper',
-    rootV: -0.82,
+    rootV: -0.96,
     rootY: 6.95,
-    tipV: -0.52,
-    tipY: 5.85,
+    tipV: -0.78,
+    tipY: 5.75,
     tipReach: 1,
-    bow: -0.07,
-    radius: 0.034,
-    twigs: 5,
-    leaves: 45,
-    foliage: [['momiji', 0, 0.4], ['momiji', 1, 0.38], ['momiji', 2, 0.22]],
+    bow: -0.04,
+    radius: 0.016,
+    twigs: 6,
+    leaves: 32,
+    foliage: [['momiji', 1, 0.4], ['momiji', 0, 0.35], ['momiji', 2, 0.25]],
   },
   {
+    // Sweeps down and out over the open water, airy at its end.
     zone: 'upper',
-    rootV: -0.52,
-    rootY: 6.55,
-    tipV: -0.24,
-    tipY: 5.65,
-    tipReach: 0.8,
-    bow: 0.05,
-    radius: 0.026,
-    twigs: 3,
-    leaves: 25,
-    foliage: [['momiji', 1, 0.55], ['momiji', 2, 0.3], ['momiji', 0, 0.15]],
+    rootV: -0.68,
+    rootY: 6.6,
+    tipV: -0.34,
+    tipY: 5.6,
+    tipReach: 0.96,
+    bow: -0.06,
+    radius: 0.017,
+    twigs: 6,
+    leaves: 32,
+    foliage: [['momiji', 0, 0.4], ['momiji', 1, 0.35], ['momiji', 2, 0.25]],
   },
   {
     zone: 'lower',
-    rootV: 0.58,
-    rootY: 6.35,
-    tipV: 0.3,
-    tipY: 5.55,
-    tipReach: 0.95,
-    bow: 0.04,
-    radius: 0.028,
+    rootV: 0.38,
+    rootY: 6.4,
+    tipV: 0.24,
+    tipY: 5.6,
+    tipReach: 0.72,
+    bow: 0.02,
+    radius: 0.012,
     twigs: 4,
-    leaves: 30,
+    leaves: 16,
     foliage: [['ginkgo', 1, 0.6], ['ginkgo', 0, 0.4]],
   },
   {
     zone: 'lower',
-    rootV: 0.76,
-    rootY: 6.85,
-    tipV: 0.72,
-    tipY: 5.95,
-    tipReach: 1,
-    bow: 0.08,
-    radius: 0.03,
-    twigs: 3,
-    leaves: 22,
-    foliage: [['momiji', 0, 0.62], ['momiji', 1, 0.38]],
+    rootV: 0.64,
+    rootY: 6.75,
+    tipV: 0.52,
+    tipY: 5.7,
+    tipReach: 0.94,
+    bow: 0.05,
+    radius: 0.016,
+    twigs: 5,
+    leaves: 26,
+    foliage: [['momiji', 1, 0.5], ['momiji', 0, 0.35], ['momiji', 2, 0.15]],
+  },
+  {
+    zone: 'lower',
+    rootV: 0.92,
+    rootY: 6.5,
+    tipV: 0.86,
+    tipY: 5.65,
+    tipReach: 0.9,
+    bow: 0.02,
+    radius: 0.012,
+    twigs: 4,
+    leaves: 16,
+    foliage: [['ginkgo', 1, 0.55], ['ginkgo', 0, 0.45]],
   },
 ];
 
@@ -115,6 +130,8 @@ const BOUGH_NODES = 13;
 const TWIG_NODES = 6;
 /** Where the stem meets the twig: painted stem end, in leaf planes from the leaf's centre. */
 const STEM_END = 0.44;
+/** Places tried for each leaf when the canopy is laid out. */
+const LEAF_PLACE_TRIES = 14;
 const MAX_GUSTS = 3;
 
 interface Bough {
@@ -158,9 +175,9 @@ interface CanopyLeaf {
   readonly variant: number;
   readonly scale: number;
   /** Position along the twig (0..1). */
-  readonly t: number;
+  t: number;
   /** Turn away from the twig's direction, droop and roll (radians). */
-  readonly turn: number;
+  turn: number;
   readonly droop: number;
   readonly roll: number;
   readonly omega: number;
@@ -323,7 +340,7 @@ const WOOD_FRAGMENT = /* glsl */ `
     vec3 n = normalize(normalize(vSide) * around + normalize(vViewDir) * sqrt(1.0 - around * around));
     vec2 barkUv = vec2(vStrand.y * 0.9, vStrand.x * 0.05 + vStrand.z * 7.0);
     float grain = texture2D(uNoiseTex, barkUv).r * 0.6 + texture2D(uNoiseTex, barkUv * 3.0).g * 0.4;
-    vec3 bark = mix(vec3(0.050, 0.034, 0.026), vec3(0.160, 0.116, 0.086), grain);
+    vec3 bark = mix(vec3(0.030, 0.019, 0.014), vec3(0.112, 0.076, 0.054), grain);
 
     vec3 light = (uAmbient + uSun * max(dot(n, uSunDir), 0.0)) * 0.31831 + vNightRim;
     light += vec3(0.16, 0.20, 0.28) * uLightningFlash * abs(around);
@@ -708,7 +725,7 @@ export class OverhangingBranches {
           live: new Float32Array(TWIG_NODES * 3),
           omega: Math.PI * 2 * between(CFG.twigFreqMin, CFG.twigFreqMax),
           phase: between(0, 40),
-          radius: between(0.011, 0.015),
+          radius: between(0.005, 0.0075),
           length: 1,
           swayX: 0,
           swayZ: 0,
@@ -861,6 +878,7 @@ export class OverhangingBranches {
       twig.length = Math.max(Math.hypot(c.x - a.x, c.y - a.y, c.z - a.z), 0.1);
     }
 
+    this.spaceLeaves(rng);
     for (const leaf of this.leaves) {
       this.nodeTangent(leaf.twig.rest, TWIG_NODES, leaf.t, a);
       const heading = Math.atan2(a.z, a.x) + leaf.turn;
@@ -877,6 +895,54 @@ export class OverhangingBranches {
       this.tmpQuat.setFromAxisAngle(a.set(0, 0, 1), leaf.roll);
       leaf.restQuat.multiply(this.tmpQuat);
     }
+  }
+
+  /**
+   * Picks each leaf's place on its twig (position and turn) so the blades fan out side by side
+   * with water showing between them, as leaves do to share the light, and stay within the reach.
+   */
+  private spaceLeaves(rng: () => number): void {
+    const { tmpA: a, tmpB: b, leaves } = this;
+    leaves.forEach((leaf, i) => {
+      const { twig } = leaf;
+      const terminal = leaf.t >= 1;
+      const blade = LEAF_PLANE_SIZE * leaf.scale;
+      let best = -Infinity;
+      let bestX = 0;
+      let bestZ = 0;
+      let bestT = leaf.t;
+      let bestTurn = leaf.turn;
+      for (let k = 0; k < LEAF_PLACE_TRIES; k++) {
+        const t = terminal ? 1 : 0.12 + 0.88 * rng();
+        const turn = terminal ? (rng() - 0.5) * 0.9 : (rng() < 0.5 ? -1 : 1) * (0.5 + 1.1 * rng());
+        this.nodeTangent(twig.rest, TWIG_NODES, t, a);
+        const heading = Math.atan2(a.z, a.x) + turn;
+        this.sampleNodes(twig.rest, TWIG_NODES, t, b);
+        this.sampleNodes(twig.bough.rest, BOUGH_NODES, twig.s, a);
+        const x = a.x + b.x + Math.cos(heading) * blade * STEM_END;
+        const z = a.z + b.z + Math.sin(heading) * blade * STEM_END;
+        const edge = this.leftEdge(a.y + b.y, z);
+        // Off-screen leaves are wasted, leaves past the reach would cover the open water.
+        let score = -3 * Math.max(x + blade * 0.42 - edge - this.reachAt(edge), 0);
+        score -= Math.max(edge - x, 0);
+        let gap = 0.4;
+        for (let j = 0; j < i; j++) {
+          const other = leaves[j];
+          const room = 0.5 * LEAF_PLANE_SIZE * (leaf.scale + other.scale);
+          gap = Math.min(gap, Math.hypot(other.pos.x - x, other.pos.z - z) - room * 0.9);
+        }
+        score += gap;
+        if (score <= best) continue;
+        best = score;
+        bestX = x;
+        bestZ = z;
+        bestT = t;
+        bestTurn = turn;
+      }
+      leaf.t = bestT;
+      leaf.turn = bestTurn;
+      leaf.pos.set(bestX, 0, bestZ);
+    });
   }
 
   /** Lower leaves draw first; leaves below others get less light. */
@@ -1068,7 +1134,8 @@ export class OverhangingBranches {
     this.woodSide.needsUpdate = true;
 
     if (!this.shadowMesh.visible) return;
-    const bed = this.bounds.bedDepth;
+    const { bedDepth: bed, cameraY, cameraZ } = this.bounds;
+    const [slantX, slantZ] = POND_CONFIG.koi.shadowSlant;
     for (let i = 0; i < this.twigs.length; i++) {
       const twig = this.twigs[i];
       this.sampleNodes(twig.live, TWIG_NODES, 0.7, a);
@@ -1076,7 +1143,14 @@ export class OverhangingBranches {
       const last = (TWIG_NODES - 1) * 3;
       const heading = Math.atan2(twig.live[0] - twig.live[last], twig.live[2] - twig.live[last + 2]);
       this.tmpQuat.setFromAxisAngle(size.set(0, 1, 0), heading);
-      a.set(a.x + this.sunOffsetX * reach, -bed + 0.11, a.z + this.sunOffsetZ * reach);
+      // Laid out along the viewer's line of sight, like the koi shadows: the boughs hang so high
+      // that a straight projection would drop their shade in the middle of the pond.
+      const follow = (cameraY + bed) / (cameraY - a.y);
+      a.set(
+        a.x * follow + (this.sunOffsetX + slantX) * reach,
+        -bed + 0.11,
+        cameraZ + (a.z - cameraZ) * follow + (this.sunOffsetZ + slantZ) * reach,
+      );
       size.setScalar(CFG.shadowClusterSize * (0.8 + 0.5 * twig.length));
       m.compose(a, this.tmpQuat, size);
       this.shadowMesh.setMatrixAt(i, m);

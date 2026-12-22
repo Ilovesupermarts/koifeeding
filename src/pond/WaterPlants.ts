@@ -321,7 +321,7 @@ export class WaterPlants {
       const rz = bed.z + Math.sin(a) * d;
       root.set(rx, habitat.bedHeightAt(rx, rz) - 0.02, rz);
       const length = bed.height * (0.55 + rng() * 0.6);
-      const width = 0.045 + rng() * 0.035;
+      const width = 0.024 + rng() * 0.018;
       const lean = baseAngle + (rng() - 0.5) * 1.8;
       const lx = Math.sin(lean);
       const lz = Math.cos(lean);
@@ -330,9 +330,9 @@ export class WaterPlants {
       const rand = rng();
       const old = rng();
       tint.setRGB(
-        THREE.MathUtils.lerp(0.032, 0.1, old * old),
-        THREE.MathUtils.lerp(0.11, 0.1, old * old) * (0.85 + rng() * 0.3),
-        THREE.MathUtils.lerp(0.03, 0.034, old),
+        THREE.MathUtils.lerp(0.024, 0.07, old * old),
+        THREE.MathUtils.lerp(0.068, 0.07, old * old) * (0.85 + rng() * 0.3),
+        THREE.MathUtils.lerp(0.022, 0.024, old),
       );
       side.set(-lz, 0, lx);
       P.copy(root);
@@ -417,7 +417,7 @@ export class WaterPlants {
       const lean = rng() * Math.PI * 2;
       const tilt = 0.08 + rng() * 0.3;
       const rand = rng();
-      tint.setRGB(0.026 + rng() * 0.016, 0.08 + rng() * 0.03, 0.026 + rng() * 0.012);
+      tint.setRGB(0.02 + rng() * 0.012, 0.054 + rng() * 0.022, 0.02 + rng() * 0.01);
       const segs = 8;
       P.copy(root);
       side.set(-Math.cos(lean), 0, Math.sin(lean));

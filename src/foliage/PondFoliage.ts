@@ -1256,11 +1256,12 @@ export class PondFoliage implements FallingLeafHost {
       mesh.scale.setScalar(scale);
       mesh.renderOrder = 12;
 
-      // A small half-open lotus bud stands on two anchor pads.
+      // A small closed lotus bud rises beside each cluster's anchor pad.
       if (bud) {
         const flower = new THREE.Mesh(budGeo, budMat);
-        flower.position.set(0.06, 0.03, -0.04);
-        flower.rotation.set(0.1, i * 1.3, -0.12);
+        // Leaning well over from the pad's rim, so its teardrop shape shows from above.
+        flower.position.set(0.3, 0.02, -0.26);
+        flower.rotation.set(-0.95, i * 1.3, -0.35);
         flower.renderOrder = 13;
         mesh.add(flower);
       }
@@ -1346,7 +1347,7 @@ export class PondFoliage implements FallingLeafHost {
             pad,
             fountain.impactX,
             fountain.impactZ,
-            fountain.plungeRadius + cfg.lilyPadPlungeGap,
+            cfg.lilyPadPlungeGap,
           );
         }
         for (const stone of this.shorelineColliders) {
@@ -1374,50 +1375,36 @@ export class PondFoliage implements FallingLeafHost {
     pad.anchorZ = z + (dz / dist) * min;
   }
 
-  /** Creates a delicate multi-petal ivory/blush water lily flower. */
-  /** A small upright lotus bud: three layers of cupped petals, cream at the foot, blush at the tips. */
+  /** A slender closed lotus bud on a short stalk: overlapping petals, cream at the foot, blush tips. */
   private static createLotusBudGeometry(): THREE.BufferGeometry {
+    const cream = new THREE.Color(0xf3e6cf);
+    const blush = new THREE.Color(0xdba394);
+    const sepal = new THREE.Color(0x76804a);
+    const color = new THREE.Color();
+    // [height, radius] from the stalk over the swelling bud to its pointed tip.
+    const profile: ReadonlyArray<readonly [number, number]> = [
+      [0, 0.012], [0.07, 0.012], [0.085, 0.03], [0.12, 0.052], [0.165, 0.062],
+      [0.21, 0.056], [0.255, 0.04], [0.29, 0.02], [0.315, 0.002],
+    ];
+    const cols = 20;
     const positions: number[] = [];
     const colors: number[] = [];
     const indices: number[] = [];
-    const cream = new THREE.Color(0xf7e8df);
-    const blush = new THREE.Color(0xdf8a80);
-    const color = new THREE.Color();
-    const rows = 8;
-    const cols = 4;
-    // [petals, widest radius, height, how far the tips stay open (share of the radius)]
-    const layers = [
-      [6, 0.15, 0.12, 1.12],
-      [5, 0.115, 0.17, 0.72],
-      [4, 0.075, 0.2, 0.22],
-    ] as const;
-    layers.forEach(([petals, radius, height, open], layer) => {
-      for (let k = 0; k < petals; k++) {
-        const middle = ((k + layer * 0.5) / petals) * Math.PI * 2;
-        const first = positions.length / 3;
-        for (let i = 0; i <= rows; i++) {
-          const s = i / rows;
-          // Bowl-shaped profile swelling from the stalk, then closing toward the tips.
-          const swell = Math.sin(Math.PI * Math.min(0.5, s * 0.95));
-          const close = THREE.MathUtils.smoothstep(s, 0.45, 1);
-          const r = radius * swell * (1 - close * (1 - open));
-          const span = (Math.PI / petals) * 1.25 * Math.pow(Math.max(1 - Math.pow(s, 3.2), 0), 0.7);
-          for (let j = 0; j <= cols; j++) {
-            const across = (j / cols) * 2 - 1;
-            const a = middle + across * span;
-            const cup = r * (1 - 0.07 * across * across);
-            positions.push(Math.cos(a) * cup, height * s, Math.sin(a) * cup);
-            color.copy(cream).lerp(blush, Math.pow(s, 2.4) * 0.8 + 0.12 * Math.abs(across) * s);
-            color.multiplyScalar(0.8 + 0.25 * Math.min(1, s * 1.8));
-            colors.push(color.r, color.g, color.b);
-          }
-        }
-        const row = cols + 1;
-        for (let i = 0; i < rows; i++) {
-          for (let j = 0; j < cols; j++) {
-            const a = first + i * row + j;
-            indices.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
-          }
+    profile.forEach(([y, radius], i) => {
+      const s = Math.max(0, (y - 0.085) / 0.23);
+      for (let j = 0; j <= cols; j++) {
+        const a = (j / cols) * Math.PI * 2;
+        // Five petal edges winding up the bud.
+        const fold = Math.pow(0.5 + 0.5 * Math.cos(a * 5 + s * 2.4), 6);
+        const r = radius * (1 + 0.07 * fold);
+        positions.push(Math.cos(a) * r, y, Math.sin(a) * r);
+        color.copy(cream).lerp(blush, Math.pow(s, 1.3) * 0.85).multiplyScalar(1 - 0.3 * fold);
+        color.lerp(sepal, 1 - THREE.MathUtils.smoothstep(s, 0.02, 0.3));
+        colors.push(color.r, color.g, color.b);
+        if (i > 0 && j > 0) {
+          const k = i * (cols + 1) + j;
+          const below = k - cols - 1;
+          indices.push(below - 1, k - 1, below, below, k - 1, k);
         }
       }
     });
@@ -1436,13 +1423,13 @@ export class PondFoliage implements FallingLeafHost {
   private static paintLeafCanvases(): Record<LeafKind, HTMLCanvasElement[]> {
     return {
       ginkgo: [
-        paintGinkgoLeafCanvas('#e8bc38', '#c88c1e'),
-        paintGinkgoLeafCanvas('#f3cf52', '#d49d27'),
+        paintGinkgoLeafCanvas('#c99650', '#9c6c2e'),
+        paintGinkgoLeafCanvas('#d3a662', '#aa7b3a'),
       ],
       momiji: [
-        paintMomijiLeafCanvas('#c8281c', '#7f1210'),
-        paintMomijiLeafCanvas('#df4b1f', '#a62214'),
-        paintMomijiLeafCanvas('#d97822', '#9e2e16'),
+        paintMomijiLeafCanvas('#98302e', '#601a1b'), // crimson
+        paintMomijiLeafCanvas('#c0594c', '#90302c'), // scarlet to coral
+        paintMomijiLeafCanvas('#bf7c42', '#984a26'), // amber
       ],
     };
   }
@@ -1664,9 +1651,9 @@ export class PondFoliage implements FallingLeafHost {
     ctx.closePath();
 
     const grad = ctx.createRadialGradient(cx, cy, baseR * 0.06, cx, cy, baseR);
-    grad.addColorStop(0.0, '#86b25c');
-    grad.addColorStop(0.5, '#669342');
-    grad.addColorStop(0.86, autumnBronzeHint ? '#6b7434' : '#4d7632');
+    grad.addColorStop(0.0, '#8cab68');
+    grad.addColorStop(0.5, '#6c8e4c');
+    grad.addColorStop(0.86, autumnBronzeHint ? '#6b7434' : '#4f713a');
     grad.addColorStop(1.0, autumnBronzeHint ? '#7a5432' : '#557a38');
     ctx.fillStyle = grad;
     ctx.fill();

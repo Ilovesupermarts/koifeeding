@@ -100,7 +100,7 @@ const STREAM_FRAGMENT = /* glsl */ `
 
     float streak1 = texture2D(uNoiseTex, vec2(vUv.x * 0.68, flowCoord)).g;
     float streak2 = texture2D(uNoiseTex, vec2(vUv.x * 0.70 + 0.23, fastCoord)).b;
-    float filaments = smoothstep(0.42, 0.86, streak1 * 0.58 + streak2 * 0.42);
+    float filaments = smoothstep(0.5, 0.72, streak1 * 0.58 + streak2 * 0.42);
 
     // Perturb surface normal with fine downward-racing ripples for shimmering liquid speculars.
     float dFlow = (streak2 - 0.5) * 0.42 + sin(vUv.y * 34.0 - uTime * 26.0 + vUv.x * 12.566) * 0.14;
@@ -120,8 +120,8 @@ const STREAM_FRAGMENT = /* glsl */ `
     // Fresnel glass edges + delicate internal rushing streaks (never a flat opaque white bar).
     float glassRim = pow(1.0 - ndotv, 2.35);
     float streakRibbon = filaments * (0.28 + glassRim * 0.42 + impactFoam * 0.45);
-    vec3 baseColor = mix(waterCore, skyGlass, clamp(0.16 + fresnel * 0.78, 0.0, 0.86));
-    baseColor = mix(baseColor, aeratedTint, clamp(streakRibbon + impactFoam * 0.42, 0.0, 0.82));
+    vec3 baseColor = mix(waterCore, skyGlass, clamp(0.08 + fresnel * 0.6, 0.0, 0.6));
+    baseColor = mix(baseColor, aeratedTint, clamp(filaments * 0.85 + impactFoam * 0.3, 0.0, 0.9));
 
     // Evening/night: the fountain-side wall fixture lights the plunging water column.
     float lowerGlow = smoothstep(0.20, 1.0, vUv.y);
@@ -138,8 +138,8 @@ const STREAM_FRAGMENT = /* glsl */ `
     // Translucent liquid-glass alpha: clear in the middle, crisper along Fresnel edges, streaks, and plunge.
     float entryAlpha = smoothstep(0.0, 0.14, vUv.y);
     float specAlpha = clamp((ribbonSpec + glintSpike) * 0.55, 0.0, 0.45);
-    float bodyAlpha = 0.24 + glassRim * 0.46 + streakRibbon * 0.34 + impactFoam * 0.26 + specAlpha;
-    float alpha = clamp(entryAlpha * bodyAlpha, 0.0, 0.88);
+    float bodyAlpha = 0.1 + glassRim * 0.12 + filaments * 0.42 + impactFoam * 0.16 + specAlpha;
+    float alpha = clamp(entryAlpha * bodyAlpha, 0.0, 0.62);
 
     gl_FragColor = vec4(baseColor + upLampGlow + specular, alpha);
   }
@@ -185,16 +185,16 @@ const FOAM_FRAGMENT = /* glsl */ `
     float angleTile = angle * 0.15915494; // 1 / (2*PI) -> seamless integer wrap across -PI/+PI
     // Outward radial boiling motion from the plunging water column.
     vec2 radialUv = vec2(cos(angle), sin(angle)) * (r * 0.24) - vec2(0.0, uTime * 0.04);
-    vec4 b1 = texture2D(uNoiseTex, radialUv + vec2(r * 0.72 - uTime * 0.18, angleTile));
-    vec4 b2 = texture2D(uNoiseTex, vec2(angleTile * 2.0 + sin(uTime * 1.9) * 0.03, r * 0.78 - uTime * 0.16));
+    vec4 b1 = texture2D(uNoiseTex, radialUv + vec2(r * 1.5 - uTime * 0.3, angleTile * 3.0));
+    vec4 b2 = texture2D(uNoiseTex, vec2(angleTile * 5.0 + sin(uTime * 1.9) * 0.03, r * 1.9 - uTime * 0.3));
     float boil1 = b1.g * 0.58 + b1.b * 0.42;
     float boil2 = b2.b;
 
     // Inner white-water plunge core + broken lacy outer aerated collar.
-    float core = exp(-r * r * 22.0) * (0.5 + 0.55 * boil2);
+    float core = exp(-r * r * 46.0) * (0.55 + 0.5 * boil2);
     float collarDist = abs(r - (0.31 + 0.05 * sin(uTime * 4.2 + angle * 3.0)));
-    float collar = exp(-collarDist * collarDist * 38.0) * smoothstep(0.28, 0.78, boil1 * 0.7 + boil2 * 0.45);
-    float outerLace = smoothstep(0.88, 0.24, r) * smoothstep(0.56, 0.86, boil1 * 0.65 + boil2 * 0.45) * 0.55;
+    float collar = exp(-collarDist * collarDist * 90.0) * smoothstep(0.5, 0.74, boil1 * 0.7 + boil2 * 0.45);
+    float outerLace = (1.0 - smoothstep(0.24, 0.88, r)) * smoothstep(0.62, 0.8, boil1 * 0.65 + boil2 * 0.45) * 0.5;
 
     float foamMask = clamp((core * 0.84 + collar * 0.95 + outerLace * 1.25) * uFlowIntensity, 0.0, 1.0);
     float edgeFade = smoothstep(1.0, 0.48, r);
@@ -260,6 +260,9 @@ const DROPLET_FRAGMENT = /* glsl */ `
   }
 `;
 
+/** Culm nodes along the spout, as shares of its length from the open mouth. */
+const BAMBOO_NODES = [0.24, 0.45, 0.66, 0.87];
+
 /** Merges transformed stones into one mesh with the attributes the granite shader reads. */
 class StoneMerger {
   private readonly positions: number[] = [];
@@ -276,7 +279,7 @@ class StoneMerger {
       p.fromBufferAttribute(pos, i).applyMatrix4(matrix);
       this.positions.push(p.x, p.y, p.z);
       this.occ.push(shape.occlusion[i]);
-      this.stone.push(color.r, color.g, color.b, 0.8);
+      this.stone.push(color.r, color.g, color.b, 0.55);
     }
     for (let i = 0; i < index.count; i++) this.indices.push(first + index.getX(i));
   }
@@ -301,8 +304,8 @@ class StoneMerger {
  * Rendering split (preserves PondEngine 2-pass HDR pipeline):
  * - `underwaterGroup` -> Pass 1 (`underwaterScene`): submerged wet stone footings and
  *   sun-offset pond-bed shadows (naturally refracted by the fountain's own outgoing ripples).
- * - `surfaceGroup` -> Pass 2 (`surfaceScene`): mossy river boulders, bamboo standpipe &
- *   beveled *kakehi* spout with *shuro-nawa* black palm twine, parabolic Linear HDR pouring
+ * - `surfaceGroup` -> Pass 2 (`surfaceScene`): mossy river boulders, a long bamboo
+ *   *kakehi* culm with a slant-cut mouth, parabolic Linear HDR pouring
  *   water stream, animated aerated plunge foam crown, and instanced 3D ballistic splash droplets.
  */
 export class JapaneseFountain {
@@ -482,13 +485,13 @@ export class JapaneseFountain {
     // Tuck naturally into the top-right (+X, -Z) corner; aim slightly steeper downward on narrow phones
     // so the spout and splash stay cleanly on the right side without crowding the center line.
     // The tilted view shifts tall parts toward the top of the screen: the Z insets leave room for
-    // the standpipe while the stones still run off both screen edges.
+    // the raised culm while the stones still run off both screen edges.
     const [insetX, insetZ] = isPortrait
       ? POND_CONFIG.fountain.insetPortrait
       : POND_CONFIG.fountain.insetLandscape;
     this.anchorX = bounds.topHalfWidth - insetX;
     this.anchorZ = bounds.topZ + insetZ;
-    this.yaw = isPortrait ? -0.60 : -0.78;
+    this.yaw = isPortrait ? -0.76 : -0.78;
 
     this.surfaceRoot.position.set(this.anchorX, 0, this.anchorZ);
     this.surfaceRoot.rotation.y = this.yaw;
@@ -702,11 +705,9 @@ export class JapaneseFountain {
     // Rugged boulders framing the corner bank and cradling the bamboo post:
     // [x, z, radius x, radius z, height above the water, yaw, seed].
     const boulders: readonly (readonly [number, number, number, number, number, number, number])[] = [
-      [0.02, -0.18, 0.56, 0.48, 0.46, 0.4, 11], // anchor stone behind the standpipe
-      [-0.5, -0.04, 0.46, 0.42, 0.38, 1.7, 23], // broad shoulder on the right / back bank
-      [0.5, -0.1, 0.44, 0.4, 0.35, 2.9, 37], // broad shoulder on the top / left bank
-      [-0.29, 0.34, 0.32, 0.26, 0.2, 0.9, 53], // low stones at the waterline
-      [0.32, 0.31, 0.29, 0.25, 0.18, 2.2, 67],
+      [0.13, 0.27, 0.76, 0.7, 0.44, 0.4, 11], // the great corner boulder under the spout
+      [-0.4, -0.55, 0.5, 0.45, 0.36, 1.7, 23], // behind it on the top bank
+      [0.72, -0.35, 0.46, 0.42, 0.32, 2.9, 37], // behind it on the right bank
     ];
 
     const crowns = new StoneMerger();
@@ -756,7 +757,7 @@ export class JapaneseFountain {
   }
 
   // =========================================================================
-  // Traditional Japanese Bamboo *Kakehi* Spout, Standpipe & *Shuro-Nawa* Twine
+  // Traditional Japanese Bamboo *Kakehi* Culm
   // =========================================================================
   private buildBambooKakehi(): void {
     const bambooTex = this.createBambooTexture();
@@ -774,101 +775,43 @@ export class JapaneseFountain {
       metalness: 0.02,
       side: THREE.DoubleSide,
     });
-    const twineMat = new THREE.MeshStandardMaterial({
-      color: 0x221b15,
-      roughness: 0.92,
-      metalness: 0.02,
-    });
-    this.disposableMaterials.push(bambooMat, innerMat, twineMat);
+    this.disposableMaterials.push(bambooMat, innerMat);
 
-    // 1. Vertical bamboo standpipe (*tsuka*) rising from the corner stones.
-    const postGeo = new THREE.CylinderGeometry(0.1, 0.112, 0.74, 24, 4);
-    this.disposableGeometries.push(postGeo);
-    const post = new THREE.Mesh(postGeo, bambooMat);
-    post.position.set(0, 0.38, 0.08);
-    post.renderOrder = 14;
-    this.surfaceRoot.add(post);
-
-    // Bamboo culm node rings on the vertical standpipe.
-    const postNodeGeo = new THREE.TorusGeometry(0.105, 0.014, 8, 28);
-    postNodeGeo.rotateX(Math.PI / 2);
-    this.disposableGeometries.push(postNodeGeo);
-    for (const ny of [0.26, 0.735]) {
-      const ring = new THREE.Mesh(postNodeGeo, bambooMat);
-      ring.position.set(0, ny, 0.08);
-      ring.renderOrder = 14;
-      this.surfaceRoot.add(ring);
-    }
-
-    // Subtle dark-tinted bamboo diaphragm cap on top of the vertical standpipe.
-    const capGeo = new THREE.CircleGeometry(0.092, 24);
-    capGeo.rotateX(-Math.PI / 2);
-    this.disposableGeometries.push(capGeo);
-    const cap = new THREE.Mesh(capGeo, innerMat);
-    cap.position.set(0, 0.752, 0.08);
-    cap.renderOrder = 14;
-    this.surfaceRoot.add(cap);
-
-    // 2. Angled bamboo spout (*kakehi*) extending out over the water with authentic beveled cut lip.
+    // A long stout culm lying over the corner boulder: it comes out of the greenery beyond the
+    // edge of the view and ends in a slant-cut mouth over the water.
     const spoutGroup = new THREE.Group();
-    spoutGroup.position.set(0, 0.54, 0.08);
+    spoutGroup.position.set(0, 0.6, 0.08);
     // Gentle natural downward slope (~7.5 degrees) toward local +Z.
     spoutGroup.rotation.x = 0.132;
     this.surfaceRoot.add(spoutGroup);
 
-    const spoutLen = 1.02; // runs from local z = -0.24 to +0.78 along the angled spout axis
-    const spoutOuterR = 0.1;
-    const spoutInnerR = 0.08;
+    const spoutLen = 2.2;
+    const spoutFrontZ = 0.78;
+    const spoutOuterR = 0.145;
+    const spoutInnerR = 0.118;
 
     const spoutOuterGeo = this.createBeveledBambooTubeGeometry(spoutOuterR, spoutLen, 32, 20, false);
     const spoutInnerGeo = this.createBeveledBambooTubeGeometry(spoutInnerR, spoutLen, 32, 20, true, spoutOuterR);
     this.disposableGeometries.push(spoutOuterGeo, spoutInnerGeo);
 
     const spoutOuter = new THREE.Mesh(spoutOuterGeo, bambooMat);
-    spoutOuter.position.z = 0.27;
+    spoutOuter.position.z = spoutFrontZ - spoutLen / 2;
     spoutOuter.renderOrder = 14;
     spoutGroup.add(spoutOuter);
 
     const spoutInner = new THREE.Mesh(spoutInnerGeo, innerMat);
-    spoutInner.position.z = 0.27;
+    spoutInner.position.z = spoutFrontZ - spoutLen / 2;
     spoutInner.renderOrder = 14;
     spoutGroup.add(spoutInner);
 
     // Sculpted bamboo culm knuckles (*fushi*) along the spout length.
-    const spoutNodeGeo = new THREE.TorusGeometry(spoutOuterR + 0.002, 0.012, 8, 30);
+    const spoutNodeGeo = new THREE.TorusGeometry(spoutOuterR + 0.001, 0.013, 8, 36);
     this.disposableGeometries.push(spoutNodeGeo);
-    for (const nz of [-0.17, 0.26]) {
+    for (const nz of BAMBOO_NODES.map((share) => spoutFrontZ - share * spoutLen)) {
       const node = new THREE.Mesh(spoutNodeGeo, bambooMat);
       node.position.z = nz;
       node.renderOrder = 14;
       spoutGroup.add(node);
-    }
-
-    // Back bamboo end-plug cap.
-    const backCapGeo = new THREE.CircleGeometry(spoutOuterR * 0.96, 16);
-    backCapGeo.rotateY(Math.PI);
-    this.disposableGeometries.push(backCapGeo);
-    const backCap = new THREE.Mesh(backCapGeo, innerMat);
-    backCap.position.z = -0.24;
-    backCap.renderOrder = 14;
-    spoutGroup.add(backCap);
-
-    // 3. Authentic dark palm-fiber twine (*shuro-nawa*) cross-lashing binding spout to standpipe.
-    const twineGeo = new THREE.TorusGeometry(0.137, 0.015, 7, 28);
-    this.disposableGeometries.push(twineGeo);
-    const lashConfigs = [
-      { rx: 0.72, ry: 0.58, rz: 0.15, dy: 0.008 },
-      { rx: 0.72, ry: -0.58, rz: -0.15, dy: -0.008 },
-      { rx: 0.88, ry: 0.52, rz: 0.1, dy: -0.018 },
-      { rx: 0.88, ry: -0.52, rz: -0.1, dy: 0.018 },
-      { rx: Math.PI / 2, ry: 0, rz: 0, dy: -0.045 },
-    ];
-    for (const lc of lashConfigs) {
-      const coil = new THREE.Mesh(twineGeo, twineMat);
-      coil.position.set(0, 0.535 + lc.dy * 1.5, 0.08);
-      coil.rotation.set(lc.rx, lc.ry, lc.rz);
-      coil.renderOrder = 14;
-      this.surfaceRoot.add(coil);
     }
   }
 
@@ -1018,7 +961,7 @@ export class JapaneseFountain {
     this.surfaceRoot.add(streamMesh);
 
     // Animated plunge foam crown & aerated splash collar at y = 0.016 right where the jet hits water.
-    const foamGeo = new THREE.PlaneGeometry(0.72, 0.78);
+    const foamGeo = new THREE.PlaneGeometry(1.0, 1.06);
     foamGeo.rotateX(-Math.PI / 2);
     this.disposableGeometries.push(foamGeo);
 
@@ -1280,7 +1223,8 @@ export class JapaneseFountain {
         positions.push(cosT * radius, sinT * radius, z);
         const sign = flipNormals ? -1 : 1;
         normals.push(cosT * sign, sinT * sign, 0);
-        uvs.push(u, (z + halfLen) / length);
+        // The hollow is shaded by its depth behind the slanted cut, not along the culm.
+        uvs.push(u, flipNormals ? 1 - (maxZ - z) / length : (z + halfLen) / length);
       }
     }
 
@@ -1305,8 +1249,8 @@ export class JapaneseFountain {
       for (let j = 0; j <= radialSegs; j++) {
         const theta = (j / radialSegs) * Math.PI * 2;
         const sinT = Math.sin(theta);
-        const z = halfLen - (sinT * 0.5 + 0.5) * 0.42 + 0.001;
-        for (const r of [radius, rimRadius]) {
+        const z = halfLen - (sinT * 0.5 + 0.5) * 0.42 + 0.005;
+        for (const r of [radius - 0.004, rimRadius + 0.003]) {
           positions.push(Math.cos(theta) * r, sinT * r, z);
           normals.push(0, 0.88, 0.47);
           uvs.push(j / radialSegs, 0.97);
@@ -1374,7 +1318,7 @@ export class JapaneseFountain {
     }
 
     // Authentic bamboo culm node bands (pale chalky ring + crisp dark crease).
-    for (const ny of [0.22, 0.54, 0.80]) {
+    for (const ny of BAMBOO_NODES) {
       const y = ny * h;
       ctx.fillStyle = 'rgba(224, 222, 172, 0.55)';
       ctx.fillRect(0, y - 6, w, 5);
@@ -1401,8 +1345,12 @@ export class JapaneseFountain {
     const ctx = canvas.getContext('2d')!;
 
     const grad = ctx.createLinearGradient(0, 0, 0, size);
-    grad.addColorStop(0.0, '#d9c89a');
-    grad.addColorStop(1.0, '#b69e6a'); // deeper inside the hollow
+    // Pale where the cut catches the sun, sinking into brown shade inside the culm.
+    grad.addColorStop(0.0, '#dccb9c');
+    grad.addColorStop(0.035, '#c4ab76');
+    grad.addColorStop(0.09, '#86693c');
+    grad.addColorStop(0.18, '#33240f');
+    grad.addColorStop(1.0, '#1d1408');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 

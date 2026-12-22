@@ -12,7 +12,7 @@ import {
 import { LeafFlight, type LeafBreeze } from './leafFlight';
 import {
   BOKEH_LEAF_INSET,
-  BOKEH_SIZE,
+  BOKEH_BLUR_UNIT,
   CANOPY_LIGHT_GLSL,
   LEAF_UNDERSIDE_GLSL,
   type CanopyLightUniforms,
@@ -511,7 +511,7 @@ export class FallingLeaves {
     leaf.shedY = shed.position.y;
     const baked = branches.blurRadiusPx[shed.position.y < branches.blurTierSplitY ? 0 : 1];
     leaf.blurCarry =
-      (baked / (BOKEH_SIZE * BOKEH_LEAF_INSET)) * LEAF_PLANE_SIZE * leaf.scale -
+      (baked / (BOKEH_BLUR_UNIT * BOKEH_LEAF_INSET)) * LEAF_PLANE_SIZE * leaf.scale -
       this.lensBlurAt(shed.position.y);
 
     // Upper boughs feed the far and middle water, lower boughs the middle and near water.

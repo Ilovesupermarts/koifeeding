@@ -24,7 +24,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Approved** (2026-12-22, D10–D12 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 4** | **Phase 4A: Option 2 Visual Art-Direction Revamp + Phase 4B: Smoked-Glass HUD (Audio + Settings; no pause) + Phase 4C: Visual Alignment Pass (Linear-HDR Koi Shadows, Diagonal Branch Placement & Graded DoF, Crystal Fountain Stream, Prominent Boulders, Dappled Caustics, Subtle Lotus Buds)** | **Phase 4B Approved; Phase 4C ACTIVE — Implement Now** (2026-12-22, D13–D15 in `docs/DIRECTOR_CHANNEL.md`) |
+| **Phase 4** | **Phase 4A: Option 2 Visual Art-Direction Revamp + Phase 4B: Smoked-Glass HUD (Audio + Settings; no pause) + Phase 4C: Visual Alignment Pass (Linear-HDR Koi Shadows, Diagonal Branch Placement & Graded DoF, Crystal Fountain Stream, Prominent Boulders, Dappled Caustics, Subtle Lotus Buds)** | **Phase 4B Approved; Phase 4C Implemented — Awaiting Director Review** (2026-12-22, D13–D18 in `docs/DIRECTOR_CHANNEL.md`) |
 
 ---
 
@@ -625,7 +625,7 @@ Before stopping for Director + User review, Claude Code must verify and report i
 
 ## Phase 4 Specification — Option 2 Visual Art-Direction Revamp (4A) + Smoked-Glass Minimal HUD (4B)
 
-> **Status: Phase 4B (HUD) APPROVED; Phase 4A REQUIRES VISUAL ALIGNMENT → Phase 4C ACTIVE — IMPLEMENT NOW (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D13–D15) and the [Phase 4C Specification](#phase-4c-specification--visual-alignment-pass-side-by-side-against-docsreviewoption2-referencejpg) below, comparing side-by-side against [docs/review/option2-reference.jpg](./review/option2-reference.jpg).
+> **Status: Phase 4B (HUD) APPROVED; Phase 4A continued in Phase 4C, which is implemented and awaits Director review (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D13–D15) and the [Phase 4C Specification](#phase-4c-specification--visual-alignment-pass-side-by-side-against-docsreviewoption2-referencejpg) below, comparing side-by-side against [docs/review/option2-reference.jpg](./review/option2-reference.jpg).
 >
 > **Differences from the spec below:**
 > - *Fountain stones:* they wear the shoreline boulders' shader (`attachStoneMaterial()`), merged into one mesh, instead of a repainted `createMossyGraniteTexture()`: same granite, moss, wet rim and night wash, and fewer draw calls.
@@ -771,7 +771,15 @@ Before stopping for final Director + User review, Claude Code must verify and re
 
 ## Phase 4C Specification — Visual Alignment Pass (Side-by-Side Against `docs/review/option2-reference.jpg`)
 
-> **Status: ACTIVE — Implement Now.**
+> **Status: IMPLEMENTED — Awaiting Director Review (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D16–D18). Differences from the spec:
+> - **Shadows:** the linear colour was only one cause. The noon sky sheen on the water, soft edges and the view angle hid them too, so `WaterSurface` sheen is lower under a clear high sun and shadows follow the line of sight. Opacity is `clamp(0.92 − 0.05 h, 0.62, 0.86)`, a little above the spec's `0.50–0.80`.
+> - **Leaves:** the spec's larger leaves (`0.58–0.84`) covered 16–23 % of the screen width each and merged into blobs. In the reference they are about 11 %, so there are more, smaller ones: 152 at `0.36–0.58`.
+> - **Reach:** `portraitReachFrac` is `0.5`, not `0.44`: that limit includes storm sway, and calm leaf tips would have stopped near 32 %.
+> - **Twigs:** `woodBlurScale 0.15` instead of `0.35`, so they stay thin and dark.
+> - **Fountain:** the standpipe is removed rather than hidden, and three big stones replace five.
+> - **Lily pads:** about `0.6×` instead of `0.8×`, close to the reference; the single pad on the right joined the top cluster.
+> - **Extra:** brighter and greener daytime floor, thinner water plants, more ferns behind the culm, and height-skewed moss noise (no streaks on boulder flanks).
+> - **Pause button:** the reference shows one, but it stays out, as the User decided.
 > **Reference image in repo:** Open and compare **[docs/review/option2-reference.jpg](./review/option2-reference.jpg)** directly side-by-side against your `12:45 Clear` portrait render!
 > **Keep intact:** Phase 4B HUD (`phase4-hud.jpg`, already approved), draw call count (`≤ 128`), night koi-show balance (koi brightest), D11 storm haze, D6 rotation, D9 landscape landings, and zero `hash21`.
 

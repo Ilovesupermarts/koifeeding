@@ -31,41 +31,39 @@ export function paintGinkgoLeafCanvas(lightGold: string, deepGold: string): HTML
   ctx.quadraticCurveTo(cx - 5, size * 0.83, cx, baseY);
   ctx.stroke();
 
-  // True broad wedge-fan ginkgo blade (~135° fan arc with gentle wavy scalloped edge & subtle cleft).
+  // Fan-shaped blade: concave sides sweeping out of the stem, a wavy margin and a central cleft.
   ctx.save();
+  const fanRadius = size * 0.5;
+  const halfAngle = 1.06;
+  const rim = (t: number): readonly [number, number] => {
+    const a = -Math.PI * 0.5 + (t * 2 - 1) * halfAngle;
+    const cleft = Math.exp(-(((t - 0.5) / 0.035) ** 2)) * 0.34;
+    const wave = Math.sin(t * Math.PI * 9 + 0.6) * 0.022 + Math.sin(t * Math.PI * 21) * 0.012;
+    // The outer corners are rounded off.
+    const corner = 0.13 * Math.pow(Math.abs(t * 2 - 1), 5);
+    const r = fanRadius * (0.98 - cleft + wave - corner);
+    return [cx + Math.cos(a) * r, baseY + Math.sin(a) * r];
+  };
+  const left = rim(0);
   ctx.beginPath();
   ctx.moveTo(cx, baseY);
-
-  const fanRadius = size * 0.49;
-  const leftAngle = -Math.PI * 0.5 - 1.08;
-  const rightAngle = -Math.PI * 0.5 + 1.08;
-  const arcSteps = 44;
-
-  for (let i = 0; i <= arcSteps; i++) {
-    const t = i / arcSteps;
-    const a = leftAngle + t * (rightAngle - leftAngle);
-    // Natural scalloped margin + shallow authentic central cleft around t = 0.5.
-    const cleft = Math.exp(-Math.pow((t - 0.5) / 0.055, 2)) * 0.24;
-    const scallop = Math.sin(t * Math.PI * 11) * 0.018 + Math.sin(t * Math.PI * 5) * 0.016;
-    const r = fanRadius * (1.0 - cleft + scallop);
-    const px = cx + Math.cos(a) * r;
-    const py = baseY + Math.sin(a) * r;
-    ctx.lineTo(px, py);
-  }
+  ctx.quadraticCurveTo(cx - fanRadius * 0.3, baseY - fanRadius * 0.38, left[0], left[1]);
+  for (let i = 1; i <= 60; i++) ctx.lineTo(...rim(i / 60));
+  ctx.quadraticCurveTo(cx + fanRadius * 0.3, baseY - fanRadius * 0.38, cx, baseY);
   ctx.closePath();
 
   const grad = ctx.createRadialGradient(cx, baseY, 10, cx, baseY - fanRadius * 0.55, fanRadius);
-  grad.addColorStop(0.0, '#9e7d22'); // Hints of olive-amber near stem base
+  grad.addColorStop(0.0, '#94792e'); // Hints of olive-amber near stem base
   grad.addColorStop(0.28, deepGold);
   grad.addColorStop(0.75, lightGold);
-  grad.addColorStop(1.0, '#d89b24'); // Slightly browned crispy autumn outer rim
+  grad.addColorStop(1.0, '#c39038'); // Slightly browned crispy autumn outer rim
   ctx.fillStyle = grad;
   ctx.fill();
 
   // Fine parallel dichotomous veins radiating across the pleated fan.
   ctx.clip();
-  ctx.strokeStyle = 'rgba(130, 82, 14, 0.28)';
-  ctx.lineWidth = 1.1;
+  ctx.strokeStyle = 'rgba(120, 74, 20, 0.34)';
+  ctx.lineWidth = 1.2;
   for (let i = -14; i <= 14; i++) {
     const a = -Math.PI * 0.5 + i * 0.078;
     ctx.beginPath();
@@ -73,13 +71,6 @@ export function paintGinkgoLeafCanvas(lightGold: string, deepGold: string): HTML
     ctx.lineTo(cx + Math.cos(a) * fanRadius * 1.1, baseY + Math.sin(a) * fanRadius * 1.1);
     ctx.stroke();
   }
-
-  // Subtle organic amber-brown autumn spots near outer rim.
-  ctx.fillStyle = 'rgba(130, 68, 16, 0.24)';
-  ctx.beginPath();
-  ctx.arc(cx - 42, baseY - 82, 10, 0, Math.PI * 2);
-  ctx.arc(cx + 50, baseY - 76, 8, 0, Math.PI * 2);
-  ctx.fill();
   ctx.restore();
 
   return canvas;
@@ -119,8 +110,8 @@ export function paintMomijiLeafCanvas(brightRed: string, deepRed: string): HTMLC
   const grad = ctx.createRadialGradient(cx, cy, 8, cx, cy - 22, size * 0.49);
   grad.addColorStop(0.0, deepRed);
   grad.addColorStop(0.55, brightRed);
-  grad.addColorStop(0.92, '#d84f22');
-  grad.addColorStop(1.0, '#852012');
+  grad.addColorStop(0.92, '#c4532e');
+  grad.addColorStop(1.0, '#7c2418');
 
   ctx.fillStyle = grad;
   for (const lobe of lobes) {
@@ -274,8 +265,12 @@ export function addLeafUnderside(material: THREE.MeshStandardMaterial): void {
 
 /** Share of a bokeh texture's side taken by the leaf; the rest is room for its blur. */
 export const BOKEH_LEAF_INSET = 0.76;
-/** Side of the bokeh and canopy-shadow textures (texels); blur radii are measured in these. */
-export const BOKEH_SIZE = 128;
+/** Blur radii are measured in pixels of a leaf texture this wide. */
+export const BOKEH_BLUR_UNIT = 128;
+/** Side of the bokeh leaves (texels): nearly sharp leaves are seen close up. */
+const BOKEH_SIZE = 256;
+/** Side of the canopy-shadow cluster texture (texels). */
+const CLUSTER_SIZE = 128;
 
 const SRGB_TO_LINEAR = new Float32Array(256);
 for (let i = 0; i < 256; i++) {
@@ -366,10 +361,10 @@ function discBlur(canvas: HTMLCanvasElement, radius: number): Uint8Array {
   return out;
 }
 
-function createBokehCanvas(): CanvasRenderingContext2D {
+function createBokehCanvas(size: number): CanvasRenderingContext2D {
   const canvas = document.createElement('canvas');
-  canvas.width = BOKEH_SIZE;
-  canvas.height = BOKEH_SIZE;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
   ctx.imageSmoothingQuality = 'high';
   return ctx;
@@ -396,14 +391,14 @@ export function createBokehLeafTexture(
 ): THREE.DataArrayTexture {
   const layerBytes = BOKEH_SIZE * BOKEH_SIZE * 4;
   const data = new Uint8Array(layerBytes * leaves.length * blurRadiiPx.length);
-  const ctx = createBokehCanvas();
+  const ctx = createBokehCanvas(BOKEH_SIZE);
   const side = BOKEH_SIZE * BOKEH_LEAF_INSET;
   const inset = (BOKEH_SIZE - side) / 2;
   leaves.forEach((leaf, i) => {
     ctx.clearRect(0, 0, BOKEH_SIZE, BOKEH_SIZE);
     ctx.drawImage(leaf, inset, inset, side, side);
     blurRadiiPx.forEach((radius, tier) => {
-      data.set(discBlur(ctx.canvas, radius), (tier * leaves.length + i) * layerBytes);
+      data.set(discBlur(ctx.canvas, (radius * BOKEH_SIZE) / BOKEH_BLUR_UNIT), (tier * leaves.length + i) * layerBytes);
     });
   });
   const tex = new THREE.DataArrayTexture(
@@ -421,8 +416,8 @@ export function createCanopyShadowClusterTexture(
   leaves: readonly HTMLCanvasElement[],
   blurRadiusPx: number,
 ): THREE.DataTexture {
-  const ctx = createBokehCanvas();
-  const S = BOKEH_SIZE;
+  const ctx = createBokehCanvas(CLUSTER_SIZE);
+  const S = CLUSTER_SIZE;
   // Leaf stems meet the twig; each entry: position along & beside the twig, turn, size.
   const stamps = [
     [0.3, -0.13, -1.0, 0.36],

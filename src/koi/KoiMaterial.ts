@@ -328,7 +328,7 @@ const KOI_FRAGMENT = /* glsl */ `
     //    - Deep koi read as graceful, sunlit-tinted silhouettes while remaining clear and inviting
     //    - Shallow/surface koi burst into rich, jewel-like Nishikigoi patterns!
     vec3 spectralTransmit = exp(-depth * vec3(0.42, 0.20, 0.16));
-    float turbidity = clamp(1.0 - exp(-depth * 0.54), 0.0, 0.56);
+    float turbidity = clamp(1.0 - exp(-depth * 0.36), 0.0, 0.44);
     vec3 waterVeil = mix(
       uWaterShallowColor * 0.94,
       uWaterDeepColor * 0.90,
@@ -379,18 +379,23 @@ const SHADOW_VERTEX = /* glsl */ `
     vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), forward));
     float heightAboveBed = max(0.08, spineCenter.y - uBedY);
 
-    // Shadows separate noticeably sideways and expand softer as a koi rises toward the surface!
-    float spread = uScale * (0.94 + heightAboveBed * 0.22);
+    // The floor lies further from the viewer than the fish, which would pull shadows toward the
+    // middle of the view and hide them behind fish near the edges. Following the line of sight
+    // most of the way keeps every shadow on the side away from the sun.
+    float sightline = (cameraPosition.y - uBedY) / max(cameraPosition.y - spineCenter.y, 0.1);
+    float follow = mix(1.0, sightline, 0.85);
+    float spread = uScale * (0.96 + heightAboveBed * 0.05) * follow;
+    vec2 beside = cameraPosition.xz + (spineCenter.xz - cameraPosition.xz) * follow;
     vec3 bedPos = vec3(
-      spineCenter.x + uSunOffset.x * heightAboveBed * 0.46,
-      uBedY + 0.055,
-      spineCenter.z + uSunOffset.y * heightAboveBed * 0.46
+      beside.x + uSunOffset.x * heightAboveBed * 0.46,
+      uBedY + 0.085,
+      beside.y + uSunOffset.y * heightAboveBed * 0.46
     );
     bedPos += right * (position.x * spread);
     // Lie on the gently rolling floor (same as bedUndulation() in PondHabitat.ts), never under it.
     bedPos.y += sin(bedPos.x * 0.48) * cos(bedPos.z * 0.42) * 0.14 + sin(bedPos.x * 1.1 + bedPos.z * 0.9) * 0.04;
 
-    vOpacity = clamp(0.72 - heightAboveBed * 0.11, 0.34, 0.68) * uShadowStrength;
+    vOpacity = clamp(0.92 - heightAboveBed * 0.05, 0.62, 0.86) * uShadowStrength;
     vSoftness = clamp(0.18 + heightAboveBed * 0.22, 0.18, 0.72);
 
     gl_Position = projectionMatrix * viewMatrix * vec4(bedPos, 1.0);
@@ -406,11 +411,12 @@ const SHADOW_FRAGMENT = /* glsl */ `
 
   void main() {
     float across = abs(vUv.x - 0.5) * 2.0;
-    float edgeSoft = smoothstep(1.0, max(0.05, 0.45 - vSoftness * 0.45), across);
-    float tipSoft = smoothstep(0.0, 0.10, vUv.y) * smoothstep(1.0, 0.80, vUv.y);
+    float edgeSoft = 1.0 - smoothstep(max(0.24, 0.92 - vSoftness * 0.3), 1.0, across);
+    float tipSoft = smoothstep(0.0, 0.05, vUv.y) * (1.0 - smoothstep(0.86, 1.0, vUv.y));
     float alpha = edgeSoft * tipSoft * vOpacity;
     if (alpha < 0.01) discard;
-    gl_FragColor = vec4(0.014, 0.042, 0.046, alpha);
+    // Near black in linear light: the old slate tone was as bright as the floor it should darken.
+    gl_FragColor = vec4(0.0006, 0.0020, 0.0022, alpha);
   }
 `;
 
@@ -480,6 +486,8 @@ export function createKoiShadowMaterial(
     },
     transparent: true,
     depthWrite: false,
+    // Falls over stones and plants as well as the floor (the koi themselves are drawn later).
+    depthTest: false,
     side: THREE.DoubleSide,
   });
 }

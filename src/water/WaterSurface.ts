@@ -257,6 +257,14 @@ const WATER_FRAGMENT = /* glsl */ `
     vec3 canopyTint = mix(uCanopyReflectColor, uSunColor * 0.48, envSample.g * 0.42 * (1.0 - uCloudCover * 0.72));
     vec3 envColor = mix(canopyTint, skyTint, skyOpen);
 
+    // The boughs over the left bank mirrored in the water: broken dark foliage, rocking with the
+    // ripples. It hides some of the pond below, as a dark reflection does.
+    float leftBank = 1.0 - smoothstep(0.02, 0.34, screenUv.x + (edgeNoise - 0.5) * 0.3);
+    float leaves = texture2D(uNoiseTex, vWorldPos.xz * 0.36 + reflectDir.xz * 0.5).g;
+    float mirroredBough = leftBank * smoothstep(0.34, 0.62, leaves) * uDirectLightStrength * (1.0 - uCloudCover * 0.5);
+    underwater *= mix(vec3(1.0), vec3(0.55, 0.62, 0.60), mirroredBough);
+    envColor = mix(envColor, uCanopyReflectColor * 0.35, mirroredBough);
+
     // Distant thunderstorm sheet-lightning briefly illuminates the reflected sky dome.
     vec3 lightningTint = vec3(0.76, 0.86, 1.08);
     envColor += lightningTint * uLightningFlash * (0.55 + 0.85 * skyOpen);
@@ -265,7 +273,11 @@ const WATER_FRAGMENT = /* glsl */ `
     // only a faint extra sky sheen rides on ripple walls (a strong boost paints rings as white tubes).
     float rippleMirrorBoost = smoothstep(0.03, 0.40, rippleSlope) * 0.16
                             + smoothstep(0.020, 0.14, totalSlope) * 0.05;
-    float reflFactor = clamp((0.055 + fresnel * 1.40 + rippleMirrorBoost) * uReflectionStrength, 0.0, 0.48);
+    // Under a high sun the sky sheen on calm water fades: it lay like milk over the floor and hid
+    // the koi shadows.
+    float highSun = smoothstep(${f(WG.highSunStart)}, ${f(WG.highSunFull)}, sunDir.y);
+    float calmSheen = mix(0.055 + fresnel * 1.40, ${f(WG.highSunCalmSheen)}, highSun * uDirectLightStrength * (1.0 - uCloudCover));
+    float reflFactor = clamp((max(calmSheen, 0.0) + rippleMirrorBoost) * uReflectionStrength, 0.0, 0.48);
 
     // 4. Translucent subsurface water scatter (luminous jade/aqua glow inside backlit ripple crests).
     float cloudMask = cloudLightMask(vWorldPos.xz);
@@ -309,8 +321,6 @@ const WATER_FRAGMENT = /* glsl */ `
 
     // Near noon the sun stands almost behind the viewer and every gentle swell mirrors it: hold
     // the broad glare below the bloom threshold so only ripple crests sparkle.
-    float highSun = smoothstep(${f(WG.highSunStart)}, ${f(WG.highSunFull)}, sunDir.y);
-
     float specRough = uGlareRoughness;
     float softRough = clamp(uGlareRoughness * 2.6, 0.14, 0.42);
     float ggxRippleRibbon = ggxDistribution(ndothMicro, specRough) * ${f(WG.ribbonGain)};

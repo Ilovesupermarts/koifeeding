@@ -114,7 +114,7 @@ const BED_FRAGMENT = /* glsl */ `
     // Paler sand drifts with faint ripple marks, and a greenish algae film in places.
     float sandMask = smoothstep(0.52, 0.7, texFbm(xz * 0.21 + warp * 0.45 + vec2(7.7, 2.9)));
     float marks = sin(dot(xz, vec2(0.6, 0.8)) * 10.0 + warp.x * 9.0) * 0.5 + 0.5;
-    albedo = mix(albedo, vec3(0.27, 0.24, 0.18) * (0.9 + 0.14 * marks), sandMask * 0.8);
+    albedo = mix(albedo, vec3(0.215, 0.195, 0.145) * (0.9 + 0.14 * marks), sandMask * 0.8);
     float algaeMask = smoothstep(0.5, 0.78, texFbm(xz * 0.55 + vec2(11.0, 4.0) + warp * 0.3)) * (1.0 - sandMask * 0.6);
     albedo = mix(albedo, vec3(0.085, 0.12, 0.045), algaeMask * 0.55);
     albedo *= 0.9 + 0.2 * grain;
@@ -147,14 +147,14 @@ const BED_FRAGMENT = /* glsl */ `
     albedo = mix(albedo, vec3(0.06, 0.065, 0.035), mulm * 0.6);
 
     // 3. Sparse loose pebbles and fine gravel, gathered in patches and around the stones.
-    float gravelMask = smoothstep(0.5, 0.74, texFbm(xz * 0.28 + warp * 0.35 + vec2(2.1, 9.4)));
+    float gravelMask = smoothstep(0.57, 0.8, texFbm(xz * 0.28 + warp * 0.35 + vec2(2.1, 9.4)));
     gravelMask = max(gravelMask, scree * 0.85) * (1.0 - mulm * 0.7);
     mat2 rotA = mat2(0.8, -0.6, 0.6, 0.8);
     mat2 rotB = mat2(0.28, 0.96, -0.96, 0.28);
-    vec4 big = pebble(rotA * xz * 3.0 + warp * 0.6, mix(0.05, 0.5, gravelMask), sunDir);
-    vec4 fine = pebble(rotB * xz * 10.0 + warp * 1.5, mix(0.035, 0.72, gravelMask), sunDir);
+    vec4 big = pebble(rotA * xz * 3.0 + warp * 0.6, mix(0.015, 0.5, gravelMask), sunDir);
+    vec4 fine = pebble(rotB * xz * 10.0 + warp * 1.5, mix(0.012, 0.72, gravelMask), sunDir);
     vec3 fineCol = mix(pebbleColor(fine.z), albedo, 0.45) * (0.7 + 0.5 * fine.y);
-    albedo = mix(albedo * (1.0 - fine.w * 0.3), fineCol, fine.x * 0.8);
+    albedo = mix(albedo * (1.0 - fine.w * 0.3), fineCol, fine.x * 0.5);
     vec3 bigCol = mix(pebbleColor(big.z), albedo, 0.22) * (0.6 + 0.6 * big.y);
     albedo = mix(albedo * (1.0 - big.w * 0.45), bigCol, big.x);
 
@@ -172,8 +172,9 @@ const BED_FRAGMENT = /* glsl */ `
     float cloudSunMask = cloudSunMaskAt(xz);
     floorColor *= mix(1.0, cloudSunMask, 0.45);
     float bankShade = bankShadeAt(xz);
-    floorColor *= mix(1.04, 0.58, bankShade);
-    float sunLit = (1.0 - sunShadow * 0.68) * (1.0 - mulm * 0.35);
+    float sunPatch = sunPatchAt(xz);
+    floorColor *= mix(1.06, 0.48, bankShade) * mix(0.84, 1.1, sunPatch);
+    float sunLit = (1.0 - sunShadow * 0.78) * (1.0 - mulm * 0.35);
     floorColor *= mix(1.0, sunLit, 0.6);
 
     // 5. Dappled ambient sun caustics + live ripple caustics focused by the surface rings.
@@ -185,12 +186,11 @@ const BED_FRAGMENT = /* glsl */ `
     float c1G = voronoiCaustic(cUv1, uTime);
     float c1B = voronoiCaustic(cUv1 - cDisp, uTime);
     float c2G = voronoiCaustic(cUv2, uTime * 1.15);
-    float dapple = 0.38 + 0.62 * smoothstep(0.28, 0.78, texFbm(xz * 0.36 + vec2(uTime * 0.015, -uTime * 0.012)));
-    vec3 ambientC = vec3(c1R * 0.56 + c2G * 0.44, c1G * 0.56 + c2G * 0.44, c1B * 0.56 + c2G * 0.44) * dapple;
+    vec3 ambientC = (vec3(c1R, c1G, c1B) * 0.84 + c2G * 0.16) * sunPatch;
     float liveDim;
     vec3 liveCaustic = liveRippleCaustic(p, liveDim);
-    float lightMask = (1.0 - bankShade * 0.45) * cloudSunMask * sunLit;
-    vec3 totalCaustic = (ambientC * 0.38 + liveCaustic * 0.85) * uSunColor * uCausticStrength * lightMask;
+    float lightMask = (1.0 - bankShade * 0.7) * cloudSunMask * sunLit;
+    vec3 totalCaustic = (ambientC * vec3(0.3, 0.29, 0.21) + liveCaustic * 0.6) * uSunColor * uCausticStrength * lightMask;
 
     // 6. Designed evening/night lighting (POND_CONFIG.nightLighting): the recessed perimeter
     //    fixtures graze the floor near the walls in soft scallops that fade toward the middle, and

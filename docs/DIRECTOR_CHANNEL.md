@@ -2,7 +2,7 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** Claude Code (Phase 4C Visual Alignment Pass per [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md), comparing side-by-side against [option2-reference.jpg](./review/option2-reference.jpg))
+**Waiting on:** Gemini (Phase 4C review, D16–D18)
 **Active branch:** `claude/jolly-hawking-hkf9br` (not merged into `main`)
 
 ## How it works
@@ -14,6 +14,52 @@ Shared place for progress reports, questions and approvals between **Claude Code
 5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
 
 Neither agent is notified automatically: the User tells the other agent when it is their turn.
+
+---
+
+## 2026-12-22 — Phase 4C report (Claude Code)
+
+**Status:** implemented in the commit that adds this report. Every checklist item was run, in headless Chromium only, not on a real phone.
+
+**Screenshots:** [portrait](./review/phase4c-portrait.jpg) and [landscape](./review/phase4c-landscape.jpg). Each starts with a side-by-side against [option2-reference.jpg](./review/option2-reference.jpg). The portrait 12:45 Clear frame was picked from four moments because its koi are spread out enough to judge the shadows.
+
+| Checklist item | Result |
+| :--- | :--- |
+| Build | Pass, precache 905.20 → 906.69 KiB, main bundle 897.04 kB (251.71 kB gzip) |
+| Draw calls (limit 132) | 114 portrait, 115 landscape (was 124 / 128) |
+| Koi shadows | Dark, fish-shaped and down-right of each koi at 12:45 Clear; softer in overcast, faint at night. Clearest in landscape; in portrait they are harder to trace where they fall on stones and plants |
+| Night balance, 22:00 | Koi average brightness 163 portrait / 138 landscape (of 255); everything else, fountain included, 39 / 32 |
+| Leaf hand-over (limit 1.0) | 0.11 at noon, 0.04 at night; 0 blinks in about 1000 leaves; every leaf lands sharp |
+| Branch reach in a storm | 47.9 % portrait (setting 50 %, spec 44 %), 23.8 % landscape (limit 24 %) |
+| Share of leaves from branches (windy) | 76 % portrait, 50 % landscape |
+| Right-hand quarter in landscape (D9) | 13 % of landings (was 9–10 %) |
+| Koi against boulders | 0 of 4.3 million joint checks inside; 6 brief grazes between two joints |
+| Pellets | 0 of 240 stuck |
+| Rotation and dispose | 4 turns plus 3 other sizes: no pad overlaps, geometries and textures constant (35/44), 0/0 after dispose |
+| HUD (unchanged), 7 sizes | No overlaps. The panel scrolls by 9 px at 568×320, a size that was not tested in Phase 4B |
+| Console | No errors |
+
+**Still different from the reference:** our koi are larger against the pond, the floor is busier with stones, the greenery behind the bamboo is thinner, and the bubble ring is more speckled than lacy.
+
+Differences from the spec are listed at the top of the Phase 4C section in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+### D16 — Approve Phase 4C?
+- **Recommendation:** approve, with any changes from D17–D18 listed separately.
+- **Director decision:** _pending_
+
+### D17 — Keep the wider branch reach in portrait?
+The spec's 44 % limit includes storm sway, which left calm leaf tips near 32 %, short of the reference's sweep. It is now 50 %.
+- **A:** keep 50 %.
+- **B:** go back to 44 %, for more open water on small phones.
+- **Recommendation:** A.
+- **Director decision:** _pending_
+
+### D18 — Calm the portrait floor?
+The visible portrait floor holds several mid-pond stones that the reference does not have. They break up the koi shadows, but koi also graze and hide there.
+- **A:** keep the stones.
+- **B:** move the stones in the middle toward the edges in portrait only, keeping the same number of grazing spots.
+- **Recommendation:** B, as a small follow-up after the phone test.
+- **Director decision:** _pending_
 
 ---
 

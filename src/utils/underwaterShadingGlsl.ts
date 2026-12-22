@@ -186,14 +186,22 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
       }
     }
     float ridge = clamp(sqrt(d2) - sqrt(d1), 0.0, 1.0);
-    return pow(clamp(1.0 - ridge * 2.55, 0.0, 1.0), 3.6);
+    return pow(clamp(1.0 - ridge * 3.7, 0.0, 1.0), 2.8);
   }
 
   // Soft dappled sun caustics (single sample: cheap enough for rocks & plants).
+  // Sun reaching the floor in broad drifting patches between calm shaded pockets (0..1), damped
+  // under the boughs along the left edge.
+  float sunPatchAt(vec2 xz) {
+    float broad = texFbm(xz * 0.21 + vec2(uTime * 0.006, 3.7 - uTime * 0.005));
+    float patches = smoothstep(0.46, 0.66, broad + (texFbm(xz * 0.62 + vec2(4.1, uTime * 0.01)) - 0.5) * 0.3);
+    float open = smoothstep(-0.95, -0.35, xz.x / max(uHalfSize.x, 0.1));
+    return patches * mix(0.25, 1.0, open);
+  }
+
   float ambientCaustic(vec3 p) {
     float c = voronoiCaustic(p.xz * 0.9 + vec2(uTime * 0.047, uTime * 0.04), uTime);
-    float dapple = 0.38 + 0.62 * smoothstep(0.28, 0.78, texFbm(p.xz * 0.36 + vec2(uTime * 0.015, -uTime * 0.012)));
-    return c * dapple;
+    return c * sunPatchAt(p.xz);
   }
 
   // Caustics focused by the live ripple field above point p. liveDim (<= 1) darkens the
@@ -232,8 +240,10 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
     vec3 waterTint = mix(uDeepColor, uShallowColor, 0.42 + 0.34 * tintVar);
     float ndl = clamp(dot(N, normalize(uSunDir)) * 0.55 + 0.45, 0.0, 1.0);
     float slopeLight = mix(0.5, 1.08, ndl) * mix(1.0, 0.62, clamp(-N.y, 0.0, 1.0));
-    vec3 light = (0.38 * mix(1.0, 0.72, nightOn) + waterTint * 1.55) * slopeLight * ao;
+    vec3 light = (0.8 * mix(1.0, 0.342, nightOn) + waterTint * 1.55) * slopeLight * ao;
     float clarity = mix(0.84, 0.64, smoothstep(0.4, 2.6, depth));
-    return mix(waterTint * (0.62 + 0.2 * ao), albedo * light, clarity);
+    // Spring water keeps the green of daylight best.
+    vec3 filtered = albedo * light * mix(vec3(0.88, 1.0, 0.86), vec3(1.0), nightOn);
+    return mix(waterTint * (0.62 + 0.2 * ao), filtered, clarity);
   }
 `;
