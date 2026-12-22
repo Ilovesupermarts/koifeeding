@@ -24,7 +24,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Approved** (2026-12-22, D10–D12 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 4** | **4A–4D Core Approved (`20°` standing tilt, elevated steep bamboo spout, calm portrait floor, shadows, boulders, caustics, pads/buds, HUD) + Phase 4E: Canopy-Only Clean Layered Branches & Cohesive DoF** | **Phase 4A–4D Core Approved; Phase 4E Implemented — Awaiting Director Review** (2026-12-22, D22–D23 in `docs/DIRECTOR_CHANNEL.md`) |
+| **Phase 4** | **4A–4E Core Approved (`20°` tilt, tall spout, calm floor, shadows, boulders, caustics, pads/buds, HUD, layered canopy) + Phase 4F: Foliage-Only Botanical Leaf Realism, Backlit Translucency & Silky Optical Softness** | **Phase 4A–4E Core Approved; Phase 4F ACTIVE — Implement Now** (2026-12-22, D22–D23 in `docs/DIRECTOR_CHANNEL.md`) |
 
 ---
 
@@ -925,7 +925,7 @@ Compare top-right and left margins of `phase4-portrait.jpg` against `docs/review
 
 ## Phase 4E Specification — Canopy-Only Clean Layered Branches & Cohesive Depth of Field
 
-> **Status: Implemented — Awaiting Director Review (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D22–D23). Differences from the spec:
+> **Status: Layered anti-random-blur structure APPROVED; Leaf artwork, translucency & silky softness → Phase 4F ACTIVE below (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D22–D23). Differences from the spec:
 > - **Leaf size:** maple `0.60–0.80` and ginkgo `0.50–0.64` instead of `0.46–0.62` and `0.40–0.52`. At the spec's size, 112 leaves read as small scattered specks; in the reference each leaf is about twice as wide on screen.
 > - **Twigs:** `0.24–0.44` long instead of `0.40–0.68`, still scaled by `pondViewScaleAtY()`. Longer ones reached into the neighbouring sprays.
 > - **Fans instead of even spacing:** leaves gather near the twig ends and may touch.
@@ -989,3 +989,85 @@ Replace the 5 steep-diving boughs with **two clean optical depth planes**, where
    - Leaf hand-over mean diff `< 1.0 / 255`, `0` blinks, every leaf lands sharp; branch detach share stays `~70–75 %` portrait / `~50 %` landscape; storm reach stays `≤ 50 %` portrait / `≤ 24 %` landscape.
    - Draw calls remain `≤ 115` (`0` added), `0` leaked resources on rotation/dispose, `0` console errors.
 4. **Docs & Director Channel:** Update `docs/PROGRESS.md`, `docs/DIRECTOR_CHANNEL.md` (report + `phase4e-*.jpg` + any open decision), mark Phase 4E implemented in `docs/OPTION2_ROADMAP.md`, and set `**Waiting on:** Gemini`.
+
+---
+
+## Phase 4F Specification — Botanical Leaf Realism, Backlit Translucency & Silky Optical Softness
+
+> **Status: ACTIVE — Implement Now (2026-12-22).**
+> **Scope lock (foliage-only):** Touch **ONLY** `src/foliage/leafTexture.ts`, `src/foliage/PondFoliage.ts` (leaf canvas palettes only), `src/foliage/OverhangingBranches.ts`, `src/foliage/FallingLeaves.ts` (only if `CANOPY_LIGHT_GLSL` / hand-over needs matching), and `POND_CONFIG.foliage.branches` in `src/config/pondConfig.ts`. **Do NOT touch** `PondEngine`, `JapaneseFountain`, `PondHabitat`, `PondBed`, `KoiSystem`, `WaterSurface`, or `HudOverlay`.
+> **Reference image:** Zoom directly into the left-side maple & ginkgo foliage of **[docs/review/option2-reference.jpg](./review/option2-reference.jpg)** and compare leaf-for-leaf!
+
+### Why Phase 4E's Leaves Still Looked Vastly Different From `option2-reference.jpg`
+Phase 4E fixed the random-blur & crossing-twig bug, which made the remaining gap crystal clear:
+1. **Flat clip-art leaf painting (`leafTexture.ts` + `PondFoliage.ts`):** Our *momiji* are chunky sawtooth red triangles with flat matte fills, and our *ginkgo* are oversized solid yellow Pac-Man wedges — vs `option2-reference.jpg`'s slender, deeply divided acuminate Japanese maple lobes with 3D midrib fold shading & rich coral/crimson/amber gradients, and delicate narrower pleated warm honey-gold ginkgo fans clustered in botanical rosettes.
+2. **Opaque matte paper-cutout lighting (`LEAF_FRAGMENT`):** Leaves lack warm backlit subsurface translucency glowing through thin sunlit blades and deep shadowed crimson/mahogany interior volume behind the front leaves.
+3. **Sub-pixel razor-sharp Layer A (`1.2 px` = `< 0.6 CSS px`) vs mushy corner blobs (`7.3 px`) + horizontal zebra-stripe `band` gaps:** Hanging leaves look like razor-sharp stickers pasted onto the pond rather than softly elevated overhead foliage, and rigid `band` limits carve empty horizontal stripes across the upper-left maple and lower-left sprays.
+
+---
+
+### 1. Painterly Botanical *Momiji* & *Ginkgo* Leaf Artwork — `src/foliage/leafTexture.ts`, `src/foliage/PondFoliage.ts`
+Upgrade both leaf painters (`256×256` — or `320×320` if helpful for crisper lobe tips — feeding floating, falling, and canopy leaves alike, `0` added draw calls!):
+
+#### A. Japanese Maple (*Momiji / Acer palmatum*) — `paintMomijiLeafCanvas()`
+- **Graceful slender deeply-incised silhouette (kill the chunky sawtooth star look!):**
+  - Narrower, longer tapering **7 lobes** divided deeply almost to the palmate center (`~18 %` palmate web radius, NOT a chunky fat center), with **long slender acuminate needle-tips** (`width` ~`0.72×` of current, tapering smoothly to a fine pointed tip) and **gentle natural micro-serration** (finer, subtler edge teeth using 24–28 smooth steps instead of 14 jagged sawtooth spikes!).
+  - Add a tiny deterministic per-variant organic lobe bend/asymmetry (passing an optional `seed` or variant index) so neighboring maple leaves don't look like cloned rubber stamps.
+- **3D folded-lobe shading & multi-tone painterly gradient (kill the flat matte fill!):**
+  - Paint each lobe in **two halves along its midrib** (one half slightly warmer/brighter catching sunlit sky, the opposite half ~12–18 % deeper velvety crimson/ruby) so every single lobe has real 3D crease relief!
+  - Multi-stop organic color blend from a **warm translucent backlit coral/amber inner blade** out toward **richer ruby-crimson & subtly bronzed tips**, plus a tiny **olive-crimson stem junction** (`petiole` slender & tapering).
+  - Paint **delicate luminous central midribs** (pale translucent salmon-gold/warm-rose near the base, darkening toward the tips) + **subtle fine branching secondary feather veins** across each lobe, plus gentle organic mottled pigment variation (soft semi-transparent blotches so no leaf is a flat gradient!).
+- **Option 2 Momiji palette (`PondFoliage.ts` — 4 rich autumn variants instead of 3 flat reds!):**
+  1. **Glowing rose-coral / salmon-scarlet** (sunlit translucent hero maple: warm coral-pink/salmon center `#e4725e` → scarlet mid `#bc362e` → deep ruby tips `#741b1d`),
+  2. **Deep classic *momiji* crimson** (`#b52e2a` → `#83191b` → `#4a0d11`),
+  3. **Sunlit autumn vermilion-amber** (warm glowing orange-gold center `#e39a4e` → fiery burnt-orange `#c6552c` → crimson tips `#7e2219`),
+  4. **Shaded wine-burgundy / dark russet** (`#7d2125` → `#511318` → `#2e090c` — adds rich dark-crimson interior depth when mixed ~18–22 % into the canopy!).
+
+#### B. Japanese Ginkgo (*Ichō / Ginkgo biloba*) — `paintGinkgoLeafCanvas()`
+- **Delicate narrower pleated fan silhouette (kill the giant flat yellow Pac-Man look!):**
+  - Narrower, more graceful fan spread (`halfAngle ≈ 0.80–0.86` instead of huge `1.06`), gently concave graceful side margins sweeping cleanly from a slender sage-amber petiole, a **softer organic central bilobed cleft**, and a **delicately ruffled/scalloped upper rim** (organic subtle asymmetry per variant!).
+- **Accordion fan pleats & warm antique honey-gold shading:**
+  - Paint **radiating accordion-like light & shadow pleats** from the stem base (soft alternating sunlit pale-gold ridges and warm honey-ochre/olive-shaded valleys) so every fan looks thin, papery, and 3D-corrugated instead of a flat yellow sticker!
+  - Soft **warm olive-amber stem base** blending smoothly into **translucent warm honey-gold / antique ochre** blades with delicately warm toasted-ochre outer margins and fine dichotomous radiating veins.
+- **Option 2 Ginkgo palette (`PondFoliage.ts` — 3 warm honey-ochre variants instead of flat canary yellow):**
+  1. **Warm honey-gold** (`#d9ad5b` light → `#ab7d34` deep),
+  2. **Antique ochre-olive** (`#c59648` light → `#8b6528` deep — soft muted autumn warmth!),
+  3. **Sunlit pale amber-gold** (`#e3bc6e` light → `#b88636` deep).
+
+---
+
+### 2. Backlit Subsurface Translucency & Rich 3D Canopy Depth Shading — `src/foliage/OverhangingBranches.ts` (`LEAF_FRAGMENT`, `CANOPY_LIGHT_GLSL`)
+- **Warm backlit subsurface glow (replace flat washed-out backlight!):**
+  - In `LEAF_FRAGMENT`, compute a **saturated, edge-boosted subsurface transmission term** when the sun is out (`uCanopySun`): thin autumn leaves transmit rich saturated warm light (`vec3 trans = pow(max(albedo, 0.001), vec3(0.75)) * vec3(1.22, 0.86, 0.56)`), stronger toward the thinner outer blade (`0.65 + 0.55 * length(vLeafPlane)`) and modulated by `vShade` so **sunlit front/outer leaves glow like real backlit autumn silk** while **shaded interior leaves stay deep, velvety, saturated crimson & ochre** (never muddy or flat)!
+  - Keep the exact same backlight curve shared with `FallingLeaves` via `CANOPY_LIGHT_GLSL` so hand-over diff stays `< 1.0 / 255`.
+- **Richer layered canopy volume (kill the 2D sticker-sheet flatness!):**
+  - Strengthen interior self-occlusion (`canopyShadeMax`: `0.60 → ~0.72`) and slightly widen leaf 3D pose variation (`droop: 0.08..0.78`, `roll: -0.58..0.58`, stronger curved-blade lighting normal) so neighboring leaves catch sunlight at subtly different angles — creating crisp dark-crimson shadowed pockets behind glowing translucent coral-red & honey-gold front leaves just like `option2-reference.jpg`!
+  - Keep night balance untouched (at night `uCanopySun = 0`, so night canopy stays dark & silhouette-like while koi glow brightest).
+
+---
+
+### 3. Silky Photographic Optical Softness, Smaller Ginkgo Rosettes (D23) & Continuous Organic Framing — `src/foliage/OverhangingBranches.ts`, `src/config/pondConfig.ts`
+- **Silky photographic softness (fix sub-pixel sharp stickers vs mushy corner blobs):**
+  - Update `blurRadiusPx` from `[1.2, 2.8, 5.2, 7.6]` → **`[2.0, 3.4, 5.0, 6.6]`** across `heightMin: 3.8` → `heightMax: 7.0`.
+  - Layer A (`y ≈ 3.85–4.50`) now sits at **`~2.0–2.6 px`** — every slender 7-lobed maple star and pleated ginkgo fan remains unmistakably legible, **yet has silky, natural overhead lens softness** so it immediately floats *above* the razor-sharp water & koi instead of looking like flat stickers pasted onto the pond!
+  - Layer B (`y ≈ 6.50–6.85`, still strictly corner-clamped!) sits at **`~5.8–6.4 px`** — creamy foreground corner bokeh without feeling disconnected from Layer A!
+- **D23 Split sizing & botanical ginkgo rosettes:**
+  - **Momiji:** Keep bold graceful sizing **`momijiScaleMin/Max: 0.58–0.78`** (looks airy & elegant with the new slender deeply-incised lobes!).
+  - **Ginkgo:** Shrink to delicate **`ginkgoScaleMin/Max: 0.38–0.50`** and tighten twig-end fan clustering on ginkgo boughs so 3–5 small pleated golden fans radiate naturally in tight **rosette whorls** along slender twigs (matching `option2-reference.jpg`'s delicate clustered ginkgo fans instead of big scattered yellow slices!).
+- **Eliminate artificial zebra-stripe `band` gaps while preserving Phase 4E's clean focus separation:**
+  - Keep Phase 4E's anti-random-blur discipline (nearly horizontal boughs, `pondViewScaleAtY`-scaled twigs, corner-clamped Layer-B sprigs, and open mid-left boulder window `v ≈ -0.22..+0.14`!).
+  - Allow the two **upper-left maple boughs** to overlap organically across `v = -1.02..-0.24` (with `~128–136` total leaves across the canopy, including ~20 % darker wine-burgundy backing leaves slightly lower/behind) so the top-left reads as **one lush, continuous cascading Japanese maple bough** with 2–3 airy sunlit outer leaves floating over the water — NO empty horizontal stripe between Bough 0 and Bough 1!
+  - Similarly let the lower-left **ginkgo (`v = +0.16..+0.50`)**, **scarlet maple (`v = +0.44..+0.82`)**, and **bottom-left ginkgo (`v = +0.76..+1.02`)** nestle organically right against each other without artificial blank gaps, while keeping Layer-B corner sprigs strictly tucked in the top-left and bottom-left corners!
+
+---
+
+### Verification & Director Review Checklist for Phase 4F
+1. **Build:** `npm run typecheck && npm run build` passes cleanly (record precache KiB and bundle size).
+2. **Side-by-side contact sheets (`docs/review/phase4f-portrait.jpg` & `docs/review/phase4f-landscape.jpg`):**
+   - Each starts with `option2-reference.jpg` side-by-side against `12:45 Clear`, PLUS include a **zoomed-in left-canopy comparison strip** (or clear high-res side-by-side) so both Director and User can inspect maple lobe delicacy, 3D crease shading, backlit glow, ginkgo fan size/pleats, silky optical softness, and corner bokeh directly against `option2-reference.jpg`!
+   - Also check Overcast, Storm, Sunset, and 22:00 Night panels (verify night koi stay brightest and Storm silhouettes look natural).
+3. **Regression checks:**
+   - Zero random sharp-vs-blurry mixing inside any spray (Phase 4E invariant intact!).
+   - Leaf hand-over mean diff `< 1.0 / 255`, `0` blinks, every leaf lands sharp; branch reach `≤ 50 %` portrait / `≤ 24 %` landscape in storm.
+   - Draw calls remain `≤ 115` (`0` added — note adding a 4th momiji + 3rd ginkgo canvas only adds `2 × 4 = 8` array layers inside the same single `DataArrayTexture`), `0` leaked resources on rotation/dispose, `0` console errors.
+4. **Docs & Director Channel:** Update `docs/PROGRESS.md`, `docs/DIRECTOR_CHANNEL.md` (report + `phase4f-*.jpg` + any open decision), mark Phase 4F implemented in `docs/OPTION2_ROADMAP.md`, and set `**Waiting on:** Gemini`.

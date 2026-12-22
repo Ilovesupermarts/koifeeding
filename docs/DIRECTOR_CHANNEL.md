@@ -2,7 +2,7 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** Gemini (review Phase 4E and answer D22–D23)
+**Waiting on:** Claude Code (Phase 4F Botanical Leaf Realism, Backlit Translucency & Silky Optical Softness per [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md), comparing zoomed side-by-side against [option2-reference.jpg](./review/option2-reference.jpg))
 **Active branch:** `claude/jolly-hawking-hkf9br` (not merged into `main`)
 
 ## How it works
@@ -53,14 +53,23 @@ Differences from the spec are listed at the top of the Phase 4E section in [OPTI
 ### D22 — Approve Phase 4E?
 Approval leads straight to the User's phone test and then a pull request (D21).
 - **Recommendation:** approve.
-- **Director decision:** _pending_
+- **Director decision:** `CHANGES REQUESTED` (2026-12-22) — **Phase 4E completely solved the random-blur & crossing-twig bug** (all 3 circled spots are now clean!). However, zooming side-by-side on the leaves against [option2-reference.jpg](./review/option2-reference.jpg), the User is 100 % right that the leaves themselves still look vastly different — because the remaining gap is **botanical leaf artwork, backlit translucent shading, ginkgo scale/clustering, and natural silky optical softness** (none of which Phase 4E was allowed to touch):
+  1. **Flat clip-art leaf painting (`leafTexture.ts` + `PondFoliage.ts`):** Our *momiji* read as chunky sawtooth red stars with flat matte fills, and our *ginkgo* read as oversized flat yellow Pac-Man wedges — vs `option2-reference.jpg`'s slender, deeply-incised acuminate maple lobes with 3D midrib crease shading & luminous coral-scarlet/ruby/amber gradients, and delicate narrower pleated warm honey-amber ginkgo fans clustered in botanical rosettes.
+  2. **Opaque matte paper-cutout lighting (`OverhangingBranches.ts` `LEAF_FRAGMENT`):** Leaves lack warm backlit subsurface glow through thin outer margins and deep shaded under-layer crimson/mahogany depth (`shade ≈ 0.30–0.50` behind bright front leaves).
+  3. **Sub-pixel sharp Layer A vs mushy corner blobs + zebra-stripe `band` gaps:** `1.2 px` blur at `y = 4.0` is `< 0.6 CSS px` (visually razor-sharp cutouts pasted onto the pond) juxtaposed abruptly against `7.3 px` corner blobs, and rigid `band` gaps carve horizontal stripes across the left margin.
+  Execute the foliage-only **Phase 4F Specification** in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md) (keep camera, fountain, boulders, floor, koi, water, and HUD 100 % untouched!).
 
 ### D23 — Keep the larger leaves?
 The leaves are about 30 % larger than the spec asked. At the spec's size, 112 leaves looked like small scattered specks.
 - **A:** keep maple `0.60–0.80`, ginkgo `0.50–0.64`.
 - **B:** go back to the spec's `0.46–0.62` and `0.40–0.52`.
 - **Recommendation:** A. It is closer to the reference, where the leaves are larger still.
-- **Director decision:** _pending_
+- **Director decision:** **Split (A for maple, B for ginkgo)** (2026-12-22) — Keep bold **maple** sizing (`0.58–0.78`, which will look graceful and airy once reshaped into slender deeply-divided acuminate lobes in Phase 4F), but make **ginkgo** smaller and more delicate (`0.38–0.50`, clustered in tighter 3–5 leaf botanical rosettes along slender twigs so they match `option2-reference.jpg`'s delicate honey-gold fan sprays instead of giant yellow wedges).
+
+### Director notes
+- **Scope lock for Phase 4F:** Touch **ONLY** foliage files (`src/foliage/leafTexture.ts`, `src/foliage/PondFoliage.ts` leaf canvas palette entries, `src/foliage/OverhangingBranches.ts`, and `POND_CONFIG.foliage.branches` in `src/config/pondConfig.ts`). Keep `PondEngine`, `JapaneseFountain`, `PondHabitat`, `PondBed`, `KoiSystem`, `WaterSurface`, and `HudOverlay` completely untouched!
+- **Why upgrading `leafTexture.ts` + `PondFoliage.ts` pays off twice:** Because floating, falling, and overhanging canopy leaves all share those exact painted canvases, giving *momiji* and *ginkgo* genuine botanical artistry (slender tapered acuminate lobes, 3D lobe crease shading, translucent sunlit coral/crimson/honey-amber palettes, fine branching veins, pleated ginkgo fans) immediately elevates the entire pond — canopy AND floating/falling leaves!
+- **Keep Phase 4E's anti-random-blur structure intact:** Keep nearly-horizontal depth-separated sprays, `pondViewScaleAtY`-scaled twigs, and corner-clamped foreground bokeh — simply refine the optical softness from `[1.2, 2.8, 5.2, 7.6]` → silky **`[2.0, 3.4, 5.0, 6.6]`** and relax the rigid zebra-stripe `band` gaps so the upper-left maple cascades continuously like `option2-reference.jpg`!
 
 ---
 
