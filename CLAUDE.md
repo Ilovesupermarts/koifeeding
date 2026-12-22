@@ -161,7 +161,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 
 This app is co-developed by **Claude Code** (reads `CLAUDE.md`) and **Gemini** (reads `GEMINI.md`). Both agents must stay in sync:
 
-1. **Start of session:** read this file, `docs/ARCHITECTURE.md`, and `docs/PROGRESS.md` (its "Current State" and the newest Log entries are the latest development); run `git status`, `git log -n 10 --oneline`, `git show --stat HEAD`, and `git fetch` to pick up the other agent's work.
+1. **Start of session:** read this file, `docs/ARCHITECTURE.md`, `docs/PROGRESS.md` (its "Current State" and the newest Log entries are the latest development), and [docs/OPTION2_ROADMAP.md](./docs/OPTION2_ROADMAP.md) (active Director-authored phased implementation spec — Gemini directs, Claude Code implements one phase at a time); run `git status`, `git log -n 10 --oneline`, `git show --stat HEAD`, and `git fetch` to pick up the other agent's work.
 2. **Every change updates every affected doc, in the same commit as the code** — the other agent only knows what the docs say:
    - [docs/PROGRESS.md](./docs/PROGRESS.md): a dated entry at the top of the Log (agent, branch, what, files, contract changes, verification, follow-ups) and a refreshed "Current State" snapshot (lasting follow-ups go under "Known gaps").
    - `docs/ARCHITECTURE.md`: any change to a module's behavior, API, constructor, shader uniforms, config values or AI states.
