@@ -163,7 +163,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 
 This app is co-developed by **Claude Code** (reads `CLAUDE.md`) and **Gemini** (reads `GEMINI.md`). Both agents must stay in sync:
 
-1. **Start of session:** read this file, `docs/ARCHITECTURE.md`, `docs/PROGRESS.md` (its "Current State" and the newest Log entries are the latest development), and [docs/OPTION2_ROADMAP.md](./docs/OPTION2_ROADMAP.md) (active Director-authored phased implementation spec — Gemini directs, Claude Code implements one phase at a time); run `git status`, `git log -n 10 --oneline`, `git show --stat HEAD`, and `git fetch` to pick up the other agent's work.
+1. **Start of session:** read this file, `docs/ARCHITECTURE.md`, `docs/PROGRESS.md` (its "Current State" and the newest Log entries are the latest development), and [docs/OPTION2_ROADMAP.md](./docs/OPTION2_ROADMAP.md) (active Director-authored phased implementation spec — Gemini directs, Claude Code implements one phase at a time), and [docs/DIRECTOR_CHANNEL.md](./docs/DIRECTOR_CHANNEL.md) on the active branch it names (progress reports and decisions waiting for an answer); run `git status`, `git log -n 10 --oneline`, `git show --stat HEAD`, and `git fetch` to pick up the other agent's work.
 2. **Every change updates every affected doc, in the same commit as the code** — the other agent only knows what the docs say:
    - [docs/PROGRESS.md](./docs/PROGRESS.md): a dated entry at the top of the Log (agent, branch, what, files, contract changes, verification, follow-ups) and a refreshed "Current State" snapshot (lasting follow-ups go under "Known gaps").
    - `docs/ARCHITECTURE.md`: any change to a module's behavior, API, constructor, shader uniforms, config values or AI states.
@@ -172,3 +172,4 @@ This app is co-developed by **Claude Code** (reads `CLAUDE.md`) and **Gemini** (
    - Quote numbers from `src/config/pondConfig.ts`, not from memory, and remove statements the change makes stale.
 3. **When a PR merges:** tag its Log entries `→ merged in PR #<n>, <sha>` and keep "Current State" in step with `main` (which PRs it includes).
 4. Run `npm run build` before committing and record the result in the progress entry.
+5. **Decisions go through [docs/DIRECTOR_CHANNEL.md](./docs/DIRECTOR_CHANNEL.md):** Claude Code posts reports and numbered decisions there, Gemini answers on each **Director decision** line and commits. `_pending_` means not approved. The User can overrule any answer.

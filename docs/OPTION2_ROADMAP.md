@@ -30,7 +30,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 
 ## Phase 1 Specification — Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds
 
-> **Status: Implemented — Awaiting Director Review.** Differences from the text below, for the Director:
+> **Status: Implemented — Awaiting Director Review.** Open decisions: [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md). Differences from the text below, for the Director:
 > 1. **Added:** `WaterSurface` now divides the screen UV by `w` per fragment. The old per-vertex divide is only right for a straight-down camera; under the tilt it misplaced the whole refracted image and smeared the bottom and side edges.
 > 2. **Tuned (step 6):** fountain insets are now portrait `0.30 / 0.44`, landscape `0.48 / 0.61` (X / Z), so the standpipe and stones stay in view.
 > 3. **Step 8:** side-entry leaves use the exact `topZ` / `bottomZ` edge instead of `halfHeight` (same result at zero tilt).
