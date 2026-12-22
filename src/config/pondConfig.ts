@@ -6,7 +6,7 @@ import type { KoiVariety, MoodId, MoodPreset, TimePresetId, WeatherCondition } f
  * - Water surface lies at y = 0.
  * - Pond bed lies around y = -2.65 (`bedDepth`, with gentle natural depth variation).
  * - Camera stands at the near (+Z) edge, `cameraHeight` (10.4) above the water, looking at
- *   (0, 0, 0) tilted `cameraTiltDeg` (11°) forward from straight down. -Z is the top of the
+ *   (0, 0, 0) tilted `cameraTiltDeg` (20°) forward from straight down. -Z is the top of the
  *   screen; the visible water is a trapezoid (see `PondBounds` & `src/utils/pondFrustum.ts`).
  */
 export const POND_CONFIG = {
@@ -14,10 +14,10 @@ export const POND_CONFIG = {
   cameraHeight: 10.4,
   /**
    * Forward tilt from straight-down vertical (degrees; 0 = pure top-down).
-   * Positions the viewer at the near (+Z) edge leaning slightly over the pond looking at (0, 0, 0),
-   * revealing 3D boulder relief, bamboo spout angle, and vertical parallax without distorting feeding.
+   * Someone standing at the near (+Z) edge, looking down at (0, 0, 0): stones show their sides, the
+   * bamboo spout stands clear of the water and ripple rings foreshorten into ovals.
    */
-  cameraTiltDeg: 11,
+  cameraTiltDeg: 20,
   /** Camera vertical field-of-view in degrees (natural standing eye perspective over a real garden pond). */
   cameraFov: 42,
   /** Average depth of the dark-olive pond bed below y = 0. */
@@ -354,29 +354,55 @@ export const POND_CONFIG = {
    */
   habitat: {
     /**
-     * Feature stones: [x, z, radius, height, mossiness 0..1, seed]. Three loose clusters (upper
-     * left, lower right, bottom left); the open centre stays
-     * clear for feeding. The tallest stones reach above the deepest koi, which swim around them.
+     * Feature stones: [x, z, radius, height, mossiness 0..1, seed, orientation?]. On wide screens
+     * three loose clusters (upper left, lower right, bottom left). On tall screens they line the
+     * two sides, so the floor in the middle stays calm and the koi's shadows read unbroken. The
+     * tallest stones reach above the deepest koi, which swim around them.
      */
     rocks: [
-      [-0.62, -0.3, 0.52, 1.05, 0.85, 11],
-      [-0.3, -0.42, 0.34, 0.56, 0.7, 12],
-      [-0.72, -0.04, 0.28, 0.42, 0.9, 13],
-      [-0.44, -0.12, 0.15, 0.2, 0.4, 14],
-      [0.62, 0.38, 0.6, 0.66, 0.9, 21],
-      [0.82, 0.14, 0.3, 0.95, 0.75, 22],
-      [0.36, 0.52, 0.21, 0.28, 0.5, 23],
-      [0.72, 0.64, 0.17, 0.22, 0.6, 24],
-      [-0.52, 0.78, 0.42, 0.62, 0.85, 31],
-      [-0.2, 0.86, 0.25, 0.38, 0.6, 32],
-      [-0.8, 0.6, 0.2, 0.28, 0.7, 33],
-      [0.7, 0.0, 0.3, 0.3, 0.95, 41],
+      [-0.62, -0.3, 0.52, 1.05, 0.85, 11, 'landscape'],
+      [-0.3, -0.42, 0.34, 0.56, 0.7, 12, 'landscape'],
+      [-0.72, -0.04, 0.28, 0.42, 0.9, 13, 'landscape'],
+      [-0.44, -0.12, 0.15, 0.2, 0.4, 14, 'landscape'],
+      [0.62, 0.38, 0.6, 0.66, 0.9, 21, 'landscape'],
+      [0.82, 0.14, 0.3, 0.95, 0.75, 22, 'landscape'],
+      [0.36, 0.52, 0.21, 0.28, 0.5, 23, 'landscape'],
+      [0.72, 0.64, 0.17, 0.22, 0.6, 24, 'landscape'],
+      [-0.52, 0.78, 0.42, 0.62, 0.85, 31, 'landscape'],
+      [-0.2, 0.86, 0.25, 0.38, 0.6, 32, 'landscape'],
+      [-0.8, 0.6, 0.2, 0.28, 0.7, 33, 'landscape'],
+      [0.7, 0.0, 0.3, 0.3, 0.95, 41, 'landscape'],
       // Low, rounded olive-brown stones scattered over the right-hand floor.
-      [0.68, -0.13, 0.25, 0.2, 0.3, 51],
-      [0.9, -0.02, 0.17, 0.15, 0.2, 52],
-      [0.5, 0.02, 0.15, 0.12, 0.15, 53],
-      [0.88, 0.54, 0.22, 0.17, 0.3, 54],
-    ] as readonly (readonly [number, number, number, number, number, number])[],
+      [0.68, -0.13, 0.25, 0.2, 0.3, 51, 'landscape'],
+      [0.9, -0.02, 0.17, 0.15, 0.2, 52, 'landscape'],
+      [0.5, 0.02, 0.15, 0.12, 0.15, 53, 'landscape'],
+      [0.88, 0.54, 0.22, 0.17, 0.3, 54, 'landscape'],
+      // Tall screens: under the boughs on the left, along the bank on the right.
+      [-0.856, -0.536, 0.46, 1, 0.85, 11, 'portrait'],
+      [-0.61, -0.683, 0.3, 0.54, 0.7, 12, 'portrait'],
+      [-0.812, -0.378, 0.24, 0.4, 0.9, 13, 'portrait'],
+      [0.838, -0.218, 0.15, 0.2, 0.4, 14, 'portrait'],
+      [0.693, 0.483, 0.48, 0.62, 0.9, 21, 'portrait'],
+      [0.778, -0.044, 0.28, 0.9, 0.75, 22, 'portrait'],
+      [0.685, 0.693, 0.2, 0.28, 0.5, 23, 'portrait'],
+      [0.809, 0.766, 0.17, 0.22, 0.6, 24, 'portrait'],
+      [-0.604, 0.53, 0.42, 0.62, 0.85, 31, 'portrait'],
+      [-0.12, 0.841, 0.24, 0.38, 0.6, 32, 'portrait'],
+      [-0.905, 0.417, 0.2, 0.28, 0.7, 33, 'portrait'],
+      [0.657, -0.151, 0.28, 0.3, 0.95, 41, 'portrait'],
+      [0.607, -0.255, 0.21, 0.18, 0.3, 51, 'portrait'],
+      [0.926, -0.124, 0.17, 0.15, 0.2, 52, 'portrait'],
+      [0.729, 0.049, 0.14, 0.12, 0.15, 53, 'portrait'],
+      [0.945, 0.641, 0.2, 0.17, 0.3, 54, 'portrait'],
+    ] as readonly (readonly [
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+      ('portrait' | 'landscape')?,
+    ])[],
     /** Mossy boulders standing out of the water along the pond's edge. */
     shoreline: {
       /**
@@ -386,11 +412,11 @@ export const POND_CONFIG = {
        */
       boulders: [
         // Top bank, leading into the corner fountain.
-        [-0.04, -0.93, 0.6, 0.36, 0.45, 71, 'portrait'],
-        [0.4, -0.9, 0.58, 0.42, 0.5, 62, 'portrait'],
-        [0.5, -0.98, 0.7, 0.42, 0.9, 62, 'landscape'],
-        [0.585, -0.9, 0.42, 0.22, 0.7, 71, 'landscape'],
-        [0.76, -1.0, 0.6, 0.34, 0.75, 63, 'landscape'],
+        [-0.05, -0.84, 0.66, 0.36, 0.45, 71, 'portrait'],
+        [0.38, -0.86, 0.62, 0.42, 0.5, 62, 'portrait'],
+        [0.5, -0.92, 0.76, 0.42, 0.9, 62, 'landscape'],
+        [0.585, -0.84, 0.46, 0.22, 0.7, 71, 'landscape'],
+        [0.74, -0.96, 0.66, 0.34, 0.75, 63, 'landscape'],
         [0.99, -0.94, 0.62, 0.36, 0.9, 72, 'landscape'],
         // Shoulder stone below the fountain.
         [0.94, -0.44, 0.56, 0.36, 0.5, 74, 'portrait'],
@@ -415,8 +441,11 @@ export const POND_CONFIG = {
         number,
         ('portrait' | 'landscape')?,
       ])[],
-      /** How much wider a boulder is at its foot than on the waterline (share of its radius). */
-      footFlare: 0.55,
+      /**
+       * How much wider a boulder is at its foot than on the waterline (share of its radius): the
+       * slanting view shows a broad stone running out into the floor, not a pillar.
+       */
+      footFlare: 0.42,
       /** Icosphere subdivision: these outlines are seen close up, unlike the floor stones. */
       detail: 9,
       /** Wet band above the water (world units) and how dark soaked stone gets. */
@@ -434,6 +463,8 @@ export const POND_CONFIG = {
     cobbleCount: 14,
     cobbleRadiusMin: 0.07,
     cobbleRadiusMax: 0.17,
+    /** Tall screens: calm floor kept free of cobbles, an oval at [u, v] with half-axes [u, v]. */
+    calmFloorPortrait: [0.08, 0.12, 0.62, 0.72] as const,
     /** Bank stones lining the pond walls (just outside the surface view, seen on the bed). */
     bankStoneNormOffset: 1.16,
     bankStoneSpacing: 0.95,
@@ -575,27 +606,31 @@ export const POND_CONFIG = {
      * the pond floor and shed most of the falling leaves.
      */
     branches: {
-      /** Canopy height range; leaves above `blurTierSplitY` use the stronger pre-baked blur. */
-      heightMin: 5.5,
-      heightMax: 7.1,
-      blurTierSplitY: 6.4,
-      /** Lens blur baked into the two leaf tiers (pixels of a 128 px leaf). */
-      blurRadiusPx: [1.5, 6.5] as readonly [number, number],
-      /** Blur of the wood (share of the lens blur at its height): forks and twigs stay legible. */
-      woodBlurScale: 0.15,
+      /** Canopy height range: outer twigs hang low and nearly sharp, edge sprays close to the lens. */
+      heightMin: 3.8,
+      heightMax: 7.4,
+      /**
+       * Lens blur (pixels of a 128 px leaf) baked at heights evenly spaced from `heightMin` to
+       * `heightMax`. Leaves and wood in between take the blur in between (`canopyBlurPxAt()`).
+       */
+      blurRadiusPx: [1.6, 3.0, 5.2, 8.2] as readonly number[],
+      /** Blur of the wood as a share of the blur of a leaf at the same height. */
+      woodBlurMatch: 0.9,
       /** Furthest reach from the left edge: share of the visible width, and a world-unit cap. */
       portraitReachFrac: 0.5,
       landscapeReachFrac: 0.24,
-      maxReachWorldAtY: 2.05,
+      maxReachWorldAtY: 2.9,
       /** Part of that reach (world units) kept free at rest: room to sway toward the pond. */
       swayRoom: 0.12,
 
       /** Leaves on all boughs together, and their size (× `LEAF_PLANE_SIZE`). */
-      leafCountTarget: 152,
+      leafCountTarget: 176,
       momijiScaleMin: 0.42,
       momijiScaleMax: 0.58,
       ginkgoScaleMin: 0.36,
       ginkgoScaleMax: 0.46,
+      /** Extra leaf size on wide screens, which show more of the pond and so every leaf smaller. */
+      landscapeLeafScale: 1.25,
 
       /** Slow breathing sway in still air (share of the bough's length). */
       calmBreezeAmp: 0.012,
@@ -772,23 +807,25 @@ export const POND_CONFIG = {
      * flows): [x, y, z, size, seed, kind]. kind 0 = mondo grass tuft, 1 = fern.
      */
     greenery: [
-      [-0.6, 0.18, 0.14, 0.36, 5, 0],
-      [0.03, 0.3, -0.2, 0.42, 6, 1],
-      [0.5, 0.16, 0.16, 0.34, 7, 0],
-      [-0.34, 0.26, -0.36, 0.42, 8, 1],
-      [0.34, 0.3, -0.42, 0.46, 9, 1],
-      [-0.72, 0.16, -0.22, 0.4, 10, 1],
-      [0.74, 0.14, 0.3, 0.38, 11, 1],
-      [0.3, 0.24, -0.02, 0.3, 12, 0],
+      [-0.66, 0.2, 0.02, 0.44, 5, 0],
+      [0.3, 0.62, -0.28, 0.5, 6, 1],
+      [0.62, 0.3, 0.12, 0.44, 7, 0],
+      [-0.3, 0.72, -0.5, 0.52, 8, 1],
+      [0.36, 0.5, -0.62, 0.56, 9, 1],
+      [-0.78, 0.3, -0.42, 0.54, 10, 1],
+      [0.86, 0.3, 0.02, 0.5, 11, 1],
+      [0.26, 0.6, -0.06, 0.38, 12, 0],
+      [-0.62, 0.5, -0.86, 0.56, 13, 0],
+      [0.02, 0.7, -0.86, 0.6, 14, 1],
     ] as readonly (readonly [number, number, number, number, number, number])[],
     /** Sway of the greenery tips (share of their length): in still air, and extra per unit of wind. */
     greenerySwayCalm: 0.03,
     greenerySwayWind: 0.16,
     /** Distance of the fountain from the top-right corner of the view [x, z]. */
-    insetPortrait: [0.3, 0.8] as readonly [number, number],
-    insetLandscape: [0.95, 0.86] as readonly [number, number],
+    insetPortrait: [0.5, 1.36] as readonly [number, number],
+    insetLandscape: [1.95, 1.62] as readonly [number, number],
     /** Number of pooled 3D airborne splash droplets ejecting around the impact crown. */
-    dropletCount: 40,
+    dropletCount: 30,
     /** Ripple from a falling spray droplet: a tiny, short single ring. */
     dropletSplashSize: 0.44,
     dropletSplashStrength: 0.012,

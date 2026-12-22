@@ -222,22 +222,25 @@ export class PondHabitat {
       Math.hypot(x - fx, z - fz) < fountain.stoneRadius + cfg.fountainClearance + r;
     let id = 0;
 
+    const orientation = bounds.halfWidth > bounds.halfHeight ? 'landscape' : 'portrait';
+
     // 1. Feature stones (fixed layout).
-    for (const [u, v, radius, height, moss, seed] of cfg.rocks) {
+    for (const [u, v, radius, height, moss, seed, only] of cfg.rocks) {
+      if (only && only !== orientation) continue;
       const { x, z } = pondXZFromNorm(bounds, u, v);
       if (nearFountain(x, z, radius * 0.5)) continue;
       this.addRock(id++, 'feature', x, z, radius, height, moss, seed, 3);
     }
 
     // 2. Boulders standing out of the water along the edge. They may touch the fountain's stones.
-    const landscape = bounds.halfWidth > bounds.halfHeight;
     for (const [u, v, radius, emergent, moss, seed, only] of cfg.shoreline.boulders) {
-      if (only && only !== (landscape ? 'landscape' : 'portrait')) continue;
+      if (only && only !== orientation) continue;
       const { x, z } = pondXZFromNorm(bounds, u, v);
       this.addShorelineBoulder(id++, x, z, radius, emergent, moss, seed);
     }
 
     // 3. Scattered half-buried cobbles in the open floor.
+    const [calmU, calmV, calmRadiusU, calmRadiusV] = cfg.calmFloorPortrait;
     const rng = createRng(9137);
     let placed = 0;
     for (let attempt = 0; attempt < cfg.cobbleCount * 8 && placed < cfg.cobbleCount; attempt++) {
@@ -247,6 +250,7 @@ export class PondHabitat {
       const radius = THREE.MathUtils.lerp(cfg.cobbleRadiusMin, cfg.cobbleRadiusMax, rng());
       const seed = 500 + attempt;
       if (nearFountain(x, z, radius) || this.overlapsRock(x, z, radius + 0.08)) continue;
+      if (orientation === 'portrait' && Math.hypot((u - calmU) / calmRadiusU, (v - calmV) / calmRadiusV) < 1) continue;
       this.addRock(id++, 'cobble', x, z, radius, radius * (0.45 + rng() * 0.3), 0.15 + rng() * 0.4, seed, 1);
       placed++;
     }

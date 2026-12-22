@@ -19,8 +19,8 @@ const NL = POND_CONFIG.nightLighting;
 const MAX_BED_ROCKS = 28;
 const MAX_BED_PLANTS = 12;
 /**
- * Floor mesh size relative to the water plane. The tilted view reaches ~1.37x further on the bed
- * than on the surface along the far edge (z ≈ -6.14), plus room for refraction shifts.
+ * Floor mesh size relative to the water plane. The tilted view reaches ~1.44x further on the bed
+ * than on the surface along the far edge (z ≈ -7.56), plus room for refraction shifts.
  */
 const FLOOR_OVERSCAN = 1.7;
 

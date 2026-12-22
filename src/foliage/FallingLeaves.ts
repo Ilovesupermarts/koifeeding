@@ -500,7 +500,6 @@ export class FallingLeaves {
     elapsedTime: number,
   ): void {
     const { bounds } = this.host;
-    const branches = POND_CONFIG.foliage.branches;
     leaf.kind = shed.kind;
     leaf.variant = shed.variant;
     leaf.scale = shed.scale;
@@ -509,9 +508,8 @@ export class FallingLeaves {
     leaf.material.map = this.textures[leaf.kind][leaf.variant];
     leaf.shade = shed.shade;
     leaf.shedY = shed.position.y;
-    const baked = branches.blurRadiusPx[shed.position.y < branches.blurTierSplitY ? 0 : 1];
     leaf.blurCarry =
-      (baked / (BOKEH_BLUR_UNIT * BOKEH_LEAF_INSET)) * LEAF_PLANE_SIZE * leaf.scale -
+      (shed.blurPx / (BOKEH_BLUR_UNIT * BOKEH_LEAF_INSET)) * LEAF_PLANE_SIZE * leaf.scale -
       this.lensBlurAt(shed.position.y);
 
     // Upper boughs feed the far and middle water, lower boughs the middle and near water.

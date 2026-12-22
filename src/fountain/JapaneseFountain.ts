@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { FountainDisturbance, MoodPreset, PondBounds } from '../types/pond';
 import { SHORELINE_STONE_COLORS } from '../pond/PondHabitat';
@@ -183,22 +184,25 @@ const FOAM_FRAGMENT = /* glsl */ `
 
     float angle = atan(p.y, p.x);
     float angleTile = angle * 0.15915494; // 1 / (2*PI) -> seamless integer wrap across -PI/+PI
-    // Outward radial boiling motion from the plunging water column.
-    vec2 radialUv = vec2(cos(angle), sin(angle)) * (r * 0.24) - vec2(0.0, uTime * 0.04);
-    vec4 b1 = texture2D(uNoiseTex, radialUv + vec2(r * 1.5 - uTime * 0.3, angleTile * 3.0));
-    vec4 b2 = texture2D(uNoiseTex, vec2(angleTile * 5.0 + sin(uTime * 1.9) * 0.03, r * 1.9 - uTime * 0.3));
-    float boil1 = b1.g * 0.58 + b1.b * 0.42;
-    float boil2 = b2.b;
+    // Foam drifting outward from the plunging jet (polar noise, whole turns only: no seam).
+    vec4 wander = texture2D(uNoiseTex, vec2(r * 0.2 - uTime * 0.07, angleTile));
+    vec4 lace = texture2D(uNoiseTex, vec2(r * 0.5 - uTime * 0.16, angleTile * 2.0));
+    float boil2 = texture2D(uNoiseTex, p * 0.42 + vec2(uTime * 0.31, -uTime * 0.23)).b;
 
-    // Inner white-water plunge core + broken lacy outer aerated collar.
-    float core = exp(-r * r * 46.0) * (0.55 + 0.5 * boil2);
-    float collarDist = abs(r - (0.31 + 0.05 * sin(uTime * 4.2 + angle * 3.0)));
-    float collar = exp(-collarDist * collarDist * 90.0) * smoothstep(0.5, 0.74, boil1 * 0.7 + boil2 * 0.45);
-    float outerLace = (1.0 - smoothstep(0.24, 0.88, r)) * smoothstep(0.62, 0.8, boil1 * 0.65 + boil2 * 0.45) * 0.5;
+    // Soft white-water mound under the jet, inside a wandering ring of fine froth. Thin threads
+    // of foam (ridges of the noise) tie the two together like lace.
+    float core = exp(-r * r * 30.0) * (0.6 + 0.4 * boil2);
+    float ringR = 0.6 + (wander.r - 0.5) * 0.36;
+    float ringDist = r - ringR;
+    float collar = exp(-ringDist * ringDist * 420.0) * smoothstep(0.2, 0.62, lace.r + (boil2 - 0.5) * 0.4);
+    float innerDist = r - ringR * 0.56;
+    collar += exp(-innerDist * innerDist * 520.0) * smoothstep(0.35, 0.7, lace.a) * 0.6;
+    float thread = smoothstep(0.76, 0.98, 1.0 - abs(lace.g * 2.0 - 1.0));
+    float outerLace = thread * (0.35 + 0.65 * smoothstep(0.35, 0.65, boil2)) * smoothstep(0.1, 0.3, r) * (1.0 - smoothstep(ringR - 0.06, ringR + 0.24, r));
 
-    float foamMask = clamp((core * 0.84 + collar * 0.95 + outerLace * 1.25) * uFlowIntensity, 0.0, 1.0);
-    float edgeFade = smoothstep(1.0, 0.48, r);
-    float alpha = foamMask * edgeFade * 0.7;
+    float foamMask = clamp((core * 0.95 + collar * 0.72 + outerLace * 0.36) * uFlowIntensity, 0.0, 1.0);
+    float edgeFade = smoothstep(1.0, 0.7, r);
+    float alpha = foamMask * edgeFade * 0.72;
     if (alpha < 0.01) discard;
 
     // Luminous sunlit foam crown harmonizing with the active mood's sky & water tint,
@@ -260,6 +264,8 @@ const DROPLET_FRAGMENT = /* glsl */ `
   }
 `;
 
+/** Downward slope of the spout toward the water (radians). */
+const SPOUT_SLOPE = 0.33;
 /** Culm nodes along the spout, as shares of its length from the open mouth. */
 const BAMBOO_NODES = [0.24, 0.45, 0.66, 0.87];
 
@@ -342,7 +348,9 @@ export class JapaneseFountain {
 
   /** Local +Z distance from the corner anchor to the exact plunge impact point on y = 0. */
   private readonly localImpactZ = 1.37;
-  private readonly localSpoutTipZ = 0.84;
+  private readonly localSpoutTipZ = 0.85;
+  /** Height of the water's centre line where it leaves the spout's mouth. */
+  private readonly localLipY = 0.77;
   private stoneMesh!: THREE.Mesh;
 
   private anchorX = 0;
@@ -705,9 +713,9 @@ export class JapaneseFountain {
     // Rugged boulders framing the corner bank and cradling the bamboo post:
     // [x, z, radius x, radius z, height above the water, yaw, seed].
     const boulders: readonly (readonly [number, number, number, number, number, number, number])[] = [
-      [0.13, 0.27, 0.76, 0.7, 0.44, 0.4, 11], // the great corner boulder under the spout
-      [-0.4, -0.55, 0.5, 0.45, 0.36, 1.7, 23], // behind it on the top bank
-      [0.72, -0.35, 0.46, 0.42, 0.32, 2.9, 37], // behind it on the right bank
+      [0.13, 0.2, 0.78, 0.7, 0.76, 0.4, 11], // the great corner boulder the spout lies on
+      [-0.34, -0.62, 0.6, 0.52, 0.86, 1.7, 23], // behind it on the top bank
+      [0.72, -0.4, 0.5, 0.46, 0.6, 2.9, 37], // behind it on the right bank
     ];
 
     const crowns = new StoneMerger();
@@ -780,13 +788,13 @@ export class JapaneseFountain {
     // A long stout culm lying over the corner boulder: it comes out of the greenery beyond the
     // edge of the view and ends in a slant-cut mouth over the water.
     const spoutGroup = new THREE.Group();
-    spoutGroup.position.set(0, 0.6, 0.08);
-    // Gentle natural downward slope (~7.5 degrees) toward local +Z.
-    spoutGroup.rotation.x = 0.132;
+    spoutGroup.position.set(0, 1.13, 0.08);
+    // Runs down toward the water (local +Z) at about 19 degrees.
+    spoutGroup.rotation.x = SPOUT_SLOPE;
     this.surfaceRoot.add(spoutGroup);
 
     const spoutLen = 2.2;
-    const spoutFrontZ = 0.78;
+    const spoutFrontZ = 0.84;
     const spoutOuterR = 0.145;
     const spoutInnerR = 0.118;
 
@@ -805,14 +813,15 @@ export class JapaneseFountain {
     spoutGroup.add(spoutInner);
 
     // Sculpted bamboo culm knuckles (*fushi*) along the spout length.
-    const spoutNodeGeo = new THREE.TorusGeometry(spoutOuterR + 0.001, 0.013, 8, 36);
-    this.disposableGeometries.push(spoutNodeGeo);
-    for (const nz of BAMBOO_NODES.map((share) => spoutFrontZ - share * spoutLen)) {
-      const node = new THREE.Mesh(spoutNodeGeo, bambooMat);
-      node.position.z = nz;
-      node.renderOrder = 14;
-      spoutGroup.add(node);
-    }
+    const rings = BAMBOO_NODES.map((share) =>
+      new THREE.TorusGeometry(spoutOuterR + 0.001, 0.013, 8, 36).translate(0, 0, spoutFrontZ - share * spoutLen),
+    );
+    const nodesGeo = mergeGeometries(rings);
+    for (const ring of rings) ring.dispose();
+    this.disposableGeometries.push(nodesGeo);
+    const nodes = new THREE.Mesh(nodesGeo, bambooMat);
+    nodes.renderOrder = 14;
+    spoutGroup.add(nodes);
   }
 
   // =========================================================================
@@ -983,8 +992,8 @@ export class JapaneseFountain {
 
     // Exit state right at the beveled lip of the bamboo spout.
     const lipZ = this.localSpoutTipZ;
-    const lipY = 0.4;
-    const vy0 = -0.26;
+    const lipY = this.localLipY;
+    const vy0 = -0.3;
     // Solve lipY + vy0*t - 0.5*g*t^2 = -0.025 (plunge slightly below y=0 for seamless entry).
     const disc = vy0 * vy0 + 2 * g * (lipY + 0.025);
     const tImpact = (vy0 + Math.sqrt(disc)) / g;
@@ -1009,10 +1018,11 @@ export class JapaneseFountain {
       if (s < 0.22) {
         // Flowing crystal water ribbon cradled inside the beveled open bamboo trough.
         const u = s / 0.22;
-        cz = THREE.MathUtils.lerp(lipZ - 0.24, lipZ, u);
-        cy = THREE.MathUtils.lerp(lipY + 0.032, lipY, u);
-        tz = 0.99;
-        ty = -0.13;
+        const back = 0.24 * (1 - u);
+        cz = lipZ - back * Math.cos(SPOUT_SLOPE);
+        cy = lipY + back * Math.sin(SPOUT_SLOPE);
+        tz = Math.cos(SPOUT_SLOPE);
+        ty = -Math.sin(SPOUT_SLOPE);
         radius = baseRadius * THREE.MathUtils.lerp(0.72, 1.0, u);
       } else {
         // Free-falling parabolic arc under gravity.
@@ -1081,7 +1091,7 @@ export class JapaneseFountain {
   // =========================================================================
   private buildSplashDroplets(): THREE.InstancedMesh {
     const count = POND_CONFIG.fountain.dropletCount;
-    const dropGeo = new THREE.SphereGeometry(0.014, 6, 5);
+    const dropGeo = new THREE.SphereGeometry(0.0105, 6, 5);
     this.disposableGeometries.push(dropGeo);
 
     const mesh = new THREE.InstancedMesh(dropGeo, this.dropletMaterial, count);
@@ -1129,7 +1139,7 @@ export class JapaneseFountain {
     d.vx = Math.cos(angle) * horizSpeed;
     d.vz = Math.sin(angle) * horizSpeed + 0.18 + Math.random() * 0.22;
     d.vy = 0.88 + Math.random() * 1.48;
-    d.scale = 0.48 + Math.random() * 0.86;
+    d.scale = 0.5 + Math.random() * 0.62;
     d.life = 0;
     d.maxLife = (d.vy * 2) / 9.8 + 0.05;
     d.rippleEligible = d.scale > 0.85;

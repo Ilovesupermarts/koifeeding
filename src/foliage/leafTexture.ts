@@ -264,7 +264,7 @@ export function addLeafUnderside(material: THREE.MeshStandardMaterial): void {
 }
 
 /** Share of a bokeh texture's side taken by the leaf; the rest is room for its blur. */
-export const BOKEH_LEAF_INSET = 0.76;
+export const BOKEH_LEAF_INSET = 0.72;
 /** Blur radii are measured in pixels of a leaf texture this wide. */
 export const BOKEH_BLUR_UNIT = 128;
 /** Side of the bokeh leaves (texels): nearly sharp leaves are seen close up. */
@@ -277,14 +277,21 @@ for (let i = 0; i < 256; i++) {
   const c = i / 255;
   SRGB_TO_LINEAR[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
 }
+const LINEAR_STEPS = 8191;
+const LINEAR_TO_SRGB = new Uint8Array(LINEAR_STEPS + 1);
+for (let i = 0; i <= LINEAR_STEPS; i++) {
+  const c = i / LINEAR_STEPS;
+  LINEAR_TO_SRGB[i] = Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055));
+}
 const linearToSrgbByte = (c: number): number =>
-  Math.round(255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055));
+  LINEAR_TO_SRGB[Math.round(Math.min(Math.max(c, 0), 1) * LINEAR_STEPS)];
 
 /**
  * Out-of-focus copy of a canvas as an open lens sees it: every pixel is spread over a uniform
  * disc, in linear light with premultiplied alpha (no dark fringes), like the live lens blur of
  * the falling leaves. Pure JS: `ctx.filter` is missing on older iOS. Each output pixel sums the
- * disc's rows from running totals, so the cost grows with the radius, not the disc's area.
+ * disc's rows from running totals, so the cost grows with the radius, not the disc's area. Wide
+ * discs leave nothing finer than a few texels: they are summed at every other texel only.
  * Returns straight-alpha sRGB bytes with v = 0 at the bottom of the canvas.
  */
 function discBlur(canvas: HTMLCanvasElement, radius: number): Uint8Array {
@@ -329,12 +336,17 @@ function discBlur(canvas: HTMLCanvasElement, radius: number): Uint8Array {
     area += span * 2 + 1;
   }
 
-  const out = new Uint8Array(w * h * 4);
-  for (let y = 0; y < h; y++) {
-    const to = (h - 1 - y) * w * 4;
+  // Premultiplied linear means on a grid of every `step`-th texel (edges included).
+  const step = radius >= 8 ? 2 : 1;
+  const gw = Math.floor((w - 1) / step) + 2;
+  const gh = Math.floor((h - 1) / step) + 2;
+  const grid = new Float32Array(gw * gh * 4);
+  for (let gy = 0; gy < gh; gy++) {
+    const y = gy * step;
     const y0 = Math.max(0, y - reach);
     const y1 = Math.min(h - 1, y + reach);
-    for (let x = 0; x < w; x++) {
+    for (let gx = 0; gx < gw; gx++) {
+      const x = gx * step;
       let r = 0;
       let g = 0;
       let b = 0;
@@ -348,13 +360,37 @@ function discBlur(canvas: HTMLCanvasElement, radius: number): Uint8Array {
         b += totals[upTo + 2] - totals[from + 2];
         a += totals[upTo + 3] - totals[from + 3];
       }
+      const o = (gy * gw + gx) * 4;
+      grid[o] = Math.max(r, 0) / area;
+      grid[o + 1] = Math.max(g, 0) / area;
+      grid[o + 2] = Math.max(b, 0) / area;
+      grid[o + 3] = Math.max(a, 0) / area;
+    }
+  }
+
+  const out = new Uint8Array(w * h * 4);
+  const mean = [0, 0, 0, 0];
+  for (let y = 0; y < h; y++) {
+    const to = (h - 1 - y) * w * 4;
+    const gy = Math.floor(y / step);
+    const ty = y / step - gy;
+    for (let x = 0; x < w; x++) {
+      const gx = Math.floor(x / step);
+      const tx = x / step - gx;
+      const p = (gy * gw + gx) * 4;
+      const q = p + gw * 4;
+      for (let c = 0; c < 4; c++) {
+        const top = grid[p + c] + (grid[p + 4 + c] - grid[p + c]) * tx;
+        const bottom = grid[q + c] + (grid[q + 4 + c] - grid[q + c]) * tx;
+        mean[c] = top + (bottom - top) * ty;
+      }
       const o = to + x * 4;
-      const alpha = Math.round((255 * Math.max(a, 0)) / area);
+      const alpha = Math.round(255 * Math.min(mean[3], 1));
       // Nearly clear texels carry the leaf's mean colour, so mip levels have no fringe either.
       const bleed = alpha < 8;
-      out[o] = bleed ? fillR : linearToSrgbByte(Math.max(r, 0) / a);
-      out[o + 1] = bleed ? fillG : linearToSrgbByte(Math.max(g, 0) / a);
-      out[o + 2] = bleed ? fillB : linearToSrgbByte(Math.max(b, 0) / a);
+      out[o] = bleed ? fillR : linearToSrgbByte(mean[0] / mean[3]);
+      out[o + 1] = bleed ? fillG : linearToSrgbByte(mean[1] / mean[3]);
+      out[o + 2] = bleed ? fillB : linearToSrgbByte(mean[2] / mean[3]);
       out[o + 3] = alpha;
     }
   }
@@ -383,7 +419,7 @@ function finishBokehTexture(tex: THREE.DataTexture | THREE.DataArrayTexture): vo
 /**
  * Pre-blurred leaves for the canopy: one texture layer per blur radius and leaf, ordered
  * `radius index × leaf count + leaf index`, so all canopy leaves share a single draw call and
- * each pixel costs one fetch however strong its blur is.
+ * each pixel costs two fetches (the nearest two blurs) however strong its blur is.
  */
 export function createBokehLeafTexture(
   leaves: readonly HTMLCanvasElement[],

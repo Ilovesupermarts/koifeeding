@@ -24,7 +24,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Approved** (2026-12-22, D10–D12 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 4** | **4A/4C Visual Revamp (Approved: Shadows, Boulders, Caustics, Pads/Buds) + 4B Smoked-Glass HUD (Approved) + Phase 4D: Standing Perspective (`cameraTiltDeg ~20°`), Elevated Steep Bamboo Spout, 4-Tier Continuous Leaf/Wood DoF & D18 Calm Portrait Floor** | **Phase 4B & 4C Core Approved; Phase 4D ACTIVE — Implement Now** (2026-12-22, D16–D18 in `docs/DIRECTOR_CHANNEL.md`) |
+| **Phase 4** | **4A/4C Visual Revamp (Approved: Shadows, Boulders, Caustics, Pads/Buds) + 4B Smoked-Glass HUD (Approved) + Phase 4D: Standing Perspective (`cameraTiltDeg ~20°`), Elevated Steep Bamboo Spout, 4-Tier Continuous Leaf/Wood DoF & D18 Calm Portrait Floor** | **Phase 4B & 4C Core Approved; Phase 4D Implemented — Awaiting Director Review** (2026-12-22, D19–D21 in `docs/DIRECTOR_CHANNEL.md`) |
 
 ---
 
@@ -771,7 +771,7 @@ Before stopping for final Director + User review, Claude Code must verify and re
 
 ## Phase 4C Specification — Visual Alignment Pass (Side-by-Side Against `docs/review/option2-reference.jpg`)
 
-> **Status: Core visuals APPROVED (shadows, boulders, caustics, pads/buds, night balance, 114/115 draw calls); Perspective & DoF refinement → Phase 4D ACTIVE below (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D16–D18). Differences from the spec:
+> **Status: Core visuals APPROVED (shadows, boulders, caustics, pads/buds, night balance, 114/115 draw calls); Perspective & DoF refinement → Phase 4D below (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D16–D18). Differences from the spec:
 > - **Shadows:** the linear colour was only one cause. The noon sky sheen on the water, soft edges and the view angle hid them too, so `WaterSurface` sheen is lower under a clear high sun and shadows follow the line of sight. Opacity is `clamp(0.92 − 0.05 h, 0.62, 0.86)`, a little above the spec's `0.50–0.80`.
 > - **Leaves:** the spec's larger leaves (`0.58–0.84`) covered 16–23 % of the screen width each and merged into blobs. In the reference they are about 11 %, so there are more, smaller ones: 152 at `0.36–0.58`.
 > - **Reach:** `portraitReachFrac` is `0.5`, not `0.44`: that limit includes storm sway, and calm leaf tips would have stopped near 32 %.
@@ -851,7 +851,15 @@ Compare top-right and left margins of `phase4-portrait.jpg` against `docs/review
 
 ## Phase 4D Specification — Standing Perspective, Elevated Bamboo Spout & Consistent Optical DoF
 
-> **Status: ACTIVE — Implement Now (2026-12-22).**
+> **Status: Implemented — Awaiting Director Review (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D19–D21). Differences from the spec:
+> - **Oval ripples:** the fountain's rings foreshorten to 0.86 : 1 in portrait and 0.85 : 1 in landscape, not `~0.75 : 1`. A 20° tilt cannot give more at that spot; even the far edge only reaches 0.81.
+> - **Leaves:** 176 instead of 152, and 1.25× larger in landscape, because lower leaves look smaller. `maxReachWorldAtY` grew to 2.9 so the canopy still reaches the approved width.
+> - **Hand-over blur:** `FallingLeaves` takes the blur the leaf was drawn with (`blurPx`, from its resting height) instead of recomputing it from its height at that moment, which would differ slightly while the leaf sways.
+> - **Boulders:** from 20° the submerged flanks looked like pillars, so they flare less (`footFlare 0.42`) and end in dark silt. Three top boulders per orientation were moved.
+> - **Fountain position:** insets are `[0.5, 1.36]` in portrait and `[1.95, 1.62]` in landscape, where the taller spout would otherwise be cut off at the right edge.
+> - **Portrait stones (D18):** all 16 feature stones have their own portrait positions, and cobbles stay out of the middle too. Portrait spot counts are the same as in Phase 4C (18 grazing, 7 hiding).
+> - **Landscape spots:** the stones there are unchanged, but the new view shifts them slightly: 45 grazing and 11 hiding spots instead of 48 and 12.
+> - **Draw calls:** the bamboo's node rings are now one mesh, which saves 3.
 > **Reference image:** Compare side-by-side against **[docs/review/option2-reference.jpg](./review/option2-reference.jpg)**.
 > **Keep intact:** Everything approved in Phase 4B & 4C — warm smoked-glass HUD (untouched), dark grounded koi shadows, sunlit pale-grey granite boulders & mossy rims, dappled caustics (D14 = C), compact lily pads + slender teardrop buds, night koi-show balance (`koi ~140–165` vs bed `< 45`), D11 storm haze, D17 portrait branch reach (`0.50`), draw calls (`≤ 120`), and zero `hash21`.
 

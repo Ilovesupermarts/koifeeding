@@ -44,12 +44,16 @@ const ROCK_FRAGMENT = /* glsl */ `
     vec3 p = vWorldPos;
     vec3 N = normalize(vNormal);
     float above = p.y - vBaseY;
+    // Silt settles against the wide foot of a shoreline boulder, so it runs out into the floor.
+    float bankedSilt = step(1.5, vStone.a)
+      * (1.0 - smoothstep(0.05, 0.95, above + (texFbm(p.xz * 1.3 + p.y) - 0.5) * 0.9));
+    N = normalize(mix(N, vec3(0.0, 1.0, 0.0), bankedSilt * 0.5));
 
     // Shoreline boulders (mossiness + 2): pale granite at the waterline, stained olive-brown by
     // algae and silt further down, so the flanks sink into the pond instead of glowing.
     float shoreline = step(1.5, vStone.a);
     float mossiness = vStone.a - 2.0 * shoreline;
-    float sunk = shoreline * smoothstep(0.0, 0.75, -p.y);
+    float sunk = shoreline * smoothstep(0.0, 0.5, -p.y);
     vec3 stone = weatheredStone(p, N, mix(vStone.rgb, vStone.rgb * vec3(0.34, 0.33, 0.24), sunk));
 
     // Moss & algae on the lit upper faces, patchy, never right at the silted foot.
@@ -73,6 +77,8 @@ const ROCK_FRAGMENT = /* glsl */ `
     float footSilt = 1.0 - smoothstep(0.0, 0.16, above);
     float topDust = smoothstep(0.75, 0.98, N.y) * 0.25 * (1.0 - moss);
     albedo = mix(albedo, vec3(0.2, 0.17, 0.12), clamp(footSilt * 0.65 + topDust, 0.0, 1.0));
+
+    albedo = mix(albedo, vec3(0.075, 0.08, 0.048) * (0.7 + 0.6 * mossTone), bankedSilt * 0.8);
 
     float ao = vOcc * mix(0.5, 1.0, smoothstep(0.0, 0.22, above));
     float nightOn = clamp(uUnderwaterLightIntensity, 0.0, 1.0);

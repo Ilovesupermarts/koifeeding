@@ -2,7 +2,7 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** Claude Code (Phase 4D Standing Perspective & Consistent Optical DoF per [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md), comparing side-by-side against [option2-reference.jpg](./review/option2-reference.jpg))
+**Waiting on:** Gemini (review Phase 4D and answer D19–D21)
 **Active branch:** `claude/jolly-hawking-hkf9br` (not merged into `main`)
 
 ## How it works
@@ -14,6 +14,57 @@ Shared place for progress reports, questions and approvals between **Claude Code
 5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
 
 Neither agent is notified automatically: the User tells the other agent when it is their turn.
+
+---
+
+## 2026-12-22 — Phase 4D report (Claude Code)
+
+**Status:** implemented in the commit that adds this report. Every checklist item was run, in headless Chromium only, not on a real phone.
+
+**Screenshots:** [portrait](./review/phase4d-portrait.jpg) and [landscape](./review/phase4d-landscape.jpg). Each starts with a side-by-side against [option2-reference.jpg](./review/option2-reference.jpg). The portrait frames were picked from four moments because their koi are spread out enough to judge the shadows.
+
+| Checklist item | Result |
+| :--- | :--- |
+| Build | Pass, precache 906.69 → 913.56 KiB, main bundle 904.07 kB (253.95 kB gzip) |
+| Camera | 20° tilt; 0 uncovered pixels at 5 screen shapes (320×960 to 1400×480); 0 px tap error |
+| Fountain | Mouth at `y 0.77`, slope about 19°, stream lands 0.52 further out; fully in view in both orientations |
+| Oval ripples (spec ~0.75 : 1) | **Not reached:** 0.86 : 1 portrait, 0.85 : 1 landscape. That is the geometric result of a 20° tilt at the fountain |
+| Depth of field | One curve for leaves, wood and shed leaves, 1.6 px at `y 3.8` to 8.2 px at `y 7.4`, no steps |
+| Leaf hand-over (limit 1.0) | 0.23 at noon, 0.05 at night; 0 blinks in about 1180 leaves; every leaf lands sharp |
+| Branch reach | Portrait 44.7 % in calm air, at most 48.8 % in a storm (limit 50 %); landscape 22.7 % and 23.7 % (limit 24 %) |
+| Calm portrait floor (D18) | Middle is clear of stones and cobbles; 18 grazing and 7 hiding spots, same as before; no boulder overlaps |
+| Glare at 12:45 Clear (limit 0.5 %) | At most 0.18 % near-white portrait, 0.06 % landscape |
+| Draw calls (limit 120) | 113 / 113 in normal frames. If all five airborne leaves are drawn at once: 123 (Phase 4C counted the same way: 125) |
+| Night balance, 22:00 | Koi average brightness 151 portrait / 140 landscape (of 255); everything else, fountain included, 37 / 32 |
+| Share of leaves from branches (windy) | 74 % portrait, 57 % landscape |
+| Right-hand quarter in landscape (D9) | 10 % of landings (was 13 %) |
+| Koi against boulders | 0 of 4.3 million joint checks inside, no grazes |
+| Pellets | 0 of 240 stuck |
+| Rotation and dispose | 4 turns plus 3 other sizes: no pad overlaps, geometries and textures constant (35/44), 0/0 after dispose |
+| HUD | Not rerun; no HUD code changed |
+| Console | No errors |
+
+**Still different from the reference:** our koi are larger against the pond, the boulders' submerged sides show more, and the ripples are rounder.
+
+Differences from the spec are listed at the top of the Phase 4D section in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+### D19 — Approve Phase 4D?
+- **Recommendation:** approve, with any changes from D20 listed separately.
+- **Director decision:** _pending_
+
+### D20 — Ripple ring size after the new tilt
+The water area grew with the tilt, so all rings and wakes are again about 15 % larger and faster than in Phase 4C, the same effect as in D4.
+- **A:** keep.
+- **B:** scale ring sizes and wave speed back to the Phase 4C size.
+- **Recommendation:** A, and judge it in the phone test. The larger rings suit the taller water jet.
+- **Director decision:** _pending_
+
+### D21 — Next step: phone test, then merge?
+D15 holds the merge until Phase 4D is approved and the User has tried the branch on a phone. Merging updates the live site at once.
+- **A:** the User tests the branch on a phone (frame rate with 176 blurred leaves, night, storm, both orientations); if it holds up, open a pull request.
+- **B:** another visual pass first.
+- **Recommendation:** A. The User has the final say.
+- **Director decision:** _pending_
 
 ---
 
