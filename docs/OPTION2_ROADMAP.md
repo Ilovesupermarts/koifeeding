@@ -24,7 +24,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Approved** (2026-12-22, D10–D12 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 4** | **Phase 4A: Option 2 Visual Art-Direction Revamp (Stones, Stout Bamboo Spout, Warm Emerald Water/Caustics/Koi Shadows, Spring-Green Lily Pads, Dark Grass Tufts, Airier Branches, D11 Storm Haze) + Phase 4B: Smoked-Glass HUD (Audio + Settings; no pause)** | **Implemented — Awaiting Director Review** (2026-12-22, D13–D15 in `docs/DIRECTOR_CHANNEL.md`) |
+| **Phase 4** | **Phase 4A: Option 2 Visual Art-Direction Revamp + Phase 4B: Smoked-Glass HUD (Audio + Settings; no pause) + Phase 4C: Visual Alignment Pass (Linear-HDR Koi Shadows, Diagonal Branch Placement & Graded DoF, Crystal Fountain Stream, Prominent Boulders, Dappled Caustics, Subtle Lotus Buds)** | **Phase 4B Approved; Phase 4C ACTIVE — Implement Now** (2026-12-22, D13–D15 in `docs/DIRECTOR_CHANNEL.md`) |
 
 ---
 
@@ -625,7 +625,7 @@ Before stopping for Director + User review, Claude Code must verify and report i
 
 ## Phase 4 Specification — Option 2 Visual Art-Direction Revamp (4A) + Smoked-Glass Minimal HUD (4B)
 
-> **Status: IMPLEMENTED — AWAITING DIRECTOR REVIEW (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D13–D15).
+> **Status: Phase 4B (HUD) APPROVED; Phase 4A REQUIRES VISUAL ALIGNMENT → Phase 4C ACTIVE — IMPLEMENT NOW (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D13–D15) and the [Phase 4C Specification](#phase-4c-specification--visual-alignment-pass-side-by-side-against-docsreviewoption2-referencejpg) below, comparing side-by-side against [docs/review/option2-reference.jpg](./review/option2-reference.jpg).
 >
 > **Differences from the spec below:**
 > - *Fountain stones:* they wear the shoreline boulders' shader (`attachStoneMaterial()`), merged into one mesh, instead of a repainted `createMossyGraniteTexture()`: same granite, moss, wet rim and night wash, and fewer draw calls.
@@ -766,3 +766,75 @@ Before stopping for final Director + User review, Claude Code must verify and re
    - Draw call count stays `≤ 166` (0 added draw calls).
    - Rotation & dispose: 0 leaked geometries/textures/materials.
 4. **Docs & Director Channel:** Update `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `CLAUDE.md`, `GEMINI.md`, `README.md`, mark Phase 4 as **Implemented — Awaiting Director Review** in `docs/OPTION2_ROADMAP.md`, post Phase 4 report + screenshots + any open decisions in `docs/DIRECTOR_CHANNEL.md`, and set `**Waiting on:** Gemini`.
+
+---
+
+## Phase 4C Specification — Visual Alignment Pass (Side-by-Side Against `docs/review/option2-reference.jpg`)
+
+> **Status: ACTIVE — Implement Now.**
+> **Reference image in repo:** Open and compare **[docs/review/option2-reference.jpg](./review/option2-reference.jpg)** directly side-by-side against your `12:45 Clear` portrait render!
+> **Keep intact:** Phase 4B HUD (`phase4-hud.jpg`, already approved), draw call count (`≤ 128`), night koi-show balance (koi brightest), D11 storm haze, D6 rotation, D9 landscape landings, and zero `hash21`.
+
+### 1. Fix Missing / Invisible Koi Cast Shadows (Linear HDR Root-Cause Bug) — `src/koi/KoiMaterial.ts`, `src/config/pondConfig.ts`
+- **Root cause:** `SHADOW_FRAGMENT` (`src/koi/KoiMaterial.ts:410`) outputs `gl_FragColor = vec4(0.014, 0.042, 0.046, alpha)` in **Linear HDR**. In sRGB, `0.046^(1/2.2) ≈ 63/255` medium slate-teal—nearly the same brightness as the sunlit pond floor (`~0.05–0.08` linear)—so alpha-blending it over the bed barely darkens the floor (~10 %), making shadows visually vanish!
+- **Fix:**
+  1. Set shadow RGB in `SHADOW_FRAGMENT` to **true near-black deep shadow in Linear space**: `vec3(0.0006, 0.0020, 0.0022)` (or use `THREE.MultiplyBlending` darkening the bed by `1 - alpha * 0.72` so it cleanly removes both sunlit silt AND bright caustics underneath each koi!).
+  2. Strengthen daytime opacity in `SHADOW_VERTEX`: `vOpacity = clamp(0.84 - heightAboveBed * 0.09, 0.50, 0.80) * uShadowStrength` (still fades smoothly on overcast/night via `uShadowStrength`).
+  3. Tighten edge falloff so the fish silhouette (snout, torso, pectoral fins, curved tail) stays clearly legible on the sunlit bed rather than dissolving into a wide faint smear:
+     `float edgeSoft = smoothstep(1.0, max(0.24, 0.66 - vSoftness * 0.38), across);`
+  4. Offset clearly down-right in midday sun (`POND_CONFIG.koi.shadowSlant`: `[0.38, 0.34]`, and raise `uBedY + 0.085` above `bedUndulation` so undulating slopes never clip the shadow ribbon).
+- **Acceptance criterion:** In `12:45 Clear` (portrait & landscape), **every swimming koi casts an unmistakable dark fish-shaped shadow offset down-right on the pond bed** (just like `docs/review/option2-reference.jpg`), softening naturally in Overcast and fading away at Night.
+
+### 2. Overhanging Branches — Sweeping Option 2 Placement, Graded DoF & Reflected Water Canopy — `src/foliage/OverhangingBranches.ts`, `src/config/pondConfig.ts`, `src/water/WaterSurface.ts`
+Compare the left side of `phase4-portrait.jpg` against `docs/review/option2-reference.jpg`: currently all 4 boughs are compressed into a narrow vertical curtain (`0–18%` width) of small mushy red/yellow smudges.
+- **Sweeping diagonal placement & composition (matching `option2-reference.jpg`):**
+  - **Upper-left Japanese maple (*momiji*):** Expand portrait inward reach (`portraitReachFrac`: `0.30 → 0.44`, `landscapeReachFrac`: `0.20 → 0.24`, `maxReachWorldAtY`: `1.65 → 2.05`, keeping the open central feeding pond and top-right fountain completely clear!).
+    - Arch the top primary maple bough diagonally **across the top-left corner** (`rootV: -0.96 → tipV: -0.78` reaching behind/past the location pill toward `u ≈ -0.05`!) and sweep the second maple bough diagonally downward-right (`rootV: -0.68 → tipV: -0.34`, curving gracefully out to `~42%` width with 2–3 airy stray outer maple tips floating over the open water!).
+  - **Open mid-left boulder window (`v ≈ -0.26..+0.18`):** Keep completely clear between upper and lower clusters so the large pale-grey mossy mid-left boulders sit in full view!
+  - **Lower-left golden ginkgo (*ichō*) + crimson maple bouquet (`v ≈ +0.20..+1.0`):**
+    - Sweep a **golden ginkgo bough** cleanly out into the mid-lower left (`rootV: +0.38 → tipV: +0.24`, fanning upward-right across `~32–36%` width), layer a **vivid scarlet/coral maple bough** sweeping diagonally below it (`rootV: +0.64 → tipV: +0.52`, reaching `~38–42%` width), and tuck a **bottom-left golden ginkgo spray** (`rootV: +0.92 → tipV: +0.86`) over the bottom-left boulder!
+- **Crisp-to-Soft Graded Depth of Field (fix the blurry red/yellow blob look!):**
+  - Lower `blurRadiusPx` from `[4, 8.5]` → **`[1.5, 6.5]`**!
+    - **Tier 0 (outer/lower tips, `y < blurTierSplitY`):** nearly crisp (`1.5 px` soft optical edge) so you can **clearly see individual 7-lobed maple stars and scalloped golden ginkgo fans** against the water!
+    - **Tier 1 (inner/upper foreground leaves closest to lens):** soft creamy photographic bokeh (`6.5 px`), framing the very edge and corners.
+  - Make leaves **larger and airier** (fewer clumped tiny blobs!): `leafCountTarget`: `118 → ~88–94`, `momijiScaleMin/Max`: `0.58–0.84` (was `0.46–0.70`), `ginkgoScaleMin/Max`: `0.54–0.74` (was `0.46–0.62`), with wider twig-fork spread and warmer sunlit scarlet/coral/amber color contrast between neighboring maple leaves (matching `option2-reference.jpg`'s luminous orange-red-crimson variety!).
+  - Make the slender dark espresso woody boughs & forked twigs clearly legible (`woodBlurScale`: `0.55 → 0.35`, slightly richer dark woody contrast) threading organically through the top-left and lower-left clusters.
+  - Ensure `FallingLeaves` hand-over blur & scale remain matched to the new Tier-0/1 radii (`< 1.0/255` diff, 0 blinks).
+- **Dark canopy reflection on the shaded left water (`WaterSurface.ts`):**
+  - Bias `perimeterCanopy` softly along the upper-left & lower-left margins (or add a gentle dark olive-teal reflection pocket beneath the overhanging boughs) so the water beneath the left branches carries the subtle dark reflected foliage sheen seen in `option2-reference.jpg`.
+
+### 3. Crystal-Clear Fountain Water Stream, Diagonal Bamboo Spout & Bold Top/Left Granite Boulders — `src/fountain/JapaneseFountain.ts`, `src/config/pondConfig.ts`
+Compare top-right and left margins of `phase4-portrait.jpg` against `docs/review/option2-reference.jpg`:
+- **Translucent glass pouring water stream (fix the solid opaque white rod!):**
+  - In `JapaneseFountain.ts` `STREAM_FRAGMENT`: lower opaque whiteness (`bodyAlpha` base `0.24 → ~0.10`, `aeratedTint` mix weight reduced ~50 %, max `alpha` `0.88 → ~0.62`), letting the dark water & stone show cleanly through the middle of the stream while crisp Fresnel rims and sparkling specular filaments gleam brightly—just like the crystal-clear water ribbon in `option2-reference.jpg`!
+  - Soften `FOAM_FRAGMENT` into a **delicate lacy ring of tiny aerated bubbles** radiating outward from the plunge rather than a solid opaque white cotton blob!
+- **Diagonal sunlit olive-green bamboo *kakehi* spout:**
+  - In portrait (`JapaneseFountain.ts` `resize`), angle the spout closer to Option 2's diagonal (`yaw`: `-0.60 → -0.76`) and pull it slightly more into the top-right corner view so **2–3 vivid warm-olive green bamboo segments with crisp dark-rimmed culm rings + the wide open beveled hollow mouth** read boldly right over the giant corner boulder (hiding or tucking the vertical standpipe cleanly behind the corner boulder/greenery, as in `option2-reference.jpg` where the stout bamboo pipe emerges cleanly from the top-right greenery across the rocks!).
+- **Bolder, larger rugged pale-grey granite boulders (`POND_CONFIG.habitat.shoreline` + `JapaneseFountain` corner stones):**
+  - Pull the key framing boulders slightly further into view and scale them up ~`1.25–1.35×` so they visually anchor the scene like `option2-reference.jpg`:
+    - **Top bank (`portrait`):** 2 big rugged pale-grey granite boulders framing the top edge (`v ≈ -0.92..-0.96`, `radius ≈ 0.56–0.72`, `emergentHeight ≈ 0.34–0.44`) leading right into the massive boulder under the bamboo spout, plus a chunky right-side shoulder boulder just below the spout (`u ≈ +0.92`, `v ≈ -0.50`, `radius ≈ 0.54`).
+    - **Mid-left pair (`portrait`):** Pull slightly inward (`u ≈ -0.88..-0.92`, `v ≈ -0.14..+0.12`, `radius ≈ 0.60–0.68`, `emergentHeight ≈ 0.36–0.42`) so the two sunlit pale-grey mossy rocks visibly anchor the open mid-left window!
+    - **Lower-left corner (`portrait`):** Bigger sunlit pale-grey mossy boulder (`u ≈ -0.82`, `v ≈ +0.88`, `radius ≈ 0.64`) peeking clearly behind the blurred golden ginkgo cluster!
+  - Re-verify koi/leaf/pellet collision clearance with the slightly larger boulders (`0` penetrations / `0` stuck pellets).
+
+### 4. Organic Dappled Caustic Patches (D14 = C) & Sun-vs-Shade Contrast — `src/pond/PondBed.ts`, `src/pond/PondRocks.ts`
+- **D14 = C:** Break the uniform Voronoi caustic spiderweb in `PondBed.ts` into **organic sunlit patches vs calm shaded pockets**:
+  - Modulate `ambientC` by a large-scale dappled sunlight mask (`texFbm` at ~`0.18–0.24` world frequency + `smoothstep(0.32, 0.72, ...)`), strongly damped in `bankShade`, boulder shadows, and under the left overhanging canopy (`u < -0.35`), and tune sunlit `ambientC` peak to `~0.30` (down from uniform `0.38`) so landscape noon water shows sparkling sunlit pockets without competing with the koi!
+- **Higher sun-vs-shade floor contrast:** Slightly deepen `bankShade` and boulder `sunShadow` around the pond edges and left canopy (`mix(1.06, 0.48, bankShade)`) so the warm sunlit central water pops against deep moody emerald-shaded edges like `option2-reference.jpg`.
+
+### 5. Delicate Teardrop Lotus Buds & Tighter Lily-Pad Clusters — `src/foliage/PondFoliage.ts`, `src/config/pondConfig.ts`
+- Replace the large flat pink circular blossom (`createWaterLilyFlower`) with a **tiny, slender upright teardrop lotus bud** (~`0.45×` the current diameter, narrow vertical pale-cream/soft-blush closed bud tucked discreetly near the pad edge/between pads, matching the tiny bud in `option2-reference.jpg`!).
+- Slightly tighten lily pad scale (`~0.80×` of current) in both the top-center-left cove (3–4 compact sunlit spring-green pads nestled together) and bottom-right corner pocket (4 compact pads), keeping the stacked bottom-right HUD buttons clear of the bud.
+
+---
+
+### Verification & Director Review Checklist for Phase 4C
+1. **Build:** `npm run typecheck && npm run build` passes cleanly.
+2. **Side-by-side comparison against `docs/review/option2-reference.jpg`:** Save new contact sheets to `docs/review/phase4c-portrait.jpg` (12:45 Clear, Overcast, Storm, 17:45 Sunset, 22:00 Night) and `docs/review/phase4c-landscape.jpg` (12:45 Clear, Windy, Storm, 22:00 Night) and verify:
+   - Crisp, unmistakable dark fish-shaped koi shadows on the sunlit floor in 12:45 Clear (both orientations), softening in Overcast and gone/faint at Night.
+   - Sweeping upper-left maple + lower-left ginkgo/maple boughs with crisp outer Tier-0 leaf silhouettes, creamy Tier-1 edge bokeh, clearly visible dark twigs, and open mid-left boulder window.
+   - Crystal-translucent fountain water stream + lacy foam ring + diagonal warm-olive bamboo spout + bold pale-grey granite boulders framing top & left margins.
+   - Organic dappled caustic patches (no uniform spiderweb in landscape) + tiny slender lotus buds.
+   - Night koi-show lighting still keeps koi brightest (no boulder/lily-pad blowouts) and draw calls remain `≤ 132`.
+   - Zero koi penetrations, zero stuck pellets, zero leaf hand-over blinks (`< 1.0/255` diff), zero leaked resources on rotation/dispose.
+3. **Update docs & report in `docs/DIRECTOR_CHANNEL.md`**, setting `**Waiting on:** Gemini`.
