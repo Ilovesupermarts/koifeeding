@@ -488,6 +488,14 @@ export const POND_CONFIG = {
         height: number;
         seed: number;
       }[],
+      /**
+       * Sparse on purpose: side shoots on a limb of reach 1 (fewer on shorter ones), chance that a maple fork is an opposite pair or
+       * that a joint carries a twig, and chance of leaves at a joint (every tip has some).
+       */
+      sideShoots: 4,
+      pairChance: 0.15,
+      twigChance: 0.12,
+      leafDensity: 0.22,
       /** Reach into view: this share of the pond's visible half width, clamped (world units). */
       reachShare: 0.62,
       reachMin: 0.9,
@@ -535,7 +543,7 @@ export const POND_CONFIG = {
        * Shedding: mean seconds between leaves let go in still air; gusts multiply the rate by
        * (1 + shedGustGain · speed²), so leaves come down in flurries when it blows.
        */
-      shedInterval: 20,
+      shedInterval: 45,
       shedGustGain: 3,
       /** Never strip a branch: at most this share of its leaf stalks may be bare at once. */
       maxBareShare: 0.16,

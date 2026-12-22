@@ -560,6 +560,7 @@ export class OverhangingBranches {
         length: hidden + reach * limb.reach,
         bareLength: hidden * 0.7,
         radius: cfg.limbRadius * (0.75 + 0.25 * limb.reach),
+        sideShoots: Math.round(cfg.sideShoots * limb.reach),
         seed: limb.seed,
       };
     });

@@ -1,3 +1,4 @@
+import { POND_CONFIG } from '../config/pondConfig';
 import { createRng } from '../pond/rockGeometry';
 import type { LeafKind } from './FallingLeaves';
 
@@ -14,6 +15,8 @@ export interface LimbSpec {
   /** Length along the limb that stays out of view: bare, no side shoots. */
   readonly bareLength: number;
   readonly radius: number;
+  /** Side shoots along the visible part. */
+  readonly sideShoots: number;
   readonly seed: number;
 }
 
@@ -97,6 +100,7 @@ function growLimb(out: BranchSkeleton, spec: LimbSpec, limb: number): void {
   const rand = createRng(spec.seed);
   const spread = (amount: number) => (rand() * 2 - 1) * amount;
   const habit = HABITS[spec.kind];
+  const { pairChance, twigChance, leafDensity } = POND_CONFIG.foliage.branches;
 
   const root: BranchNode = {
     parent: -1,
@@ -186,19 +190,16 @@ function growLimb(out: BranchSkeleton, spec: LimbSpec, limb: number): void {
       if (spec.kind === 'momiji') {
         if (i === last) {
           addLeaf(node, h + 0.12, -0.3);
-          addLeaf(node, h + 0.95, -0.22);
-          addLeaf(node, h - 0.95, -0.22);
+          addLeaf(node, h + (rand() < 0.5 ? 0.95 : -0.95), -0.22);
         } else if (rand() < density) {
-          addLeaf(node, h + 1.1, -0.24);
-          if (rand() < 0.85) addLeaf(node, h - 1.1, -0.24);
+          addLeaf(node, h + (rand() < 0.5 ? 1.1 : -1.1), -0.24);
         }
       } else if (i === last || rand() < density) {
-        // A spur: three to five fans spread round the shoot.
-        const fans = i === last ? 4 : 3 + Math.floor(rand() * 2);
-        const turn = rand() * Math.PI * 2;
+        // A spur: a small cluster of two or three fans.
+        const fans = 2 + Math.floor(rand() * 2);
+        const middle = i === last ? h : h + (rand() < 0.5 ? 1.2 : -1.2);
         for (let k = 0; k < fans; k++) {
-          const ring = i === last ? h + (k - (fans - 1) / 2) * 0.95 : turn + (k / fans) * Math.PI * 2;
-          addLeaf(node, ring, -0.2 - rand() * 0.25);
+          addLeaf(node, middle + (k - (fans - 1) / 2) * 1.05, -0.2 - rand() * 0.25);
         }
       }
     }
@@ -213,14 +214,18 @@ function growLimb(out: BranchSkeleton, spec: LimbSpec, limb: number): void {
   const firstFork = Math.ceil((spec.bareLength / spec.length) * lastLimbNode);
   let side = rand() < 0.5 ? 1 : -1;
 
-  for (let i = firstFork; i < lastLimbNode; i++) {
-    const along = (i - firstFork) / Math.max(1, lastLimbNode - firstFork);
-    // Forks sit at every other joint or so, leaving gaps the water shows through.
-    if (i > firstFork && rand() < (habit.opposite ? 0.3 : 0.4)) continue;
+  // A few side shoots spread along the visible part, with open water between them.
+  const forks = Math.min(spec.sideShoots, lastLimbNode - firstFork);
+  for (let f = 0; f < forks; f++) {
+    const along = (f + 0.25 + rand() * 0.5) / forks;
+    const i = Math.min(
+      lastLimbNode - 1,
+      firstFork + Math.floor(along * (lastLimbNode - firstFork)),
+    );
     const limbHeading = headingAt(out.shoots[limbShoot], i);
     // Longest side shoots a third of the way out, short ones toward the tip.
     const envelope = 0.55 + 0.45 * Math.sin(Math.PI * Math.min(1, 0.25 + along * 0.85));
-    const pair = habit.opposite && rand() < 0.4;
+    const pair = habit.opposite && rand() < pairChance;
     for (let k = 0; k < (pair ? 2 : 1); k++) {
       const length = spec.length * (0.35 - 0.17 * along) * envelope * (0.65 + rand() * 0.6);
       const heading = limbHeading + side * (habit.forkAngle + spread(0.16)) * (1 - 0.25 * along);
@@ -236,7 +241,7 @@ function growLimb(out: BranchSkeleton, spec: LimbSpec, limb: number): void {
       // Twigs on the longer side shoots.
       let twigSide = rand() < 0.5 ? 1 : -1;
       for (let j = 1; j < last; j++) {
-        if (length < 0.42 || rand() > 0.5) continue;
+        if (length < 0.42 || rand() > twigChance) continue;
         const twigLength = Math.max(0.2, (length - (j / last) * length) * (0.5 + rand() * 0.25));
         const twig = addShoot(
           nodes[j], shoot, 2,
@@ -245,10 +250,10 @@ function growLimb(out: BranchSkeleton, spec: LimbSpec, limb: number): void {
           twigLength, out.nodes[nodes[j]].radius * 0.7, 0.0055,
         );
         twigSide = -twigSide;
-        dressShoot(twig, 1, 0.55);
+        dressShoot(twig, 1, leafDensity);
       }
-      dressShoot(shoot, habit.opposite ? 1 : 2, 0.5);
+      dressShoot(shoot, 2, leafDensity);
     }
   }
-  dressShoot(limbShoot, firstFork + 1, habit.opposite ? 0.25 : 0.45);
+  dressShoot(limbShoot, firstFork + 1, leafDensity * 0.6);
 }

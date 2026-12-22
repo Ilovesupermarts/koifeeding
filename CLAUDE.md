@@ -141,7 +141,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - Motion is physics, never a looped animation: every limb, shoot and twig is a damped spring driven by `BreezeField` at its own position and shaken by its parent shoot (parents always precede children in the arrays). Anything new that moves in the air samples the same `BreezeField`, so gusts stay coherent across the pond.
    - A shed leaf is handed to `FallingLeaves.release()` in its exact pose, scale, curl (`LEAF_CURL`), tint and motion, and eases into free flight; attached leaves must keep the falling leaves' geometry, roughness, underside shading and lens blur (`lensBlurAt()`), or the hand-over pops.
    - Leaves are drawn in two instanced halves sharing matrices: the opaque blade (alpha ≥ 0.5, writes depth) and the blended rim (`renderOrder 19.5`, no depth write), lowest leaf first. One pass would let bright water show between overlapping leaves.
-   - Growth is seeded; the reach only changes when it differs by more than `regrowThreshold`, so a browser bar never grows a different tree. Roots stay out of view (`hiddenLength`), and the middle of the pond stays open for feeding.
+   - Growth is seeded; the reach only changes when it differs by more than `regrowThreshold`, so a browser bar never grows a different tree. Roots stay out of view (`hiddenLength`), and the middle of the pond stays open for feeding. Keep it to 2–3 slender limbs with sparse leaves (the user's choice), never a canopy.
 
 ---
 
