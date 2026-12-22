@@ -117,6 +117,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 
 8. **Pond Floor Habitat (`PondHabitat`, `PondBed`, `PondRocks`, `WaterPlants`)**
    - Layout lives in `POND_CONFIG.habitat` with positions normalized to the visible pond (fraction of `halfWidth`/`halfHeight`), sizes in world units; `PondHabitat.resize(bounds, fountainState)` re-lays it (after `JapaneseFountain.resize()`, before `PondBed.resize()`) and bumps `version`, which makes renderers rebuild their merged geometry and `KoiSystem` drop spots from the old layout. Stones keep `fountainClearance` from the corner fountain; spots stay inside the koi steering margins and outside the fountain's disturbance.
+   - Keep plant beds out from under the overhanging branches (`foliage.branches.limbs`) and muted by the water (`habitat.plantVeil`): from straight above, bright green leaves behind a limb look as if they grew on it.
    - Floor materials share one `UnderwaterShadingUniforms` object owned by `PondBed` (update it once; never copy values per material) and include `UNDERWATER_SHADING_GLSL`; stones and plants are opaque and drawn before the floor (`renderOrder` 3/4 vs 8) so hidden floor pixels are depth-rejected.
    - A ground plane change must go through `bedUndulation()` (shared by the floor mesh and `PondHabitat.bedHeightAt()`) so koi clamping matches what is drawn.
 

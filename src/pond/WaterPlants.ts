@@ -147,6 +147,11 @@ const PLANT_FRAGMENT = /* glsl */ `
     vec3 caustic = (vec3(ambientCaustic(p)) * 0.2 + live * 0.7) * uSunColor * uCausticStrength * (0.3 + 0.7 * t) * cloud * 0.8;
     col = col * mix(1.0, liveDim, 0.5) + glow + caustic * albedo * 3.0;
 
+    // The water between the plants and the surface mutes them. Without it their bright, crisp
+    // leaves look as near as the branches and floating leaves above the pond.
+    vec3 water = mix(uDeepColor, uShallowColor, 0.55);
+    col = mix(col, water, ${f(POND_CONFIG.habitat.plantVeil)} * (1.0 - 0.6 * nightOn));
+
     if (uUnderwaterLightIntensity > 0.005) {
       vec3 wash = vec3(0.0);
       for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {

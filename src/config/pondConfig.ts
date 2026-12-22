@@ -348,18 +348,22 @@ export const POND_CONFIG = {
      * Water-plant beds: [x, z, kind, radius, height]. kind 0 = eelgrass (Vallisneria) ribbons
      * that lean over in the current, 1 = arrowhead rosette (Sagittaria) low on the floor,
      * 2 = hornwort (Ceratophyllum) bushy stems with feathery whorls.
+     * Keep beds out from under the overhanging branches (`foliage.branches.limbs`): seen from
+     * above, green leaves behind a limb look as if they grew on it.
      */
     plants: [
-      [-0.84, -0.54, 0, 0.42, 1.45],
-      [0.42, 0.72, 0, 0.38, 1.25],
-      [-0.82, 0.48, 0, 0.32, 1.15],
+      [0.3, -0.3, 0, 0.38, 1.25],
+      [0.3, 0.74, 0, 0.38, 1.25],
+      [-0.84, 0.26, 0, 0.32, 1.15],
       [-0.32, -0.04, 1, 0.36, 0.28],
       [-0.18, 0.62, 1, 0.32, 0.24],
-      [0.32, 0.22, 1, 0.28, 0.22],
-      [0.9, 0.34, 2, 0.34, 0.92],
-      [-0.5, -0.64, 2, 0.3, 0.8],
+      [0.42, 0.1, 1, 0.28, 0.22],
+      [0.86, -0.06, 2, 0.34, 0.92],
+      [-0.3, -0.94, 2, 0.3, 0.8],
       [0.06, 0.94, 2, 0.3, 0.72],
     ] as readonly (readonly [number, number, number, number, number])[],
+    /** Share of the water's own colour laid over the plants, so they read as deep down (0..1). */
+    plantVeil: 0.34,
     /** Plant blade counts per bed (eelgrass ribbons, rosette leaves, hornwort stems). */
     eelgrassBlades: 26,
     rosetteLeaves: 12,
