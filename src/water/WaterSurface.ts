@@ -4,6 +4,7 @@ import type { MoodPreset } from '../types/pond';
 import { NIGHT_LIGHTING_GLSL, glslFloat as f } from '../utils/nightLightingGlsl';
 
 const NL = POND_CONFIG.nightLighting;
+const WG = POND_CONFIG.waterGlare;
 
 const WATER_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -306,14 +307,19 @@ const WATER_FRAGMENT = /* glsl */ `
     float ndothMicro = max(dot(microNormal, halfVec), 0.0);
     float ndothGlint = max(dot(glintNormal, halfVec), 0.0);
 
+    // Near noon the sun stands almost behind the viewer and every gentle swell mirrors it: hold
+    // the broad glare below the bloom threshold so only ripple crests sparkle.
+    float highSun = smoothstep(${f(WG.highSunStart)}, ${f(WG.highSunFull)}, sunDir.y);
+
     float specRough = uGlareRoughness;
     float softRough = clamp(uGlareRoughness * 2.6, 0.14, 0.42);
-    float ggxRippleRibbon = ggxDistribution(ndothMicro, specRough) * 0.024;
-    float ggxSoftSheen    = ggxDistribution(ndothMacro, softRough) * (0.015 + uCloudCover * 0.014);
-    float rippleSpecGain  = 0.22 + smoothstep(0.010, 0.32, rippleSlope) * 1.60;
+    float ggxRippleRibbon = ggxDistribution(ndothMicro, specRough) * ${f(WG.ribbonGain)};
+    float ggxSoftSheen    = ggxDistribution(ndothMacro, softRough) * (${f(WG.sheenGain)} + uCloudCover * 0.014);
+    // Calm swells stay transparent; ripple slope (rings, wakes, splashes) drives the glare.
+    float rippleSpecGain  = ${f(WG.calmSpecFloor)} + smoothstep(0.010, 0.32, rippleSlope) * 1.60;
     vec3 directTint = mix(uSunColor, uSkyReflectColor, uCloudCover * 0.55);
     vec3 liquidSpec = directTint * min(
-      2.8,
+      mix(2.8, ${f(WG.highSunSpecCap)}, highSun),
       (ggxRippleRibbon * uDirectLightStrength + ggxSoftSheen * (0.45 + 0.55 * uDirectLightStrength))
         * rippleSpecGain
         * canopyLightMask
@@ -333,19 +339,19 @@ const WATER_FRAGMENT = /* glsl */ `
 
     // Razor-sharp continuous capillary diamond glints (HDR spikes > 1.1 trigger selective bloom!).
     float glintRough = clamp(uGlareRoughness * 0.42, 0.018, 0.068);
-    float ggxNeedle = ggxDistribution(ndothGlint, glintRough) * 0.0085;
-    float sharpCrestPinpoint = pow(ndothGlint, mix(340.0, 95.0, uCloudCover)) * (3.6 * (1.0 - uCloudCover * 0.72));
+    float ggxNeedle = ggxDistribution(ndothGlint, glintRough) * ${f(WG.needleGain)};
+    float sharpCrestPinpoint = pow(ndothGlint, mix(${f(WG.pinpointExponent)}, 95.0, uCloudCover)) * (${f(WG.pinpointGain)} * (1.0 - uCloudCover * 0.72));
     float shimmerMod = 0.55 + 0.45 * sin(
       dot(vWorldPos.xz, vec2(11.3, -9.7)) + uTime * 3.2 + hC * 18.0
     ) * cos(
       dot(vWorldPos.xz, vec2(-8.9, -12.1)) - uTime * 2.7
     );
-    float glitterMask = (0.28 + smoothstep(0.012, 0.28, rippleSlope) * 0.90 + smoothstep(0.03, 0.16, totalSlope) * 0.65)
+    float glitterMask = (${f(WG.calmGlitterFloor)} + smoothstep(0.012, 0.28, rippleSlope) * 0.90 + smoothstep(0.03, 0.16, totalSlope) * ${f(WG.swellGlitterGain)})
                       * canopyLightMask
                       * uGlitterStrength
                       * (0.25 + 0.75 * uDirectLightStrength);
     vec3 sparkleTint = mix(uSunColor, vec3(1.0, 0.99, 0.95), 0.42);
-    vec3 diamondGlitter = sparkleTint * min(4.6, (ggxNeedle + sharpCrestPinpoint * shimmerMod) * glitterMask);
+    vec3 diamondGlitter = sparkleTint * min(${f(WG.glitterCap)}, (ggxNeedle + sharpCrestPinpoint * shimmerMod) * glitterMask);
 
     // Subtle crisp aerated meniscus highlight on energetic splashes, rain impacts, and feeding gulps.
     float crestMeniscus = smoothstep(0.22, 0.65, rippleSlope) * clamp(-waveCurv * 6.5 + 0.45, 0.0, 1.0);

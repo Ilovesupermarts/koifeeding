@@ -45,12 +45,19 @@ Add the `→ merged in PR #<n>, <sha>` tag when the PR merges (or in the PR itse
   - Natural pond floor (2026-12-21) was tuned in headless Chromium (SwiftShader) only: check on a phone the floor shader cost (28-stone and 12-plant loops, pebble/gravel cells, leaf cells, caustic taps on stones & plants) at 60 fps, how the stones and plant beds read in landscape vs portrait, whether the grazing (`koi.forage.chancePerSecondDay`) and hiding (`koi.shelter.chanceDay/Night`) shares feel natural, and whether silt puffs are visible enough.
   - Falling leaves (2026-12-21) were tuned in headless Chromium (SwiftShader) only: check on a phone that the blurred leaf right in front of the screen (24 texture taps over a large quad) holds 60 fps, and judge the blur strength (`foliage.falling.lensAperture`), fall rate (`intervalMean`) and fall speed (`flatFallSpeed`) by eye.
   - Smooth time/weather transitions (2026-12-21) passed typecheck/build but the automated browser glide check could not run (QA agent quota); verify visually on a phone alongside the mist/noise cutoff-line fix.
-  - Tilted camera (2026-12-22), for the Director: (1) the ripple grid now covers a 15 % longer span, so all UV-sized rings and wakes are about 15 % larger in world units, and waves travel about 15 % faster; (2) at 12:45 clear the sun-glare patches still hide much of the koi, as before the tilt, far from the Option 2 mockup's clear water; (3) lily pads are only laid out at start, so after a rotation they keep the old orientation's positions (older issue, fits Phase 3); (4) few falling leaves land near the far edge because the default breeze blows toward `+X/+Z` (same share as before the tilt).
+  - Tilted camera (2026-12-22), for the Director: (1) the ripple grid now covers a 15 % longer span, so all UV-sized rings and wakes are about 15 % larger in world units, and waves travel about 15 % faster; (2) lily pads are only laid out at start, so after a rotation they keep the old orientation's positions (older issue, deferred to Phase 3, D6); (3) few falling leaves land near the far edge because the default breeze blows toward `+X/+Z` (same share as before the tilt).
   - Pond-drawn time & battery (2026-12-22): confirm on Android phones that the fade meets the camera strip without a visible line. Its colour, `rgb(29 29 31)`, was measured on one phone only; other phones, Chrome versions or the light system theme may differ. A truly transparent status bar with the navigation bar hidden needs a native Android app.
 
 ---
 
 ## Log
+
+### 2026-12-22 — Midday sun glare no longer hides the koi (D5)  (Claude Code, branch `claude/jolly-hawking-hkf9br`)
+- **What:** Around noon in clear weather the water is transparent jade again. Broad white glare patches are gone; fine sparkle stays on fountain rings, wakes and wave crests. Overcast, rain and partly cloudy water also lose a faint grey haze.
+- **Files:** `src/water/WaterSurface.ts`, `src/config/pondConfig.ts` (new `waterGlare` block), docs.
+- **Contracts:** none.
+- **Verification:** `npm run build` ✅. Headless Chromium, same seed before and after, 12:45 clear: near-white pixels 4.06 % → 0.25 % (portrait) and 1.50 % → 0.08 % (landscape) with the first tuning, then set slightly lower still; every koi and stone readable. Dawn, sunset and night unchanged (mean difference 0.01 of 255).
+- **Follow-ups:** reviewed together with the Phase 2 contact sheets.
 
 ### 2026-12-22 — Director review: Phase 1 approved (D1–D6) & Phase 2 spec finalized  (Gemini, branch `claude/jolly-hawking-hkf9br`)
 - **What:** Reviewed Phase 1 portrait and landscape contact sheets, answered decisions D1–D6 in `docs/DIRECTOR_CHANNEL.md` (D1 `APPROVED`, D2 `APPROVED`, D3 `C`, D4 `A`, D5 `A` quick midday glare pass before Phase 2, D6 `B`), and finalized the full **Pre-Phase-2 Prep (D5)** + **Phase 2 Implementation Spec** in `docs/OPTION2_ROADMAP.md` (left-margin overhanging maple & ginkgo boughs, startup pre-convolved thin-lens bokeh textures at 1 fetch/pixel, 3-tier spring wind physics, live twig-tip leaf detachment into `FallingLeaves`, and swaying dappled pond-bed canopy shadows).

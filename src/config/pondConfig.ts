@@ -61,6 +61,31 @@ export const POND_CONFIG = {
   },
 
   /** Water GPU ripple solver settings. */
+  /**
+   * Sun & moon glare on the water. Calm swells stay transparent so koi, stones and caustics are
+   * always readable; ripple slope (fountain rings, wakes, rain, splashes) brings out the sparkle.
+   */
+  waterGlare: {
+    /** Glare left on calm water (ripple slope adds up to 1.6). */
+    calmSpecFloor: 0.05,
+    /** GGX ribbon and soft sheen gains. */
+    ribbonGain: 0.011,
+    sheenGain: 0.006,
+    /** Broad-glare cap at high sun, below the bloom pass threshold (1.04). */
+    highSunSpecCap: 0.95,
+    /** Sun height (normalized direction y) over which the cap closes in. */
+    highSunStart: 0.55,
+    highSunFull: 0.75,
+    /** Glitter left on calm water, and added by gentle swells. */
+    calmGlitterFloor: 0.04,
+    swellGlitterGain: 0.2,
+    /** Pinpoint sparkle: needle gain, crest exponent (higher = finer points), gain and HDR cap. */
+    needleGain: 0.0035,
+    pinpointExponent: 520,
+    pinpointGain: 2,
+    glitterCap: 2.2,
+  },
+
   ripple: {
     /**
      * Ripple grid density: the grid holds about `resolution²` texels, shaped to the water
