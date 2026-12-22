@@ -22,9 +22,9 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | Phase | Scope | Status |
 | :--- | :--- | :--- |
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Implemented — Awaiting Director Review** (2026-12-22, `docs/DIRECTOR_CHANNEL.md` D7–D9) |
-| **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery & Habitat/Lily-Pad Enrichment** | Planned (Director will finalize spec after Phase 2 review) |
-| **Phase 4** | **Option 2 Smoked-Glass HUD, Vertically Stacked Controls & Final Visual Polish** | Planned (Director will finalize spec after Phase 3 review) |
+| **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
+| **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **ACTIVE — Implement Now** |
+| **Phase 4** | **Option 2 Smoked-Glass HUD, Vertically Stacked Controls (Audio + Settings; no pause button per User) & Final Visual Polish** | Planned (Director will finalize spec after Phase 3 review) |
 
 ---
 
@@ -339,7 +339,7 @@ At **12:45 Clear**, `sunDir` is nearly overhead and aligns closely with `viewDir
 
 ## Phase 2 Specification — Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Shallow-DoF Bokeh & Live Leaf Shedding
 
-> **Status: Implemented — Awaiting Director Review.** Open decisions: [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D7–D9). Differences from the text below:
+> **Status: APPROVED (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D7–D9) for recorded decisions. Refinements accepted as part of Phase 2:
 > 1. **Leaves:** one array texture (`THREE.DataArrayTexture`, 5 leaves × 2 blur tiers) and one `InstancedMesh` sorted by height, instead of one mesh per tier. `createBokehLeafTexture()` therefore takes all leaves and both radii (`8` and `12` px). Same one fetch per pixel, one draw call fewer.
 > 2. **Wood:** camera-facing ribbons with the lens blur computed exactly per pixel, instead of tubes with an `N·V` edge fade.
 > 3. **Leaf size:** `0.46–0.70`, smaller than other falling leaves (D8).
@@ -496,3 +496,117 @@ Before stopping for Director + User review, Claude Code must verify and report i
    - Verify `390×844 → 844×390 → 390×844` rotation re-anchors branches cleanly and `dispose()` leaves 0 leaked geometries/textures/materials.
    - Report draw call count added by `OverhangingBranches` (target: ≤ 10 draw calls total for wood + leaves + shadows).
 5. **Docs & Director Channel:** Update `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `CLAUDE.md`, `GEMINI.md`, `README.md`, mark Phase 2 as **Implemented — Awaiting Director Review** in `docs/OPTION2_ROADMAP.md`, post Phase 2 report + screenshots + any open decisions in `docs/DIRECTOR_CHANNEL.md`, and set `**Waiting on:** Gemini`.
+
+---
+
+## Phase 3 Specification — Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)
+
+> **Status: ACTIVE — Implement Now.**
+> **Reference:** Option 2 visual mockup (water-worn mossy granite shoreline boulders emerging along the top bank beside the bamboo fountain and in the open mid-left shoreline window beneath the canopy, soft emerald bankside fern/grass tufts tucked behind the top-right fountain stonework, naturally pocketed lily pads framing the open central pool, and lush swaying eelgrass tufts beside the stones).
+
+### Objective
+Enrich the pond's natural shoreline stonework, bankside vegetation, and floating lily-pad framing to match Option 2's organic Kyoto garden sanctuary—while resolving **D3** (landscape fountain framing backed by shoreline stones), **D6** (lily pads re-laying cleanly on viewport resize/rotation), and **D9** (lowering `branchDetachShare` in landscape so leaves drift naturally into the wide right half)—all within **+2 draw calls** and zero new `hash21` or per-frame allocations.
+
+### Strict Non-Goals for Phase 3
+- **Do NOT** change HUD layout, glass palette, button stacking, or icons yet (Phase 4 — note User confirmed **no pause button**, so Phase 4 will stay Audio waveform + Settings).
+- **Do NOT** add new high-canopy branches (Phase 2 is complete and approved).
+
+---
+
+### Exact Implementation Steps
+
+#### 1. Emergent Shoreline Boulders Layout & Solid Obstacles — `src/config/pondConfig.ts`, `src/types/pond.ts`, `src/pond/PondHabitat.ts`
+Reuse `PondHabitat` and `createRockShape()` (`src/pond/rockGeometry.ts`) so emergent shoreline stones share the exact same resize/version lifecycle, underwater footing rendering, and koi/pellet/leaf obstacle system:
+- **Extend `PondRock['kind']` (`src/types/pond.ts`):**
+  - `'feature' | 'cobble' | 'bank' | 'shoreline'`
+  - Add a lightweight zero-allocation collider interface (or reuse `{ x: number; z: number; radius: number }`) exposed by `PondHabitat`:
+    - `public getShorelineColliders(): ReadonlyArray<{ x: number; z: number; radius: number }>` (waterline footprint radius at `y = 0`, rebuilt inside `rebuild()`).
+- **Add `POND_CONFIG.habitat.shoreline` (`src/config/pondConfig.ts`):**
+  - Normalized shoreline boulder definitions `[u, v, radius, emergentHeight, mossiness, seed, landscapeOnly?]` placed cleanly around the visible pond trapezoid via `pondXZFromNorm(bounds, u, v)`:
+    1. **Top-bank boulders extending left from the bamboo fountain (also sealing the top-right corner behind the fountain for D3!):**
+       - 2–3 broad, water-worn granite boulders hugging the far top edge (`v ≈ -0.97..-1.03`, `u ≈ +0.18..+0.68`, `radius ≈ 0.42–0.65`, `emergentHeight ≈ 0.24–0.42` above `y = 0`, `mossiness 0.65–0.90`), plus 1 shoulder stone tucked just behind/right of the fountain (`u ≈ +0.98..+1.03`, `v ≈ -0.58..-0.44`, `radius ≈ 0.36–0.48`, `emergentHeight ≈ 0.20–0.32`), respecting the fountain's **pouring plunge zone** (`impactX/Z + plungeRadius`) while seamlessly tucking up against the fountain's corner stonework!
+       - *(Keep `u < 0.05` at the top-left clear of tall stones so the top-left location badge and Option 2's top-center-left lily pad cove stay open.)*
+    2. **Open mid-left shoreline boulder pair (Option 2 signature!):**
+       - Placed right in the open left-edge window Claude noted (`v ∈ [-0.18, +0.24]`, between the upper maple bough and lower ginkgo/maple cluster!):
+       - Primary broad mossy boulder (`u ≈ -0.99`, `v ≈ +0.06`, `radius ≈ 0.46–0.56`, `emergentHeight ≈ 0.26–0.38`, `mossiness 0.85`), paired with a slightly smaller half-submerged companion shoulder (`u ≈ -1.02`, `v ≈ -0.14`, `radius ≈ 0.34–0.44`, `emergentHeight ≈ 0.16–0.24`, `mossiness 0.75`).
+    3. **Lower-left edge accent boulder:**
+       - Low mossy corner boulder (`u ≈ -0.88..-0.96`, `v ≈ +0.86..+0.96`, `radius ≈ 0.40–0.52`, `emergentHeight ≈ 0.20–0.30`, `mossiness 0.80`) peeking softly beneath the blurred golden ginkgo cluster (matching Option 2's lower-left rock).
+    4. **Subtle lower-right / far-right bank stones:**
+       - 1 low mossy shoulder rock along the right edge (`u ≈ +1.01`, `v ≈ +0.18`, `radius ≈ 0.34–0.44`, `emergentHeight ≈ 0.14–0.22`, `mossiness 0.70`) and 1 subtle bottom-edge stone (`u ≈ +0.12`, `v ≈ +1.02`, `radius ≈ 0.36`, `emergentHeight ≈ 0.14`) — keeping the central feeding oval and bottom-right lily-pad/HUD corner completely uncluttered!
+  - **Geometry height calculation in `PondHabitat.ts`:**
+    - Each `shoreline` rock sits on the pond floor (`baseY = bedHeightAt(x, z)`) with total height `totalHeight = -baseY + emergentHeight` (`≈ 2.8–3.1` units, rising cleanly through `y = 0` to `topY = emergentHeight`), built via `createRockShape(seed, radius, totalHeight, 3)` (tweak vertical shaping or slightly broader submerged flare so the stone looks firmly rooted to the pond bed rather than like a vertical pillar; e.g., build with `radius` and gentle outward taper below `y = 0`!).
+    - Compute the exact **waterline radius** at `y = 0` (max `hypot(x, z)` among vertices near `y ∈ [-0.15, +0.15]`, falling back to `radius * 0.85`) and store it in `shorelineColliders`!
+    - **Spot exclusion in `PondHabitat.buildSpots()`:** Exclude `kind === 'shoreline'` from `moss` grazing spots (since their tops are dry above `y = 0`!) and make sure no `silt`/`plant`/`shelter` spot falls inside any shoreline stone's footprint (`radius + 0.35`).
+    - **Koi obstacle avoidance:** `KoiSystem` already iterates `habitat.rocks` and skips only `kind === 'cobble'`; confirm `kind === 'shoreline'` participates in stone steering & `floorHeightAt()` so koi naturally swim smoothly around every emergent boulder's submerged flank and never clip through them!
+
+#### 2. Split Rendering for Shoreline Boulders (Contract 2: Pass 1 Underwater + Pass 2 Emergent Caps) — `src/pond/PondRocks.ts` & `src/pond/ShorelineBoulders.ts` *(new lightweight 1-draw-call surface renderer)*
+- **Pass 1 (`underwaterScene` — 0 extra draw calls!):**
+  - `PondRocks.syncGeometry()` already merges `habitat.rocks` into one static underwater mesh using `UNDERWATER_SHADING_GLSL`.
+  - For `kind === 'shoreline'` vertices inside `PondRocks`, keep them in `PondRocks.mesh` (clamping or clipping rendered fragments with `if (vWorldPos.y > 0.015) discard;` in `ROCK_FRAGMENT` — cheap 1-line check!) so `WaterSurface` refracts the entire submerged mossy boulder base with live ripple caustics and `PondBed` draws contact shade/sun shadows around its foot (include `shoreline` rocks in `PondBed`'s `uRocks` uniform array up to `MAX_BED_ROCKS = 28`, prioritizing `shoreline` + `feature` stones before `cobble`s!).
+- **Pass 2 (`surfaceScene` — +1 draw call!):**
+  - New `src/pond/ShorelineBoulders.ts`: merges the emergent portions of all `kind === 'shoreline'` stones from `PondHabitat` into **1 single static `BufferGeometry`** (rebuilt only when `habitat.version` changes, `renderOrder = 14`, same layer as `JapaneseFountain` stonework, `frustumCulled = false`).
+  - Custom `ShaderMaterial` (Linear HDR output, Contract 2; shared `uNoiseTex`, Contract 6 — zero `hash21`; includes `NIGHT_LIGHTING_GLSL`, Contract 7):
+    - In fragment shader: `if (vWorldPos.y < -0.015) discard;` so it meets the water surface cleanly with zero submerged bleed or z-fighting.
+    - **Triplanar weathered granite grain + mineral flecks + crevice `vOcc`** matching `PondRocks` so the submerged footing and emergent rock read as one continuous boulder across the waterline!
+    - **Dark glossy wet waterline rim (`0.0 <= y <= 0.095`):** Smoothstep wet factor darkens rock albedo (`× 0.58`), tightens specular highlight (wet granite sheen catching sun & sky), and adds a subtle meniscus darkening right at `y ≈ 0` so the stone looks genuinely seated in the water.
+    - **Lush velvety emerald moss (`koke`) on dry upper crowns (`y > 0.06`):** Patchy moss driven by `N.y`, `texFbm` from `uNoiseTex`, and `vStone.a` (`mossiness`), matching `JapaneseFountain`'s rich velvet moss tone (slightly brighter/warmer emerald on sunlit domes, deeper olive in crevices).
+    - **Lighting:** Directional sun diffuse + hemisphere sky/ambient fill + subtle wet specular + `NIGHT_LIGHTING_GLSL` soft wall-fixture illumination on faces turned toward the pond + `uLightningFlash`.
+  - Mounted in `PondEngine` (`this.surfaceScene.add(this.shorelineBoulders.mesh)`), updated on `applyAtmosphere()`, `setLightningFlash()`, `resize()` (`syncGeometry()` after `habitat.resize()`), and cleanly disposed in `PondEngine.dispose()`.
+
+#### 3. Landscape Fountain Framing (Decision D3) & Bankside Greenery Behind Fountain — `src/fountain/JapaneseFountain.ts`
+- **D3 Landscape Framing:**
+  - In `JapaneseFountain.resize(bounds)`, now that emergent shoreline boulders wrap naturally along the top-right bank behind the fountain, refine the landscape insets (e.g., `insetX` / `insetZ` pulled slightly further into the corner view — around `0.56–0.64 / 0.66–0.74`, tuned visually in headless Chromium!) so the bamboo standpipe (*tsuka*), *shuro-nawa* dark twine cross-lashing, beveled *kakehi* spout, and mossy boulders all read clearly in landscape without exposing a bare water gap behind the corner stones!
+  - Verify portrait framing (`0.30 / 0.44`) remains as crisp as Phase 2.
+- **Bankside Fern / Grass Greenery Tufts (+1 draw call):**
+  - Inside `JapaneseFountain` (`surfaceRoot`, Pass 2, `renderOrder = 14`, merged into **1 single `BufferGeometry`**), add 2–3 small natural clusters of arching dark-emerald Japanese garden bank grass / mondo-grass / small fern fronds tucked into the crevices behind and beside the upper fountain stones (`y ≈ 0.22–0.52`, echoing the lush green foliage peeking out of the top-right corner in Option 2!).
+  - Give the blades a subtle wind-driven vertex sway (accepting `windStrength`/`windDir` or `elapsedTime` already passed to `JapaneseFountain.update()`, using simple trig + `uNoiseTex`-free harmonic sway) and react to `surfaceSun`, `surfaceAmbient`, `surfaceUpLights`, and `uLightningFlash`.
+
+#### 4. Option 2 Lily-Pad Pockets & Rotation Re-Layout (Decision D6) + Solid Shoreline Collisions — `src/foliage/PondFoliage.ts`, `src/food/PelletSystem.ts`, `src/core/PondEngine.ts`
+- **Option 2 Lily-Pad Pockets (`POND_CONFIG.foliage` / `PondFoliage.ts`):**
+  - Update the lily-pad cluster layout to match Option 2's balanced open-water framing (keeping 8 pads with 2 subtle lotus buds):
+    - **Top-center-left cove (3 pads + 1 bud):** `nx ∈ [-0.14, +0.16]`, `nz ∈ [-0.82, -0.66]` — nestled cleanly in the sunlit water between the upper-left maple canopy and the top-right bamboo fountain (visible and unobstructed instead of buried under the upper-left canopy!).
+    - **Bottom-right corner pocket (4 pads + 1 bud):** `nx ∈ [+0.56, +0.90]`, `nz ∈ [+0.62, +0.90]` — framing the bottom-right corner gracefully beneath the future stacked HUD icons.
+    - **Far-right accent pad (1 small pad):** `nx ≈ +0.86`, `nz ≈ -0.08` (or `+0.26` clear of the right shoulder stone) — leaves the central oval and left shoreline boulder window completely open!
+- **D6 Rotation / Resize Re-Layout:**
+  - Extract lily-pad anchor computation into `layoutLilyPads(bounds, fountain, shorelineColliders)` called in the constructor **and** inside `PondFoliage.resize(bounds, fountain, shorelineColliders)`!
+  - During layout:
+    1. Map each pad's `[nx, nz]` via `pondXZFromNorm(bounds, nx, nz)` (using the existing `spreadX/spreadZ` guard only where appropriate so pads stay gracefully framed in both portrait and landscape).
+    2. Run relaxation passes separating overlapping pads AND pushing every pad anchor cleanly outside `fountain.stoneCenter` (`stoneRadius + pad.radius + 0.14`), `fountain.impact` (`plungeRadius + pad.radius + 0.18`), and every emergent `shorelineCollider` (`col.radius + pad.radius + 0.12`).
+    3. Update `pad.anchorX/Z`, reset `offsetX/Z` & `velX/Z` to `0`, and sync `pad.worldX/Z` + `lilyPadColliders` immediately (reusing all existing pad meshes, materials, and geometries — zero allocations/leaks!).
+- **Shoreline Boulder Obstacles for Floating Leaves & Pellets:**
+  - Pass `this.habitat.getShorelineColliders()` into:
+    - `PondFoliage.update(..., shorelineColliders)` & `PondFoliage.isOpenWater(...)`: drifting autumn leaves collide and glide smoothly off emergent shoreline stones (same inelastic water-damped contact solver already used for `fountain.stoneCenter`!), and `FallingLeaves` won't target the middle of a dry rock!
+    - `PelletSystem.update(..., shorelineColliders)`: airborne pellets landing on an emergent shoreline rock ricochet gently off into the water, and floating pellets deflect softly around the rock's waterline rim (reusing the existing fountain-stone deflection logic!).
+
+#### 5. Habitat Plant Alignment & Landscape Detach Share (Decision D9) — `src/config/pondConfig.ts`, `src/foliage/FallingLeaves.ts`
+- **Eelgrass & Plant Beds (`POND_CONFIG.habitat.plants`):**
+  - Audit plant bed normalized coordinates against the new emergent shoreline boulders so zero eelgrass/hornwort beds spawn trapped inside a shoreline rock; position 2 lush eelgrass tufts right beside the mid-left emergent boulder pocket and bottom-right edge (echoing Option 2's crisp swaying grass tufts next to the left and lower-right stones!).
+- **D9 Landscape Detach Share (`POND_CONFIG.foliage.branches` + `FallingLeaves.ts`):**
+  - Add `branchDetachShareLandscape: 0.52` alongside `branchDetachShare: 0.72`.
+  - In `FallingLeaves.spawn()`, choose `branchDetachShareLandscape` when `bounds.halfWidth > bounds.halfHeight` (landscape), else `branchDetachShare` (portrait), so the wide right half of landscape screens receives natural autumn leaves drifting in from off-screen trees while portrait retains `72%` canopy shedding!
+
+---
+
+### Critical Invariants to Preserve (Contracts 1–10)
+- **Contract 2 (Pass split):** Emergent shoreline boulder caps and bankside greenery go in `surfaceScene` (Pass 2, `renderOrder = 14`); submerged boulder footings and bed shadows stay in `underwaterScene` (Pass 1, `PondRocks` + `PondBed`). Both output Linear HDR.
+- **Contract 6 (Mobile-safe noise):** Zero GLSL `hash21` or `fract(sin(...))` in `ShorelineBoulders.ts` or bankside greenery — use shared `uNoiseTex` only.
+- **Contract 7 (Night lighting):** `ShorelineBoulders.ts` includes `NIGHT_LIGHTING_GLSL` and loops to `NIGHT_LIGHT_COUNT`; emergent boulders stay subtly lit near walls so the glowing koi remain brightest at night.
+- **Contract 8 (Habitat):** Resize order in `PondEngine.applyResize()` stays `fountain.resize()` → `habitat.resize()` → `pondBed.resize()` → `shorelineBoulders.syncGeometry()` → `foliage.resize(bounds, fountainState, habitat.getShorelineColliders())`.
+- **Draw call budget:** Target **≤ +2 draw calls** (1 merged emergent shoreline boulder mesh + 1 merged fountain bankside greenery mesh).
+- **Zero leaks & zero per-frame allocations:** Reused `shorelineColliders` array, clean `dispose()` on `ShorelineBoulders` and fountain greenery.
+- **Docs in sync:** Update `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `README.md`, and identically update `CLAUDE.md` & `GEMINI.md` (module map + Contract 2/8 notes).
+
+---
+
+### Verification & Director Review Checklist for Phase 3
+Before stopping for Director + User review, Claude Code must verify and report in `docs/DIRECTOR_CHANNEL.md`:
+1. **Build:** `npm run typecheck && npm run build` passes cleanly (record bundle size / precache KiB).
+2. **Headless Chromium Visual Contact Sheets** (save to `docs/review/phase3-portrait.jpg` and `docs/review/phase3-landscape.jpg`, seeded `Math.random`):
+   - **Portrait (`390×844`):** 12:45 Clear, 12:45 Overcast, 12:45 Storm, 22:00 Night — confirming mossy emergent top-bank & mid-left boulders with crisp dark wet waterline rims (no seam/z-fighting with water), bankside greenery behind the bamboo fountain, unobstructed top-center-left & bottom-right lily-pad pockets, and subtle night wall illumination.
+   - **Landscape (`844×390`):** 12:45 Clear, 12:45 Windy, 12:45 Storm, 22:00 Night — confirming **D3** (fountain standpipe, lashing, spout, and boulders cleanly framed with shoreline rocks sealing the corner behind it, zero bare gap) and balanced pad pockets.
+3. **Functional & Physics Checks (scripted in headless Chromium):**
+   - **D6 Rotation check (`390×844 → 844×390 → 390×844`):** Verify lily pads re-lay cleanly to the new orientation's pockets, zero pad-boulder or pad-fountain overlaps, and 0 leaked geometries/textures/materials on rotation or `dispose()`.
+   - **Obstacle checks:** Verify over simulated minutes that (a) koi snouts and spine joints never clip into any emergent shoreline boulder (`0` penetrations), (b) floating autumn leaves deflect smoothly around emergent boulders, and (c) pellets tossed onto an emergent boulder bounce back into the water.
+   - **D9 Landscape leaf spread:** Verify over 20 simulated minutes in landscape that right-hand quarter landings rise meaningfully above Phase 2's 3–4 % while portrait retains ~70 % branch detachment.
+   - **Draw call count:** Report total draw calls vs Phase 2's 170 (target ≤ 172).
+4. **Docs & Director Channel:** Update `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `CLAUDE.md`, `GEMINI.md`, `README.md`, mark Phase 3 as **Implemented — Awaiting Director Review** in `docs/OPTION2_ROADMAP.md`, post Phase 3 report + screenshots + any open decisions in `docs/DIRECTOR_CHANNEL.md`, and set `**Waiting on:** Gemini`.
