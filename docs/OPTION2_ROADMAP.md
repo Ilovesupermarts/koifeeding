@@ -24,7 +24,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Approved** (2026-12-22, D10–D12 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 4** | **Phase 4A: Option 2 Visual Art-Direction Revamp + Phase 4B: Smoked-Glass HUD (Audio + Settings; no pause) + Phase 4C: Visual Alignment Pass (Linear-HDR Koi Shadows, Diagonal Branch Placement & Graded DoF, Crystal Fountain Stream, Prominent Boulders, Dappled Caustics, Subtle Lotus Buds)** | **Phase 4B Approved; Phase 4C Implemented — Awaiting Director Review** (2026-12-22, D13–D18 in `docs/DIRECTOR_CHANNEL.md`) |
+| **Phase 4** | **4A/4C Visual Revamp (Approved: Shadows, Boulders, Caustics, Pads/Buds) + 4B Smoked-Glass HUD (Approved) + Phase 4D: Standing Perspective (`cameraTiltDeg ~20°`), Elevated Steep Bamboo Spout, 4-Tier Continuous Leaf/Wood DoF & D18 Calm Portrait Floor** | **Phase 4B & 4C Core Approved; Phase 4D ACTIVE — Implement Now** (2026-12-22, D16–D18 in `docs/DIRECTOR_CHANNEL.md`) |
 
 ---
 
@@ -771,7 +771,7 @@ Before stopping for final Director + User review, Claude Code must verify and re
 
 ## Phase 4C Specification — Visual Alignment Pass (Side-by-Side Against `docs/review/option2-reference.jpg`)
 
-> **Status: IMPLEMENTED — Awaiting Director Review (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D16–D18). Differences from the spec:
+> **Status: Core visuals APPROVED (shadows, boulders, caustics, pads/buds, night balance, 114/115 draw calls); Perspective & DoF refinement → Phase 4D ACTIVE below (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D16–D18). Differences from the spec:
 > - **Shadows:** the linear colour was only one cause. The noon sky sheen on the water, soft edges and the view angle hid them too, so `WaterSurface` sheen is lower under a clear high sun and shadows follow the line of sight. Opacity is `clamp(0.92 − 0.05 h, 0.62, 0.86)`, a little above the spec's `0.50–0.80`.
 > - **Leaves:** the spec's larger leaves (`0.58–0.84`) covered 16–23 % of the screen width each and merged into blobs. In the reference they are about 11 %, so there are more, smaller ones: 152 at `0.36–0.58`.
 > - **Reach:** `portraitReachFrac` is `0.5`, not `0.44`: that limit includes storm sway, and calm leaf tips would have stopped near 32 %.
@@ -846,3 +846,69 @@ Compare top-right and left margins of `phase4-portrait.jpg` against `docs/review
    - Night koi-show lighting still keeps koi brightest (no boulder/lily-pad blowouts) and draw calls remain `≤ 132`.
    - Zero koi penetrations, zero stuck pellets, zero leaf hand-over blinks (`< 1.0/255` diff), zero leaked resources on rotation/dispose.
 3. **Update docs & report in `docs/DIRECTOR_CHANNEL.md`**, setting `**Waiting on:** Gemini`.
+
+---
+
+## Phase 4D Specification — Standing Perspective, Elevated Bamboo Spout & Consistent Optical DoF
+
+> **Status: ACTIVE — Implement Now (2026-12-22).**
+> **Reference image:** Compare side-by-side against **[docs/review/option2-reference.jpg](./review/option2-reference.jpg)**.
+> **Keep intact:** Everything approved in Phase 4B & 4C — warm smoked-glass HUD (untouched), dark grounded koi shadows, sunlit pale-grey granite boulders & mossy rims, dappled caustics (D14 = C), compact lily pads + slender teardrop buds, night koi-show balance (`koi ~140–165` vs bed `< 45`), D11 storm haze, D17 portrait branch reach (`0.50`), draw calls (`≤ 120`), and zero `hash21`.
+
+### 1. True Standing-Over-Pond Perspective (`cameraTiltDeg`: `11° → ~20°`) — `src/config/pondConfig.ts`, `src/core/PondEngine.ts`
+- **Why `11°` still reads top-down:** At `11°`, `cos(11°) = 0.982` (only `1.8 %` vertical foreshortening at pond center), so ripples look nearly circular and boulders/bamboo are viewed straight onto their tops.
+- **Change:** Increase `POND_CONFIG.cameraTiltDeg` from `11` to **`20`** (acceptable tuning window: `19–21°`, keeping `cameraHeight = 10.4` and `cameraFov = 42°`).
+  - At `20°` tilt, center depression is `70°` down into the water, top ray is `49°` down (still pure pond + bank, zero sky/horizon), bottom ray is `-1°` (looking right down by the viewer's feet), `topHalfWidth / bottomHalfWidth ≈ 1.325`, and fountain splash ripples foreshorten naturally into `~0.75:1` horizontal ovals just like `option2-reference.jpg`!
+- **Tilt regression checks to adjust cleanly for `20°`:**
+  1. **Far-edge coverage:** Confirm `WaterSurface`, `PondBed` floor mesh, and `RippleSimulation` span still cover every visible pixel (including deep pond bed at `y = -bedDepth` at the far top corners in both portrait and landscape) with zero clipped/background edge gaps.
+  2. **Top-bank framing:** Taller emergent objects near `-Z` shift slightly higher on screen at `20°` — re-tune `POND_CONFIG.fountain.insetPortrait` / `insetLandscape` and top shoreline boulder `v` positions slightly if needed so the bamboo spout and top granite boulders stay framed right at the top bank like `option2-reference.jpg` (never pushed off the top edge!).
+  3. **Midday glare (D5):** Because grazing angle toward the far bank increases slightly from `32°` to `41°`, verify `12:45 Clear` near-white glare stays `< 0.5 %` and koi + shadows stay crystal clear across the upper pond.
+  4. **Touch/raycast accuracy:** Verify tap/flick raycasts to `y = 0` stay exact (`0 px` error) in both orientations.
+
+### 2. Elevated, Steeper Bamboo *Kakehi* Spout & Taller Falling Water Jet — `src/fountain/JapaneseFountain.ts`, `src/config/pondConfig.ts`
+- **Root cause:** In Phase 4C, `spoutGroup.position.y = 0.6`, `rotation.x = 0.132` (`7.5°`), and `lipY = 0.40` made the bamboo tube sit almost flat and low against the water, which was the biggest giveaway of a top-down angle.
+- **Fix (match `option2-reference.jpg`'s top-right corner):**
+  1. **Elevate & steepen the culm:** Raise `spoutGroup.position.y` to **`~1.05–1.18`** and increase downward slope `spoutGroup.rotation.x` from `0.132` (`7.5°`) to **`~0.30–0.36`** (`17–21°`), placing the beveled mouth lip at **`lipY ≈ 0.72–0.80`** above `y = 0` (`ΔZ = localImpactZ - localSpoutTipZ ≈ 0.48–0.56`).
+  2. **Graceful taller parabolic water drop:** Update `createParabolicStreamGeometry()` to start cleanly inside the steeper beveled trough and fall from `lipY ≈ 0.72–0.80` down into the plunge zone (`y = -0.025`). Seen under the `20°` camera tilt, the water column now reads as an unmistakable **tall, curving crystal-glass stream** dropping from an elevated diagonal spout into foreshortened oval ripples below!
+  3. **Supporting corner boulders & fuller greenery:** Raise the supporting corner granite boulders slightly so the elevated culm rests solidly on stone (never floating), and thicken/expand the lush dark mondo-grass & fern tufts tucked behind and around the culm (`POND_CONFIG.fountain.greenery`) to match `option2-reference.jpg`'s rich dark green corner backdrop.
+  4. **Softer lacy foam ring:** Slightly soften `FOAM_FRAGMENT` and trim oversized droplet specks so the plunge collar reads as a delicate lacy aerated ring rather than scattered bright dots.
+
+### 3. Consistent, Continuous Optical Depth of Field for Leaves & Branches — `src/foliage/OverhangingBranches.ts`, `src/foliage/leafTexture.ts`, `src/foliage/FallingLeaves.ts`, `src/config/pondConfig.ts`
+- **Root causes of inconsistent DoF in Phase 4C:**
+  1. **Hard 2-tier cliff:** `tier = leaf.pos.y < blurTierSplitY ? 0 : 1` with `blurRadiusPx = [1.5, 6.5]` jumps **4.3×** across `y = 6.4`, placing razor-sharp cutout leaves directly beside mushy blurry blobs on the exact same twig.
+  2. **Wood-vs-leaf mismatch:** `woodBlurScale = 0.15` renders razor-sharp dark vector twigs straight through heavily blurred `6.5 px` foreground leaves (especially jarring in Storm and Sunset).
+  3. **Thin depth slab (`y = 5.6..6.95`):** Leaves at nearly identical apparent scale had wildly different blur.
+- **Fix (physically unified, zero added draw calls):**
+  1. **4 continuously interpolated bokeh tiers (zero hard cliff!):**
+     - Replace 2-tier `blurRadiusPx: [1.5, 6.5]` with **4 monotonically spaced tiers**, e.g. **`blurRadiusPx: [1.6, 3.0, 5.2, 8.2]`** (stored in the same `DataArrayTexture` — `20` layers total, still **1 draw call**; check `BOKEH_LEAF_INSET` e.g. `0.72` so the `8.2 px` bokeh disc never clips at quad borders).
+     - Expand `aLeaf` from `vec2` to **`vec3`**: `(variantIndex, shade, blurTierFloat)` where `blurTierFloat ∈ [0, 3]` is computed smoothly from each leaf's actual height `y` via a single continuous helper `canopyBlurPxAt(y)` (linearly/physically mapping `heightMin → 1.6 px` up to `heightMax → 8.2 px`, inverted into continuous tier index `blurTierFloat`).
+     - In `LEAF_FRAGMENT`, sample `floor(vBlurTier)` and `ceil(vBlurTier)` from `uLeaves` (**2 cheap fetches**, same draw call) and blend in **premultiplied alpha space** (`pm = mix(vec4(c0.rgb * c0.a, c0.a), vec4(c1.rgb * c1.a, c1.a), frac); leaf = vec4(pm.rgb / max(pm.a, 1e-4), pm.a)`) — guaranteeing **100 % smooth, continuous optical DoF** with zero edge halo and zero step jump between neighboring leaves!
+  2. **True 3D canopy depth layering (`heightMin: 3.8`, `heightMax: 7.4`):**
+     - Spread the 5 boughs across genuine vertical depth (`y ≈ 3.8–7.4`):
+       - **Lower / outer twigs sweeping over the open water** (`y ≈ 3.8–5.0`, reaching up to `portraitReachFrac = 0.50` per D17 = A): gently soft (`~1.6–2.6 px`), showing delicate 7-lobed maple stars and golden ginkgo fans cleanly against the pond.
+       - **Mid-canopy** (`y ≈ 5.0–6.2`): smooth progressive softening (`~3.0–5.0 px`).
+       - **Closest foreground edge & corner sprays** (`y ≈ 6.2–7.4`, tucked nearer the left/top-left/bottom-left edge): naturally larger by perspective AND smoothly melting into creamy foreground bokeh (`~5.5–8.2 px`) just like `option2-reference.jpg`!
+  3. **Lock wood blur to the exact same optical CoC curve as leaves (no more razor-sharp twigs in bokeh!):**
+     - Remove the mismatched `woodBlurScale = 0.15` override. In `OverhangingBranches.writeStrandAttributes()`, derive each wood vertex's blur radius directly from the **same `canopyBlurPxAt(y)` optical curve** (converted to world units via the same leaf-scale CoC factor, `woodBlurMatch ≈ 0.85–1.0`).
+     - Slightly thicken primary bough/twig radii (`bough radius ~0.018–0.026` tapering to slender `0.008–0.011` outer tips) so lower outer twigs (`y ≈ 4.0–5.0`) remain crisp, dark, and organically readable while high foreground boughs (`y ≈ 6.5–7.4`) defocus in exact lockstep with their attached bokeh leaves!
+  4. **Seamless `FallingLeaves` hand-over:**
+     - Update `FallingLeaves.launchFromBranch()` to compute `baked = canopyBlurPxAt(shed.position.y)` (continuous, replacing the old 2-tier ternary) so detached leaves keep `< 1.0 / 255` mean diff and `0` blinks across all heights.
+
+### 4. Calm Portrait Mid-Pond Floor (D18 = B) — `src/config/pondConfig.ts`, `src/pond/PondHabitat.ts`
+- In **portrait only** (keeping landscape untouched), nudge the central mid-pond feature stones (`POND_CONFIG.habitat.rocks` / `PondHabitat` layout) outward toward the pond edges/banks so the open central sunlit water has a calm, uncluttered emerald bed — letting every koi's dark cast shadow read cleanly without breaking up over mid-pond rocks (matching `option2-reference.jpg`).
+- Preserve the **exact same count of `ForageSpot` and `ShelterSpot` spots** and verify zero overlap with shoreline boulders or koi paths.
+
+---
+
+### Verification & Director Review Checklist for Phase 4D
+1. **Build:** `npm run typecheck && npm run build` passes cleanly (record precache KiB and bundle size).
+2. **Side-by-side contact sheets (`docs/review/phase4d-portrait.jpg` & `docs/review/phase4d-landscape.jpg`):**
+   - Each sheet starts with `option2-reference.jpg` side-by-side against `12:45 Clear`, followed by Overcast, Storm, Sunset (portrait) / Windy, Storm (landscape), and 22:00 Night.
+   - Verify **unmistakable standing perspective**: foreshortened oval fountain ripples, clearly elevated & steeply angled bamboo spout with a tall curving glassy water drop, and visible boulder/bank depth relief.
+   - Verify **consistent, photographic DoF**: smooth blur gradient from lower outer leaves (`~1.6–2.6 px`) through mid-canopy to creamy foreground bokeh (`~6–8.2 px`), with **zero** sharp-vs-blurry step jumps on any twig and **zero** razor-sharp vector twigs slicing through blurred leaves (check Storm panel explicitly!).
+   - Verify **D18 = B**: open calm portrait floor showing crisp, unbroken koi cast shadows across the center.
+3. **Regression checks:**
+   - Zero uncovered far-corner pixels at `20°` tilt (portrait + landscape + extreme aspect ratios), exact `0 px` tap raycast accuracy, midday clear near-white glare `< 0.5 %`.
+   - Leaf hand-over mean diff `< 1.0 / 255`, `0` blinks, every leaf lands sharp.
+   - Draw calls `≤ 120`, night koi-show balance intact (koi brightest), `0` koi boulder penetrations, `0` stuck pellets, `0` leaked resources on rotation/dispose, `0` console errors.
+4. **Docs & Director Channel:** Update `CLAUDE.md` & `GEMINI.md` (Contract 1 `cameraTiltDeg` & `cameraZ` values, keeping them identical except line 1), `docs/ARCHITECTURE.md`, `docs/PROGRESS.md`, `README.md`, post Phase 4D report + screenshots + any open decisions in `docs/DIRECTOR_CHANNEL.md`, and set `**Waiting on:** Gemini`.
