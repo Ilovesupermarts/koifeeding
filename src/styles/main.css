@@ -1,14 +1,20 @@
 :root {
-  --pond-bg: #0f3338;
-  --glass-bg: rgba(14, 38, 42, 0.52);
-  --glass-bg-hover: rgba(22, 56, 61, 0.68);
-  --glass-border: rgba(232, 246, 244, 0.18);
+  --pond-bg: #10332d;
+  /* Neutral smoked glass, so the pond's colours show through untinted. */
+  --glass-bg: rgba(24, 24, 22, 0.44);
+  --glass-bg-hover: rgba(34, 34, 31, 0.62);
+  --glass-border: rgba(255, 252, 244, 0.22);
+  --glass-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
   --glass-active: rgba(235, 206, 144, 0.24);
-  --text-primary: rgba(248, 250, 246, 0.94);
-  --text-muted: rgba(218, 234, 232, 0.68);
+  --text-primary: rgba(252, 251, 248, 0.95);
+  --text-muted: rgba(232, 232, 226, 0.74);
   --accent-warm: #ebd08c;
   /* Height kept clear at the top: the camera cutout, or the pond's own time & battery strip. */
   --safe-top: env(safe-area-inset-top, 0px);
+  /* The two stacked corner buttons. */
+  --hud-btn: 42px;
+  --hud-btn-gap: 0.55rem;
+  --hud-stack: calc(2 * var(--hud-btn) + var(--hud-btn-gap));
 }
 
 /* Set by PondStatusBar while the system bars are hidden: room for its time & battery. */
@@ -158,14 +164,15 @@ body {
   position: absolute;
   top: calc(0.9rem + var(--safe-top));
   left: calc(0.9rem + env(safe-area-inset-left, 0px));
-  max-width: calc(100vw - 8.5rem);
+  max-width: calc(100vw - 5rem);
   display: inline-flex;
   align-items: center;
   gap: 0.36rem;
-  padding: 0.42rem 0.78rem;
+  padding: 0.46rem 0.86rem;
   border-radius: 999px;
   border: 1px solid var(--glass-border);
   background: var(--glass-bg);
+  box-shadow: var(--glass-shadow);
   color: var(--text-primary);
   font: inherit;
   font-size: 0.74rem;
@@ -173,8 +180,8 @@ body {
   line-height: 1;
   cursor: pointer;
   pointer-events: auto;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
 }
 
@@ -195,12 +202,9 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--accent-warm);
-  flex-shrink: 0;
-}
-
-.hud-loc__weather-icon {
   color: var(--text-primary);
+  opacity: 0.9;
+  flex-shrink: 0;
 }
 
 .hud-loc__name {
@@ -212,11 +216,11 @@ body {
 }
 
 .hud-loc__dot {
-  width: 2.5px;
-  height: 2.5px;
+  width: 3px;
+  height: 3px;
+  margin: 0 0.1rem;
   border-radius: 50%;
   background: var(--text-muted);
-  opacity: 0.75;
   flex-shrink: 0;
 }
 
@@ -260,10 +264,13 @@ body {
   gap: 0.28rem;
   padding: 0.62rem 1.2rem;
   border-radius: 999px;
-  background: rgba(9, 18, 13, 0.44);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  border: 1px solid rgba(235, 242, 232, 0.11);
+  /* Centred, so this keeps its right end clear of the corner buttons too. */
+  max-width: calc(100vw - 2rem - 56px);
+  background: var(--glass-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
   text-align: center;
   transition: opacity 0.9s ease, transform 0.9s ease;
   white-space: nowrap;
@@ -273,7 +280,7 @@ body {
   font-family: 'Noto Serif JP', 'Hiragino Mincho ProN', Georgia, serif;
   font-size: 0.78rem;
   letter-spacing: 0.16em;
-  color: rgba(242, 232, 206, 0.88);
+  color: var(--text-primary);
 }
 
 .pond-hint__en {
@@ -282,10 +289,11 @@ body {
   color: var(--text-muted);
 }
 
-/* Narrow screens: the centred hint would run into the bottom-right buttons; sit above them. */
-@media (max-width: 480px) {
+/* Very narrow screens: the hint would touch the corner buttons; sit just above them. */
+@media (max-width: 370px) {
   .pond-hint {
-    bottom: calc(1rem + 42px + 0.9rem + env(safe-area-inset-bottom, 0px));
+    max-width: calc(100vw - 2rem);
+    bottom: calc(1rem + var(--hud-stack) + 0.7rem + env(safe-area-inset-bottom, 0px));
   }
 }
 
@@ -295,29 +303,33 @@ body {
   transform: translate(-50%, 10px);
 }
 
-/* Minimal corner controls */
+/* Corner controls: sound above settings */
 .hud-controls {
   position: absolute;
   right: calc(1rem + env(safe-area-inset-right, 0px));
   bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
   display: flex;
-  gap: 0.5rem;
-  pointer-events: auto;
+  flex-direction: column;
+  gap: var(--hud-btn-gap);
+  pointer-events: none;
 }
 
 .hud-icon-btn {
-  width: 42px;
-  height: 42px;
+  width: var(--hud-btn);
+  height: var(--hud-btn);
+  padding: 0;
   border-radius: 50%;
   border: 1px solid var(--glass-border);
   background: var(--glass-bg);
+  box-shadow: var(--glass-shadow);
+  pointer-events: auto;
   color: var(--text-primary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   transition: background-color 0.2s ease, transform 0.15s ease, border-color 0.2s ease;
 }
 
@@ -334,21 +346,27 @@ body {
   color: var(--accent-warm);
 }
 
+.hud-icon-btn--muted svg {
+  opacity: 0.6;
+}
+
 /* Floating Timing, Weather & Koi School Panel */
 .hud-panel {
   position: absolute;
-  right: calc(1rem + env(safe-area-inset-right, 0px));
-  bottom: calc(4.2rem + env(safe-area-inset-bottom, 0px));
-  width: min(296px, calc(100vw - 2rem));
+  /* Beside the corner buttons. */
+  --panel-bottom: 1rem;
+  right: calc(1rem + var(--hud-btn) + 0.65rem + env(safe-area-inset-right, 0px));
+  bottom: calc(var(--panel-bottom) + env(safe-area-inset-bottom, 0px));
+  width: 296px;
   /* Stay clear of the top-left badge (it toggles the panel too) and the safe areas. */
   max-height: calc(
-    100dvh - 4.2rem - 3.4rem - var(--safe-top) - env(safe-area-inset-bottom, 0px)
+    100dvh - var(--panel-bottom) - 3.4rem - var(--safe-top) - env(safe-area-inset-bottom, 0px)
   );
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 0.88rem;
   border-radius: 16px;
-  background: rgba(10, 19, 18, 0.82);
+  background: rgba(24, 24, 22, 0.78);
   border: 1px solid var(--glass-border);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -360,17 +378,45 @@ body {
   display: none;
 }
 
+/* Phones held upright: no room beside the buttons, so the panel stands above them. */
+@media (max-width: 420px) {
+  .hud-panel {
+    --panel-bottom: calc(1rem + var(--hud-stack) + 0.7rem);
+    right: calc(1rem + env(safe-area-inset-right, 0px));
+    width: min(296px, calc(100vw - 2rem));
+  }
+}
+
+/* Small upright phones: tighter rows, so the koi count is not left below the fold. */
+@media (max-width: 420px) and (max-height: 620px) {
+  .hud-panel {
+    padding: 0.7rem 0.8rem;
+  }
+
+  .hud-panel .hud-live-row {
+    margin-bottom: 0.55rem;
+  }
+
+  .hud-panel .hud-section {
+    padding-top: 0.5rem;
+    margin-bottom: 0.52rem;
+  }
+
+  .hud-panel .hud-koi-row {
+    padding-top: 0.5rem;
+  }
+
+  .hud-panel .hud-chip-btn {
+    padding: 0.27rem 0.3rem;
+  }
+}
+
 /* Short landscape screens: two columns beside the corner buttons, so everything fits. */
 @media (orientation: landscape) and (max-height: 540px) {
   .hud-panel {
-    right: calc(1rem + 92px + 0.6rem + env(safe-area-inset-right, 0px));
-    bottom: calc(1rem + env(safe-area-inset-bottom, 0px));
     width: min(
       580px,
-      calc(100vw - 2rem - 92px - 0.6rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))
-    );
-    max-height: calc(
-      100dvh - 1rem - 3.4rem - var(--safe-top) - env(safe-area-inset-bottom, 0px)
+      calc(100vw - 2rem - var(--hud-btn) - 0.65rem - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px))
     );
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -540,7 +586,7 @@ body {
   height: 16px;
   border-radius: 50%;
   background: #f6ead0;
-  border: 2px solid rgba(16, 36, 40, 0.9);
+  border: 2px solid rgba(34, 34, 31, 0.9);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
   cursor: pointer;
 }
@@ -550,7 +596,7 @@ body {
   height: 16px;
   border-radius: 50%;
   background: #f6ead0;
-  border: 2px solid rgba(16, 36, 40, 0.9);
+  border: 2px solid rgba(34, 34, 31, 0.9);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
   cursor: pointer;
 }

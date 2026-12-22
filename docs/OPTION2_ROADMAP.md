@@ -24,7 +24,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Approved** (2026-12-22, D10–D12 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 4** | **Phase 4A: Option 2 Visual Art-Direction Revamp (Stones, Stout Bamboo Spout, Warm Emerald Water/Caustics/Koi Shadows, Spring-Green Lily Pads, Dark Grass Tufts, Airier Branches, D11 Storm Haze) + Phase 4B: Smoked-Glass HUD (Audio + Settings; no pause)** | **ACTIVE — Implement Now** |
+| **Phase 4** | **Phase 4A: Option 2 Visual Art-Direction Revamp (Stones, Stout Bamboo Spout, Warm Emerald Water/Caustics/Koi Shadows, Spring-Green Lily Pads, Dark Grass Tufts, Airier Branches, D11 Storm Haze) + Phase 4B: Smoked-Glass HUD (Audio + Settings; no pause)** | **Implemented — Awaiting Director Review** (2026-12-22, D13–D15 in `docs/DIRECTOR_CHANNEL.md`) |
 
 ---
 
@@ -625,7 +625,17 @@ Before stopping for Director + User review, Claude Code must verify and report i
 
 ## Phase 4 Specification — Option 2 Visual Art-Direction Revamp (4A) + Smoked-Glass Minimal HUD (4B)
 
-> **Status: ACTIVE — Implement Now.**
+> **Status: IMPLEMENTED — AWAITING DIRECTOR REVIEW (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D13–D15).
+>
+> **Differences from the spec below:**
+> - *Fountain stones:* they wear the shoreline boulders' shader (`attachStoneMaterial()`), merged into one mesh, instead of a repainted `createMossyGraniteTexture()`: same granite, moss, wet rim and night wash, and fewer draw calls.
+> - *Submerged flanks:* the pale granite is stained dark within `0.75` units below the waterline; left pale, the big flanks glowed at night.
+> - *Koi shadows:* they lay flat at the mean floor height and were hidden wherever the floor rises. They now follow the floor, and keep a small slant at noon so they show beside the fish.
+> - *Night:* lily pads lose half their light at night (`lilyPadNightDim`), so the new bright green stays below the koi.
+> - *Branches:* `woodBlurScale 0.55` sharpens the twigs; 118 leaves instead of 126; detach shares `0.75` / `0.53` keep the approved mix.
+> - *Rosettes:* one small dark rosette is kept beside a stone, as the spec allows. The optional `WaterSurface` canopy bias was not done.
+> - *HUD:* tighter panel rows on small upright phones, the hint is raised at `≤ 370px`, and `.hud-controls` itself lets taps through (only the buttons catch them).
+>
 > **Recommended Commit Split:** Land **Phase 4A** (Visual Art-Direction Revamp + D11 storm haze) as one clean commit and **Phase 4B** (Option 2 Smoked-Glass HUD) as a second clean commit on `claude/jolly-hawking-hkf9br`, then produce one unified pair of contact sheets (`docs/review/phase4-portrait.jpg` & `docs/review/phase4-landscape.jpg`) for final Director + User review.
 > **Visual North Star:** Compare directly against the Option 2 reference screenshot: sunlit pale-grey weathered granite boulders with patchy olive moss and dark wet waterline collars, a bold sunlit warm-olive bamboo *kakehi* spout with cream beveled interior, warm sunlit olive-emerald spring water with bold golden-white Voronoi caustics and darker grounded koi shadows, fresh sunlit spring-green veined lily pads with cupped rose-cream lotus buds, deep forest-green arching grass tufts beside boulders (no neon starburst rosettes), airier maple & ginkgo bokeh with clearer outer leaves and slender dark twigs, and warm smoked-charcoal glass HUD with vertically stacked bottom-right Audio waveform + Settings buttons (**no pause button**).
 

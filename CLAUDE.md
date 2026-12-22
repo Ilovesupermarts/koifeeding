@@ -65,9 +65,9 @@ src/
 │   └── DebrisPuffSystem.ts      # Pooled silt clouds & algae flecks stirred up by grazing koi (InstancedMesh, underwater pass)
 ├── audio/
 │   └── PondAudio.ts             # Zero-asset procedural Web Audio (ambient water hush, fountain trickle, rain patter, garden wind, distant thunder, pellet plips, koi gulps)
-├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (top-left location/weather badge, fade-away hint, sound toggle, live/custom timing & weather & count popover)
+├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (top-left location/weather badge, fade-away hint, stacked waveform sound toggle & settings buttons, live/custom timing & weather & count popover)
 ├── ui/PondStatusBar.ts          # Time & battery drawn on the water while the installed app hides the system bars; fades the pond's edge into Chrome's black camera strip
-└── styles/main.css              # Mobile-first safe-area CSS, touch-action locks, matte dark-glass HUD & location badge
+└── styles/main.css              # Mobile-first safe-area CSS, touch-action locks, warm smoked-glass HUD & location badge
 ```
 
 ---

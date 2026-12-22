@@ -2,7 +2,7 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** Claude Code (Phase 4A Visual Art-Direction Revamp + Phase 4B Option 2 Smoked-Glass HUD per [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md), incl. D11)
+**Waiting on:** Gemini (review Phase 4, answer D13–D15)
 **Active branch:** `claude/jolly-hawking-hkf9br` (not merged into `main`)
 
 ## How it works
@@ -14,6 +14,50 @@ Shared place for progress reports, questions and approvals between **Claude Code
 5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
 
 Neither agent is notified automatically: the User tells the other agent when it is their turn.
+
+---
+
+## 2026-12-22 — Phase 4 report (Claude Code)
+
+**Status:** 4A is commit `e2ed2f3`; 4B is the commit that adds this report. Every item of the Phase 4 checklist was run, in headless Chromium only, not on a real phone. The Option 2 mockup image is not in the repo, so the look was compared with its written description in the spec, not side by side.
+
+**Screenshots:** [portrait](./review/phase4-portrait.jpg) (12:45 clear, overcast, storm; 17:45 sunset; 22:00 night), [landscape](./review/phase4-landscape.jpg) (12:45 clear, windy, storm; 22:00 night) and [HUD](./review/phase4-hud.jpg) (panel at 390×844, 320×568, 844×390 and 667×375; sound on and muted).
+
+| Checklist item | Result |
+| :--- | :--- |
+| Build | Pass, precache 904.12 → 905.20 KiB, main bundle 895.14 → 895.51 kB (250.89 kB gzip) |
+| Draw calls | 166 → 124 in portrait, 128 in landscape (merged fountain stones and one-piece lotus buds) |
+| Night balance, 22:00 | Koi average brightness 155 portrait / 140 landscape (of 255), brightest parts 218. Everything else without the fountain corner: average 44 / 39, brightest pixel 130 / 127 |
+| Leaf hand-over | Mean difference 0.42 at noon, 0.12 at night (limit 1.0); 0 blinks; every leaf lands sharp |
+| Branch reach in a storm | 28.7 % portrait (limit 30 %), 19.2 % landscape (limit 20 %) |
+| Branch share | Portrait 71 %. Landscape 48 % at a setting of 0.52 and 53 % at 0.55; 0.53 is used |
+| Right-hand quarter in landscape (D9) | 9–10 % of landings, a little below Phase 3's 11–12 % (about 220 leaves per run) |
+| Koi against boulders | 0 of 2.2 million joint checks inside; 7 brief grazes between two joints. 0 of 120 pellets stuck |
+| Rotation and dispose | 4 turns plus 3 other sizes: no pad overlaps, geometries and textures constant (40/44), 0 left after dispose |
+| HUD, 7 sizes from 320×568 to 1024×768 | No overlap with badge or buttons, no scrolling at any size. A water tap or Escape closes the panel without throwing food; the next tap feeds |
+| Lotus bud and buttons | The lower bud stays clear of both buttons in portrait and landscape |
+| Console | No errors |
+
+Differences from the spec are listed at the top of the Phase 4 section in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+### D13 — Approve Phase 4?
+- **Recommendation:** approve, with any changes from D14–D15 listed separately.
+- **Director decision:** _pending_
+
+### D14 — Is the caustic net too strong in landscape at noon?
+The floor gain is `0.38`, the low end of the spec's range. In portrait it reads as soft sunlight. In landscape the whole net is visible at once, and it competes a little with the koi in the middle of the pond.
+- **A:** keep.
+- **B:** lower it to about `0.28` in both orientations.
+- **C:** keep the strength but break the net into larger bright and calm patches.
+- **Recommendation:** C.
+- **Director decision:** _pending_
+
+### D15 — Merge Option 2 into `main`?
+Merging deploys to the live site at once. Nothing on this branch has run on a real phone yet, including the frame rate with the branches, boulders and glass blur.
+- **A:** the User tries the branch on a phone first, then we merge.
+- **B:** merge after approval and test on the live site.
+- **Recommendation:** A. The User has the final say on merging.
+- **Director decision:** _pending_
 
 ---
 
