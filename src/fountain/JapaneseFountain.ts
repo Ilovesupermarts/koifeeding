@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { FountainDisturbance, MoodPreset, PondBounds } from '../types/pond';
+import { SHORELINE_STONE_COLORS } from '../pond/PondHabitat';
+import { createRockShape, type RockShape } from '../pond/rockGeometry';
 
 export interface FountainSplashCallbacks {
   /** Primary stream plunge or satellite droplet splash into RippleSimulation + PelletSystem. */
@@ -183,20 +185,20 @@ const FOAM_FRAGMENT = /* glsl */ `
     float angleTile = angle * 0.15915494; // 1 / (2*PI) -> seamless integer wrap across -PI/+PI
     // Outward radial boiling motion from the plunging water column.
     vec2 radialUv = vec2(cos(angle), sin(angle)) * (r * 0.24) - vec2(0.0, uTime * 0.04);
-    vec4 b1 = texture2D(uNoiseTex, radialUv + vec2(r * 0.28 - uTime * 0.18, angleTile));
-    vec4 b2 = texture2D(uNoiseTex, vec2(angleTile * 2.0 + sin(uTime * 1.9) * 0.03, r * 0.30 - uTime * 0.16));
+    vec4 b1 = texture2D(uNoiseTex, radialUv + vec2(r * 0.72 - uTime * 0.18, angleTile));
+    vec4 b2 = texture2D(uNoiseTex, vec2(angleTile * 2.0 + sin(uTime * 1.9) * 0.03, r * 0.78 - uTime * 0.16));
     float boil1 = b1.g * 0.58 + b1.b * 0.42;
     float boil2 = b2.b;
 
     // Inner white-water plunge core + broken lacy outer aerated collar.
-    float core = exp(-r * r * 14.5) * (0.72 + 0.35 * boil2);
+    float core = exp(-r * r * 22.0) * (0.5 + 0.55 * boil2);
     float collarDist = abs(r - (0.31 + 0.05 * sin(uTime * 4.2 + angle * 3.0)));
     float collar = exp(-collarDist * collarDist * 38.0) * smoothstep(0.28, 0.78, boil1 * 0.7 + boil2 * 0.45);
     float outerLace = smoothstep(0.88, 0.24, r) * smoothstep(0.56, 0.86, boil1 * 0.65 + boil2 * 0.45) * 0.55;
 
-    float foamMask = clamp((core * 0.84 + collar * 0.78 + outerLace) * uFlowIntensity, 0.0, 1.0);
+    float foamMask = clamp((core * 0.84 + collar * 0.95 + outerLace * 1.25) * uFlowIntensity, 0.0, 1.0);
     float edgeFade = smoothstep(1.0, 0.48, r);
-    float alpha = foamMask * edgeFade * 0.64;
+    float alpha = foamMask * edgeFade * 0.7;
     if (alpha < 0.01) discard;
 
     // Luminous sunlit foam crown harmonizing with the active mood's sky & water tint,
@@ -258,6 +260,38 @@ const DROPLET_FRAGMENT = /* glsl */ `
   }
 `;
 
+/** Merges transformed stones into one mesh with the attributes the granite shader reads. */
+class StoneMerger {
+  private readonly positions: number[] = [];
+  private readonly occ: number[] = [];
+  private readonly stone: number[] = [];
+  private readonly indices: number[] = [];
+
+  public add(shape: RockShape, matrix: THREE.Matrix4, color: THREE.Color): void {
+    const pos = shape.geometry.attributes.position as THREE.BufferAttribute;
+    const index = shape.geometry.index!;
+    const first = this.occ.length;
+    const p = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      p.fromBufferAttribute(pos, i).applyMatrix4(matrix);
+      this.positions.push(p.x, p.y, p.z);
+      this.occ.push(shape.occlusion[i]);
+      this.stone.push(color.r, color.g, color.b, 0.8);
+    }
+    for (let i = 0; i < index.count; i++) this.indices.push(first + index.getX(i));
+  }
+
+  public build(): THREE.BufferGeometry {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
+    geo.setAttribute('aOcc', new THREE.Float32BufferAttribute(this.occ, 1));
+    geo.setAttribute('aStone', new THREE.Float32BufferAttribute(this.stone, 4));
+    geo.setIndex(this.indices);
+    geo.computeVertexNormals();
+    return geo;
+  }
+}
+
 /**
  * Traditional Japanese garden bamboo fountain (*kakehi* spout nestled in mossy river stones).
  *
@@ -301,11 +335,12 @@ export class JapaneseFountain {
   private readonly tmpUnderCol = new THREE.Color();
   private readonly tmpSubStoneCol = new THREE.Color();
   private readonly tmpSunDir = new THREE.Vector3();
-  private static readonly SUB_STONE_TINT = new THREE.Color(0x4a6660);
+  private static readonly SUB_STONE_TINT = new THREE.Color(0x7c8072);
 
   /** Local +Z distance from the corner anchor to the exact plunge impact point on y = 0. */
   private readonly localImpactZ = 1.37;
   private readonly localSpoutTipZ = 0.84;
+  private stoneMesh!: THREE.Mesh;
 
   private anchorX = 0;
   private anchorZ = 0;
@@ -346,7 +381,7 @@ export class JapaneseFountain {
     this.underwaterGroup.add(this.shadowGroup);
 
     this.underwaterStoneMaterial = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(mood.waterDeepColor).lerp(new THREE.Color(0x4a6660), 0.35),
+      color: new THREE.Color(mood.waterDeepColor).lerp(new THREE.Color(0x7c8072), 0.35),
       roughness: 0.88,
       metalness: 0.02,
       transparent: true,
@@ -664,99 +699,60 @@ export class JapaneseFountain {
   // Corner River Stone Bank & Velvet Moss (*Ishigumi* / *Koke*)
   // =========================================================================
   private buildStoneBank(): void {
-    const stoneTex = this.createMossyGraniteTexture();
-    const mossTex = this.createVelvetMossTexture();
-    this.disposableTextures.push(stoneTex, mossTex);
-
-    const dryStoneMat = new THREE.MeshStandardMaterial({
-      map: stoneTex,
-      roughness: 0.78,
-      metalness: 0.03,
-    });
-    const wetStoneMat = new THREE.MeshStandardMaterial({
-      map: stoneTex,
-      color: 0xb6c0ba,
-      roughness: 0.42,
-      metalness: 0.05,
-    });
-    const mossMat = new THREE.MeshStandardMaterial({
-      map: mossTex,
-      roughness: 0.92,
-      metalness: 0.0,
-    });
-    this.disposableMaterials.push(dryStoneMat, wetStoneMat, mossMat);
-
-    // Sculpted asymmetric river boulders framing the corner bank and cradling the bamboo post.
-    const boulders: Array<{
-      x: number;
-      y: number;
-      z: number;
-      sx: number;
-      sy: number;
-      sz: number;
-      rotY: number;
-      wet?: boolean;
-      seed: number;
-    }> = [
-      // Central anchor stone behind the bamboo standpipe
-      { x: 0.02, y: 0.14, z: -0.14, sx: 0.54, sy: 0.34, sz: 0.46, rotY: 0.4, seed: 11 },
-      // Broad shoulder boulder along the right/back bank
-      { x: -0.44, y: 0.12, z: -0.06, sx: 0.42, sy: 0.28, sz: 0.38, rotY: 1.7, seed: 23 },
-      // Broad shoulder boulder along the top/left bank
-      { x: 0.44, y: 0.11, z: -0.10, sx: 0.40, sy: 0.26, sz: 0.36, rotY: 2.9, seed: 37 },
-      // Low glossy wet river stone right beside the waterline
-      { x: -0.26, y: 0.04, z: 0.32, sx: 0.30, sy: 0.16, sz: 0.24, rotY: 0.9, wet: true, seed: 53 },
-      // Secondary wet river cobble on the opposite side of the spout base
-      { x: 0.30, y: 0.03, z: 0.28, sx: 0.26, sy: 0.15, sz: 0.22, rotY: 2.2, wet: true, seed: 67 },
+    // Rugged boulders framing the corner bank and cradling the bamboo post:
+    // [x, z, radius x, radius z, height above the water, yaw, seed].
+    const boulders: readonly (readonly [number, number, number, number, number, number, number])[] = [
+      [0.02, -0.18, 0.56, 0.48, 0.46, 0.4, 11], // anchor stone behind the standpipe
+      [-0.5, -0.04, 0.46, 0.42, 0.38, 1.7, 23], // broad shoulder on the right / back bank
+      [0.5, -0.1, 0.44, 0.4, 0.35, 2.9, 37], // broad shoulder on the top / left bank
+      [-0.29, 0.34, 0.32, 0.26, 0.2, 0.9, 53], // low stones at the waterline
+      [0.32, 0.31, 0.29, 0.25, 0.18, 2.2, 67],
     ];
 
-    for (const b of boulders) {
-      const geo = this.createSculptedBoulderGeometry(b.seed);
-      this.disposableGeometries.push(geo);
+    const crowns = new StoneMerger();
+    const footings = new StoneMerger();
+    const place = new THREE.Matrix4();
+    const quat = new THREE.Quaternion();
+    const up = new THREE.Vector3(0, 1, 0);
+    boulders.forEach(([x, z, rx, rz, height, yaw, seed], i) => {
+      const stone = createRockShape(seed, 1, 1, 8);
+      const color = this.tmpSubStoneCol.setHex(SHORELINE_STONE_COLORS[i % SHORELINE_STONE_COLORS.length]);
+      quat.setFromAxisAngle(up, yaw);
+      const lift = -0.03;
+      place.compose(
+        new THREE.Vector3(x, lift, z),
+        quat,
+        new THREE.Vector3(rx / stone.footprint, (height - lift) / stone.top, rz / stone.footprint),
+      );
+      crowns.add(stone, place, color);
+      // Matching submerged footing in Pass 1, so the ripples refract the stone's foot.
+      place.compose(
+        new THREE.Vector3(x * 1.08, -0.5, z * 1.08),
+        quat,
+        new THREE.Vector3((rx * 1.24) / stone.footprint, 0.58 / stone.top, (rz * 1.24) / stone.footprint),
+      );
+      footings.add(stone, place, color);
+      stone.geometry.dispose();
+    });
 
-      const mesh = new THREE.Mesh(geo, b.wet ? wetStoneMat : dryStoneMat);
-      mesh.position.set(b.x, b.y, b.z);
-      mesh.scale.set(b.sx, b.sy, b.sz);
-      mesh.rotation.y = b.rotY;
-      mesh.renderOrder = 14;
-      this.surfaceRoot.add(mesh);
+    const crownGeo = crowns.build();
+    const footingGeo = footings.build();
+    this.disposableGeometries.push(crownGeo, footingGeo);
 
-      // Matching submerged stone footing in Pass 1 so water ripples organically refract the underwater stone base!
-      const subMesh = new THREE.Mesh(geo, this.underwaterStoneMaterial);
-      subMesh.position.set(b.x * 1.08, -0.34, b.z * 1.08);
-      subMesh.scale.set(b.sx * 1.24, b.sy * 1.75, b.sz * 1.24);
-      subMesh.rotation.y = b.rotY + 0.15;
-      subMesh.renderOrder = 5;
-      this.underwaterRoot.add(subMesh);
-    }
+    this.stoneMesh = new THREE.Mesh(crownGeo);
+    this.stoneMesh.renderOrder = 14;
+    this.stoneMesh.visible = false; // until it gets its material
+    this.surfaceRoot.add(this.stoneMesh);
 
-    // Lush emerald Japanese velvet moss (*koke*) cushions nestled on the sunlit stone shoulders.
-    const mossGeo = new THREE.SphereGeometry(0.18, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.56);
-    const mPos = mossGeo.attributes.position;
-    for (let i = 0; i < mPos.count; i++) {
-      const x = mPos.getX(i);
-      const y = mPos.getY(i);
-      const z = mPos.getZ(i);
-      const tuft = 1.0 + 0.14 * Math.sin(x * 18 + z * 14) * Math.cos(z * 16 - x * 12);
-      mPos.setXYZ(i, x * tuft, y * 0.46 * tuft, z * tuft);
-    }
-    mossGeo.computeVertexNormals();
-    this.disposableGeometries.push(mossGeo);
+    const footingMesh = new THREE.Mesh(footingGeo, this.underwaterStoneMaterial);
+    footingMesh.renderOrder = 5;
+    this.underwaterRoot.add(footingMesh);
+  }
 
-    const mossSpots = [
-      { x: -0.30, y: 0.25, z: -0.02, sx: 1.15, sz: 0.95, rot: 0.5 },
-      { x: 0.26, y: 0.24, z: -0.06, sx: 0.95, sz: 0.85, rot: 1.8 },
-      { x: -0.14, y: 0.11, z: 0.26, sx: 0.72, sz: 0.65, rot: 2.6 },
-      { x: 0.04, y: 0.30, z: -0.18, sx: 0.92, sz: 0.80, rot: -0.8 },
-    ];
-    for (const s of mossSpots) {
-      const m = new THREE.Mesh(mossGeo, mossMat);
-      m.position.set(s.x, s.y, s.z);
-      m.scale.set(s.sx, 1.0, s.sz);
-      m.rotation.y = s.rot;
-      m.renderOrder = 14;
-      this.surfaceRoot.add(m);
-    }
+  /** The corner stones wear the shoreline boulders' granite (owned by `ShorelineBoulders`). */
+  public attachStoneMaterial(material: THREE.Material): void {
+    this.stoneMesh.material = material;
+    this.stoneMesh.visible = true;
   }
 
   // =========================================================================
@@ -786,18 +782,18 @@ export class JapaneseFountain {
     this.disposableMaterials.push(bambooMat, innerMat, twineMat);
 
     // 1. Vertical bamboo standpipe (*tsuka*) rising from the corner stones.
-    const postGeo = new THREE.CylinderGeometry(0.068, 0.076, 0.66, 20, 4);
+    const postGeo = new THREE.CylinderGeometry(0.1, 0.112, 0.74, 24, 4);
     this.disposableGeometries.push(postGeo);
     const post = new THREE.Mesh(postGeo, bambooMat);
-    post.position.set(0, 0.34, 0.08);
+    post.position.set(0, 0.38, 0.08);
     post.renderOrder = 14;
     this.surfaceRoot.add(post);
 
     // Bamboo culm node rings on the vertical standpipe.
-    const postNodeGeo = new THREE.TorusGeometry(0.072, 0.011, 8, 22);
+    const postNodeGeo = new THREE.TorusGeometry(0.105, 0.014, 8, 28);
     postNodeGeo.rotateX(Math.PI / 2);
     this.disposableGeometries.push(postNodeGeo);
-    for (const ny of [0.24, 0.47, 0.655]) {
+    for (const ny of [0.26, 0.735]) {
       const ring = new THREE.Mesh(postNodeGeo, bambooMat);
       ring.position.set(0, ny, 0.08);
       ring.renderOrder = 14;
@@ -805,27 +801,27 @@ export class JapaneseFountain {
     }
 
     // Subtle dark-tinted bamboo diaphragm cap on top of the vertical standpipe.
-    const capGeo = new THREE.CircleGeometry(0.064, 18);
+    const capGeo = new THREE.CircleGeometry(0.092, 24);
     capGeo.rotateX(-Math.PI / 2);
     this.disposableGeometries.push(capGeo);
     const cap = new THREE.Mesh(capGeo, innerMat);
-    cap.position.set(0, 0.672, 0.08);
+    cap.position.set(0, 0.752, 0.08);
     cap.renderOrder = 14;
     this.surfaceRoot.add(cap);
 
     // 2. Angled bamboo spout (*kakehi*) extending out over the water with authentic beveled cut lip.
     const spoutGroup = new THREE.Group();
-    spoutGroup.position.set(0, 0.51, 0.08);
+    spoutGroup.position.set(0, 0.54, 0.08);
     // Gentle natural downward slope (~7.5 degrees) toward local +Z.
     spoutGroup.rotation.x = 0.132;
     this.surfaceRoot.add(spoutGroup);
 
     const spoutLen = 1.02; // runs from local z = -0.24 to +0.78 along the angled spout axis
-    const spoutOuterR = 0.056;
-    const spoutInnerR = 0.044;
+    const spoutOuterR = 0.1;
+    const spoutInnerR = 0.08;
 
-    const spoutOuterGeo = this.createBeveledBambooTubeGeometry(spoutOuterR, spoutLen, 24, 20, false);
-    const spoutInnerGeo = this.createBeveledBambooTubeGeometry(spoutInnerR, spoutLen, 24, 20, true);
+    const spoutOuterGeo = this.createBeveledBambooTubeGeometry(spoutOuterR, spoutLen, 32, 20, false);
+    const spoutInnerGeo = this.createBeveledBambooTubeGeometry(spoutInnerR, spoutLen, 32, 20, true, spoutOuterR);
     this.disposableGeometries.push(spoutOuterGeo, spoutInnerGeo);
 
     const spoutOuter = new THREE.Mesh(spoutOuterGeo, bambooMat);
@@ -839,9 +835,9 @@ export class JapaneseFountain {
     spoutGroup.add(spoutInner);
 
     // Sculpted bamboo culm knuckles (*fushi*) along the spout length.
-    const spoutNodeGeo = new THREE.TorusGeometry(spoutOuterR + 0.003, 0.009, 8, 22);
+    const spoutNodeGeo = new THREE.TorusGeometry(spoutOuterR + 0.002, 0.012, 8, 30);
     this.disposableGeometries.push(spoutNodeGeo);
-    for (const nz of [-0.06, 0.28, 0.56]) {
+    for (const nz of [-0.17, 0.26]) {
       const node = new THREE.Mesh(spoutNodeGeo, bambooMat);
       node.position.z = nz;
       node.renderOrder = 14;
@@ -858,7 +854,7 @@ export class JapaneseFountain {
     spoutGroup.add(backCap);
 
     // 3. Authentic dark palm-fiber twine (*shuro-nawa*) cross-lashing binding spout to standpipe.
-    const twineGeo = new THREE.TorusGeometry(0.088, 0.0115, 7, 22);
+    const twineGeo = new THREE.TorusGeometry(0.137, 0.015, 7, 28);
     this.disposableGeometries.push(twineGeo);
     const lashConfigs = [
       { rx: 0.72, ry: 0.58, rz: 0.15, dy: 0.008 },
@@ -869,7 +865,7 @@ export class JapaneseFountain {
     ];
     for (const lc of lashConfigs) {
       const coil = new THREE.Mesh(twineGeo, twineMat);
-      coil.position.set(0, 0.505 + lc.dy, 0.08);
+      coil.position.set(0, 0.535 + lc.dy * 1.5, 0.08);
       coil.rotation.set(lc.rx, lc.ry, lc.rz);
       coil.renderOrder = 14;
       this.surfaceRoot.add(coil);
@@ -1044,12 +1040,12 @@ export class JapaneseFountain {
 
     // Exit state right at the beveled lip of the bamboo spout.
     const lipZ = this.localSpoutTipZ;
-    const lipY = 0.405;
-    const vz = 1.96;
+    const lipY = 0.4;
     const vy0 = -0.26;
     // Solve lipY + vy0*t - 0.5*g*t^2 = -0.025 (plunge slightly below y=0 for seamless entry).
     const disc = vy0 * vy0 + 2 * g * (lipY + 0.025);
     const tImpact = (vy0 + Math.sqrt(disc)) / g;
+    const vz = (this.localImpactZ - lipZ) / tImpact;
 
     const positions: number[] = [];
     const normals: number[] = [];
@@ -1057,7 +1053,7 @@ export class JapaneseFountain {
     const indices: number[] = [];
 
     const v0Mag = Math.hypot(vz, vy0);
-    const baseRadius = 0.032;
+    const baseRadius = 0.041;
 
     for (let i = 0; i <= lengthSegs; i++) {
       const s = i / lengthSegs;
@@ -1219,7 +1215,7 @@ export class JapaneseFountain {
     stoneShadow.renderOrder = 1;
 
     // Bamboo spout & arching water-stream shadow projected onto the riverbed
-    const spoutShadowGeo = new THREE.PlaneGeometry(0.32, 1.38);
+    const spoutShadowGeo = new THREE.PlaneGeometry(0.42, 1.38);
     spoutShadowGeo.rotateX(-Math.PI / 2);
     const spoutShadow = new THREE.Mesh(spoutShadowGeo, shadowMat);
     spoutShadow.position.set(0, 0.005, 0.64);
@@ -1249,30 +1245,6 @@ export class JapaneseFountain {
   // =========================================================================
   // Procedural Geometry & Naturalistic Canvas Textures
   // =========================================================================
-  private createSculptedBoulderGeometry(seed: number): THREE.BufferGeometry {
-    // Indexed SphereGeometry keeps smooth normals across vertices for water-worn river cobbles.
-    const geo = new THREE.SphereGeometry(1.0, 22, 16);
-    const pos = geo.attributes.position;
-    const p1 = seed * 1.13;
-    const p2 = seed * 2.41;
-
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i);
-      const y = pos.getY(i);
-      const z = pos.getZ(i);
-      const contour =
-        1.0 +
-        0.11 * Math.sin(x * 3.1 + z * 2.5 + p1) +
-        0.08 * Math.cos(y * 3.8 - x * 2.9 + p2) +
-        0.04 * Math.sin(z * 5.2 - y * 4.1 + p1);
-      // Flatten underside and gently cushion the top so boulders sit naturally like garden river stones.
-      const flatY = y < 0 ? y * 0.58 : y * 0.86;
-      pos.setXYZ(i, x * contour, flatY * contour, z * contour);
-    }
-    geo.computeVertexNormals();
-    return geo;
-  }
-
   /**
    * Builds a hollow cylinder along local Z (`-len/2 .. +len/2`) whose front lip (`+Z`) is sliced
    * diagonally so the top opens into a traditional Japanese bamboo spout trough.
@@ -1283,6 +1255,8 @@ export class JapaneseFountain {
     radialSegs: number,
     lengthSegs: number,
     flipNormals: boolean,
+    /** Outer radius of the cut face closing the wall at the open lip (inner tube only). */
+    rimRadius = 0,
   ): THREE.BufferGeometry {
     const halfLen = length * 0.5;
     const positions: number[] = [];
@@ -1296,8 +1270,8 @@ export class JapaneseFountain {
       const cosT = Math.cos(theta);
       const sinT = Math.sin(theta);
 
-      // Diagonal bevel slice at the +Z tip: upper rim (+Y -> sinT > 0) ends 0.25 units shorter than bottom lip.
-      const maxZ = halfLen - (sinT * 0.5 + 0.5) * 0.26;
+      // Diagonal bevel slice at the +Z tip: the upper rim ends 0.42 units before the bottom lip.
+      const maxZ = halfLen - (sinT * 0.5 + 0.5) * 0.42;
       const minZ = -halfLen;
 
       for (let i = 0; i <= lengthSegs; i++) {
@@ -1325,6 +1299,25 @@ export class JapaneseFountain {
       }
     }
 
+    // The pale cut face of the bamboo wall round the slanted opening.
+    if (rimRadius > 0) {
+      const first = positions.length / 3;
+      for (let j = 0; j <= radialSegs; j++) {
+        const theta = (j / radialSegs) * Math.PI * 2;
+        const sinT = Math.sin(theta);
+        const z = halfLen - (sinT * 0.5 + 0.5) * 0.42 + 0.001;
+        for (const r of [radius, rimRadius]) {
+          positions.push(Math.cos(theta) * r, sinT * r, z);
+          normals.push(0, 0.88, 0.47);
+          uvs.push(j / radialSegs, 0.97);
+        }
+        if (j > 0) {
+          const k = first + j * 2;
+          indices.push(k - 2, k - 1, k, k - 1, k + 1, k);
+        }
+      }
+    }
+
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
@@ -1342,13 +1335,13 @@ export class JapaneseFountain {
     canvas.height = h;
     const ctx = canvas.getContext('2d')!;
 
-    // Rich olive-jade bamboo gradient (slightly sun-warmed golden-green mid, wet darkened tip).
+    // Sun-warmed olive bamboo (the canvas top is the spout's lip: a little darker where it is wet).
     const baseGrad = ctx.createLinearGradient(0, 0, 0, h);
-    baseGrad.addColorStop(0.0, '#465e33');
-    baseGrad.addColorStop(0.28, '#5a743b');
-    baseGrad.addColorStop(0.62, '#697f42');
-    baseGrad.addColorStop(0.86, '#506736');
-    baseGrad.addColorStop(1.0, '#364a28'); // dampened spout lip
+    baseGrad.addColorStop(0.0, '#647c34');
+    baseGrad.addColorStop(0.3, '#7d9646');
+    baseGrad.addColorStop(0.66, '#869c4c');
+    baseGrad.addColorStop(0.88, '#738b3e');
+    baseGrad.addColorStop(1.0, '#647c34');
     ctx.fillStyle = baseGrad;
     ctx.fillRect(0, 0, w, h);
 
@@ -1363,7 +1356,7 @@ export class JapaneseFountain {
       const x = rand() * w;
       const bright = rand() > 0.48;
       ctx.fillStyle = bright
-        ? `rgba(178, 198, 118, ${0.05 + rand() * 0.08})`
+        ? `rgba(206, 214, 142, ${0.07 + rand() * 0.1})`
         : `rgba(26, 40, 18, ${0.06 + rand() * 0.1})`;
       ctx.fillRect(x, 0, 1 + rand() * 1.6, h);
     }
@@ -1383,9 +1376,9 @@ export class JapaneseFountain {
     // Authentic bamboo culm node bands (pale chalky ring + crisp dark crease).
     for (const ny of [0.22, 0.54, 0.80]) {
       const y = ny * h;
-      ctx.fillStyle = 'rgba(205, 206, 154, 0.34)';
-      ctx.fillRect(0, y - 5, w, 4);
-      ctx.fillStyle = 'rgba(28, 34, 16, 0.62)';
+      ctx.fillStyle = 'rgba(224, 222, 172, 0.55)';
+      ctx.fillRect(0, y - 6, w, 5);
+      ctx.fillStyle = 'rgba(38, 42, 18, 0.72)';
       ctx.fillRect(0, y - 1, w, 3.5);
       ctx.fillStyle = 'rgba(182, 188, 132, 0.22)';
       ctx.fillRect(0, y + 3, w, 3);
@@ -1408,104 +1401,14 @@ export class JapaneseFountain {
     const ctx = canvas.getContext('2d')!;
 
     const grad = ctx.createLinearGradient(0, 0, 0, size);
-    grad.addColorStop(0.0, '#b5a273');
-    grad.addColorStop(0.65, '#c8b583');
-    grad.addColorStop(1.0, '#8d7d56'); // darkened wet inner lip
+    grad.addColorStop(0.0, '#d9c89a');
+    grad.addColorStop(1.0, '#b69e6a'); // deeper inside the hollow
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
     ctx.fillStyle = 'rgba(92, 74, 42, 0.12)';
     for (let x = 0; x < size; x += 4) {
       ctx.fillRect(x, 0, 1.5, size);
-    }
-
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
-  }
-
-  /** Paints weathered Japanese garden river granite with mineral grain and natural moss patches. */
-  private createMossyGraniteTexture(): THREE.CanvasTexture {
-    const size = 256;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d')!;
-
-    ctx.fillStyle = '#757b73';
-    ctx.fillRect(0, 0, size, size);
-
-    let seed = 9187;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-
-    // Organic stone tonal variation.
-    for (let i = 0; i < 65; i++) {
-      const cx = rand() * size;
-      const cy = rand() * size;
-      const r = 14 + rand() * 38;
-      const g = ctx.createRadialGradient(cx, cy, 2, cx, cy, r);
-      const tone = rand();
-      const col =
-        tone < 0.34
-          ? 'rgba(72, 78, 74, 0.32)'
-          : tone < 0.72
-            ? 'rgba(148, 150, 138, 0.28)'
-            : 'rgba(76, 112, 54, 0.28)'; // subtle creeping moss stain
-      g.addColorStop(0, col);
-      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, size, size);
-    }
-
-    // Fine granite quartz & mica mineral speckles.
-    for (let i = 0; i < 1200; i++) {
-      const x = rand() * size;
-      const y = rand() * size;
-      const r = 0.7 + rand() * 1.4;
-      ctx.fillStyle =
-        rand() > 0.45 ? 'rgba(224, 225, 216, 0.20)' : 'rgba(38, 42, 40, 0.22)';
-      ctx.fillRect(x, y, r, r);
-    }
-
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.anisotropy = 4;
-    return tex;
-  }
-
-  /** Paints rich sunlit Japanese garden velvet moss (*koke*). */
-  private createVelvetMossTexture(): THREE.CanvasTexture {
-    const size = 128;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d')!;
-
-    ctx.fillStyle = '#3b5c28';
-    ctx.fillRect(0, 0, size, size);
-
-    let seed = 3191;
-    const rand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
-    };
-
-    for (let i = 0; i < 420; i++) {
-      const x = rand() * size;
-      const y = rand() * size;
-      const r = 1.5 + rand() * 4.5;
-      ctx.fillStyle =
-        rand() > 0.42
-          ? `rgba(110, 152, 58, ${0.22 + rand() * 0.26})`
-          : `rgba(28, 48, 20, ${0.24 + rand() * 0.24})`;
-      ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fill();
     }
 
     const tex = new THREE.CanvasTexture(canvas);

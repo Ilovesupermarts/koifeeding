@@ -49,8 +49,10 @@ export interface RockInstance {
 }
 
 const GRID = 9;
-const SHORELINE_GRANITE = new THREE.Color(0x6b6e6a);
-const STONE_COLORS = [0x6f6a60, 0x7a6550, 0x46484a, 0x5c6658, 0x7e5e48, 0x8a8478, 0x5a5048];
+/** Pale, sun-bleached granite of the shoreline boulders (also the corner fountain's stones). */
+export const SHORELINE_STONE_COLORS = [0xb2afa5, 0xa8a397, 0x9b9990, 0xbdb9ae, 0x9e9587];
+/** Warm olive-grey and tan stones on the pond floor. */
+const STONE_COLORS = [0x7f7a68, 0x877459, 0x686957, 0x70745d, 0x8a7156, 0x968d77, 0x6c6350];
 
 /**
  * The natural pond floor habitat: water-worn stones (feature stones in loose clusters, scattered
@@ -372,11 +374,11 @@ export class PondHabitat {
       kind,
     };
     const crng = createRng(seed * 3 + 1);
-    const color = new THREE.Color(STONE_COLORS[Math.floor(crng() * STONE_COLORS.length)]).multiplyScalar(
-      0.85 + crng() * 0.3,
+    const shoreline = kind === 'shoreline';
+    const palette = shoreline ? SHORELINE_STONE_COLORS : STONE_COLORS;
+    const color = new THREE.Color(palette[Math.floor(crng() * palette.length)]).multiplyScalar(
+      shoreline ? 0.93 + crng() * 0.14 : 0.85 + crng() * 0.3,
     );
-    // Boulders above the water sit next to the fountain's grey granite.
-    if (kind === 'shoreline') color.lerp(SHORELINE_GRANITE, 0.65);
     const heightGrid = kind === 'feature' ? PondHabitat.buildHeightGrid(shape.geometry, rock) : null;
     this.rocks.push({
       rock,

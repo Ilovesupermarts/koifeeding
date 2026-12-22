@@ -361,6 +361,7 @@ const SHADOW_VERTEX = /* glsl */ `
   uniform float uScale;
   uniform float uBedY;
   uniform vec2 uSunOffset;
+  uniform float uShadowStrength; // direct sun left by clouds and dusk (0..1)
 
   ${GLSL_SPINE_EVAL}
 
@@ -386,8 +387,10 @@ const SHADOW_VERTEX = /* glsl */ `
       spineCenter.z + uSunOffset.y * heightAboveBed * 0.46
     );
     bedPos += right * (position.x * spread);
+    // Lie on the gently rolling floor (same as bedUndulation() in PondHabitat.ts), never under it.
+    bedPos.y += sin(bedPos.x * 0.48) * cos(bedPos.z * 0.42) * 0.14 + sin(bedPos.x * 1.1 + bedPos.z * 0.9) * 0.04;
 
-    vOpacity = clamp(0.56 - heightAboveBed * 0.13, 0.16, 0.52);
+    vOpacity = clamp(0.72 - heightAboveBed * 0.11, 0.34, 0.68) * uShadowStrength;
     vSoftness = clamp(0.18 + heightAboveBed * 0.22, 0.18, 0.72);
 
     gl_Position = projectionMatrix * viewMatrix * vec4(bedPos, 1.0);
@@ -472,6 +475,7 @@ export function createKoiShadowMaterial(
       uSpinePos: { value: spineUniformArray },
       uScale: { value: scale },
       uBedY: { value: bedY },
+      uShadowStrength: { value: 1 },
       uSunOffset: { value: sunOffset.clone() },
     },
     transparent: true,

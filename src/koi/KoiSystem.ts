@@ -1169,6 +1169,12 @@ export class KoiSystem {
       );
       this.nightFactor = THREE.MathUtils.lerp(this.nightFactor, atm.nightFactor, lerpFactor);
     }
+    // Crisp dark shadows under a bright sun, fading with cloud and nightfall.
+    const shadowStrength = atm
+      ? THREE.MathUtils.clamp(atm.directLightStrength, 0.15, 1) *
+        (1 - atm.cloudCover * 0.55) *
+        (1 - atm.nightFactor * 0.65)
+      : 1;
 
     for (const koi of this.agents) {
       const u = koi.material.uniforms;
@@ -1196,7 +1202,13 @@ export class KoiSystem {
         (u.uUnderwaterLightColor.value as THREE.Color).lerp(underColor, lerpFactor);
       }
 
-      (koi.shadowMaterial.uniforms.uSunOffset.value as THREE.Vector2).lerp(
+      const shadow = koi.shadowMaterial.uniforms;
+      shadow.uShadowStrength.value = THREE.MathUtils.lerp(
+        shadow.uShadowStrength.value as number,
+        shadowStrength,
+        lerpFactor,
+      );
+      (shadow.uSunOffset.value as THREE.Vector2).lerp(
         this.sunOffset,
         lerpFactor,
       );
@@ -1690,9 +1702,10 @@ export class KoiSystem {
   }
 
   private updateSunShadowOffset(mood: MoodPreset, lerpFactor = 1): void {
+    const [slantX, slantZ] = POND_CONFIG.koi.shadowSlant;
     const [sx, sy, sz] = mood.sunDirection;
     const invY = 1 / Math.max(Math.abs(sy), 0.25);
-    this.sunOffset.x = THREE.MathUtils.lerp(this.sunOffset.x, -sx * invY, lerpFactor);
-    this.sunOffset.y = THREE.MathUtils.lerp(this.sunOffset.y, -sz * invY, lerpFactor);
+    this.sunOffset.x = THREE.MathUtils.lerp(this.sunOffset.x, -sx * invY + slantX, lerpFactor);
+    this.sunOffset.y = THREE.MathUtils.lerp(this.sunOffset.y, -sz * invY + slantZ, lerpFactor);
   }
 }

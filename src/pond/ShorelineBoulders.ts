@@ -19,12 +19,13 @@ const BOULDER_VERTEX = /* glsl */ `
   varying vec4 vStone;
 
   void main() {
-    // Vertices are already in world space.
-    vWorldPos = position;
-    vNormal = normal;
+    // The shoreline boulders are already in world space; the fountain's stones bring a transform.
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    vWorldPos = world.xyz;
+    vNormal = mat3(modelMatrix) * normal;
     vOcc = aOcc;
     vStone = aStone;
-    gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * viewMatrix * world;
   }
 `;
 
@@ -59,15 +60,20 @@ const BOULDER_FRAGMENT = /* glsl */ `
     float wet = 1.0 - smoothstep(${f(CFG.wetLine * 0.55)}, ${f(CFG.wetLine)}, height + ragged);
     float meniscus = 1.0 - smoothstep(0.0, 0.028, height);
 
-    // Velvet moss (koke) in patches over the dry crown, thinning out on steep faces.
-    float patchNoise = texFbm(p.xz * 3.1 + vec2(p.y * 2.1, 5.3));
-    float moss = smoothstep(0.38, 0.74, N.y * 0.62 + (patchNoise - 0.5) * 1.7 + vStone.a * 0.3);
-    moss *= vStone.a * smoothstep(0.045, 0.12, height + ragged);
+    // Velvet moss (koke) in patches over the dry crown, thinning out on steep faces: more than
+    // half of the pale granite stays bare.
+    float patchNoise = texFbm(p.xz * 2.7 + vec2(p.y * 2.1, 5.3));
+    float moss = smoothstep(0.5, 0.68, N.y * 0.3 + (patchNoise - 0.5) * 2.1 + vStone.a * 0.3 + (relief - 0.5) * 0.35);
+    moss *= smoothstep(0.045, 0.12, height + ragged);
     float mossTone = smoothstep(0.3, 0.72, relief * 0.65 + texFbm(p.xz * 5.0 + 2.7) * 0.35);
-    vec3 mossColor = mix(vec3(0.034, 0.08, 0.02), vec3(0.12, 0.25, 0.05), mossTone);
+    vec3 mossColor = mix(vec3(0.09, 0.16, 0.035), vec3(0.24, 0.34, 0.08), mossTone);
     mossColor *= 0.62 + 0.38 * vOcc;
 
+    // Dark lines where the granite is cracked and dented.
     vec3 albedo = weatheredStone(p, N, vStone.rgb);
+    float crack = 1.0 - smoothstep(0.0, 0.05, abs(texFbm(p.xz * 1.7 + vec2(p.y * 1.3, 8.9)) - 0.5));
+    float crevice = max(1.0 - smoothstep(0.3, 0.62, vOcc), crack * 0.5);
+    albedo *= mix(vec3(1.0), vec3(0.3, 0.28, 0.25), crevice);
     // Olive algae stain just above the water, then the darkening of soaked stone.
     float stain = (1.0 - smoothstep(0.03, 0.17, height + ragged)) * 0.45;
     albedo = mix(albedo, vec3(0.085, 0.095, 0.045), stain);
@@ -112,7 +118,8 @@ const BOULDER_FRAGMENT = /* glsl */ `
  */
 export class ShorelineBoulders {
   public readonly mesh: THREE.Mesh;
-  private readonly material: THREE.ShaderMaterial;
+  /** Also worn by the corner fountain's stones (`JapaneseFountain.attachStoneMaterial()`). */
+  public readonly material: THREE.ShaderMaterial;
   private readonly ambient = new THREE.Color();
   private readonly sun = new THREE.Color();
   private builtVersion = -1;

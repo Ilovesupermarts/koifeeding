@@ -366,6 +366,7 @@ export class PondEngine {
       this.cloudDriftOffset,
     );
     this.shorelineBoulders = new ShorelineBoulders(this.habitat, this.pondBed.shared);
+    this.fountain.attachStoneMaterial(this.shorelineBoulders.material);
     this.koiSystem = new KoiSystem(
       this.bounds,
       this.targetAtmosphere,

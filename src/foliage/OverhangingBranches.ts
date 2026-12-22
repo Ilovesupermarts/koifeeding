@@ -1126,7 +1126,7 @@ export class OverhangingBranches {
     ): void => {
       for (let i = 0; i < count; i++) {
         const s = i / (count - 1);
-        const blur = (lensAperture * (yAt(i) - focusDepth)) / (cameraY - focusDepth);
+        const blur = (CFG.woodBlurScale * lensAperture * (yAt(i) - focusDepth)) / (cameraY - focusDepth);
         for (let edge = -1; edge <= 1; edge += 2) {
           this.woodStrand.setXYZW(vertex, edge, s * length, radiusAt(s), blur);
           this.woodTip.setX(vertex, (1 - s) * length);

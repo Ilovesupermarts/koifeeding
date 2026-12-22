@@ -45,11 +45,16 @@ const ROCK_FRAGMENT = /* glsl */ `
     vec3 N = normalize(vNormal);
     float above = p.y - vBaseY;
 
-    vec3 stone = weatheredStone(p, N, vStone.rgb);
+    // Shoreline boulders (mossiness + 2): pale granite at the waterline, stained olive-brown by
+    // algae and silt further down, so the flanks sink into the pond instead of glowing.
+    float shoreline = step(1.5, vStone.a);
+    float mossiness = vStone.a - 2.0 * shoreline;
+    float sunk = shoreline * smoothstep(0.0, 0.75, -p.y);
+    vec3 stone = weatheredStone(p, N, mix(vStone.rgb, vStone.rgb * vec3(0.34, 0.33, 0.24), sunk));
 
     // Moss & algae on the lit upper faces, patchy, never right at the silted foot.
     float mossNoise = texFbm(p.xz * 3.4 + vec2(p.y * 2.1, 5.3));
-    float moss = smoothstep(0.42, 0.85, N.y * 0.85 + (mossNoise - 0.5) * 1.3 + vStone.a * 0.25) * vStone.a;
+    float moss = smoothstep(0.42, 0.85, N.y * 0.85 + (mossNoise - 0.5) * 1.3 + mossiness * 0.25) * mossiness;
     moss *= smoothstep(0.03, 0.16, above);
     float mossTone = texFbm(p.xz * 11.0 + 2.7);
     vec3 mossColor = mix(vec3(0.07, 0.12, 0.035), vec3(0.2, 0.27, 0.08), smoothstep(0.3, 0.75, mossTone));
@@ -58,6 +63,9 @@ const ROCK_FRAGMENT = /* glsl */ `
     float fringe = moss * (1.0 - moss) * 2.2;
     vec3 albedo = mix(stone, mossColor, moss * 0.94);
     albedo = mix(albedo, algae, fringe * 0.35);
+    // Algae mats break up the long flanks of the shoreline boulders.
+    float mat = smoothstep(0.44, 0.66, texFbm(vec2(p.x + p.y * 0.8, p.z - p.y * 0.6) * 0.95 + 6.1));
+    albedo = mix(albedo, mix(vec3(0.05, 0.07, 0.028), vec3(0.11, 0.125, 0.045), mossTone), mat * sunk * 0.8);
 
     // Fine silt dusting the flat tops and banked up around the foot of the stone.
     float footSilt = 1.0 - smoothstep(0.0, 0.16, above);
@@ -79,7 +87,7 @@ const ROCK_FRAGMENT = /* glsl */ `
     float liveDim;
     vec3 live = liveRippleCaustic(p, liveDim);
     float facing = clamp(N.y * 0.75 + 0.25, 0.0, 1.0);
-    vec3 caustic = (vec3(ambientCaustic(p)) * 0.2 + live * 0.85)
+    vec3 caustic = (vec3(ambientCaustic(p)) * 0.34 + live * 0.85)
                  * uSunColor * uCausticStrength * facing * (1.0 - bank * 0.45) * cloud * ao;
     col = col * mix(1.0, liveDim, facing) + caustic;
 
@@ -93,7 +101,7 @@ const ROCK_FRAGMENT = /* glsl */ `
       }
       float key = ${f(NL.rockKeyFill)} * clamp(dot(N, normalize(NIGHT_KEY_DIR)) * 0.6 + 0.4, 0.0, 1.0);
       col += albedo * ao * uUnderwaterLightColor * uUnderwaterLightIntensity
-           * (wash * ${f(NL.rockWashGain)} + key * (0.6 + 0.4 * liveDim));
+           * (wash * ${f(NL.rockWashGain)} * (1.0 - 0.55 * shoreline) + key * (0.6 + 0.4 * liveDim));
     }
 
     col += vec3(0.45, 0.62, 0.82) * uLightningFlash * 0.14 * facing;
@@ -164,7 +172,7 @@ export class PondRocks {
         stone[v * 4] = inst.color.r;
         stone[v * 4 + 1] = inst.color.g;
         stone[v * 4 + 2] = inst.color.b;
-        stone[v * 4 + 3] = r.mossiness;
+        stone[v * 4 + 3] = r.mossiness + (r.kind === 'shoreline' ? 2 : 0);
         baseY[v] = r.baseY;
       }
     }

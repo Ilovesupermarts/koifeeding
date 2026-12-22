@@ -172,8 +172,8 @@ const BED_FRAGMENT = /* glsl */ `
     float cloudSunMask = cloudSunMaskAt(xz);
     floorColor *= mix(1.0, cloudSunMask, 0.45);
     float bankShade = bankShadeAt(xz);
-    floorColor *= mix(1.04, 0.66, bankShade);
-    float sunLit = (1.0 - sunShadow * 0.55) * (1.0 - mulm * 0.35);
+    floorColor *= mix(1.04, 0.58, bankShade);
+    float sunLit = (1.0 - sunShadow * 0.68) * (1.0 - mulm * 0.35);
     floorColor *= mix(1.0, sunLit, 0.6);
 
     // 5. Dappled ambient sun caustics + live ripple caustics focused by the surface rings.
@@ -190,7 +190,7 @@ const BED_FRAGMENT = /* glsl */ `
     float liveDim;
     vec3 liveCaustic = liveRippleCaustic(p, liveDim);
     float lightMask = (1.0 - bankShade * 0.45) * cloudSunMask * sunLit;
-    vec3 totalCaustic = (ambientC * 0.15 + liveCaustic * 0.85) * uSunColor * uCausticStrength * lightMask;
+    vec3 totalCaustic = (ambientC * 0.38 + liveCaustic * 0.85) * uSunColor * uCausticStrength * lightMask;
 
     // 6. Designed evening/night lighting (POND_CONFIG.nightLighting): the recessed perimeter
     //    fixtures graze the floor near the walls in soft scallops that fade toward the middle, and

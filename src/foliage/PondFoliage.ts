@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
-import type { FountainDisturbance, MoodPreset, PondBounds, ShorelineCollider } from '../types/pond';
+import type { AtmosphereState, FountainDisturbance, MoodPreset, PondBounds, ShorelineCollider } from '../types/pond';
 import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
 import {
   FallingLeaves,
@@ -163,6 +163,8 @@ export class PondFoliage implements FallingLeafHost {
   public readonly shadowGroup = new THREE.Group();
 
   private readonly lilyPads: LilyPadItem[] = [];
+  /** Pads and lotus buds, dimmed together at night. */
+  private readonly lilyPadMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly lilyPadColliders: Array<{ x: number; z: number; radius: number }> = [];
   private readonly leaves: DriftingLeafItem[] = [];
   private readonly disposableTextures: THREE.Texture[] = [];
@@ -1111,6 +1113,14 @@ export class PondFoliage implements FallingLeafHost {
   public applyMood(mood: MoodPreset, lerpFactor = 1): void {
     this.updateSunOffset(mood, lerpFactor);
     this.branches.applyMood(mood, lerpFactor);
+    if ('nightFactor' in mood) {
+      const night = (mood as AtmosphereState).nightFactor;
+      const light = 1 - POND_CONFIG.foliage.lilyPadNightDim * night;
+      for (const material of this.lilyPadMaterials) {
+        const c = material.color;
+        c.setScalar(THREE.MathUtils.lerp(c.r, light, lerpFactor));
+      }
+    }
   }
 
   public dispose(): void {
@@ -1229,16 +1239,29 @@ export class PondFoliage implements FallingLeafHost {
       depthWrite: false,
     });
     this.disposableMaterials.push(matA, matB, shadowMat);
+    this.lilyPadMaterials.push(matA, matB);
+
+    const budGeo = PondFoliage.createLotusBudGeometry();
+    const budMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.6,
+      side: THREE.DoubleSide,
+    });
+    this.disposableGeometries.push(budGeo);
+    this.disposableMaterials.push(budMat);
+    this.lilyPadMaterials.push(budMat);
 
     POND_CONFIG.foliage.lilyPads.forEach(([u, v, scale, rotation, bud], i) => {
       const mesh = new THREE.Mesh(padGeo, i % 2 === 0 ? matA : matB);
       mesh.scale.setScalar(scale);
       mesh.renderOrder = 12;
 
-      // Add a delicate pale-cream / blush water-lily blossom to two anchor pads.
+      // A small half-open lotus bud stands on two anchor pads.
       if (bud) {
-        const flower = this.createWaterLilyFlower();
-        flower.position.set(0.06, 0.035, -0.04);
+        const flower = new THREE.Mesh(budGeo, budMat);
+        flower.position.set(0.06, 0.03, -0.04);
+        flower.rotation.set(0.1, i * 1.3, -0.12);
+        flower.renderOrder = 13;
         mesh.add(flower);
       }
 
@@ -1352,56 +1375,58 @@ export class PondFoliage implements FallingLeafHost {
   }
 
   /** Creates a delicate multi-petal ivory/blush water lily flower. */
-  private createWaterLilyFlower(): THREE.Group {
-    const flower = new THREE.Group();
-    const petalGeo = new THREE.ConeGeometry(0.058, 0.19, 5);
-    petalGeo.scale(1.0, 1.0, 0.38);
-    petalGeo.translate(0, 0.085, 0);
-    const centerGeo = new THREE.SphereGeometry(0.048, 8, 6);
-    this.disposableGeometries.push(petalGeo, centerGeo);
-
-    const outerMat = new THREE.MeshStandardMaterial({
-      color: 0xf7e7e4,
-      roughness: 0.55,
-      emissive: 0x261717,
-      emissiveIntensity: 0.2,
+  /** A small upright lotus bud: three layers of cupped petals, cream at the foot, blush at the tips. */
+  private static createLotusBudGeometry(): THREE.BufferGeometry {
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const cream = new THREE.Color(0xf7e8df);
+    const blush = new THREE.Color(0xdf8a80);
+    const color = new THREE.Color();
+    const rows = 8;
+    const cols = 4;
+    // [petals, widest radius, height, how far the tips stay open (share of the radius)]
+    const layers = [
+      [6, 0.15, 0.12, 1.12],
+      [5, 0.115, 0.17, 0.72],
+      [4, 0.075, 0.2, 0.22],
+    ] as const;
+    layers.forEach(([petals, radius, height, open], layer) => {
+      for (let k = 0; k < petals; k++) {
+        const middle = ((k + layer * 0.5) / petals) * Math.PI * 2;
+        const first = positions.length / 3;
+        for (let i = 0; i <= rows; i++) {
+          const s = i / rows;
+          // Bowl-shaped profile swelling from the stalk, then closing toward the tips.
+          const swell = Math.sin(Math.PI * Math.min(0.5, s * 0.95));
+          const close = THREE.MathUtils.smoothstep(s, 0.45, 1);
+          const r = radius * swell * (1 - close * (1 - open));
+          const span = (Math.PI / petals) * 1.25 * Math.pow(Math.max(1 - Math.pow(s, 3.2), 0), 0.7);
+          for (let j = 0; j <= cols; j++) {
+            const across = (j / cols) * 2 - 1;
+            const a = middle + across * span;
+            const cup = r * (1 - 0.07 * across * across);
+            positions.push(Math.cos(a) * cup, height * s, Math.sin(a) * cup);
+            color.copy(cream).lerp(blush, Math.pow(s, 2.4) * 0.8 + 0.12 * Math.abs(across) * s);
+            color.multiplyScalar(0.8 + 0.25 * Math.min(1, s * 1.8));
+            colors.push(color.r, color.g, color.b);
+          }
+        }
+        const row = cols + 1;
+        for (let i = 0; i < rows; i++) {
+          for (let j = 0; j < cols; j++) {
+            const a = first + i * row + j;
+            indices.push(a, a + row, a + 1, a + 1, a + row, a + row + 1);
+          }
+        }
+      }
     });
-    const innerMat = new THREE.MeshStandardMaterial({
-      color: 0xfff8f2,
-      roughness: 0.5,
-      emissive: 0x2b241d,
-      emissiveIntensity: 0.25,
-    });
-    const stamenMat = new THREE.MeshStandardMaterial({
-      color: 0xe8b948,
-      roughness: 0.65,
-    });
-    this.disposableMaterials.push(outerMat, innerMat, stamenMat);
-
-    // Outer ring (8 open petals)
-    for (let i = 0; i < 8; i++) {
-      const p = new THREE.Mesh(petalGeo, outerMat);
-      const a = (i / 8) * Math.PI * 2;
-      p.rotation.order = 'YXZ';
-      p.rotation.y = a;
-      p.rotation.x = 1.08;
-      flower.add(p);
-    }
-    // Inner ring (6 cupped petals)
-    for (let i = 0; i < 6; i++) {
-      const p = new THREE.Mesh(petalGeo, innerMat);
-      const a = (i / 6) * Math.PI * 2 + 0.3;
-      p.scale.setScalar(0.76);
-      p.rotation.order = 'YXZ';
-      p.rotation.y = a;
-      p.rotation.x = 0.68;
-      flower.add(p);
-    }
-    const core = new THREE.Mesh(centerGeo, stamenMat);
-    core.position.y = 0.035;
-    flower.add(core);
-
-    return flower;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
   }
 
   // =========================================================================
@@ -1639,10 +1664,10 @@ export class PondFoliage implements FallingLeafHost {
     ctx.closePath();
 
     const grad = ctx.createRadialGradient(cx, cy, baseR * 0.06, cx, cy, baseR);
-    grad.addColorStop(0.0, '#3e5e2e');
-    grad.addColorStop(0.45, '#2b4924');
-    grad.addColorStop(0.82, autumnBronzeHint ? '#434522' : '#213a1c');
-    grad.addColorStop(1.0, autumnBronzeHint ? '#56391f' : '#2a3b20');
+    grad.addColorStop(0.0, '#86b25c');
+    grad.addColorStop(0.5, '#669342');
+    grad.addColorStop(0.86, autumnBronzeHint ? '#6b7434' : '#4d7632');
+    grad.addColorStop(1.0, autumnBronzeHint ? '#7a5432' : '#557a38');
     ctx.fillStyle = grad;
     ctx.fill();
 
@@ -1662,7 +1687,7 @@ export class PondFoliage implements FallingLeafHost {
       const mr = 14 + rnd() * 28;
       const mg = ctx.createRadialGradient(mx, my, 2, mx, my, mr);
       const isBronze = autumnBronzeHint && d > baseR * 0.55 && rnd() > 0.45;
-      mg.addColorStop(0, isBronze ? 'rgba(105, 58, 28, 0.36)' : 'rgba(84, 122, 56, 0.16)');
+      mg.addColorStop(0, isBronze ? 'rgba(128, 78, 40, 0.34)' : 'rgba(146, 184, 92, 0.16)');
       mg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = mg;
       ctx.fillRect(0, 0, size, size);
@@ -1679,7 +1704,7 @@ export class PondFoliage implements FallingLeafHost {
       const ex = cx + Math.cos(a + bend * 0.5) * baseR * 0.96;
       const ey = cy + Math.sin(a + bend * 0.5) * baseR * 0.96;
 
-      ctx.strokeStyle = 'rgba(138, 176, 98, 0.22)';
+      ctx.strokeStyle = 'rgba(182, 214, 134, 0.38)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
@@ -1687,7 +1712,7 @@ export class PondFoliage implements FallingLeafHost {
       ctx.stroke();
 
       // Forked secondary venation near outer margin.
-      ctx.strokeStyle = 'rgba(128, 165, 92, 0.14)';
+      ctx.strokeStyle = 'rgba(182, 214, 134, 0.24)';
       ctx.lineWidth = 1.0;
       for (const side of [-1, 1]) {
         const fa = a + bend * 0.6 + side * 0.14;
