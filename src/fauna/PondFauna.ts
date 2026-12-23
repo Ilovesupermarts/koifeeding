@@ -47,6 +47,9 @@ export class PondFauna {
     boulders: ShorelineBoulders,
     koiSpheres: readonly THREE.Vector4[],
     events: PondFaunaEvents,
+    /** Whether the GPU can render to half floats, and samples per pixel of off-screen pictures. */
+    hdr: boolean,
+    samples: number,
   ) {
     this.world = {
       bounds,
@@ -82,7 +85,7 @@ export class PondFauna {
     this.shoals = new FishShoals(shading, this.light);
     this.frogs = new Frogs(this.perches, shading, this.light);
     this.terrapins = new Terrapins(this.perches, this.world.swimmers, shading, this.light);
-    this.dragonflies = new Dragonflies(this.perches, shading, this.light);
+    this.dragonflies = new Dragonflies(this.perches, shading, this.light, hdr, samples);
     this.striders = new WaterStriders(shading, this.light);
     this.snails = new PondSnails(shading, this.light);
     this.underwaterGroup.add(
@@ -97,7 +100,7 @@ export class PondFauna {
       this.shadows.contact,
       this.frogs.skin.surfaceMesh,
       this.terrapins.skin.surfaceMesh,
-      this.dragonflies.mesh,
+      this.dragonflies.view.group,
     );
   }
 
@@ -149,7 +152,7 @@ export class PondFauna {
       // The terrapins first: few stones are broad enough for them.
       this.terrapins.settle(world);
       this.frogs.settle(world);
-      this.dragonflies.settle();
+      this.dragonflies.settle(world);
     }
     this.shadows.begin();
     this.shoals.update(dt, world, this.shadows);
@@ -159,6 +162,11 @@ export class PondFauna {
     this.dragonflies.update(dt, world, this.shadows);
     this.snails.update(dt, world);
     this.shadows.end();
+  }
+
+  /** Off-screen pictures the surface pass needs; once a frame, before the two passes. */
+  public renderPictures(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+    this.dragonflies.view.render(renderer, camera);
   }
 
   public dispose(): void {

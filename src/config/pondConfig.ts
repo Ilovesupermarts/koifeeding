@@ -228,6 +228,11 @@ export const POND_CONFIG = {
     surfaceWakeDepth: 0.14,
     /** Extra slant of the koi shadows [x, z], so they show beside the fish under a high noon sun. */
     shadowSlant: [0.38, 0.34] as readonly [number, number],
+    /**
+     * Koi shadows, as soft as the frogs' and terrapins' (`FaunaShadows`): darkness in the middle,
+     * and the width over which the outline fades (world units, + per unit of height over the floor).
+     */
+    shadow: { opacity: 0.8, blur: 0.12, blurPerHeight: 0.05 },
     /** Head-up pitch (radians) of each front spine segment (1..6) at full "looking up" to feed. */
     eatPitch: [1.0, 0.86, 0.62, 0.38, 0.18, 0.06],
     /** Soft personal space radius for natural jostling without hard clipping. */
@@ -1127,14 +1132,34 @@ export const POND_CONFIG = {
       sunFull: 0.42,
       windMax: 0.62,
       rainMax: 0.04,
-      /** Height above the water. */
-      height: [0.45, 1.5],
-      dartSpeed: 3.1,
+      /** Heights above the water it lives at: skimming, mid-air, and close to the lens (`cameraHeight`). */
+      low: [0.45, 1.5],
+      mid: [1.9, 3.1],
+      near: [7.8, 8.8],
+      /** Chance that it next climbs to the lens (one at a time) or to mid-air; seconds it stays there. */
+      nearChance: 0.34,
+      midChance: 0.25,
+      nearTime: [2, 7],
+      levelTime: [3, 10],
+      /** Fastest climb or descent (units / s): some 8 s from the water to the lens. */
+      climb: 1.3,
+      /** Share of the falling leaves' lens blur it gets: its body is far thinner than a leaf. */
+      lensShare: 0.22,
+      dartSpeed: 2.9,
       cruiseSpeed: 1.25,
       accel: 9,
-      hoverTime: [1.2, 5],
+      /** Never straight: steady wandering turn (rad / s), and sudden turns (every s, by rad, rad / s). */
+      wanderTurn: 2.4,
+      veerEvery: [0.5, 2.4],
+      veerBy: [0.5, 2.3],
+      veerSpeed: 7,
+      /** Seconds between stops, and of a stop in the air or on a perch. */
+      flyTime: [1.4, 5.5],
+      hoverTime: [0.8, 4],
       perchTime: [4, 16],
       perchChance: 0.24,
+      /** Seconds between two chases of the same dragonfly. */
+      chaseEvery: [9, 28],
       /** Seconds one stays away after it has flown off. */
       awayTime: [6, 30],
       /** A female dips her tail to lay eggs: chance per hover, and the tiny ring it leaves. */
