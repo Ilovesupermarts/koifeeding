@@ -28,6 +28,9 @@ interface SplashDroplet {
   scale: number;
   life: number;
   maxLife: number;
+  seed: number;
+  /** A tongue of torn white water rather than a drop. */
+  readonly tongue: boolean;
   rippleEligible: boolean;
 }
 
@@ -57,6 +60,7 @@ const STREAM_VERTEX = /* glsl */ `
 
 const STREAM_FRAGMENT = /* glsl */ `
   precision highp float;
+  #define NIGHT_DIM ${POND_CONFIG.fountain.nightDim.toFixed(2)} // the koi stay the brightest thing in the pond
 
   uniform sampler2D uNoiseTex;
   // Distance the water has run (0..1, wraps): grows steadily, so the pour only ever runs down.
@@ -118,7 +122,7 @@ const STREAM_FRAGMENT = /* glsl */ `
 
     // Evening/night: the fountain-side wall fixture lights the plunging water column.
     float lowerGlow = smoothstep(0.20, 1.0, vUv.y);
-    vec3 upLampGlow = uUnderwaterLightColor * uUnderwaterLightIntensity * (0.16 + lowerGlow * 0.48 + filaments * 0.22);
+    vec3 upLampGlow = uUnderwaterLightColor * uUnderwaterLightIntensity * (0.05 + lowerGlow * 0.13 + filaments * 0.08);
 
     // Matching GGX liquid specular + delicate HDR sunlight glints along the curved water column.
     vec3 H = normalize(L + V);
@@ -134,7 +138,7 @@ const STREAM_FRAGMENT = /* glsl */ `
     float bodyAlpha = 0.4 + glassRim * 0.16 + filaments * 0.36 + impactFoam * 0.2 + specAlpha;
     float alpha = clamp(entryAlpha * bodyAlpha, 0.0, 0.92);
 
-    gl_FragColor = vec4(baseColor + upLampGlow + specular, alpha);
+    gl_FragColor = vec4((baseColor + upLampGlow + specular) * (1.0 - NIGHT_DIM * clamp(uUnderwaterLightIntensity, 0.0, 1.0)), alpha);
   }
 `;
 
@@ -152,6 +156,7 @@ const FOAM_VERTEX = /* glsl */ `
 
 const FOAM_FRAGMENT = /* glsl */ `
   precision highp float;
+  #define NIGHT_DIM ${POND_CONFIG.fountain.nightDim.toFixed(2)} // the koi stay the brightest thing in the pond
 
   uniform sampler2D uNoiseTex;
   uniform float uTime;
@@ -168,94 +173,141 @@ const FOAM_FRAGMENT = /* glsl */ `
   varying vec3 vWorldPos;
 
   void main() {
-    // Centered coordinates slightly stretched along the stream's forward splash direction (+v).
     vec2 p = vUv * 2.0 - 1.0;
-    p.y = (p.y - 0.08) * 0.88;
+    p.y -= 0.06;
     float r = length(p);
-    if (r > 1.0) discard;
+    if (r > 0.98) discard;
 
-    float angle = atan(p.y, p.x);
-    float angleTile = angle * 0.15915494; // 1 / (2*PI) -> seamless integer wrap across -PI/+PI
-    // Foam drifting outward from the plunging jet (polar noise, whole turns only: no seam).
-    vec4 wander = texture2D(uNoiseTex, vec2(r * 0.2 - uTime * 0.07, angleTile));
-    vec4 lace = texture2D(uNoiseTex, vec2(r * 0.5 - uTime * 0.16, angleTile * 2.0));
-    float boil2 = texture2D(uNoiseTex, p * 0.42 + vec2(uTime * 0.31, -uTime * 0.23)).b;
-
-    // Soft white-water mound under the jet, inside a wandering ring of fine froth. Thin threads
-    // of foam (ridges of the noise) tie the two together like lace.
-    float core = exp(-r * r * 30.0) * (0.6 + 0.4 * boil2);
-    float ringR = 0.6 + (wander.r - 0.5) * 0.36;
-    float ringDist = r - ringR;
-    float collar = exp(-ringDist * ringDist * 420.0) * smoothstep(0.2, 0.62, lace.r + (boil2 - 0.5) * 0.4);
-    float innerDist = r - ringR * 0.56;
-    collar += exp(-innerDist * innerDist * 520.0) * smoothstep(0.35, 0.7, lace.a) * 0.6;
-    float thread = smoothstep(0.76, 0.98, 1.0 - abs(lace.g * 2.0 - 1.0));
-    float outerLace = thread * (0.35 + 0.65 * smoothstep(0.35, 0.65, boil2)) * smoothstep(0.1, 0.3, r) * (1.0 - smoothstep(ringR - 0.06, ringR + 0.24, r));
-
-    float foamMask = clamp((core * 0.95 + collar * 0.72 + outerLace * 0.36) * uFlowIntensity, 0.0, 1.0);
-    float edgeFade = smoothstep(1.0, 0.7, r);
-    float alpha = foamMask * edgeFade * 0.72;
+    // White water churned up by the jet, breaking into drifting clumps of bubbles further out.
+    // Two copies of the noise swell outward in turn, each unseen while it starts over, so the foam
+    // always spreads from the jet without any ring or seam.
+    vec2 age = fract(vec2(uTime * 0.8, uTime * 0.8 + 0.5));
+    vec2 weight = 1.0 - abs(age * 2.0 - 1.0);
+    vec2 q1 = p * (0.62 - 0.3 * age.x) + vec2(0.13, 0.71);
+    vec2 q2 = p * (0.62 - 0.3 * age.y) + vec2(0.57, 0.29);
+    vec4 n1 = texture2D(uNoiseTex, q1);
+    vec4 n2 = texture2D(uNoiseTex, q2);
+    float clump = n1.r * weight.x + n2.r * weight.y;
+    float fine = texture2D(uNoiseTex, q1 * 3.0).b * weight.x + texture2D(uNoiseTex, q2 * 3.0).b * weight.y;
+    float lumps = clump * 0.6 + fine * 0.4;
+    float reach = exp(-r * r * 7.5) * uFlowIntensity;
+    float core = exp(-r * r * 60.0);
+    float edge = 0.86 - 0.62 * min(reach, 1.0);
+    float foamMask = clamp(core * 0.8 + smoothstep(edge, edge + 0.2, lumps) * smoothstep(0.02, 0.3, reach), 0.0, 1.0);
+    float alpha = foamMask * (0.3 + 0.24 * core) * smoothstep(0.98, 0.6, r);
     if (alpha < 0.01) discard;
 
-    // Luminous sunlit foam crown harmonizing with the active mood's sky & water tint,
+    // Luminous sunlit foam harmonizing with the active mood's sky & water tint,
     // plus back-illumination from the fountain-side night fixture at evening/night.
     vec3 jadeFoam = mix(uWaterShallowColor * 1.55, uSkyReflectColor, 0.62);
     vec3 brightFoam = mix(jadeFoam, mix(uSunColor, vec3(1.0, 0.99, 0.97), 0.50), 0.55);
-    float crownSparkle = pow(max(0.0, boil2 * (core + collar)), 2.8) * 1.15 * uGlitterStrength;
-    vec3 upGlow = uUnderwaterLightColor * uUnderwaterLightIntensity * (0.38 + core * 0.55);
+    float crownSparkle = pow(fine, 5.0) * foamMask * 1.1 * uGlitterStrength;
+    vec3 upGlow = uUnderwaterLightColor * uUnderwaterLightIntensity * (0.12 + core * 0.12);
     vec3 flash = vec3(0.72, 0.84, 1.05) * uLightningFlash * 0.45;
-    vec3 color = mix(jadeFoam, brightFoam, clamp(core + collar * 0.80, 0.0, 1.0)) + uSunColor * crownSparkle + upGlow + flash;
+    vec3 color = mix(jadeFoam, brightFoam, clamp(core + lumps * 0.6, 0.0, 1.0)) + uSunColor * crownSparkle + upGlow + flash;
 
-    gl_FragColor = vec4(color, alpha);
+    gl_FragColor = vec4(color * (1.0 - NIGHT_DIM * clamp(uUnderwaterLightIntensity, 0.0, 1.0)), alpha);
   }
 `;
 
-const DROPLET_VERTEX = /* glsl */ `
-  varying vec3 vWorldNormal;
-  varying vec3 vWorldPos;
+/**
+ * Water thrown up where the jet strikes: camera-facing sprites stretched along their flight, so
+ * they stay soft and round at any size. `aKind` 0 = drop, 1 = tongue of torn white water.
+ */
+const SPLASH_VERTEX = /* glsl */ `
+  attribute vec4 aPlace; // position in the fountain's own axes, radius
+  attribute vec4 aFlight; // velocity, kind
+  attribute vec2 aAge; // 0 = thrown up .. 1 = fallen back, seed
+  varying vec2 vP;
+  varying vec3 vSide;
+  varying vec3 vAlong;
+  varying vec3 vView;
+  varying float vKind;
+  varying vec2 vAge;
 
   void main() {
-    vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
-    vWorldPos = worldPos.xyz;
-    vWorldNormal = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
-    gl_Position = projectionMatrix * viewMatrix * worldPos;
+    vec3 centre = (modelMatrix * vec4(aPlace.xyz, 1.0)).xyz;
+    vec3 velocity = mat3(modelMatrix) * aFlight.xyz;
+    vec3 view = normalize(cameraPosition - centre);
+    vec3 along = velocity - view * dot(velocity, view);
+    float speed = length(along);
+    along = speed > 1e-3 ? along / speed : vec3(0.0, 0.0, -1.0);
+    vec3 side = cross(along, view);
+
+    float size = aPlace.w;
+    // Drops smear by the distance flown while the eye takes them in; tongues are drawn out.
+    vec2 halfSize = mix(
+      vec2(size, size + speed * 0.011),
+      vec2(size * (0.75 + 0.7 * aAge.x), size * (1.3 + speed * 0.75)),
+      aFlight.w);
+    vP = position.xy * 2.0;
+    vSide = side;
+    vAlong = along;
+    vView = view;
+    vKind = aFlight.w;
+    vAge = aAge;
+    vec3 world = centre + side * vP.x * halfSize.x + along * vP.y * halfSize.y;
+    gl_Position = projectionMatrix * viewMatrix * vec4(world, 1.0);
   }
 `;
 
-const DROPLET_FRAGMENT = /* glsl */ `
+const SPLASH_FRAGMENT = /* glsl */ `
   precision highp float;
+  #define NIGHT_DIM ${POND_CONFIG.fountain.nightDim.toFixed(2)} // the koi stay the brightest thing in the pond
 
+  uniform sampler2D uNoiseTex;
   uniform vec3 uSunColor;
   uniform vec3 uSunDir;
   uniform vec3 uSkyReflectColor;
+  uniform vec3 uWaterShallowColor;
   uniform float uGlitterStrength;
   uniform float uUnderwaterLightIntensity;
   uniform vec3 uUnderwaterLightColor;
   uniform float uLightningFlash;
 
-  varying vec3 vWorldNormal;
-  varying vec3 vWorldPos;
+  varying vec2 vP;
+  varying vec3 vSide;
+  varying vec3 vAlong;
+  varying vec3 vView;
+  varying float vKind;
+  varying vec2 vAge;
 
   void main() {
-    vec3 N = normalize(vWorldNormal);
-    vec3 V = normalize(cameraPosition - vWorldPos);
-    vec3 L = normalize(uSunDir);
-    vec3 H = normalize(L + V);
+    float r2 = dot(vP, vP);
+    if (r2 > 1.0) discard;
+    vec3 n = normalize(vSide * vP.x + vAlong * vP.y + vView * sqrt(1.0 - r2));
+    vec3 h = normalize(normalize(uSunDir) + vView);
+    float spec = pow(max(dot(n, h), 0.0), 60.0) * (1.1 + 0.9 * uGlitterStrength);
+    float rim = r2 * r2;
 
-    float ndotv = clamp(dot(N, V), 0.0, 1.0);
-    float fresnel = 0.08 + 0.92 * pow(1.0 - ndotv, 3.0);
-    float spec = pow(max(dot(N, H), 0.0), 42.0) * (1.2 + 0.9 * uGlitterStrength);
-
-    vec3 body = mix(uSkyReflectColor * 0.95, vec3(1.0, 0.99, 0.97), 0.45);
-    vec3 upGlow = uUnderwaterLightColor * uUnderwaterLightIntensity * (0.32 + 0.35 * fresnel);
-    vec3 flash = vec3(0.75, 0.86, 1.08) * uLightningFlash * 0.55;
-    vec3 color = body * (0.72 + 0.42 * fresnel) + uSunColor * spec + upGlow + flash;
-    float alpha = clamp(0.46 + fresnel * 0.44 + spec * 0.25, 0.0, 0.92);
-
-    gl_FragColor = vec4(color, alpha);
+    vec3 white = mix(uSkyReflectColor, mix(uSunColor, vec3(1.0, 0.99, 0.97), 0.55), 0.55);
+    vec3 glass = mix(uWaterShallowColor * 1.4, uSkyReflectColor, 0.55);
+    vec3 color;
+    float alpha;
+    if (vKind < 0.5) {
+      // A drop: clear in the middle, bright at the rim and where it mirrors the sun.
+      color = mix(glass, white, 0.35 + 0.55 * rim) + uSunColor * spec;
+      alpha = clamp(0.4 + 0.4 * rim + spec, 0.0, 0.95) * smoothstep(1.0, 0.72, r2);
+    } else {
+      // A tongue of water: widest at its foot, torn into threads and holes as it rises and falls.
+      float taper = mix(1.0, 0.42, vP.y * 0.5 + 0.5);
+      float across = vP.x / taper;
+      float body = smoothstep(1.0, 0.35, across * across) * smoothstep(1.0, 0.55, vP.y * vP.y);
+      vec2 tuv = vec2(vP.x * 0.16, vP.y * 0.09 - vAge.x * 0.1) + vec2(vAge.y, vAge.y * 7.31);
+      float torn = texture2D(uNoiseTex, tuv).r * 0.6 + texture2D(uNoiseTex, tuv * 3.0).g * 0.4;
+      float hole = 0.22 + 0.5 * vAge.x;
+      float water = body * smoothstep(hole, hole + 0.2, torn);
+      color = mix(glass, white, 0.35 + 0.6 * torn) + uSunColor * spec * 0.35;
+      alpha = water * 0.54 * smoothstep(0.0, 0.12, vAge.x) * smoothstep(1.0, 0.55, vAge.x);
+    }
+    if (alpha < 0.01) discard;
+    color += uUnderwaterLightColor * uUnderwaterLightIntensity * (0.1 + 0.12 * rim);
+    color += vec3(0.75, 0.86, 1.08) * uLightningFlash * 0.5;
+    gl_FragColor = vec4(color * (1.0 - NIGHT_DIM * clamp(uUnderwaterLightIntensity, 0.0, 1.0)), alpha);
   }
 `;
 
+const GRAVITY = 9.8;
 /** Downward slope of the spout toward the water (radians). */
 const SPOUT_SLOPE = 0.33;
 /** Culm nodes along the spout, as shares of its length from the open mouth. */
@@ -318,17 +370,16 @@ export class JapaneseFountain {
   private readonly foamMaterial: THREE.ShaderMaterial;
   private readonly dropletMaterial: THREE.ShaderMaterial;
   private readonly underwaterStoneMaterial: THREE.MeshStandardMaterial;
-  private readonly dropletMesh: THREE.InstancedMesh;
+  private readonly splashPlace: THREE.InstancedBufferAttribute;
+  private readonly splashFlight: THREE.InstancedBufferAttribute;
+  private readonly splashAge: THREE.InstancedBufferAttribute;
   private readonly droplets: SplashDroplet[] = [];
 
   private readonly disposableGeometries: THREE.BufferGeometry[] = [];
   private readonly disposableMaterials: THREE.Material[] = [];
   private readonly disposableTextures: THREE.Texture[] = [];
 
-  private readonly dummy = new THREE.Object3D();
   private readonly tmpDir = new THREE.Vector3();
-  private readonly tmpUp = new THREE.Vector3(0, 1, 0);
-  private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpSunCol = new THREE.Color();
   private readonly tmpSkyCol = new THREE.Color();
   private readonly tmpShallowCol = new THREE.Color();
@@ -436,9 +487,11 @@ export class JapaneseFountain {
     });
 
     this.dropletMaterial = new THREE.ShaderMaterial({
-      vertexShader: DROPLET_VERTEX,
-      fragmentShader: DROPLET_FRAGMENT,
+      vertexShader: SPLASH_VERTEX,
+      fragmentShader: SPLASH_FRAGMENT,
       uniforms: {
+        uNoiseTex: { value: noiseTexture },
+        uWaterShallowColor: { value: new THREE.Color(mood.waterShallowColor) },
         uSunColor: { value: new THREE.Color(mood.sunColor) },
         uSunDir: { value: sunDir.clone() },
         uSkyReflectColor: { value: new THREE.Color(mood.skyReflectColor) },
@@ -457,7 +510,15 @@ export class JapaneseFountain {
     this.buildBambooKakehi();
     this.buildBankGreenery();
     this.buildWaterStreamAndFoam();
-    this.dropletMesh = this.buildSplashDroplets();
+    const pieces = POND_CONFIG.fountain.dropletCount + POND_CONFIG.fountain.tongueCount;
+    const dynamic = (size: number): THREE.InstancedBufferAttribute =>
+      new THREE.InstancedBufferAttribute(new Float32Array(pieces * size), size).setUsage(
+        THREE.DynamicDrawUsage,
+      );
+    this.splashPlace = dynamic(4);
+    this.splashFlight = dynamic(4);
+    this.splashAge = dynamic(2);
+    this.buildSplash(pieces);
     this.buildPondBedShadows();
 
     this.updateSunOffset(mood);
@@ -546,8 +607,8 @@ export class JapaneseFountain {
       this.pulseTimer = THREE.MathUtils.lerp(cfg.pulseIntervalMin, cfg.pulseIntervalMax, Math.random());
 
       // Tiny jitter around the plunge core creates realistic overlapping multi-center ring textures.
-      const jitterAlong = (Math.random() - 0.5) * 0.09;
-      const jitterSide = (Math.random() - 0.5) * 0.09;
+      const jitterAlong = (Math.random() - 0.5) * 2 * cfg.pulseScatter;
+      const jitterSide = (Math.random() - 0.5) * 2 * cfg.pulseScatter;
       const px = this.disturbanceState.impactX + dirX * jitterAlong + perpX * jitterSide;
       const pz = this.disturbanceState.impactZ + dirZ * jitterAlong + perpZ * jitterSide;
 
@@ -570,11 +631,10 @@ export class JapaneseFountain {
     }
 
     // 3. Step 3D ballistic airborne splash droplets around the impact crown.
-    const gravity = 9.8;
     for (let i = 0; i < this.droplets.length; i++) {
       const d = this.droplets[i];
       d.life += dt;
-      d.vy -= gravity * dt;
+      d.vy -= GRAVITY * dt;
       d.x += d.vx * dt;
       d.y += d.vy * dt;
       d.z += d.vz * dt;
@@ -583,7 +643,7 @@ export class JapaneseFountain {
         // Occasional larger satellite droplet landing outside the core sparks a tiny crisp ring.
         if (d.rippleEligible && d.y <= 0.004) {
           const distFromCore = Math.hypot(d.x, d.z - this.localImpactZ);
-          if (distFromCore > 0.18 && Math.random() < 0.22) {
+          if (distFromCore > 0.18 && Math.random() < 0.1) {
             const wx = this.anchorX + Math.cos(this.yaw) * d.x + Math.sin(this.yaw) * d.z;
             const wz = this.anchorZ - Math.sin(this.yaw) * d.x + Math.cos(this.yaw) * d.z;
             callbacks.onSplashPulse(
@@ -598,24 +658,13 @@ export class JapaneseFountain {
         this.respawnDroplet(d);
       }
 
-      // Elongate droplet subtly along its velocity vector for motion realism.
-      const speed = Math.hypot(d.vx, d.vy, d.vz);
-      const fade = Math.sin(Math.min(d.life / Math.max(d.maxLife, 0.05), 1) * Math.PI);
-      const s = Math.max(0.001, d.scale * (0.45 + 0.55 * fade));
-
-      this.dummy.position.set(d.x, Math.max(0.008, d.y), d.z);
-      if (speed > 0.05) {
-        this.tmpDir.set(d.vx / speed, d.vy / speed, d.vz / speed);
-        this.tmpQuat.setFromUnitVectors(this.tmpUp, this.tmpDir);
-        this.dummy.quaternion.copy(this.tmpQuat);
-      } else {
-        this.dummy.quaternion.identity();
-      }
-      this.dummy.scale.set(s, s * (1.0 + Math.min(speed * 0.42, 1.35)), s);
-      this.dummy.updateMatrix();
-      this.dropletMesh.setMatrixAt(i, this.dummy.matrix);
+      this.splashPlace.setXYZW(i, d.x, d.y, d.z, d.scale);
+      this.splashFlight.setXYZW(i, d.vx, d.vy, d.vz, d.tongue ? 1 : 0);
+      this.splashAge.setXY(i, Math.min(d.life / d.maxLife, 1), d.seed);
     }
-    this.dropletMesh.instanceMatrix.needsUpdate = true;
+    this.splashPlace.needsUpdate = true;
+    this.splashFlight.needsUpdate = true;
+    this.splashAge.needsUpdate = true;
   }
 
   /** Smoothly synchronizes stream, foam, droplet, and underwater stone lighting with the active mood. */
@@ -652,6 +701,7 @@ export class JapaneseFountain {
     (du.uSunColor.value as THREE.Color).lerp(sunCol, lerpFactor);
     (du.uSunDir.value as THREE.Vector3).lerp(sunDir, lerpFactor).normalize();
     (du.uSkyReflectColor.value as THREE.Color).lerp(skyCol, lerpFactor);
+    (du.uWaterShallowColor.value as THREE.Color).lerp(shallowCol, lerpFactor);
     du.uGlitterStrength.value = THREE.MathUtils.lerp(
       du.uGlitterStrength.value as number,
       mood.glitterStrength,
@@ -1075,60 +1125,60 @@ export class JapaneseFountain {
   // =========================================================================
   // Instanced 3D Airborne Splash Droplets
   // =========================================================================
-  private buildSplashDroplets(): THREE.InstancedMesh {
-    const count = POND_CONFIG.fountain.dropletCount;
-    const dropGeo = new THREE.SphereGeometry(0.0105, 6, 5);
-    this.disposableGeometries.push(dropGeo);
+  private buildSplash(pieces: number): void {
+    const quad = new THREE.PlaneGeometry(1, 1);
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.setIndex(quad.index);
+    geo.setAttribute('position', quad.attributes.position);
+    geo.setAttribute('aPlace', this.splashPlace);
+    geo.setAttribute('aFlight', this.splashFlight);
+    geo.setAttribute('aAge', this.splashAge);
+    geo.instanceCount = pieces;
+    this.disposableGeometries.push(geo);
 
-    const mesh = new THREE.InstancedMesh(dropGeo, this.dropletMaterial, count);
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    const mesh = new THREE.Mesh(geo, this.dropletMaterial);
     mesh.renderOrder = 17;
     mesh.frustumCulled = false;
     this.surfaceRoot.add(mesh);
 
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < pieces; i++) {
       const d: SplashDroplet = {
-        x: 0,
-        y: 0.02,
-        z: this.localImpactZ,
-        vx: 0,
-        vy: 1,
-        vz: 0,
-        scale: 1,
-        life: 0,
-        maxLife: 0.35,
+        x: 0, y: 0, z: 0, vx: 0, vy: 1, vz: 0, scale: 1, life: 0, maxLife: 1, seed: 0,
+        // Tongues first: the drops are drawn over them.
+        tongue: i < POND_CONFIG.fountain.tongueCount,
         rippleEligible: false,
       };
       this.respawnDroplet(d);
-      // Stagger initial phases so droplets are already arcing cleanly on frame 1.
-      const preSim = Math.random() * d.maxLife * 0.85;
-      d.life = preSim;
-      d.x += d.vx * preSim;
-      d.z += d.vz * preSim;
-      d.y = Math.max(0.008, d.y + d.vy * preSim - 0.5 * 9.8 * preSim * preSim);
-      d.vy -= 9.8 * preSim;
+      // Already in full flow on the first frame.
+      const t = Math.random() * d.maxLife * 0.9;
+      d.life = t;
+      d.x += d.vx * t;
+      d.z += d.vz * t;
+      d.y = Math.max(0.008, d.y + d.vy * t - 0.5 * GRAVITY * t * t);
+      d.vy -= GRAVITY * t;
       this.droplets.push(d);
     }
-
-    return mesh;
   }
 
+  /** Throws a piece of water up from the rim of the plunging jet, a little onward with its flow. */
   private respawnDroplet(d: SplashDroplet): void {
+    const cfg = POND_CONFIG.fountain;
     const angle = Math.random() * Math.PI * 2;
-    const startR = 0.02 + Math.random() * 0.075;
-    d.x = Math.cos(angle) * startR;
-    d.z = this.localImpactZ + Math.sin(angle) * startR;
-    d.y = 0.018 + Math.random() * 0.025;
-
-    // Slight forward bias along +Z matching the angled incoming jet momentum.
-    const horizSpeed = 0.34 + Math.random() * 0.88;
-    d.vx = Math.cos(angle) * horizSpeed;
-    d.vz = Math.sin(angle) * horizSpeed + 0.18 + Math.random() * 0.22;
-    d.vy = 0.88 + Math.random() * 1.48;
-    d.scale = 0.5 + Math.random() * 0.62;
+    const rim = cfg.streamRadius * (0.7 + Math.random() * 0.7);
+    d.x = Math.cos(angle) * rim;
+    d.z = this.localImpactZ + Math.sin(angle) * rim;
+    d.y = 0.01;
+    // Most of it stays low; now and then a drop flies high.
+    const lively = Math.random() ** 1.7;
+    d.vy = THREE.MathUtils.lerp(cfg.splashUpMin, d.tongue ? cfg.tongueUpMax : cfg.splashUpMax, lively);
+    const outward = (d.tongue ? 0.16 : 0.2) + Math.random() * (d.tongue ? 0.26 : 0.55);
+    d.vx = Math.cos(angle) * outward;
+    d.vz = Math.sin(angle) * outward + 0.12;
+    d.scale = d.tongue ? 0.03 + Math.random() * 0.028 : 0.0055 + Math.random() ** 2 * 0.0125;
     d.life = 0;
-    d.maxLife = (d.vy * 2) / 9.8 + 0.05;
-    d.rippleEligible = d.scale > 0.85;
+    d.maxLife = (d.vy * 2) / GRAVITY + 0.02;
+    d.seed = Math.random();
+    d.rippleEligible = !d.tongue && d.scale > 0.012;
   }
 
   // =========================================================================
