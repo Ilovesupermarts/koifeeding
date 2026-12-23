@@ -91,6 +91,8 @@ export interface EnvironmentSettings {
  */
 export interface AtmosphereState extends MoodPreset {
   readonly timeHours: number;
+  /** Clock time laid over the local sun: 6 = sunrise, 12 = midday, 18 = sunset (0..24). */
+  readonly solarHour: number;
   readonly weather: WeatherCondition;
   /** Normalized solar elevation (-1 midnight .. +1 zenith). */
   readonly sunElevation: number;

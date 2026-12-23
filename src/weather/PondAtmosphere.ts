@@ -497,6 +497,7 @@ interface MutableAtmosphereState {
   exposure: number;
   backgroundColor: number;
   timeHours: number;
+  solarHour: number;
   weather: WeatherCondition;
   sunElevation: number;
   nightFactor: number;
@@ -746,6 +747,7 @@ function evaluateInto(
   out.exposure = exposure;
   out.backgroundColor = tmpBg.getHex();
   out.timeHours = timeHours;
+  out.solarHour = canonicalHour;
   out.weather = weatherTag;
   out.sunElevation = sunElevation;
   out.nightFactor = nightFactor;
@@ -808,6 +810,7 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
     exposure: 1.05,
     backgroundColor: 0x0f3338,
     timeHours: 9,
+    solarHour: 9,
     weather: 'clear',
     sunElevation: 0.7,
     nightFactor: 0,
