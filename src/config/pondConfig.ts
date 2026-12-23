@@ -232,6 +232,8 @@ export const POND_CONFIG = {
     eatPitch: [1.0, 0.86, 0.62, 0.38, 0.18, 0.06],
     /** Soft personal space radius for natural jostling without hard clipping. */
     separationRadius: 0.96,
+    /** Free water a koi keeps from a swimming terrapin (beyond its shell). */
+    companionRoom: 0.55,
     /**
      * Resting / hovering (`rest` state). Real koi don't swim nonstop: they regularly coast to a
      * stop and hang almost motionless in mid-water or just above the bottom, holding station with
@@ -1021,6 +1023,145 @@ export const POND_CONFIG = {
       padHz: 0.9,
       padDecay: 2.4,
     },
+  },
+
+  /**
+   * The pond's other animals (`PondFauna`). One world unit is about 33 cm (a koi is ≈ 60 cm long), so
+   * all sizes are true to life. Counts are [portrait, landscape]: the wide pond holds more.
+   */
+  fauna: {
+    /** Small fish living in shoals between the koi (`FishShoals`). */
+    shoals: {
+      /**
+       * Per shoal: fish [portrait, landscape], length range, depth range it cruises in, back and
+       * flank colour. Golden rice fish (himedaka) keep near the surface; gudgeon (tamoroko) and
+       * bitterling (tanago) work the floor.
+       */
+      schools: [
+        { count: [9, 10], size: [0.15, 0.19], depth: [-0.5, -0.24], back: 0xd9924a, flank: 0xf6cf96 },
+        { count: [11, 12], size: [0.23, 0.31], depth: [-2.0, -1.2], back: 0x8b8458, flank: 0xdfe0cb },
+        { count: [0, 9], size: [0.2, 0.25], depth: [-1.7, -0.8], back: 0x5d716e, flank: 0xe3d9dc },
+      ],
+      /** Speeds (units/s): dawdling at night, cruising, and fleeing. */
+      restSpeed: 0.05,
+      cruiseSpeed: 0.36,
+      fleeSpeed: 1.9,
+      /** Fastest change of speed (units/s²), calm and fleeing. */
+      calmAccel: 1.5,
+      fleeAccel: 11,
+      /** Distance kept from the next fish and radius of the shoal (× body length). */
+      spacing: 1.15,
+      spread: 2.6,
+      /** Free water kept round a koi (beyond its body), and how fast one must swim to scare them. */
+      koiRoom: 0.34,
+      koiScareSpeed: 1.0,
+      /** Seconds spent roaming, picking at a stone, plant or the silt, and hiding after a fright. */
+      roamTime: [9, 24],
+      grazeTime: [9, 26],
+      hideTime: [4, 10],
+      /** Chance that a shoal comes to pick through the silt a grazing koi stirs up, within reach. */
+      followChance: 0.05,
+      followReach: 4.2,
+      followTime: [6, 13],
+    },
+
+    /** Pond frogs on the lily pads and boulders (`Frogs`). */
+    frogs: {
+      count: [3, 4],
+      /** Body length without legs (≈ 7–8 cm). */
+      size: [0.225, 0.26],
+      /** Smallest pad (radius) that carries one. */
+      minPadRadius: 0.2,
+      /** Seconds between moves, at full activity (evening, rain) and by day. */
+      sitTimeActive: [9, 30],
+      sitTimeCalm: [16, 60],
+      /** Leaps: furthest from perch to perch, arch height share, and gravity (units/s²). */
+      leapReach: 1.55,
+      leapArch: 0.34,
+      gravity: 7.5,
+      /** Share of moves that end in the water even with a perch in reach. */
+      plungeChance: 0.24,
+      /** Startled by a splash or a koi at the surface this close. */
+      startleReach: 0.62,
+      swimSpeed: 0.95,
+      swimDepth: -0.3,
+      /** Seconds it hangs at the surface with only its eyes out before it climbs out. */
+      floatTime: [4, 16],
+      splash: { size: 0.85, strength: 0.075, durationScale: 0.8 },
+      /** Mean seconds between calls of one frog: at night or in rain, and by day. */
+      callEvery: [16, 110],
+    },
+
+    /** Japanese pond terrapins (ishigame): basking, swimming, coming up for air (`Terrapins`). */
+    terrapins: {
+      count: [2, 2],
+      /** Length of the shell (≈ 17 and 13 cm). */
+      sizes: [0.52, 0.4],
+      /** Seconds on a stone in the sun, and of swimming before it hauls out again. */
+      baskTime: [70, 190],
+      swimTime: [35, 80],
+      /** Seconds between breaths, and with the head out of the water. */
+      breathEvery: [26, 55],
+      breathTime: [5, 12],
+      /** Needs this much sun (elevation) and at most this much cloud, rain and wind to bask. */
+      baskMinSun: 0.2,
+      baskMaxCloud: 0.8,
+      baskMaxRain: 0.08,
+      baskMaxWind: 0.7,
+      swimSpeed: 0.3,
+      walkSpeed: 0.11,
+      /** Slides off its stone when something splashes this close. */
+      startleReach: 0.7,
+      splash: { size: 1.0, strength: 0.09, durationScale: 0.9 },
+      /** Seconds until a wet shell has dried in the sun. */
+      dryTime: 45,
+    },
+
+    /** Dragonflies (akatombo and shiokara-tonbo): only on dry, light, fairly calm days (`Dragonflies`). */
+    dragonflies: {
+      count: [2, 3],
+      /** Body length. */
+      size: [0.2, 0.235],
+      /** Sun elevation at which the first come and all are out; wind and rain that keep them away. */
+      sunFrom: 0.14,
+      sunFull: 0.42,
+      windMax: 0.62,
+      rainMax: 0.04,
+      /** Height above the water. */
+      height: [0.45, 1.5],
+      dartSpeed: 3.1,
+      cruiseSpeed: 1.25,
+      accel: 9,
+      hoverTime: [1.2, 5],
+      perchTime: [4, 16],
+      perchChance: 0.24,
+      /** Seconds one stays away after it has flown off. */
+      awayTime: [6, 30],
+      /** A female dips her tail to lay eggs: chance per hover, and the tiny ring it leaves. */
+      dipChance: 0.2,
+      dipSplash: { size: 0.44, strength: 0.012, durationScale: 0.4 },
+    },
+
+    /** Pond skaters (amenbo) on calm open water; rain drives them under the banks (`WaterStriders`). */
+    striders: {
+      count: [6, 9],
+      /** Span of the legs. */
+      size: [0.15, 0.2],
+      strokeEvery: [0.7, 3.4],
+      strokeSpeed: 0.85,
+      drag: 3.6,
+      rainMax: 0.12,
+      strokeSplash: { size: 0.42, strength: 0.0042, durationScale: 0.3 },
+    },
+
+    /** Pond snails (kawanina) grazing over the mossy stones at a snail's pace (`PondSnails`). */
+    snails: { count: 9, size: [0.075, 0.11], speed: 0.009 },
+
+    /** Night light on animals under water, as a share of the koi's (they stay the brightest). */
+    nightKeyGain: 0.3,
+    nightWashGain: 0.9,
+    /** Bell crickets in the garden on dry autumn nights (0 = off). */
+    cricketVolume: 0.0065,
   },
 
   /** Corner Japanese bamboo fountain (kakehi) water stream, splash disturbance & koi reaction settings. */

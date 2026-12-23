@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
+import type { FloatingPad, PadHost } from '../fauna/faunaWorld';
 import type { PondHabitat } from '../pond/PondHabitat';
 import type { UnderwaterCurrent } from '../pond/UnderwaterCurrent';
 import type { AtmosphereState, FountainDisturbance, MoodPreset, PondBounds, ShorelineCollider } from '../types/pond';
@@ -109,6 +110,9 @@ export interface PondFoliageEvents {
   onSilt(x: number, y: number, z: number, strength: number): void;
 }
 
+/** Stalk to tip (× pad scale). */
+const LOTUS_BUD_HEIGHT = 0.315;
+
 interface LilyPadItem extends LilyPadBody {
   readonly mesh: THREE.Mesh;
   readonly pools: LilyPadPools;
@@ -201,7 +205,7 @@ const STEM_FLIP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0
  * boughs that shed most of those leaves. In the rain `LeafWetness` beads them all with water, and
  * pools gather on the lily pads (`LilyPadPools`).
  */
-export class PondFoliage implements FallingLeafHost, LilyPadHost {
+export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
   public readonly surfaceGroup = new THREE.Group();
   public readonly shadowGroup = new THREE.Group();
 
@@ -521,6 +525,32 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost {
   /** Zero-allocation read-only positions and radii of floating lily pads for pellet deflection. */
   public getLilyPadColliders(): ReadonlyArray<{ x: number; z: number; radius: number }> {
     return this.lilyPadColliders;
+  }
+
+  /** The lily pads as perches for the pond's animals (`PondFauna`). */
+  public get pads(): readonly FloatingPad[] {
+    return this.lilyPads;
+  }
+
+  /** How far inside the view the middle of a pad is (world units, negative outside). */
+  public padInset(index: number): number {
+    return this.padDrift.insetOf(this.lilyPads[index]);
+  }
+
+  /** Tip of the lotus bud on a pad in world space; false if it carries none. */
+  public budTip(index: number, out: THREE.Vector3): boolean {
+    const { mesh } = this.lilyPads[index];
+    const bud = mesh.children[0];
+    if (!bud) return false;
+    out.set(0, LOTUS_BUD_HEIGHT, 0).applyQuaternion(bud.quaternion).add(bud.position);
+    out.multiplyScalar(mesh.scale.x).applyQuaternion(mesh.quaternion).add(mesh.position);
+    return true;
+  }
+
+  /** An animal lands on a pad or pushes off it at a world position: that side dips and swings back. */
+  public pressPad(index: number, x: number, z: number, kick: number): void {
+    const pad = this.lilyPads[index];
+    PondFoliage.strike(pad.rocking, x - pad.x, z - pad.z, kick);
   }
 
   /** Gently pushes nearby floating leaves and lily pads away when water is disturbed. */
@@ -1419,7 +1449,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost {
     // [height, radius] from the stalk over the swelling bud to its pointed tip.
     const profile: ReadonlyArray<readonly [number, number]> = [
       [0, 0.012], [0.07, 0.012], [0.085, 0.03], [0.12, 0.052], [0.165, 0.062],
-      [0.21, 0.056], [0.255, 0.04], [0.29, 0.02], [0.315, 0.002],
+      [0.21, 0.056], [0.255, 0.04], [0.29, 0.02], [LOTUS_BUD_HEIGHT, 0.002],
     ];
     const cols = 20;
     const positions: number[] = [];
