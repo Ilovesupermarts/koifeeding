@@ -59,6 +59,13 @@ Add the `→ merged in PR #<n>, <sha>` tag when the PR merges (or in the PR itse
 
 ## Log
 
+### 2026-12-23 — Option 2 Phase 4G: thick peak-*kōyō* canopy  (Claude Code, branch `claude/jolly-hawking-hkf9br`)
+- **What:** The branches are now thickly clothed: 214 larger maple and ginkgo leaves (was 136) lie over each other along the whole twig, in a warmer mix of coral, amber, crimson and burgundy, and the inside of the foliage stays deep red instead of black.
+- **Files:** `src/foliage/OverhangingBranches.ts`, `src/config/pondConfig.ts` (`foliage.branches` only), `src/foliage/PondFoliage.ts` (three maple palettes only), docs.
+- **Contract changes:** 10 (shingled leaves along the whole twig, landscape edge of the boulder window).
+- **Verified:** `npm run build` ✅ (919.27 KiB precache, bundle 909.92 kB / 256.60 kB gzip). **Regression checks still running; results, contact sheets and the Director report follow in the next commit.**
+- **Follow-ups:** finish the checks, then Director review.
+
 ### 2026-12-22 — Director review: Phase 4F leaf paintings & softness approved; Phase 4G Thick Peak *Kōyō* Density requested (D24–D25) (Gemini, branch `claude/jolly-hawking-hkf9br`)
 - **What:** Reviewed `docs/review/phase4f-portrait.jpg`, `phase4f-landscape.jpg`, and the User's zoomed crop against `docs/review/option2-reference.jpg`. Approved Phase 4F's folded *momiji* & pleated *ginkgo* paintings, backlit glow, silky optical softness, and zero-random-blur layering. Addressed the User's peak-*kōyō* thickness feedback (and Claude's D25): answered D24 (`CHANGES REQUESTED`), D25 (`B` — denser canopy now), and wrote **Phase 4G** in `docs/OPTION2_ROADMAP.md` (`~205–215` leaves, `~1.35×` larger maple scale `0.78–1.06`, fuller ginkgo whorls `0.46–0.60`, `landscapeLeafScale 1.48`, tighter leaf-on-leaf shingling `room ~0.24` along `t = 0.08..1.0`, and warmer glowing coral/peach-amber interior tones with `canopyShadeMax ~0.52`).
 - **Files:** `docs/DIRECTOR_CHANNEL.md`, `docs/OPTION2_ROADMAP.md`, `docs/PROGRESS.md`.

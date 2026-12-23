@@ -1427,10 +1427,10 @@ export class PondFoliage implements FallingLeafHost {
         { light: '#dfb164', deep: '#b07c31' }, // sunlit pale amber
       ].map(paintGinkgoLeafCanvas),
       momiji: [
-        { centre: '#d2605a', mid: '#b63438', tip: '#741b24' }, // sunlit coral-scarlet
+        { centre: '#db6e5e', mid: '#bd403b', tip: '#7c2226' }, // sunlit coral-scarlet
         { centre: '#b02d30', mid: '#821920', tip: '#4a0d14' }, // deep crimson
-        { centre: '#e39a4e', mid: '#c6552c', tip: '#7e2219' }, // vermilion-amber
-        { centre: '#7d2125', mid: '#511318', tip: '#2e090c' }, // wine-burgundy, in the shade
+        { centre: '#e8a553', mid: '#cd682d', tip: '#8c301b' }, // vermilion-amber
+        { centre: '#8c2a28', mid: '#64191c', tip: '#3a0e10' }, // wine-burgundy, in the shade
       ].map(paintMomijiLeafCanvas),
     };
   }

@@ -624,15 +624,15 @@ export const POND_CONFIG = {
       swayRoom: 0.12,
 
       /** Leaves on all boughs together, and their size (× `LEAF_PLANE_SIZE`). */
-      leafCountTarget: 136,
-      momijiScaleMin: 0.58,
-      momijiScaleMax: 0.78,
-      ginkgoScaleMin: 0.38,
-      ginkgoScaleMax: 0.5,
+      leafCountTarget: 214,
+      momijiScaleMin: 0.78,
+      momijiScaleMax: 1.06,
+      ginkgoScaleMin: 0.46,
+      ginkgoScaleMax: 0.6,
       /** Size of the corner sprigs' leaves: so close to the lens they still look the largest. */
       foregroundLeafScale: 0.76,
       /** Extra leaf size on wide screens, which show more of the pond and so every leaf smaller. */
-      landscapeLeafScale: 1.25,
+      landscapeLeafScale: 1.48,
 
       /** Slow breathing sway in still air (share of the bough's length). */
       calmBreezeAmp: 0.012,
@@ -684,7 +684,7 @@ export const POND_CONFIG = {
       backlitTranslucency: 0.3,
       nightRimGain: 0.55,
       /** Light lost by leaves deep under others (0..1): gives the foliage its depth. */
-      canopyShadeMax: 0.72,
+      canopyShadeMax: 0.52,
     },
 
     /**

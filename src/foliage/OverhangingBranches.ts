@@ -83,24 +83,24 @@ const BOUGHS: readonly BoughSpec[] = [
     band: [-1.02, -0.56],
     bow: -0.04,
     radius: 0.022,
-    twigs: 6,
-    leaves: 28,
-    foliage: [['momiji', 0, 0.34], ['momiji', 1, 0.24], ['momiji', 2, 0.22], ['momiji', 3, 0.2]],
+    twigs: 7,
+    leaves: 46,
+    foliage: [['momiji', 0, 0.4], ['momiji', 1, 0.18], ['momiji', 2, 0.28], ['momiji', 3, 0.14]],
   },
   {
     // Carries the cascade on, down and out over the open water, airy at its end.
     zone: 'upper',
     rootV: -0.7,
     rootY: 4.15,
-    tipV: -0.36,
+    tipV: -0.42,
     tipY: 3.85,
     tipReach: 0.94,
-    band: [-0.74, -0.24],
+    band: [-0.74, -0.32],
     bow: -0.06,
     radius: 0.024,
-    twigs: 6,
-    leaves: 28,
-    foliage: [['momiji', 0, 0.32], ['momiji', 1, 0.26], ['momiji', 2, 0.22], ['momiji', 3, 0.2]],
+    twigs: 7,
+    leaves: 46,
+    foliage: [['momiji', 0, 0.4], ['momiji', 1, 0.18], ['momiji', 2, 0.28], ['momiji', 3, 0.14]],
   },
   {
     zone: 'lower',
@@ -109,11 +109,11 @@ const BOUGHS: readonly BoughSpec[] = [
     tipV: 0.26,
     tipY: 3.85,
     tipReach: 0.76,
-    band: [0.16, 0.5],
+    band: [0.23, 0.5],
     bow: 0.02,
     radius: 0.018,
-    twigs: 5,
-    leaves: 26,
+    twigs: 6,
+    leaves: 40,
     foliage: [['ginkgo', 0, 0.4], ['ginkgo', 2, 0.34], ['ginkgo', 1, 0.26]],
   },
   {
@@ -126,9 +126,9 @@ const BOUGHS: readonly BoughSpec[] = [
     band: [0.44, 0.82],
     bow: 0.05,
     radius: 0.022,
-    twigs: 5,
-    leaves: 23,
-    foliage: [['momiji', 0, 0.38], ['momiji', 1, 0.24], ['momiji', 2, 0.18], ['momiji', 3, 0.2]],
+    twigs: 6,
+    leaves: 36,
+    foliage: [['momiji', 0, 0.4], ['momiji', 1, 0.18], ['momiji', 2, 0.28], ['momiji', 3, 0.14]],
   },
   {
     zone: 'lower',
@@ -140,8 +140,8 @@ const BOUGHS: readonly BoughSpec[] = [
     band: [0.76, 1.02],
     bow: 0.02,
     radius: 0.018,
-    twigs: 4,
-    leaves: 18,
+    twigs: 5,
+    leaves: 24,
     foliage: [['ginkgo', 0, 0.42], ['ginkgo', 1, 0.3], ['ginkgo', 2, 0.28]],
   },
   {
@@ -157,7 +157,7 @@ const BOUGHS: readonly BoughSpec[] = [
     bow: 0,
     radius: 0.014,
     twigs: 2,
-    leaves: 6,
+    leaves: 11,
     foliage: [['momiji', 0, 0.55], ['momiji', 1, 0.3], ['momiji', 2, 0.15]],
   },
   {
@@ -173,8 +173,8 @@ const BOUGHS: readonly BoughSpec[] = [
     bow: 0,
     radius: 0.014,
     twigs: 2,
-    leaves: 7,
-    foliage: [['ginkgo', 0, 0.4], ['ginkgo', 1, 0.3], ['momiji', 1, 0.3]],
+    leaves: 11,
+    foliage: [['ginkgo', 0, 0.4], ['ginkgo', 1, 0.3], ['momiji', 2, 0.3]],
   },
 ];
 
@@ -184,9 +184,20 @@ const TWIG_NODES = 6;
 const STEM_END = 0.44;
 /** Places tried for each leaf when the canopy is laid out. */
 const LEAF_PLACE_TRIES = 24;
-/** Ginkgo fans grow in whorls: at the twig's end, and half way along it once that is full. */
-const WHORL_SIZE = 3;
-const WHORL_NODES = [0.96, 0.4] as const;
+/**
+ * Ginkgo fans grow in up to three whorls of four along the twig. They fill side by side, the one
+ * at the twig's end ahead of the others, so even a twig with few fans is clothed to its base.
+ */
+const WHORL_NODES = [0.96, 0.62, 0.28] as const;
+const WHORL_ORDER = [0, 0, 1, 0, 2, 1, 0, 1, 2, 1, 2, 2] as const;
+/**
+ * Least distance between two leaves, as a share of their sizes added up: along the bank, at the
+ * canopy's outer edge, for a backing leaf, and between the fans of one ginkgo whorl.
+ */
+const SHINGLE_ROOM_BANK = 0.21;
+const SHINGLE_ROOM_TIP = 0.3;
+const BACKING_ROOM = 0.15;
+const WHORL_ROOM = 0.2;
 /** Length of ginkgo twigs as a share of maple ones. */
 const SPUR_LENGTH = 0.62;
 /** How far below its twig a backing leaf hangs (world units). */
@@ -852,7 +863,7 @@ export class OverhangingBranches {
             ? between(CFG.ginkgoScaleMin, CFG.ginkgoScaleMax)
             : between(CFG.momijiScaleMin, CFG.momijiScaleMax),
           t: terminal ? 1 : THREE.MathUtils.clamp(1.02 - (k / perTwig) * 0.95 + between(-0.06, 0.06), 0.06, 1),
-          whorl: WHORL_NODES[Math.min(Math.floor(k / WHORL_SIZE), WHORL_NODES.length - 1)],
+          whorl: WHORL_NODES[WHORL_ORDER[k % WHORL_ORDER.length]],
           backing: !ginkgo && variant === BACKING_MOMIJI,
           turn: terminal ? between(-0.3, 0.3) : side * between(0.65, 1.45),
           droop: between(0.08, 0.78),
@@ -1038,8 +1049,8 @@ export class OverhangingBranches {
 
   /**
    * Picks each leaf's place on its twig (position and turn) so the blades fan out side by side
-   * near its end (ginkgo fans in whorls), as leaves do to share the light, and stay in view, in
-   * their band and in reach.
+   * all along it (ginkgo fans in whorls), shingled over each other, and stay in view, in their
+   * band and in reach.
    * Gaps are measured where the leaves appear on the water: they hang at very different heights.
    */
   private spaceLeaves(rng: () => number): void {
@@ -1062,10 +1073,10 @@ export class OverhangingBranches {
         let t = 1;
         let turn = (rng() - 0.5) * 0.9;
         if (ginkgo) {
-          t = leaf.whorl + 0.22 * (rng() - 0.5);
-          turn = (rng() - 0.5) * 3.4;
+          t = Math.min(leaf.whorl + 0.32 * (rng() - 0.5), 1);
+          turn = (rng() - 0.5) * 2.7;
         } else if (!terminal) {
-          t = 0.25 + 0.75 * rng();
+          t = 0.08 + 0.92 * rng();
           turn = (rng() < 0.5 ? -1 : 1) * (0.45 + 1.05 * rng());
         }
         this.nodeTangent(twig.rest, TWIG_NODES, t, a);
@@ -1082,18 +1093,24 @@ export class OverhangingBranches {
         const seenX = x / view;
         const seenZ = (z - pondFrustumCenterZAtY(this.bounds, y)) / view;
         const seenBlade = blade / view;
-        // Blades that just touch are as good as lone ones: leaves gather into fans, not confetti.
+        // Blades may cover each other by this much for free: they shingle instead of keeping apart.
         let gap = 0;
+        // Thick near the bank, airier toward the tips so the water shows between them.
+        const outward = THREE.MathUtils.clamp((x - edge) / this.boughReach(spec, edge), 0, 1);
+        const shingle = THREE.MathUtils.lerp(SHINGLE_ROOM_BANK, SHINGLE_ROOM_TIP, outward);
         for (let j = 0; j < i; j++) {
+          const other = leaves[j];
           // `pos` holds the seen place and size of the leaves placed so far.
-          const { x: ox, y: oBlade, z: oz } = leaves[j].pos;
-          // Backing leaves belong partly behind the others.
-          const room = leaf.backing || leaves[j].backing ? 0.27 : 0.45;
+          const { x: ox, y: oBlade, z: oz } = other.pos;
+          // Backing leaves lie well under the others; the fans of one whorl overlap a little more.
+          let room = shingle;
+          if (leaf.backing || other.backing) room = BACKING_ROOM;
+          else if (ginkgo && other.twig === twig && other.whorl === leaf.whorl) room = WHORL_ROOM;
           gap = Math.min(gap, Math.hypot(ox - seenX, oz - seenZ) - room * (seenBlade + oBlade));
         }
         score -= 2 * Math.max((edge - x) / view, this.bounds.topZ - seenZ, seenZ - this.bounds.bottomZ, 0);
-        score -= Math.max(bandTop - seenZ, seenZ - bandBottom, 0);
-        score += gap + 0.12 * t;
+        score -= 2 * Math.max(bandTop - seenZ, seenZ - bandBottom, 0);
+        score += gap + 0.05 * t;
         if (score <= best) continue;
         best = score;
         bestX = seenX;
