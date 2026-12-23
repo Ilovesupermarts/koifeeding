@@ -493,6 +493,9 @@ export class RippleSimulation {
 
   /** Reset both ping-pong buffers to calm flat water. */
   public clear(renderer: THREE.WebGLRenderer): void {
+    // A splash cut short by the clearing would leave the rest of its displacement as net water.
+    this.sources.length = 0;
+    this.impulseQueue.length = 0;
     const clearMat = new THREE.ShaderMaterial({
       vertexShader: FULLSCREEN_VERTEX,
       fragmentShader: CLEAR_FRAGMENT,

@@ -41,6 +41,7 @@ Mobile battery & smoothness protections (`POND_CONFIG.performance`):
 - **Bloom:** sized by the composer at device pixels at start and after every resize (it used to drop to CSS-pixel resolution after the first resize, changing the glow).
 - Pixel ratio capped at `POND_CONFIG.maxPixelRatio` (`2.0`).
 - Simulation pauses and `PondAudio.setBackgrounded(true)` suspends the audio context when `document.hidden === true`.
+- **Losing the GPU:** on `webglcontextlost` (usually while the app is in the background) the loop stops. On `webglcontextrestored` Three.js uploads all textures, buffers and shaders again as they are drawn, and `onContextRestored()` clears the ripple grid to calm water, undoes a resolution drop still being tried out, and holds adaptive resolution for `warmupSec`, since the first frames are slow.
 - `PondEngine` remembers mute and koi count in `localStorage['koi-pond:prefs-v1']` (`{ muted, koiCount }`).
 
 ---
@@ -68,6 +69,10 @@ Mobile battery & smoothness protections (`POND_CONFIG.performance`):
 - `createSeamlessNoiseTexture()` builds a single shared `256×256` RGBA `DataTexture` (`RepeatWrapping`, `LinearFilter`, `generateMipmaps = false`, `NoColorSpace`) owned and disposed by `PondEngine` and shared as `uNoiseTex` across `WeatherEffects`, `WaterSurface`, `PondBed`, and `JapaneseFountain`.
 - Each channel holds an independent strictly periodic C² quintic value-noise field (`R: 8×8`, `G: 16×16`, `B: 32×32`, `A: 12×12`), eliminating mobile GPU GLSL `hash21` FMA/reassociation cell-boundary discontinuities while reducing fragment ALU cost.
 
+### Painted Textures (`src/utils/paintedTexture.ts`)
+- `createPaintedTexture(canvas)` turns a finished 2D canvas painting into a `THREE.Texture` whose image is `ImageData` in ordinary memory, then sets the canvas to 0×0 to free it. Defaults are those of `THREE.CanvasTexture` (`flipY = true`, mipmaps), and the GPU gets the same bytes. Read anything else from the canvas first (`PondFoliage` builds `LeafWetness` before the pad textures).
+- Used by the koi and their scale normal map, lily pads, frogs, terrapins, dragonfly wings, bamboo, sky dome, bubbles and soft shadows. Leaves and noise are `DataTexture`s, which are just as safe.
+
 ### `RippleSimulation` (`src/water/RippleSimulation.ts`)
 GPU 2D wave-equation solver using a **9-point 4th-order isotropic Laplacian** (`lap = 0.20*(L+R+U+D) + 0.05*(TL+TR+BL+BR) - current`, `next = (2*current - previous + waveC2*lap) * damping`) across two ping-pong render targets for circular concentric wave fronts.
 - **Aspect-fitted grid:** the grid holds about `resolution²` (`512²`) texels shaped to the water plane's aspect (`gridX = round(512·√(spanX/spanZ))`, `gridY = round(512/√(spanX/spanZ))`, each clamped to `[64, maxGridSize = 1024]`), so each texel is square in world space.
@@ -79,7 +84,7 @@ GPU 2D wave-equation solver using a **9-point 4th-order isotropic Laplacian** (`
 - **Lightweight vs heavy splashes:** a source's per-step injection scales with `strength × frequency`, and its initial impact dip with `strength / duration`, so shortening a splash (`durationScale`) makes its first ring *sharper* unless strength drops too. Lightweight items therefore use both a lower strength and a shorter pulse: pellets `ripple.pelletSplash` (size `0.46 + 0.06·energy`, strength `0.02 + 0.014·energy`, `durationScale 0.55`) and fountain spray droplets `fountain.dropletSplashSize/Strength/DurationScale` (`0.44`, `0.012`, `0.45`) give 1–3 faint fine rings (≈ 0.35× the old first-ring height, ≈ 0.25× the energy); raindrops ≈ 0.45× height. Sizes stay ≥ ~0.44: smaller sources ring at a wavelength the grid smooths away at once. Koi gulps and the fountain's plunging stream keep full splashes.
 - `addDrop(u, v, radius, strength)` — Enqueues a single-step **smooth dimple** (`env²`, `env = 0.5 + 0.5·cos(πd/r)`) in water UV coordinates `[0..1]` for wakes and finger drags. Up to `28` impulses are injected per `1/60 s` fixed step.
 - `update(renderer, deltaSeconds)` — Advances up to 3 fixed steps per frame.
-- `clear(renderer)` — Resets both ping-pong buffers to calm water.
+- `clear(renderer)` — Resets both ping-pong buffers to calm water and drops all live splash sources and queued drops.
 - `isEncoded` — `true` if the WebGL context fell back from `HalfFloatType` to biased `UnsignedByteType`.
 
 ### `WaterSurface` (`src/water/WaterSurface.ts`)
@@ -161,7 +166,7 @@ Traditional Japanese garden bamboo spout (*kakehi*) nestled in water-worn mossy 
 ### `KoiGeometry`, `KoiTextureGenerator`, `KoiMaterial` (`src/koi/`)
 - `createKoiGeometry()` — Shared Nishikigoi spline-skinning `BufferGeometry` (`KOI_UNIT_LENGTH = 1.78`, body spans `aSpine 0..0.69`), protruding bead eyes, opening mouth disc, forward-sweeping barbels, radiating-ray fan pectoral & pelvic fins, upright rolled forked caudal fin (`KOI_CAUDAL_ROLL`), and faint dorsal crest.
 - `KoiShadows` — Pond-floor shadows of all koi in one instanced draw call (`renderOrder 2`), soft like `FaunaShadows`. `update(koi, count, bounds)` lays each koi's 12 drawn joints on the floor: 85 % along the viewer's line of sight (so the shadow stays beside the fish everywhere on screen) and slanted by the sun, even at noon (`koi.shadowSlant [0.38, 0.34]`). Each patch covers one shadow; per pixel, the shader takes the distance to the nearest of the 11 body segments and blurs the outline (body, paired fins, a paling tail) by a penumbra of `0.12 + 0.05 · height` (`koi.shadow`). Taking the darkest segment keeps tight bends free of folds. Peak opacity `koi.shadow.opacity 0.8 × uShadowStrength` (direct light × `1 − 0.55·clouds` × `1 − 0.65·night`), near black in linear light; it follows the rolling floor (GLSL copy of `bedUndulation()`) and falls over stones and plants (`depthTest: false`, koi draw later).
-- `generateKoiTexture(variety, seed)` & `createKoiScaleNormalMap()` — Deterministic `1024×1024` `CanvasTexture` generator supporting all 11 Nishikigoi varieties + aligned micro-scale & fin-ray normal map.
+- `generateKoiTexture(variety, seed)` & `createKoiScaleNormalMap()` — Deterministic `1024×1024` texture generator (`createPaintedTexture()`) supporting all 11 Nishikigoi varieties + aligned micro-scale & fin-ray normal map.
 - `createKoiMaterial(..., underwaterLightPositions)` — Custom `ShaderMaterial` evaluating world-space Catmull-Rom splines across `uniform vec3 uSpinePos[12]`. Fragment shader uses a bit-exact power-of-2 integer-polynomial `mod256` `hash22` for underwater dorsal caustics, the night koi-show lighting (`NIGHT_LIGHTING_GLSL`, see *Night Lighting*), plus `uLightningFlash`.
 
 ### Night Lighting (`POND_CONFIG.nightLighting`, `src/utils/nightLightingGlsl.ts`)

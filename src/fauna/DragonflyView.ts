@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { PondBounds } from '../types/pond';
 import { airborneOrder, lensBlurAt, lensFadeAt } from '../utils/lens';
+import { createPaintedTexture } from '../utils/paintedTexture';
 import type { UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import { CreatureBuilder } from './creatureMesh';
 import { FAUNA_LIGHT_GLSL, faunaUniforms, type FaunaLight } from './faunaShading';
@@ -374,7 +375,7 @@ function createGeometry(): THREE.BufferGeometry {
 }
 
 /** Fore wing (upper half) and hind wing: a clear membrane, dark veins and a wing spot. */
-function paintWing(): THREE.CanvasTexture {
+function paintWing(): THREE.Texture {
   const w = 256;
   const h = 64;
   const canvas = document.createElement('canvas');
@@ -420,7 +421,7 @@ function paintWing(): THREE.CanvasTexture {
     ctx.fillRect(196, top + 6, 22, 7);
     ctx.restore();
   }
-  const texture = new THREE.CanvasTexture(canvas);
+  const texture = createPaintedTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 2;
   return texture;

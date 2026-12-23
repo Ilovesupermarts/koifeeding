@@ -26,6 +26,7 @@ src/
 ├── types/pond.ts                # Shared TS interfaces (MoodPreset, AtmosphereState, WeatherCondition, LiveLocationWeather, EnvironmentSettings, KoiVariety, Pellet, RippleImpulse, FountainDisturbance, PondRock, ShorelineCollider, ForageSpot, ShelterSpot, ForageNibbleEvent, PondBounds)
 ├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer (MSAA HDR targets), 60 fps frame cap & adaptive resolution, live weather/time orchestration, perimeter night-lighting fixtures, raycasting & resize
 ├── utils/noiseTexture.ts        # Shared 256x256 RGBA seamless periodic C² quintic noise DataTexture (eliminates mobile GPU GLSL hash cutoff seams)
+├── utils/paintedTexture.ts     # `createPaintedTexture(canvas)`: textures from 2D canvas paintings that keep their pixels in memory, so they survive the phone taking the GPU away (Contract 13)
 ├── utils/wander.ts              # `wander(x, lane)`: smooth random motion without a beat (wind, leaf stir, eddies)
 ├── utils/lens.ts                # The viewer's eye for everything airborne: `lensBlurAt()`, `lensFadeAt()`, `airborneOrder()` (falling leaves & dragonflies)
 ├── utils/pondFrustum.ts         # Pure helpers for the tilted view: normalized position -> visible water trapezoid, half-width at z, view centre & scale at height y
@@ -197,6 +198,11 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - Weather and hour decide who is out: dragonflies need sun, little wind and no rain; terrapins bask only in sun; frogs are livelier in the evening and in rain; shoals and terrapins rest at night; skaters leave in rain; bell crickets sing on dry nights. The season is autumn: no fireflies.
    - **Dragonflies never fly straight:** `Dragonflies.steer()` turns a wandering course (`wander()`, sudden veers) and plans a height (`low`, `mid`, `near` the lens); only perches and tail dips pull towards a point. Speeds shrink with the view (`nearPace()`) and climbs follow the line of sight, so nothing whizzes past the lens or slides out of view. They cross the boughs' heights only right of them (`canopyEdge()`), and one at a time comes to the lens. Their blur is the leaves' curve times `lensShare`.
    - Numbers stay small (`count` per species is [portrait, landscape]) and koi stay the main thing: at night animals get `nightKeyGain` of the koi's light. The whole system may cost at most 12 draw calls, allocates nothing per frame, and hides passes with nothing in them (first frame excepted, so shaders compile at start-up).
+
+13. **Losing the GPU (`PondEngine.onContextRestored()`, `src/utils/paintedTexture.ts`)**
+   - While the app is in the background the phone may end the browser's GPU process. On return the browser restores WebGL and Three.js uploads everything again from memory, but **2D canvases come back blank**. Never give a canvas to the GPU (`THREE.CanvasTexture`): paint it, then call `createPaintedTexture(canvas)`, which copies the pixels into memory and frees the canvas.
+   - Anything that exists only on the GPU (a render target filled once, not every frame) must be filled again in `onContextRestored()`, as the ripple grid is.
+   - Test it with a real crash: the DevTools command `Browser.crashGpuProcess` in Chromium with `--enable-gpu-rasterization`. `WEBGL_lose_context` leaves the canvases intact and hides the problem.
 
 ---
 

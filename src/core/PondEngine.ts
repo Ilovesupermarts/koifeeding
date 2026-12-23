@@ -158,6 +158,8 @@ export class PondEngine {
   private lastTimestamp = 0;
   private elapsedTime = 0;
   private paused = false;
+  /** The GPU is gone (usually while the app is in the background) until the browser restores it. */
+  private contextLost = false;
   private hasInteracted = false;
 
   // Frame pacing (POND_CONFIG.performance.maxFrameRate).
@@ -1018,8 +1020,40 @@ export class PondEngine {
     }
   };
 
+  private readonly onContextLost = (): void => {
+    this.contextLost = true;
+  };
+
+  /**
+   * Three.js has rebuilt its state and uploads every texture, buffer and shader again when next
+   * drawn. That works because all their data is in ordinary memory (`createPaintedTexture()`);
+   * what only ever existed on the GPU has to be put back here.
+   */
+  private readonly onContextRestored = (): void => {
+    this.contextLost = false;
+    this.ripples.clear(this.renderer);
+    const now = performance.now();
+    this.lastTimestamp = now;
+    this.lastRafTime = now;
+    // The first frames are slow while everything is uploaded: that says nothing about the phone.
+    this.slowWindows = 0;
+    this.fastWindows = 0;
+    if (this.pendingDropCheck) {
+      this.pendingDropCheck = false;
+      this.setPixelRatio(this.pixelRatioBeforeDrop);
+    }
+    this.adaptHoldUntil = Math.max(
+      this.adaptHoldUntil,
+      now + POND_CONFIG.performance.warmupSec * 1000,
+    );
+    this.resetFrameStats(now);
+  };
+
   private bindEvents(): void {
     const canvas = this.renderer.domElement;
+    // Three.js added its own listeners first, so it is ready again when these run.
+    canvas.addEventListener('webglcontextlost', this.onContextLost);
+    canvas.addEventListener('webglcontextrestored', this.onContextRestored);
     canvas.addEventListener('pointerdown', this.onPointerDown, { passive: true });
     window.addEventListener('pointermove', this.onPointerMove, { passive: true });
     window.addEventListener('pointerup', this.onPointerUp, { passive: true });
@@ -1030,6 +1064,8 @@ export class PondEngine {
 
   private unbindEvents(): void {
     const canvas = this.renderer.domElement;
+    canvas.removeEventListener('webglcontextlost', this.onContextLost);
+    canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     canvas.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
@@ -1049,7 +1085,7 @@ export class PondEngine {
     const minFrameMs = 1000 / POND_CONFIG.performance.maxFrameRate;
     const tick = (now: number) => {
       this.rafId = requestAnimationFrame(tick);
-      if (this.paused) return;
+      if (this.paused || this.contextLost) return;
 
       // Frame cap: estimate the display refresh interval and render every Nth callback, with
       // N = floor(target interval / refresh interval + 0.1): 60 & 90 Hz render every frame,

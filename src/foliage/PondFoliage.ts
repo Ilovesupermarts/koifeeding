@@ -4,6 +4,7 @@ import type { FloatingPad, PadHost } from '../fauna/faunaWorld';
 import type { PondHabitat } from '../pond/PondHabitat';
 import type { UnderwaterCurrent } from '../pond/UnderwaterCurrent';
 import type { AtmosphereState, FountainDisturbance, MoodPreset, PondBounds, ShorelineCollider } from '../types/pond';
+import { createPaintedTexture } from '../utils/paintedTexture';
 import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
 import type { UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import {
@@ -1349,7 +1350,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
   /** `firstLayer`: layer of the first pad painting in the drop map. */
   private buildLilyPads(canvases: readonly HTMLCanvasElement[], firstLayer: number): void {
     const padTextures = canvases.map((canvas) => {
-      const tex = new THREE.CanvasTexture(canvas);
+      const tex = createPaintedTexture(canvas);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.anisotropy = 4;
       return tex;
@@ -1795,7 +1796,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
     return canvas;
   }
 
-  private createSoftCircleShadowTexture(alpha: number): THREE.CanvasTexture {
+  private createSoftCircleShadowTexture(alpha: number): THREE.Texture {
     const size = 128;
     const canvas = document.createElement('canvas');
     canvas.width = size;
@@ -1809,7 +1810,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
-    return new THREE.CanvasTexture(canvas);
+    return createPaintedTexture(canvas);
   }
 
   private updateSunOffset(mood: MoodPreset, lerpFactor = 1): void {
