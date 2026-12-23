@@ -32,8 +32,8 @@ interface SplashDroplet {
 }
 
 const STREAM_VERTEX = /* glsl */ `
-  uniform float uTime;
-  uniform float uFlowIntensity;
+  uniform sampler2D uNoiseTex;
+  uniform float uFlow;
 
   varying vec2 vUv;
   varying vec3 vWorldPos;
@@ -43,16 +43,10 @@ const STREAM_VERTEX = /* glsl */ `
     vUv = uv;
     vec3 pos = position;
 
-    // Subtle traveling Plateau-Rayleigh surface ripples & natural flow wobble along the falling column.
-    float fallMask = smoothstep(0.08, 0.35, uv.y);
-    float wave1 = sin(uv.y * 24.0 - uTime * 21.0 + uv.x * 6.28318) * 0.0024;
-    float wave2 = sin(uv.y * 41.0 - uTime * 31.0 - uv.x * 12.56636) * 0.0014;
-    float radialPulse = (wave1 + wave2) * fallMask * uFlowIntensity;
-    pos += normal * radialPulse;
-
-    // Gentle organic sway near the bottom impact as the stream breaks into aerated water.
-    float sway = sin(uTime * 11.5 - uv.y * 9.0) * 0.0055 * smoothstep(0.45, 1.0, uv.y);
-    pos.x += sway;
+    // Fine swells carried down with the water. The jet itself never sways or changes length.
+    float fallMask = smoothstep(0.2, 0.45, uv.y);
+    float swell = texture2D(uNoiseTex, vec2(uv.x, uv.y * 0.5 - uFlow)).r - 0.5;
+    pos += normal * swell * 0.016 * fallMask;
 
     vec4 worldPos = modelMatrix * vec4(pos, 1.0);
     vWorldPos = worldPos.xyz;
@@ -65,8 +59,8 @@ const STREAM_FRAGMENT = /* glsl */ `
   precision highp float;
 
   uniform sampler2D uNoiseTex;
-  uniform float uTime;
-  uniform float uFlowIntensity;
+  // Distance the water has run (0..1, wraps): grows steadily, so the pour only ever runs down.
+  uniform float uFlow;
   uniform float uGlitterStrength;
   uniform vec3 uSunColor;
   uniform vec3 uSunDir;
@@ -95,16 +89,14 @@ const STREAM_FRAGMENT = /* glsl */ `
     vec3 V = normalize(cameraPosition - vWorldPos);
     vec3 L = normalize(uSunDir);
 
-    // Rapid longitudinal water-streak advection matching falling gravity acceleration.
-    float flowCoord = vUv.y * 0.28 - uTime * (0.31 * uFlowIntensity);
-    float fastCoord = vUv.y * 0.27 - uTime * (0.245 * uFlowIntensity);
+    // Streaks stretched along the stream, running down it at one steady speed. Offsets are whole
+    // multiples of uFlow, so its wrap is invisible.
+    float streak1 = texture2D(uNoiseTex, vec2(vUv.x * 2.0, vUv.y * 0.5 - uFlow)).g;
+    float streak2 = texture2D(uNoiseTex, vec2(vUv.x * 3.0 + 0.23, vUv.y * 0.5 - uFlow + 0.37)).b;
+    float broad = texture2D(uNoiseTex, vec2(vUv.x + 0.61, vUv.y * 0.5 - uFlow + 0.71)).r;
+    float filaments = smoothstep(0.4, 0.68, streak1 * 0.42 + streak2 * 0.28 + broad * 0.3);
 
-    float streak1 = texture2D(uNoiseTex, vec2(vUv.x * 0.68, flowCoord)).g;
-    float streak2 = texture2D(uNoiseTex, vec2(vUv.x * 0.70 + 0.23, fastCoord)).b;
-    float filaments = smoothstep(0.5, 0.72, streak1 * 0.58 + streak2 * 0.42);
-
-    // Perturb surface normal with fine downward-racing ripples for shimmering liquid speculars.
-    float dFlow = (streak2 - 0.5) * 0.42 + sin(vUv.y * 34.0 - uTime * 26.0 + vUv.x * 12.566) * 0.14;
+    float dFlow = (streak2 - 0.5) * 0.5 + (streak1 - 0.5) * 0.3;
     vec3 microN = normalize(N + vec3(dFlow * 0.35, dFlow * 0.25, -dFlow * 0.35));
 
     float ndotv = clamp(dot(microN, V), 0.0, 1.0);
@@ -113,7 +105,7 @@ const STREAM_FRAGMENT = /* glsl */ `
 
     // Crystal-clear translucent spring water core: let the pond show softly through the middle
     // while Fresnel grazing rims, animated liquid filaments, and the plunging tip gleam brightly.
-    float impactFoam = smoothstep(0.76, 1.0, vUv.y);
+    float impactFoam = smoothstep(0.7, 1.0, vUv.y);
     vec3 waterCore = mix(uWaterDeepColor, uWaterShallowColor, 0.72) * 0.95;
     vec3 skyGlass = mix(uSkyReflectColor, vec3(0.95, 0.99, 1.0), 0.22) * 0.85;
     vec3 aeratedTint = mix(uSkyReflectColor, uSunColor, 0.35) * 0.96;
@@ -122,7 +114,7 @@ const STREAM_FRAGMENT = /* glsl */ `
     float glassRim = pow(1.0 - ndotv, 2.35);
     float streakRibbon = filaments * (0.28 + glassRim * 0.42 + impactFoam * 0.45);
     vec3 baseColor = mix(waterCore, skyGlass, clamp(0.08 + fresnel * 0.6, 0.0, 0.6));
-    baseColor = mix(baseColor, aeratedTint, clamp(filaments * 0.85 + impactFoam * 0.3, 0.0, 0.9));
+    baseColor = mix(baseColor, aeratedTint, clamp(0.14 + filaments * 0.8 + impactFoam * 0.4, 0.0, 0.95));
 
     // Evening/night: the fountain-side wall fixture lights the plunging water column.
     float lowerGlow = smoothstep(0.20, 1.0, vUv.y);
@@ -136,11 +128,11 @@ const STREAM_FRAGMENT = /* glsl */ `
     vec3 specular = mix(uSunColor, vec3(1.0, 0.99, 0.96), 0.32) * min(2.4, ribbonSpec + glintSpike);
     specular += vec3(0.76, 0.86, 1.05) * uLightningFlash * (0.35 + glassRim * 0.65);
 
-    // Translucent liquid-glass alpha: clear in the middle, crisper along Fresnel edges, streaks, and plunge.
+    // A full, unbroken body of water: glassy between the streaks, whiter along them and at the plunge.
     float entryAlpha = smoothstep(0.0, 0.14, vUv.y);
     float specAlpha = clamp((ribbonSpec + glintSpike) * 0.55, 0.0, 0.45);
-    float bodyAlpha = 0.1 + glassRim * 0.12 + filaments * 0.42 + impactFoam * 0.16 + specAlpha;
-    float alpha = clamp(entryAlpha * bodyAlpha, 0.0, 0.62);
+    float bodyAlpha = 0.4 + glassRim * 0.16 + filaments * 0.36 + impactFoam * 0.2 + specAlpha;
+    float alpha = clamp(entryAlpha * bodyAlpha, 0.0, 0.92);
 
     gl_FragColor = vec4(baseColor + upLampGlow + specular, alpha);
   }
@@ -362,7 +354,8 @@ export class JapaneseFountain {
 
   private pulseTimer = 0.08;
   private bubbleTimer = 0.14;
-  private flowIntensity = 1.0;
+  /** How far the water has run down the stream (0..1, wraps). */
+  private flowDistance = 0;
 
   private windStrength = 0.16;
   private windDirX = 0.7;
@@ -407,8 +400,7 @@ export class JapaneseFountain {
       fragmentShader: STREAM_FRAGMENT,
       uniforms: {
         uNoiseTex: { value: noiseTexture },
-        uTime: { value: 0 },
-        uFlowIntensity: { value: 1.0 },
+        uFlow: { value: 0 },
         uGlitterStrength: { value: mood.glitterStrength },
         uSunColor: { value: new THREE.Color(mood.sunColor) },
         uSunDir: { value: sunDir.clone() },
@@ -430,7 +422,7 @@ export class JapaneseFountain {
       uniforms: {
         uNoiseTex: { value: noiseTexture },
         uTime: { value: 0 },
-        uFlowIntensity: { value: 1.0 },
+        uFlowIntensity: { value: POND_CONFIG.fountain.foamStrength },
         uGlitterStrength: { value: mood.glitterStrength },
         uSunColor: { value: new THREE.Color(mood.sunColor) },
         uSkyReflectColor: { value: new THREE.Color(mood.skyReflectColor) },
@@ -529,12 +521,9 @@ export class JapaneseFountain {
     const dt = Math.min(deltaSeconds, 0.05);
     const cfg = POND_CONFIG.fountain;
 
-    // Gentle, organic water-pressure breathing (~±8%) so the pouring arc feels genuinely alive.
-    this.flowIntensity =
-      1.0 +
-      Math.sin(elapsedTime * 2.15) * 0.055 +
-      Math.sin(elapsedTime * 5.4 + 1.1) * 0.028;
-    this.disturbanceState.flowIntensity = this.flowIntensity;
+    // One steady pour: the distance run is added up (never time × a varying speed, which made the
+    // water run backwards) and wrapped.
+    this.flowDistance = (this.flowDistance + dt * cfg.streamRunsPerSecond * 0.5) % 1;
 
     const cosYaw = Math.cos(this.yaw);
     const sinYaw = Math.sin(this.yaw);
@@ -543,10 +532,8 @@ export class JapaneseFountain {
       .set(this.windDirX * cosYaw - this.windDirZ * sinYaw, this.windDirX * sinYaw + this.windDirZ * cosYaw)
       .multiplyScalar(this.windStrength);
 
-    this.streamMaterial.uniforms.uTime.value = elapsedTime;
-    this.streamMaterial.uniforms.uFlowIntensity.value = this.flowIntensity;
+    this.streamMaterial.uniforms.uFlow.value = this.flowDistance;
     this.foamMaterial.uniforms.uTime.value = elapsedTime;
-    this.foamMaterial.uniforms.uFlowIntensity.value = this.flowIntensity;
 
     const dirX = this.disturbanceState.flowDirX;
     const dirZ = this.disturbanceState.flowDirZ;
@@ -566,8 +553,7 @@ export class JapaneseFountain {
 
       const size = THREE.MathUtils.lerp(cfg.splashSizeMin, cfg.splashSizeMax, Math.random());
       const strength =
-        THREE.MathUtils.lerp(cfg.splashStrengthMin, cfg.splashStrengthMax, Math.random()) *
-        this.flowIntensity;
+        THREE.MathUtils.lerp(cfg.splashStrengthMin, cfg.splashStrengthMax, Math.random());
 
       callbacks.onSplashPulse(px, pz, size, strength, false);
     }
@@ -580,7 +566,7 @@ export class JapaneseFountain {
       const r = 0.06 + Math.random() * 0.16;
       const bx = this.disturbanceState.impactX + Math.cos(spreadA) * r;
       const bz = this.disturbanceState.impactZ + Math.sin(spreadA) * r;
-      callbacks.onBubbleSpawn(bx, bz, dirX, dirZ, this.flowIntensity);
+      callbacks.onBubbleSpawn(bx, bz, dirX, dirZ, 1);
     }
 
     // 3. Step 3D ballistic airborne splash droplets around the impact crown.
@@ -970,7 +956,7 @@ export class JapaneseFountain {
     this.surfaceRoot.add(streamMesh);
 
     // Animated plunge foam crown & aerated splash collar at y = 0.016 right where the jet hits water.
-    const foamGeo = new THREE.PlaneGeometry(1.0, 1.06);
+    const foamGeo = new THREE.PlaneGeometry(1.16, 1.22);
     foamGeo.rotateX(-Math.PI / 2);
     this.disposableGeometries.push(foamGeo);
 
@@ -1005,7 +991,7 @@ export class JapaneseFountain {
     const indices: number[] = [];
 
     const v0Mag = Math.hypot(vz, vy0);
-    const baseRadius = 0.041;
+    const baseRadius = POND_CONFIG.fountain.streamRadius;
 
     for (let i = 0; i <= lengthSegs; i++) {
       const s = i / lengthSegs;
@@ -1035,7 +1021,7 @@ export class JapaneseFountain {
         tz = vz / vMag;
         ty = vy / vMag;
         // Continuity thinning as gravity accelerates the stream + frothy flare right at plunge entry.
-        const continuity = Math.sqrt(v0Mag / vMag);
+        const continuity = Math.sqrt(v0Mag / vMag) ** POND_CONFIG.fountain.streamThinning;
         const plungeFlare = 1.0 + Math.pow(Math.max(0, (u - 0.78) / 0.22), 2.0) * 0.45;
         radius = baseRadius * continuity * plungeFlare;
       }

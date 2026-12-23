@@ -57,6 +57,20 @@ interface KoiAgent {
   readonly renderSpine: THREE.Vector3[];
 
   heading: number;
+  /** Climb or dive speed, and drift from shoves & currents (world units/s), eased in and out. */
+  climb: number;
+  driftX: number;
+  driftZ: number;
+  /** Current pull toward the spot it holds station over (1/s). */
+  hold: number;
+  /** How far each drawn joint is lifted clear of a stone under the swaying body. */
+  readonly lift: Float32Array;
+  /** Side each joint bends to (±1), so a joint folded right back unfolds one way only. */
+  readonly bendSide: Float32Array;
+  /** Drawn joints of the last frame (xyz) and their velocity: the body has inertia. */
+  readonly shown: Float32Array;
+  readonly shownVel: Float32Array;
+  readonly aimed: Float32Array;
   angularVelocity: number;
   speed: number;
   targetDepth: number;
@@ -144,6 +158,7 @@ export class KoiSystem {
   private readonly sunOffset = new THREE.Vector2(-0.35, 0.35);
 
   private readonly tmpDir = new THREE.Vector3();
+  private readonly tmpFrom = new THREE.Vector3();
   private readonly tmpPrevDir = new THREE.Vector3();
   private readonly tmpMouth = new THREE.Vector3();
   private readonly tmpFwd = new THREE.Vector3();
@@ -604,10 +619,7 @@ export class KoiSystem {
           const pk = Math.sin(Math.PI * koi.peck);
           desiredSpeed = 0.02;
           desiredEffort = cfg.rest.idleEffort + 0.12 + pk * 0.18;
-          if (dist > 0.05) {
-            desiredDirX = dx / dist;
-            desiredDirZ = dz / dist;
-          }
+          // It keeps facing the way it came: over the spot, "toward the spot" has no direction.
           koi.targetDepth = sp.y - pk * fc.peckDip;
           dipTarget = spot.headDip;
           mouthTarget = 0.22 + 0.62 * pk;
@@ -972,8 +984,16 @@ export class KoiSystem {
       while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
       while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
 
-      const maxTurnRate =
-        koi.turnAgility * (isRushing ? 1.95 : 1.15) * fountainAgilityBoost;
+      const mc = cfg.motion;
+      const unhurried = !isRushing && !isEating && koi.fountainStartleTimer <= 0;
+      // Turning takes swimming: a koi hanging still can only swing round slowly.
+      const steerage = unhurried
+        ? THREE.MathUtils.lerp(mc.hoverTurnShare, 1, THREE.MathUtils.smoothstep(koi.speed, 0, mc.hoverTurnFullSpeed))
+        : 1;
+      const maxTurnRate = Math.min(
+        koi.turnAgility * (isRushing ? 1.95 : 1.15) * fountainAgilityBoost * steerage,
+        unhurried ? mc.calmTurnMax : Infinity,
+      );
       const desiredAngVel = THREE.MathUtils.clamp(angleDiff * 2.7, -maxTurnRate, maxTurnRate);
       koi.angularVelocity = THREE.MathUtils.lerp(
         koi.angularVelocity,
@@ -989,7 +1009,7 @@ export class KoiSystem {
         Math.min(1, dt * 3.2),
       );
       // A settling koi coasts gently to a stop instead of braking.
-      const speedRate = isResting ? cfg.rest.settleRate : 2.4;
+      const speedRate = isResting ? cfg.rest.settleRate : koi.state === 'cruise' && unhurried ? mc.cruiseSpeedRate : 2.4;
       koi.speed = THREE.MathUtils.lerp(koi.speed, desiredSpeed, Math.min(1, dt * speedRate));
 
       // Compute effective depth target including 3D vertical passing separation. Koi keep
@@ -1028,21 +1048,33 @@ export class KoiSystem {
         pitchTarget,
         Math.min(1, dt * (pitchTarget > koi.headPitch ? 5.0 : 2.2)),
       );
-      snout.x += (Math.sin(koi.heading) * koi.speed + fountainDriftX + restShoveX) * dt;
-      snout.z += (Math.cos(koi.heading) * koi.speed + fountainDriftZ + restShoveZ) * dt;
-      snout.y = THREE.MathUtils.lerp(snout.y, effectiveTargetY, Math.min(1, dt * depthLerp));
+      this.tmpFrom.copy(snout);
+      const ease = Math.min(1, dt * mc.settleEase);
+      koi.driftX += (fountainDriftX + restShoveX - koi.driftX) * ease;
+      koi.driftZ += (fountainDriftZ + restShoveZ - koi.driftZ) * ease;
+      snout.x += (Math.sin(koi.heading) * koi.speed + koi.driftX) * dt;
+      snout.z += (Math.cos(koi.heading) * koi.speed + koi.driftZ) * dt;
+      // Climbs and dives build up and level off; only food makes a koi hurry.
+      let climb = (effectiveTargetY - snout.y) * depthLerp;
+      if (unhurried) climb = THREE.MathUtils.clamp(climb, -mc.depthSpeedMax, mc.depthSpeedMax);
+      koi.climb += (climb - koi.climb) * Math.min(1, dt * (unhurried ? mc.depthEase : 14));
+      snout.y = Math.min(snout.y + koi.climb * dt, Math.max(snoutCeiling, snout.y));
       koi.headDip = THREE.MathUtils.lerp(koi.headDip, dipTarget, Math.min(1, dt * (dipTarget > koi.headDip ? 2.6 : 2.0)));
 
       // Grazing / hiding koi hold station over their spot.
+      koi.hold = holdRate > 0 ? koi.hold + (holdRate - koi.hold) * ease : 0;
       if (holdRate > 0) {
-        const k = Math.min(1, dt * holdRate);
+        const k = Math.min(1, dt * koi.hold);
         snout.x += (holdX - snout.x) * k;
         snout.z += (holdZ - snout.z) * k;
       }
       // Never inside a stone or the floor.
       if (habitat) {
         const minY = habitat.floorHeightAt(snout.x, snout.z) + snoutClearance;
-        if (snout.y < minY) snout.y = minY;
+        if (snout.y < minY) {
+          snout.y = Math.min(minY, snout.y + mc.liftRate * dt);
+          koi.climb = Math.max(koi.climb, 0);
+        }
       }
 
       // Hard cushion around corner fountain stonework so a snout never penetrates the rocks.
@@ -1060,7 +1092,18 @@ export class KoiSystem {
       snout.z = THREE.MathUtils.clamp(snout.z, bounds.topZ - 1.5, bounds.bottomZ + 1.5);
       const hardX = pondHalfWidthAtZ(bounds, snout.z) + 1.5;
       snout.x = THREE.MathUtils.clamp(snout.x, -hardX, hardX);
-      habitat?.pushOutOfShoreline(snout, cfg.boulderClearanceSnout * koi.scale);
+      if (habitat) {
+        habitat.slideAlongShoreline(this.tmpFrom, snout, cfg.boulderClearanceSnout * koi.scale);
+        // Pushed aside by a stone, the head gives way at a swimming pace (climbs are not limited).
+        const asideX = snout.x - this.tmpFrom.x;
+        const asideZ = snout.z - this.tmpFrom.z;
+        const pace = mc.headSpeedSlack + koi.speed * 1.35 + (unhurried ? 0 : 1.8);
+        const haste = Math.hypot(asideX, asideZ) / (pace * dt);
+        if (haste > 1) {
+          snout.x = this.tmpFrom.x + asideX / haste;
+          snout.z = this.tmpFrom.z + asideZ / haste;
+        }
+      }
 
       this.solveFlexibleSpineChain(koi, dt, isRushing);
 
@@ -1085,7 +1128,8 @@ export class KoiSystem {
           );
       koi.finFold = THREE.MathUtils.lerp(koi.finFold, targetFold, Math.min(1, dt * 3.8));
 
-      this.applySwimmingUndulation(koi);
+      this.applySwimmingUndulation(koi, dt);
+      this.applyBodyInertia(koi, dt, unhurried);
 
       // Dynamic back-to-front depth renderOrder so shallower koi ALWAYS layer cleanly over deeper koi!
       const avgY = (koi.renderSpine[1].y + koi.renderSpine[4].y + koi.renderSpine[7].y) / 3;
@@ -1240,11 +1284,15 @@ export class KoiSystem {
 
     const headBackX = -Math.sin(koi.heading);
     const headBackZ = -Math.cos(koi.heading);
+    const motion = POND_CONFIG.koi.motion;
+    const maxLift = motion.liftRate * dt;
+    const maxMove = (motion.jointSpeedMin + koi.speed * motion.jointSpeedSwim + (isRushing ? 1.8 : 0)) * dt;
 
     for (let i = 1; i < SPINE_NODES; i++) {
       const prev = nodes[i - 1];
       const curr = nodes[i];
 
+      this.tmpFrom.copy(curr);
       this.tmpDir.subVectors(curr, prev);
       const dist = this.tmpDir.length();
       if (dist < 0.0001) {
@@ -1272,9 +1320,10 @@ export class KoiSystem {
       let delta = currAngle - prevAngle;
       while (delta > Math.PI) delta -= Math.PI * 2;
       while (delta < -Math.PI) delta += Math.PI * 2;
+      if (Math.abs(delta) < 2) koi.bendSide[i] = Math.sign(delta) || 1;
 
       if (Math.abs(delta) > maxBendRad) {
-        const clampedAngle = prevAngle + Math.sign(delta) * maxBendRad;
+        const clampedAngle = prevAngle + koi.bendSide[i] * maxBendRad;
         const horizLen = Math.hypot(this.tmpDir.x, this.tmpDir.z) || 1;
         this.tmpDir.x = Math.sin(clampedAngle) * horizLen;
         this.tmpDir.z = Math.cos(clampedAngle) * horizLen;
@@ -1305,6 +1354,8 @@ export class KoiSystem {
         floorY =
           this.habitat.floorHeightAt(fx, fz) +
           (i <= 2 ? POND_CONFIG.koi.floorClearanceSnout + 0.03 : POND_CONFIG.koi.floorClearanceBody) * koi.scale;
+        // Stone rims are steps: the body is lifted over them, not snapped.
+        floorY = Math.min(floorY, Math.max(curr.y + maxLift, newY));
       }
       newY = THREE.MathUtils.clamp(newY, floorY, -0.04);
 
@@ -1320,13 +1371,21 @@ export class KoiSystem {
       if (this.habitat) {
         const clear = (i <= 2 ? POND_CONFIG.koi.floorClearanceSnout + 0.03 : POND_CONFIG.koi.floorClearanceBody) * koi.scale;
         const minY = this.habitat.floorHeightAt(curr.x, curr.z) + clear;
-        if (curr.y < minY) curr.y = minY;
-        this.habitat.pushOutOfShoreline(curr, POND_CONFIG.koi.boulderClearanceBody * koi.scale);
+        if (curr.y < minY) curr.y = Math.min(minY, Math.max(curr.y, this.tmpFrom.y + maxLift));
+        this.habitat.slideAlongShoreline(this.tmpFrom, curr, POND_CONFIG.koi.boulderClearanceBody * koi.scale);
+        // Held back behind a boulder: rather brush past it than stretch.
+        this.tmpDir.subVectors(curr, prev);
+        const stretch = this.tmpDir.length() / (segLen * motion.spineStretchMax);
+        if (stretch > 1) curr.copy(prev).addScaledVector(this.tmpDir, 1 / stretch);
       }
+      // A part of the body let go by a boulder swings back; it does not snap back.
+      this.tmpDir.subVectors(curr, this.tmpFrom);
+      const haste = this.tmpDir.length() / maxMove;
+      if (haste > 1) curr.copy(this.tmpFrom).addScaledVector(this.tmpDir, 1 / haste);
     }
   }
 
-  private applySwimmingUndulation(koi: KoiAgent): void {
+  private applySwimmingUndulation(koi: KoiAgent, dt: number): void {
     const base = koi.baseSpine;
     const render = koi.renderSpine;
 
@@ -1357,9 +1416,56 @@ export class KoiSystem {
       // The swaying tail can swing over a stone the spine cleared: keep it above.
       if (this.habitat && i >= 6) {
         const minY = this.habitat.floorHeightAt(render[i].x, render[i].z) + 0.04;
-        if (render[i].y < minY) render[i].y = minY;
-        this.habitat.pushOutOfShoreline(render[i], 0.04);
+        const step = POND_CONFIG.koi.motion.liftRate * dt;
+        const need = Math.max(0, minY - render[i].y);
+        koi.lift[i] += THREE.MathUtils.clamp(need - koi.lift[i], -step, step);
+        render[i].y += koi.lift[i];
       }
+    }
+  }
+
+  /**
+   * Gives the drawn body inertia: every joint follows its solved place, but its velocity can only
+   * change at a natural rate. Ordinary swimming passes through untouched; a sudden correction
+   * (a stone let go of, a contact made) becomes a short, soft movement.
+   */
+  private applyBodyInertia(koi: KoiAgent, dt: number, unhurried: boolean): void {
+    const mc = POND_CONFIG.koi.motion;
+    // A beating tail needs more of it the faster the koi swims.
+    const accel = unhurried ? mc.jointAccelCalm + mc.jointAccelSwim * koi.speed : mc.jointAccelRush;
+    const catchUp = unhurried ? mc.jointCatchUpCalm : mc.jointCatchUpRush;
+    const { shown, shownVel, aimed } = koi;
+    for (let i = 0; i < SPINE_NODES; i++) {
+      const joint = koi.renderSpine[i];
+      const k = i * 3;
+      const gap = Math.hypot(joint.x - shown[k], joint.y - shown[k + 1], joint.z - shown[k + 2]);
+      if (!(gap < 1)) {
+        // First frame, or placed somewhere new.
+        joint.toArray(shown, k);
+        joint.toArray(aimed, k);
+        shownVel.fill(0, k, k + 3);
+        continue;
+      }
+      const offX = aimed[k] - shown[k];
+      const offY = aimed[k + 1] - shown[k + 1];
+      const offZ = aimed[k + 2] - shown[k + 2];
+      // Never closes a gap faster than it can brake from, or it would swing past.
+      const off = Math.max(Math.hypot(offX, offY, offZ), 1e-6);
+      const pull = Math.min(catchUp, Math.sqrt(accel / off) * 0.7);
+      const dvx = (joint.x - aimed[k]) / dt + offX * pull - shownVel[k];
+      const dvy = (joint.y - aimed[k + 1]) / dt + offY * pull - shownVel[k + 1];
+      const dvz = (joint.z - aimed[k + 2]) / dt + offZ * pull - shownVel[k + 2];
+      // A joint left far behind catches up harder.
+      const maxDv = accel * (1 + off * mc.jointGapGain) * dt;
+      const ease = Math.min(1, maxDv / Math.max(Math.hypot(dvx, dvy, dvz), 1e-6));
+      joint.toArray(aimed, k);
+      shownVel[k] += dvx * ease;
+      shownVel[k + 1] += dvy * ease;
+      shownVel[k + 2] += dvz * ease;
+      shown[k] += shownVel[k] * dt;
+      shown[k + 1] += shownVel[k + 1] * dt;
+      shown[k + 2] += shownVel[k + 2] * dt;
+      joint.fromArray(shown, k);
     }
   }
 
@@ -1655,6 +1761,15 @@ export class KoiSystem {
       baseSpine,
       renderSpine,
       heading,
+      climb: 0,
+      driftX: 0,
+      driftZ: 0,
+      hold: 0,
+      lift: new Float32Array(SPINE_NODES),
+      bendSide: new Float32Array(SPINE_NODES).fill(1),
+      shown: new Float32Array(SPINE_NODES * 3).fill(NaN),
+      shownVel: new Float32Array(SPINE_NODES * 3),
+      aimed: new Float32Array(SPINE_NODES * 3),
       angularVelocity: 0,
       speed: baseCruiseSpeed,
       targetDepth: startY,
