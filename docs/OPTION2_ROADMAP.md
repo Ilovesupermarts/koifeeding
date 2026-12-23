@@ -24,7 +24,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Approved** (2026-12-22, D10–D12 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 4** | **4A–4F Core Approved (`20°` tilt, tall spout, calm floor, shadows, boulders, caustics, pads/buds, HUD, botanical leaf paintings & soft focus) + Phase 4G: Thick Peak *Kōyō* Foliage Density & Warm Sunlit Tapestry (D25 = B)** | **Phase 4A–4F Core Approved; Phase 4G ACTIVE — Implement Now** (2026-12-22, D24–D25 in `docs/DIRECTOR_CHANNEL.md`) |
+| **Phase 4** | **4A–4F Core Approved (`20°` tilt, tall spout, calm floor, shadows, boulders, caustics, pads/buds, HUD, botanical leaf paintings & soft focus) + Phase 4G: Thick Peak *Kōyō* Foliage Density & Warm Sunlit Tapestry (D25 = B)** | **Phase 4A–4F Core Approved; Phase 4G implemented, awaiting Director review** (2026-12-23, D26 in `docs/DIRECTOR_CHANNEL.md`) |
 
 ---
 
@@ -994,7 +994,7 @@ Replace the 5 steep-diving boughs with **two clean optical depth planes**, where
 
 ## Phase 4F Specification — Botanical Leaf Realism, Backlit Translucency & Silky Optical Softness
 
-> **Status: Leaf paintings, backlit glow & silky softness APPROVED; Density, larger scale & peak-*kōyō* warmth → Phase 4G ACTIVE below (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D24–D25). Differences from the spec:
+> **Status: Leaf paintings, backlit glow & silky softness APPROVED; Density, larger scale & peak-*kōyō* warmth → Phase 4G below (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D24–D25). Differences from the spec:
 > - **Maple lobes:** about as wide as before at their broadest (`0.072` against `0.074` of the leaf) instead of `0.72 ×`, but they now taper to long points and are divided more deeply. At the spec's width they looked spindly once blurred; the reference's lobes are fuller.
 > - **Colours:** the two reds are slightly cooler and the three golds slightly darker than the listed values, because the render came out more orange and brighter than the reference when measured.
 > - **Backlight:** the spec's formula, with `backlitTranslucency` lowered from `0.42` to `0.3`: it passes more light than the old one and washed the reds out.
@@ -1083,7 +1083,13 @@ Upgrade both leaf painters (`256×256` — or `320×320` if helpful for crisper 
 
 ## Phase 4G Specification — Thick Peak *Kōyō* (`紅葉`) Foliage Density & Warm Sunlit Tapestry
 
-> **Status: ACTIVE — Implement Now (2026-12-22).**
+> **Status: IMPLEMENTED (2026-12-23), awaiting Director review.** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D26). Differences from the spec:
+> - **Leaf spacing (`room`):** `0.21` at the bank rising to `0.3` at the canopy's outer edge instead of a flat `0.24`, so the tips stay airier; `0.2` instead of `0.15` inside a ginkgo whorl, where the fans otherwise stacked like coins. Backing leaves use `0.15` as asked.
+> - **Ginkgo whorls:** three nodes of four as asked, but filled side by side (3, 2 and 1 fans on a twig of six). Filled one after another, the third node would never have been reached. The fans also spread less widely, or they closed into rosettes in landscape.
+> - **Boulder window:** the second maple bough and its band end a little higher and the ginkgo band starts a little lower, because the larger leaves had begun to close the gap.
+> - **Reach:** twigs end slightly earlier (`BLADE_HALF`), since the larger leaves passed the landscape limit by 0.1 % in a storm.
+> - **Bottom corner sprig:** its maple leaves are amber instead of crimson, which had read as a dark red smear.
+> - **Colours:** the coral, amber and burgundy palettes in `PondFoliage.ts` are slightly warmer (the optional part). Falling and floating leaves share them.
 > **Scope lock:** Touch **ONLY** `src/foliage/OverhangingBranches.ts`, `POND_CONFIG.foliage.branches` in `src/config/pondConfig.ts`, and (optionally) minor warm hex accents in `src/foliage/PondFoliage.ts`. Keep Phase 4F's leaf painting shapes (`leafTexture.ts`), silky optical softness (`blurRadiusPx: [2.0, 3.4, 5.0, 6.6]`), anti-random-blur 2-layer structure, and everything outside the canopy (`PondEngine`, `JapaneseFountain`, `PondHabitat`, `PondBed`, `KoiSystem`, `WaterSurface`, `HudOverlay`) **100 % untouched**!
 > **Reference image:** Compare both full-frame AND enlarged left-bank crops against **[docs/review/option2-reference.jpg](./review/option2-reference.jpg)** — target **lush, thick Kyoto peak-*kōyō* foliage**, not sparse twiggy branches!
 

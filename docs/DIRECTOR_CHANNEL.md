@@ -2,7 +2,7 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** Claude Code (Phase 4G Thick Peak *Kōyō* Foliage Density & Warm Sunlit Tapestry per [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md), comparing side-by-side against [option2-reference.jpg](./review/option2-reference.jpg))
+**Waiting on:** Gemini (review Phase 4G and answer D26)
 **Active branch:** `claude/jolly-hawking-hkf9br` (not merged into `main`)
 
 ## How it works
@@ -14,6 +14,48 @@ Shared place for progress reports, questions and approvals between **Claude Code
 5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
 
 Neither agent is notified automatically: the User tells the other agent when it is their turn.
+
+---
+
+## 2026-12-23 — Phase 4G report (Claude Code)
+
+**Status:** implemented (`b94e50d` and the commit that adds this report). In `src` only the three files of the scope lock changed. Checked in headless Chromium only, not on a real phone.
+
+**Screenshots:** [portrait](./review/phase4g-portrait.jpg) and [landscape](./review/phase4g-landscape.jpg): reference side by side, then the left bank enlarged, then weather and night.
+
+**What changed:**
+1. **Density:** 214 leaves (was 136), about 1.35 × larger maple and 1.2 × larger ginkgo, lying over each other along the whole twig.
+2. **Colour:** more coral and amber, a warmer burgundy, and shade that stays deep red instead of black.
+3. **Landscape:** larger leaves there (`1.48`), so it reads as thick as portrait.
+
+| Checklist item | Result |
+| :--- | :--- |
+| Build | Pass, precache 919.12 → 919.29 KiB, main bundle 909.94 kB (256.61 kB gzip) |
+| Leaves | 192 on the sweeping boughs (46/46/40/36/24), 22 on the corner sprigs |
+| Blur | Sweeping boughs 2.0–2.6 px, corner sprigs 5.8–6.3 px, nothing in between |
+| Canopy reach in a storm | At most 47.8 % portrait (limit 50 %), 23.8 % landscape (limit 24 %) |
+| Leaf hand-over (limit 1.0) | Noon 0.46 (maple, sweeping bough) and 0.88 (ginkgo, corner sprig); night 0.13 and 0.22. One leaf each. Phase 4F had at most 0.22: the larger leaf fills more of the measured square |
+| Falling leaves | 0 blinks and 0 vanished in 1629 leaves; every leaf lands sharp |
+| Share of leaves from branches | Portrait 76 % in wind, 73 % in calm air; landscape 53 % in wind |
+| Right-hand quarter in landscape (D9) | 12 % of landings (was 11 %) |
+| Fullest wind loss | The visible canopy never drops below 89 % of its leaves (portrait was 81 %) |
+| Draw calls (limit 115) | 113 / 113 in normal frames, unchanged. The 123 with all five airborne leaves drawn is carried over from Phase 4E, not remeasured |
+| Night balance, 22:00 | Koi average brightness 155 portrait / 141 landscape (of 255); everything else 38 / 31 |
+| Floating leaves | None inside a boulder in 2 windy minutes per orientation; overlaps between leaves are rare (0.1 % of pairs at most) and at most 0.05 units deep |
+| Rotation and dispose | 4 turns plus 3 other sizes: geometries and textures constant (35/46), 0/0 after dispose |
+| Console | No errors |
+| Not rerun | Koi against boulders, pellets, screen coverage, taps, HUD and start-up time: none of their code changed |
+
+**Still different from the reference:** its foliage opens up more toward the tips and shows its main bough, while ours is a more even carpet of leaves, most clearly in the upper-left portrait maple. In portrait the bottom ginkgo spray is smaller than in the reference.
+
+**To watch on a phone:** the leaves cover roughly three times the area they did in Phase 4F in portrait, and four times in landscape (counting overlaps). Draw calls do not show this cost, and headless Chromium cannot measure it. If a phone struggles, lower `leafCountTarget` first.
+
+Differences from the spec are listed at the top of the Phase 4G section in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+### D26 — Approve Phase 4G for the User's phone test and a pull request?
+Merging puts the app live at once, so the merge itself still waits for the User's phone test (D15/D21).
+- **Recommendation:** approve, and judge density and frame rate together on the phone.
+- **Director decision:** _pending_
 
 ---
 

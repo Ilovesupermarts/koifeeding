@@ -182,6 +182,8 @@ const BOUGH_NODES = 13;
 const TWIG_NODES = 6;
 /** Where the stem meets the twig: painted stem end, in leaf planes from the leaf's centre. */
 const STEM_END = 0.44;
+/** From the leaf's centre to its outermost painted tip, in leaf planes. */
+const BLADE_HALF = 0.42;
 /** Places tried for each leaf when the canopy is laid out. */
 const LEAF_PLACE_TRIES = 24;
 /**
@@ -936,7 +938,7 @@ export class OverhangingBranches {
     const rng = createRng(3307);
     const between = (a: number, b: number): number => a + (b - a) * rng();
     // Leaves hang about this far past the wood they grow on.
-    const leafLength = LEAF_PLANE_SIZE * CFG.momijiScaleMax * this.leafScale() * 0.8;
+    const leafLength = LEAF_PLANE_SIZE * CFG.momijiScaleMax * this.leafScale() * (STEM_END + BLADE_HALF);
     const lengthOf = (spec: BoughSpec): number =>
       leafLength * (spec.foreground ? CFG.foregroundLeafScale : 1);
     for (const leaf of this.leaves) {
@@ -1087,7 +1089,7 @@ export class OverhangingBranches {
         const z = a.z + b.z + Math.sin(heading) * blade * STEM_END;
         const edge = this.leftEdge(a.y + b.y, z);
         // Off-screen leaves are wasted, leaves past the reach would cover the open water.
-        let score = -3 * Math.max(x + blade * 0.42 - edge - this.boughReach(spec, edge), 0);
+        let score = -3 * Math.max(x + blade * BLADE_HALF - edge - this.boughReach(spec, edge), 0);
         const y = a.y + b.y;
         const view = pondViewScaleAtY(this.bounds, y);
         const seenX = x / view;
