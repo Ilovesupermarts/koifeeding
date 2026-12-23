@@ -8,6 +8,8 @@ import { POND_CONFIG } from '../config/pondConfig';
 import { BubbleSystem } from '../effects/BubbleSystem';
 import { DebrisPuffSystem } from '../effects/DebrisPuffSystem';
 import { ShorelineBoulders } from '../pond/ShorelineBoulders';
+import { PondFauna } from '../fauna/PondFauna';
+import type { PondFaunaEvents } from '../fauna/faunaWorld';
 import { PondFoliage, type PondFoliageEvents } from '../foliage/PondFoliage';
 import { PelletSystem } from '../food/PelletSystem';
 import { JapaneseFountain } from '../fountain/JapaneseFountain';
@@ -115,6 +117,7 @@ export class PondEngine {
   private readonly waterSurface: WaterSurface;
   private readonly pellets: PelletSystem;
   private readonly foliage: PondFoliage;
+  private readonly fauna: PondFauna;
   private readonly fountain: JapaneseFountain;
   private readonly bubbles: BubbleSystem;
   private readonly weatherEffects: WeatherEffects;
@@ -389,6 +392,16 @@ export class PondEngine {
       this.pondBed.current,
       this.foliageEvents,
     );
+    this.fauna = new PondFauna(
+      this.bounds,
+      this.habitat,
+      this.foliage,
+      this.pondBed.shared,
+      this.shorelineBoulders,
+      this.pondBed.plants.koiSphereSlots,
+      this.faunaEvents,
+    );
+    this.koiSystem.companions = this.fauna.swimmers;
     this.pellets = new PelletSystem(this.targetAtmosphere);
     this.bubbles = new BubbleSystem();
     this.weatherEffects = new WeatherEffects(
@@ -451,6 +464,7 @@ export class PondEngine {
     this.underwaterScene.add(this.foliage.shadowGroup);
     this.underwaterScene.add(this.koiSystem.group);
     this.underwaterScene.add(this.debrisPuffs.mesh);
+    this.underwaterScene.add(this.fauna.underwaterGroup);
 
     // Compose Surface Scene (Pass 2)
     this.surfaceScene.add(this.waterSurface.mesh);
@@ -461,6 +475,7 @@ export class PondEngine {
     this.surfaceScene.add(this.pellets.mesh);
     this.surfaceScene.add(this.bubbles.mesh);
     this.surfaceScene.add(this.weatherEffects.group);
+    this.surfaceScene.add(this.fauna.surfaceGroup);
 
     // Post-processing pipeline: linear HDR render -> selective diamond-glitter & lamp-glow bloom -> ACES Filmic sRGB output.
     const composerTarget = new THREE.WebGLRenderTarget(rtWidth, rtHeight, {
@@ -673,6 +688,7 @@ export class PondEngine {
     this.pellets.dispose();
     this.foliage.dispose();
     this.fountain.dispose();
+    this.fauna.dispose();
     this.bubbles.dispose();
     this.weatherEffects.dispose();
     this.audio.dispose();
@@ -1191,6 +1207,7 @@ export class PondEngine {
       this.pellets.applyMood(atm);
       this.pellets.setWind(atm.windStrength, atm.windDirX, atm.windDirZ);
       this.weatherEffects.applyAtmosphere(atm, 1);
+      this.fauna.applyMood(atm);
     }
 
     if (this.underwaterScene.background instanceof THREE.Color) {
@@ -1241,6 +1258,9 @@ export class PondEngine {
       sub.color.copy(this.tmpColor);
       sub.intensity = targetSubIntensity * shimmer;
     }
+
+    // Bell crickets sing in the garden on dry, still autumn nights.
+    this.audio.setNight(atm.nightFactor, atm.rainStrength, atm.windStrength);
 
     // Keep rain & breeze Web Audio layers smoothly synchronized with the visual transition.
     if (
@@ -1316,6 +1336,7 @@ export class PondEngine {
     this.foliage.setLightningFlash(flash);
     this.pondBed.current.update(dt, this.bounds, this.foliage.restingLeafCount);
     this.foliage.update(dt, this.elapsedTime, this.bounds, koiPositions, fountainState);
+    this.fauna.update(dt, this.elapsedTime, this.bounds, fountainState);
     this.bubbles.update(dt);
     this.ripples.update(this.renderer, dt);
     this.debrisPuffs.update(dt, this.pondBed.current);
@@ -1388,6 +1409,24 @@ export class PondEngine {
     onSilt: (wx, wy, wz, strength) => this.debrisPuffs.spawn('silt', wx, wy, wz, strength),
   };
 
+  private readonly faunaEvents: PondFaunaEvents = {
+    onSplash: (wx, wz, splash, wave, isAmbient) => {
+      this.injectWorldSplash(wx, wz, splash.size, splash.strength, {
+        isAmbient,
+        durationScale: splash.durationScale,
+      });
+      if (wave > 0) this.pellets.addSurfaceWave(wx, wz, wave, this.waveSpeed);
+    },
+    onBubbles: (wx, wz, intensity) => this.bubbles.spawnSplashMicro(wx, wz, intensity),
+    onPlop: (wx, wz, intensity) => {
+      this.foliage.applyTapImpulse(wx, wz, 0.3 * intensity);
+      this.audio.playPlop(this.audioPanAt(wx, wz), intensity);
+    },
+    onFrogCall: (wx, wz, voice, croaks) =>
+      this.audio.playFrogCall(this.audioPanAt(wx, wz), voice, croaks),
+    onSilt: (wx, wy, wz, strength) => this.debrisPuffs.spawn('silt', wx, wy, wz, strength),
+  };
+
   private readonly onPelletSplash = (splash: {
     x: number;
     z: number;
@@ -1425,6 +1464,7 @@ export class PondEngine {
         this.bubbles.spawnSplashMicro(splash.x, splash.z, energy);
       }
       this.audio.playPelletSplash(pan, 0.72 + energy * 0.52);
+      this.fauna.startle(splash.x, splash.z, 0.45 + energy * 0.35);
     }
   };
 
@@ -1436,6 +1476,7 @@ export class PondEngine {
   private readonly onForageNibble = (e: ForageNibbleEvent): void => {
     if (e.kind === 'plant') this.pondBed.plants.addNibble(e.x, e.y, e.z, e.strength);
     this.debrisPuffs.spawn(e.kind, e.x, e.y, e.z, e.strength);
+    this.fauna.onForageNibble(e);
   };
 
   private readonly onKoiRipple = (wx: number, wz: number, radius: number, strength: number): void => {
@@ -1450,6 +1491,7 @@ export class PondEngine {
 
   private readonly onKoiGulp = (gulp: { x: number; z: number; intensity: number }): void => {
     this.bubbles.spawnGulpBurst(gulp.x, gulp.z, gulp.intensity);
+    this.fauna.onKoiGulp(gulp.x, gulp.z);
     this.foliage.applyTapImpulse(gulp.x, gulp.z);
     this.pellets.addSurfaceWave(gulp.x, gulp.z, 0.68 * gulp.intensity, this.waveSpeed);
     const pan = this.audioPanAt(gulp.x, gulp.z);

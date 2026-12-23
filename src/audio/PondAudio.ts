@@ -1,4 +1,5 @@
 import { POND_CONFIG } from '../config/pondConfig';
+import { croakEvery } from '../fauna/faunaWorld';
 
 /**
  * Pure procedural Web Audio API soundscape for the Japanese koi pond.
@@ -8,6 +9,7 @@ import { POND_CONFIG } from '../config/pondConfig';
  * - Whisper-soft filtered ambient garden water hush
  * - Delicate water-droplet "plips" when tossed pellets strike the surface
  * - Warm muffled surface "gulp / bloop" resonance when a koi eats a pellet
+ * - Frogs calling and plopping into the water, bell crickets on dry nights
  */
 const THUNDER_NOISE_SECONDS = 12;
 const THUNDER_ENVELOPE_POINTS = 512;
@@ -21,6 +23,9 @@ export class PondAudio {
   private rainHighFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
+  /** Bell crickets (built when the first dry night comes) and how loudly they sing now (0..1). */
+  private cricketGain: GainNode | null = null;
+  private cricketLevel = 0;
   private rainStrength = 0;
   private windStrength = 0.16;
   private ambientStarted = false;
@@ -128,6 +133,22 @@ export class PondAudio {
     if (this.windFilter) {
       this.windFilter.frequency.setTargetAtTime(260 + w * 420, now, tc * 1.15);
     }
+  }
+
+  /** How much the night invites the bell crickets to sing: dark, dry and still. Call every frame. */
+  public setNight(night: number, rain: number, wind: number): void {
+    const level =
+      Math.max(0, (night - 0.45) / 0.55) *
+      Math.max(0, 1 - rain * 6) *
+      Math.max(0, Math.min(1, (0.75 - wind) / 0.35));
+    if (level > 0 && !this.cricketGain) this.startCrickets();
+    if (!this.ctx || !this.cricketGain || Math.abs(level - this.cricketLevel) < 0.01) return;
+    this.cricketLevel = level;
+    this.cricketGain.gain.setTargetAtTime(
+      level * POND_CONFIG.fauna.cricketVolume,
+      this.ctx.currentTime,
+      1.5,
+    );
   }
 
   /** Cancels any queued delayed thunder rumbles when switching away from a thunderstorm. */
@@ -311,6 +332,88 @@ export class PondAudio {
     noiseSrc.start(now);
   }
 
+  /** A frog or terrapin drops into the pond: a soft, deep "plop" with a little water in it. */
+  public playPlop(panX = 0, intensity = 1): void {
+    if (this.muted || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    const base = (250 + Math.random() * 60) / Math.max(0.7, intensity);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(base * 1.25, now);
+    osc.frequency.exponentialRampToValueAtTime(base * 0.62, now + 0.045);
+    osc.frequency.exponentialRampToValueAtTime(base * 2.1, now + 0.13);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(0.085 * intensity, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
+    this.connectWithPan(osc, gain, panX);
+    osc.start(now);
+    osc.stop(now + 0.18);
+
+    const variants = this.ensureGulpNoise();
+    const spray = this.ctx.createBufferSource();
+    spray.buffer = variants[Math.floor(Math.random() * variants.length)];
+    const band = this.ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = 900 + Math.random() * 500;
+    band.Q.value = 0.9;
+    const sprayGain = this.ctx.createGain();
+    sprayGain.gain.setValueAtTime(0.03 * intensity, now);
+    sprayGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
+    spray.connect(band);
+    this.connectWithPan(band, sprayGain, panX);
+    spray.start(now);
+  }
+
+  /** A pond frog calls: a few short rolling croaks. `voice` (0..1) is the frog's own pitch. */
+  public playFrogCall(panX: number, voice: number, croaks: number): void {
+    if (this.muted || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
+    const { ctx } = this;
+    const now = ctx.currentTime;
+    const length = 0.13;
+    const every = croakEvery(voice);
+
+    // A buzzing throat, coloured by the mouth and the swollen vocal sacs.
+    const throat = ctx.createOscillator();
+    throat.type = 'sawtooth';
+    const envelope = ctx.createGain();
+    envelope.gain.setValueAtTime(0, now);
+    for (let i = 0; i < croaks; i++) {
+      const at = now + i * every;
+      const swell = 0.7 + 0.3 * Math.sin(((i + 0.7) / croaks) * Math.PI);
+      throat.frequency.setValueAtTime(74 + voice * 26, at);
+      throat.frequency.linearRampToValueAtTime(92 + voice * 32, at + length * 0.6);
+      envelope.gain.setValueAtTime(0, at);
+      envelope.gain.linearRampToValueAtTime(swell, at + 0.02);
+      envelope.gain.linearRampToValueAtTime(swell * 0.7, at + length * 0.7);
+      envelope.gain.linearRampToValueAtTime(0, at + length);
+    }
+    throat.connect(envelope);
+    const out = ctx.createGain();
+    out.gain.value = 0.05;
+    for (const [frequency, q, level] of [
+      [640 + voice * 160, 5, 1],
+      [1450 + voice * 350, 7, 0.55],
+    ]) {
+      const band = ctx.createBiquadFilter();
+      band.type = 'bandpass';
+      band.frequency.value = frequency;
+      band.Q.value = q;
+      const share = ctx.createGain();
+      share.gain.value = level;
+      envelope.connect(band);
+      band.connect(share);
+      share.connect(out);
+    }
+    const soft = ctx.createBiquadFilter();
+    soft.type = 'lowpass';
+    soft.frequency.value = 2600;
+    out.connect(soft);
+    this.connectWithPan(soft, ctx.createGain(), panX);
+    throat.start(now);
+    throat.stop(now + croaks * every + 0.1);
+  }
+
   public dispose(): void {
     for (const id of this.thunderTimers) {
       window.clearTimeout(id);
@@ -322,6 +425,55 @@ export class PondAudio {
     }
     this.thunderNoise = null;
     this.gulpNoise = [];
+  }
+
+  /**
+   * Suzumushi: clear ringing trills, one insect near, one further off. Each is a short loop of a
+   * high pure tone whose loudness shivers, with irregular rests, so it never beats time.
+   */
+  private startCrickets(): void {
+    if (!this.ctx || !this.masterGain || !this.ambientStarted) return;
+    const { ctx } = this;
+    this.cricketGain = ctx.createGain();
+    this.cricketGain.gain.value = 0;
+    this.cricketGain.connect(this.masterGain);
+    this.cricketLevel = 0;
+    for (const [pitch, shiver, seconds, level, pan] of [
+      [4050, 26, 11, 1, -0.62],
+      [3780, 23, 13.7, 0.5, 0.35],
+    ]) {
+      const { sampleRate } = ctx;
+      const buffer = ctx.createBuffer(1, Math.floor(sampleRate * seconds), sampleRate);
+      const data = buffer.getChannelData(0);
+      let at = 0.4;
+      while (at < seconds - 2) {
+        const length = 0.9 + Math.random() * 0.8;
+        const from = Math.floor(at * sampleRate);
+        const count = Math.min(Math.floor(length * sampleRate), data.length - from);
+        for (let i = 0; i < count; i++) {
+          const t = i / sampleRate;
+          const s = i / count;
+          const swell = Math.sin(Math.PI * Math.min(1, s * 1.35)) ** 0.8 * (1 - s * 0.35);
+          const beat = 0.42 + 0.58 * Math.max(0, Math.sin(t * shiver * Math.PI * 2)) ** 2;
+          const ring = Math.sin(t * pitch * Math.PI * 2) + 0.18 * Math.sin(t * pitch * 2.01 * Math.PI * 2);
+          data[from + i] = ring * Math.max(0, swell) * beat;
+        }
+        at += length + (Math.random() < 0.3 ? 1.6 + Math.random() * 1.8 : 0.35 + Math.random() * 0.5);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+      src.loop = true;
+      const gain = ctx.createGain();
+      gain.gain.value = level;
+      src.connect(gain);
+      const panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+      if (panner) {
+        panner.pan.value = pan;
+        gain.connect(panner);
+        panner.connect(this.cricketGain);
+      } else gain.connect(this.cricketGain);
+      src.start(0, Math.random() * seconds);
+    }
   }
 
   /** Very gentle looping pink-noise garden water hush, fountain trickle, rain & breeze layers. */

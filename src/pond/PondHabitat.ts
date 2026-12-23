@@ -154,6 +154,15 @@ export class PondHabitat {
     p.z = z;
   }
 
+  /** Distance at (x, y, z) to the nearest shoreline boulder's outline (negative: inside it). */
+  public shorelineGap(x: number, y: number, z: number): number {
+    let gap = Infinity;
+    for (const inst of this.shoreline) {
+      gap = Math.min(gap, Math.hypot(x - inst.rock.x, z - inst.rock.z) - PondHabitat.radiusAt(inst, y));
+    }
+    return gap;
+  }
+
   /** Slides a point under water sideways out of any shoreline boulder, `clearance` from its flank. */
   public pushOutOfShoreline(p: THREE.Vector3, clearance: number): void {
     let last: RockInstance | null = null;

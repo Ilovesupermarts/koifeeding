@@ -147,6 +147,8 @@ interface KoiAgent {
  */
 export class KoiSystem {
   public readonly group = new THREE.Group();
+  /** Other large swimmers (`PondFauna.swimmers`: xyz, radius 0 while on land) koi make room for. */
+  public companions: readonly THREE.Vector4[] = [];
   private readonly sharedGeometry: THREE.BufferGeometry;
   private readonly sharedShadowGeometry: THREE.BufferGeometry;
   private readonly sharedScaleNormalMap: THREE.CanvasTexture;
@@ -787,6 +789,21 @@ export class KoiSystem {
           cohZ += Math.cos(other.heading);
           neighbors++;
         }
+      }
+
+      // Swimming terrapins: a gentle berth, sideways and in depth.
+      for (const other of this.companions) {
+        if (other.w <= 0) continue;
+        const dx = shoulder.x - other.x;
+        const dz = shoulder.z - other.z;
+        const dist = Math.hypot(dx, dz);
+        const dy = shoulder.y - other.y;
+        const reach = other.w + POND_CONFIG.koi.companionRoom;
+        if (dist < 1e-3 || dist > reach || Math.abs(dy) > 0.6) continue;
+        const near = (1 - dist / reach) * (1 - Math.abs(dy) / 0.6);
+        sepX += (dx / dist) * near * 1.4;
+        sepZ += (dz / dist) * near * 1.4;
+        if (!isEating && !holdsStation) vertNudge += (dy > 0 ? 0.4 : -0.5) * near;
       }
 
       if (neighbors > 0 && koi.state === 'cruise') {
