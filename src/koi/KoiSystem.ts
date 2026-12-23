@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DEFAULT_KOI_ROSTER, POND_CONFIG } from '../config/pondConfig';
-import type { PondHabitat } from '../pond/PondHabitat';
+import { PondHabitat } from '../pond/PondHabitat';
 import type {
   ForageNibbleEvent,
   ForageSpot,
@@ -13,6 +13,7 @@ import type {
   PondBounds,
   ShelterSpot,
 } from '../types/pond';
+import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
 import {
   createKoiGeometry,
   createKoiShadowGeometry,
@@ -300,8 +301,10 @@ export class KoiSystem {
 
       const snout = koi.baseSpine[0];
       const shoulder = koi.baseSpine[3];
-      const marginX = Math.max(1.05, bounds.halfWidth * 0.80);
-      const marginZ = Math.max(1.45, bounds.halfHeight * 0.80);
+      // Steering margins inside the visible trapezoid (PondHabitat.buildSpots() uses the same).
+      const minZ = Math.min(-1.45, bounds.topZ * 0.80);
+      const maxZ = Math.max(1.45, bounds.bottomZ * 0.80);
+      const marginX = Math.max(1.05, pondHalfWidthAtZ(bounds, snout.z) * 0.80);
       if (koi.restCooldown > 0) koi.restCooldown = Math.max(0, koi.restCooldown - dt);
       if (koi.forageCooldown > 0) koi.forageCooldown = Math.max(0, koi.forageCooldown - dt);
 
@@ -382,7 +385,7 @@ export class KoiSystem {
       // Rest ends when its time is up, near the pond edge, or in the fountain's disturbed water.
       if (koi.state === 'rest') {
         koi.restTimer -= dt;
-        const nearEdge = Math.abs(snout.x) > marginX || Math.abs(snout.z) > marginZ;
+        const nearEdge = Math.abs(snout.x) > marginX || snout.z < minZ || snout.z > maxZ;
         const inFountain =
           fountain !== undefined &&
           (koi.fountainStartleTimer > 0 ||
@@ -674,7 +677,7 @@ export class KoiSystem {
           koi.restCooldown <= 0 &&
           koi.fountainStartleTimer <= 0 &&
           koi.fountainInspectTimer <= 0
-            ? this.canStartRest(koi, snout, marginX, marginZ, dt, fountain)
+            ? this.canStartRest(koi, snout, marginX, minZ, maxZ, dt, fountain)
             : 'none';
         if (settle !== 'none') {
           // Often a koi goes to hide beside a stone or among the weeds rather than hover in the
@@ -915,7 +918,11 @@ export class KoiSystem {
           const rock = inst.rock;
           if (rock.id === ignoreRockId || rock.kind === 'cobble') continue;
           if (rock.topY < snout.y - 0.18) continue;
-          const clear = rock.radius + cfg.rockClearance * koi.scale;
+          // Boulders standing out of the water: a feeding koi may nose right up to the rim.
+          const emergent = rock.kind === 'shoreline';
+          const clear =
+            PondHabitat.radiusAt(inst, snout.y) +
+            cfg.rockClearance * koi.scale * (emergent && isRushing ? 0.3 : 1);
           for (let k = 0; k < 2; k++) {
             const px = k === 0 ? snout.x : aheadX;
             const pz = k === 0 ? snout.z : aheadZ;
@@ -931,7 +938,7 @@ export class KoiSystem {
             desiredDirX += (nx + -nz * side * 0.8) * push;
             desiredDirZ += (nz + nx * side * 0.8) * push;
             // A stone only a little higher than the koi: lift over it instead.
-            if (rock.topY - snout.y < 0.35) vertNudge += 0.7 * (1 - d / clear);
+            if (!emergent && rock.topY - snout.y < 0.35) vertNudge += 0.7 * (1 - d / clear);
             fountainAgilityBoost = Math.max(fountainAgilityBoost, 1.35);
           }
         }
@@ -941,8 +948,8 @@ export class KoiSystem {
         const overflow = (Math.abs(snout.x) - marginX) * 1.75;
         desiredDirX -= Math.sign(snout.x) * (1.1 + overflow);
       }
-      if (!holdsStation && Math.abs(snout.z) > marginZ) {
-        const overflow = (Math.abs(snout.z) - marginZ) * 1.75;
+      if (!holdsStation && (snout.z < minZ || snout.z > maxZ)) {
+        const overflow = (snout.z < minZ ? minZ - snout.z : snout.z - maxZ) * 1.75;
         desiredDirZ -= Math.sign(snout.z) * (1.1 + overflow);
       }
 
@@ -1050,10 +1057,10 @@ export class KoiSystem {
         }
       }
 
-      const hardX = bounds.halfWidth + 1.5;
-      const hardZ = bounds.halfHeight + 1.5;
+      snout.z = THREE.MathUtils.clamp(snout.z, bounds.topZ - 1.5, bounds.bottomZ + 1.5);
+      const hardX = pondHalfWidthAtZ(bounds, snout.z) + 1.5;
       snout.x = THREE.MathUtils.clamp(snout.x, -hardX, hardX);
-      snout.z = THREE.MathUtils.clamp(snout.z, -hardZ, hardZ);
+      habitat?.pushOutOfShoreline(snout, cfg.boulderClearanceSnout * koi.scale);
 
       this.solveFlexibleSpineChain(koi, dt, isRushing);
 
@@ -1162,6 +1169,12 @@ export class KoiSystem {
       );
       this.nightFactor = THREE.MathUtils.lerp(this.nightFactor, atm.nightFactor, lerpFactor);
     }
+    // Crisp dark shadows under a bright sun, fading with cloud and nightfall.
+    const shadowStrength = atm
+      ? THREE.MathUtils.clamp(atm.directLightStrength, 0.15, 1) *
+        (1 - atm.cloudCover * 0.55) *
+        (1 - atm.nightFactor * 0.65)
+      : 1;
 
     for (const koi of this.agents) {
       const u = koi.material.uniforms;
@@ -1189,7 +1202,13 @@ export class KoiSystem {
         (u.uUnderwaterLightColor.value as THREE.Color).lerp(underColor, lerpFactor);
       }
 
-      (koi.shadowMaterial.uniforms.uSunOffset.value as THREE.Vector2).lerp(
+      const shadow = koi.shadowMaterial.uniforms;
+      shadow.uShadowStrength.value = THREE.MathUtils.lerp(
+        shadow.uShadowStrength.value as number,
+        shadowStrength,
+        lerpFactor,
+      );
+      (shadow.uSunOffset.value as THREE.Vector2).lerp(
         this.sunOffset,
         lerpFactor,
       );
@@ -1302,6 +1321,7 @@ export class KoiSystem {
         const clear = (i <= 2 ? POND_CONFIG.koi.floorClearanceSnout + 0.03 : POND_CONFIG.koi.floorClearanceBody) * koi.scale;
         const minY = this.habitat.floorHeightAt(curr.x, curr.z) + clear;
         if (curr.y < minY) curr.y = minY;
+        this.habitat.pushOutOfShoreline(curr, POND_CONFIG.koi.boulderClearanceBody * koi.scale);
       }
     }
   }
@@ -1338,6 +1358,7 @@ export class KoiSystem {
       if (this.habitat && i >= 6) {
         const minY = this.habitat.floorHeightAt(render[i].x, render[i].z) + 0.04;
         if (render[i].y < minY) render[i].y = minY;
+        this.habitat.pushOutOfShoreline(render[i], 0.04);
       }
     }
   }
@@ -1352,13 +1373,16 @@ export class KoiSystem {
     koi: KoiAgent,
     snout: THREE.Vector3,
     marginX: number,
-    marginZ: number,
+    minZ: number,
+    maxZ: number,
     dt: number,
     fountain?: Readonly<FountainDisturbance>,
   ): 'none' | 'open' | 'shelterOnly' {
     const rc = POND_CONFIG.koi.rest;
     const interior =
-      Math.abs(snout.x) <= marginX * rc.interiorFraction && Math.abs(snout.z) <= marginZ * rc.interiorFraction;
+      Math.abs(snout.x) <= marginX * rc.interiorFraction &&
+      snout.z >= minZ * rc.interiorFraction &&
+      snout.z <= maxZ * rc.interiorFraction;
     if (!interior && !this.habitat) return 'none';
     if (
       fountain &&
@@ -1554,8 +1578,11 @@ export class KoiSystem {
 
     const angle = (id / POND_CONFIG.koi.maxCount) * Math.PI * 2 + 0.45;
     const radiusFrac = 0.22 + ((id * 53) % 100) / 100 * 0.48;
-    const startX = Math.cos(angle) * bounds.halfWidth * radiusFrac;
-    const startZ = Math.sin(angle) * bounds.halfHeight * radiusFrac;
+    const { x: startX, z: startZ } = pondXZFromNorm(
+      bounds,
+      Math.cos(angle) * radiusFrac,
+      Math.sin(angle) * radiusFrac,
+    );
     const heading = angle + Math.PI * 0.55;
 
     const baseSpine: THREE.Vector3[] = [];
@@ -1675,9 +1702,10 @@ export class KoiSystem {
   }
 
   private updateSunShadowOffset(mood: MoodPreset, lerpFactor = 1): void {
+    const [slantX, slantZ] = POND_CONFIG.koi.shadowSlant;
     const [sx, sy, sz] = mood.sunDirection;
     const invY = 1 / Math.max(Math.abs(sy), 0.25);
-    this.sunOffset.x = THREE.MathUtils.lerp(this.sunOffset.x, -sx * invY, lerpFactor);
-    this.sunOffset.y = THREE.MathUtils.lerp(this.sunOffset.y, -sz * invY, lerpFactor);
+    this.sunOffset.x = THREE.MathUtils.lerp(this.sunOffset.x, -sx * invY + slantX, lerpFactor);
+    this.sunOffset.y = THREE.MathUtils.lerp(this.sunOffset.y, -sz * invY + slantZ, lerpFactor);
   }
 }

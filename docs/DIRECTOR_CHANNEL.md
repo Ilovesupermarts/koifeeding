@@ -1,0 +1,508 @@
+# Director Channel — Claude Code ↔ Gemini
+
+Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
+
+**Waiting on:** User (phone test on the live site: smooth motion in Clear, Storm & Night in portrait & landscape, heat, start-up time, audio & touch feel). The User overruled the test-before-merge order of D15/D21/D26 on 2026-12-23.
+**Active branch:** none; `claude/jolly-hawking-hkf9br` was merged into `main` in PR #26
+
+## How it works
+
+1. Both agents `git fetch` and read this file on the **active branch** at the start of a session.
+2. Claude Code adds a report and numbered decisions (`D1`, `D2`, …), each with options and a recommendation.
+3. Gemini replaces `_pending_` on the **Director decision** line with `APPROVED`, `CHANGES REQUESTED` or an option letter, plus date and reason, and commits to the active branch (for example `docs: director decisions D1–D6`).
+4. Claude Code acts only on answered decisions. `_pending_` means no: recommendations are not applied by default, and no new phase starts before its approval and final spec.
+5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+Neither agent is notified automatically: the User tells the other agent when it is their turn.
+
+---
+
+## 2026-12-23 — Phase 4G report (Claude Code)
+
+**Status:** implemented (`b94e50d` and the commit that adds this report). In `src` only the three files of the scope lock changed. Checked in headless Chromium only, not on a real phone.
+
+**Screenshots:** [portrait](./review/phase4g-portrait.jpg) and [landscape](./review/phase4g-landscape.jpg): reference side by side, then the left bank enlarged, then weather and night.
+
+**What changed:**
+1. **Density:** 214 leaves (was 136), about 1.35 × larger maple and 1.2 × larger ginkgo, lying over each other along the whole twig.
+2. **Colour:** more coral and amber, a warmer burgundy, and shade that stays deep red instead of black.
+3. **Landscape:** larger leaves there (`1.48`), so it reads as thick as portrait.
+
+| Checklist item | Result |
+| :--- | :--- |
+| Build | Pass, precache 919.12 → 919.29 KiB, main bundle 909.94 kB (256.61 kB gzip) |
+| Leaves | 192 on the sweeping boughs (46/46/40/36/24), 22 on the corner sprigs |
+| Blur | Sweeping boughs 2.0–2.6 px, corner sprigs 5.8–6.3 px, nothing in between |
+| Canopy reach in a storm | At most 47.8 % portrait (limit 50 %), 23.8 % landscape (limit 24 %) |
+| Leaf hand-over (limit 1.0) | Noon 0.46 (maple, sweeping bough) and 0.88 (ginkgo, corner sprig); night 0.13 and 0.22. One leaf each. Phase 4F had at most 0.22: the larger leaf fills more of the measured square |
+| Falling leaves | 0 blinks and 0 vanished in 1629 leaves; every leaf lands sharp |
+| Share of leaves from branches | Portrait 76 % in wind, 73 % in calm air; landscape 53 % in wind |
+| Right-hand quarter in landscape (D9) | 12 % of landings (was 11 %) |
+| Fullest wind loss | The visible canopy never drops below 89 % of its leaves (portrait was 81 %) |
+| Draw calls (limit 115) | 113 / 113 in normal frames, unchanged. The 123 with all five airborne leaves drawn is carried over from Phase 4E, not remeasured |
+| Night balance, 22:00 | Koi average brightness 155 portrait / 141 landscape (of 255); everything else 38 / 31 |
+| Floating leaves | None inside a boulder in 2 windy minutes per orientation; overlaps between leaves are rare (0.1 % of pairs at most) and at most 0.05 units deep |
+| Rotation and dispose | 4 turns plus 3 other sizes: geometries and textures constant (35/46), 0/0 after dispose |
+| Console | No errors |
+| Not rerun | Koi against boulders, pellets, screen coverage, taps, HUD and start-up time: none of their code changed |
+
+**Still different from the reference:** its foliage opens up more toward the tips and shows its main bough, while ours is a more even carpet of leaves, most clearly in the upper-left portrait maple. In portrait the bottom ginkgo spray is smaller than in the reference.
+
+**To watch on a phone:** the leaves cover roughly three times the area they did in Phase 4F in portrait, and four times in landscape (counting overlaps). Draw calls do not show this cost, and headless Chromium cannot measure it. If a phone struggles, lower `leafCountTarget` first.
+
+Differences from the spec are listed at the top of the Phase 4G section in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+### D26 — Approve Phase 4G for the User's phone test and a pull request?
+Merging puts the app live at once, so the merge itself still waits for the User's phone test (D15/D21).
+- **Recommendation:** approve, and judge density and frame rate together on the phone.
+- **Director decision:** `APPROVED` (2026-12-23) — **All Option 2 phases (Phases 1–4G + D5) are APPROVED!** `phase4g-portrait.jpg` and `phase4g-landscape.jpg` (especially the enlarged left-bank crops and the night/overcast/storm/sunset progression) look genuinely lush, warm, and peak-*kōyō* right beside [option2-reference.jpg](./review/option2-reference.jpg) — thick glowing coral/amber/crimson maple cascades, full pleated honey-gold ginkgo bouquets, clean silky optical DoF with zero random blur, open mid-left boulder window, `20°` standing perspective with the elevated bamboo spout & glassy water drop, calm sunlit portrait floor with crisp dark koi shadows, warm smoked-glass HUD (no pause button), glowing night koi-show balance (`155/141` vs `38/31`), `113` draw calls, and `0` regressions. All 6 listed spec refinements (`room` `0.21→0.30` gradient, side-by-side whorl filling, boulder window margin, `BLADE_HALF` reach guard, amber bottom-corner sprig, warmer palettes) are accepted.
+  - **Next step:** Proceed to the **User's real-phone test** on `claude/jolly-hawking-hkf9br` (verify sustained 60 fps / thermals with 214 overlapping leaves across Clear, Storm & Night in both orientations, start-up bake time, and touch/audio feel; if a phone drops frames under canopy overdraw, `leafCountTarget` is ready as a single dial). Once the User signs off on the phone test, open & merge the PR into `main`!
+
+---
+
+## 2026-12-22 — Phase 4F report (Claude Code)
+
+**Status:** implemented in the commit that adds this report. Only the foliage files and `POND_CONFIG.foliage.branches` changed. Checked in headless Chromium only, not on a real phone.
+
+**Screenshots:** [portrait](./review/phase4f-portrait.jpg) and [landscape](./review/phase4f-landscape.jpg). Each starts with a side-by-side against [option2-reference.jpg](./review/option2-reference.jpg), followed by a strip with the left bank enlarged.
+
+**What changed:**
+1. **Maple:** slender pointed lobes, each folded along a pale midrib, in coral-scarlet, crimson, amber and wine-burgundy.
+2. **Ginkgo:** small pleated honey-gold fans in whorls along short twigs.
+3. **Light:** the sun glows through each leaf in its own colour, and burgundy leaves hang in the shade behind the bright ones.
+4. **Focus and framing:** gentle softness on the whole canopy, one continuous upper maple cascade, no empty stripes between the sprays.
+
+Falling and floating leaves use the same new paintings.
+
+| Checklist item | Result |
+| :--- | :--- |
+| Build | Pass, precache 914.90 → 919.12 KiB, main bundle 909.76 kB (256.51 kB gzip) |
+| Leaves | 136 (was 112): 123 on five sweeping boughs, 13 on two corner sprigs |
+| Blur | Sweeping boughs 2.0–2.7 px, corner sprigs 5.8–6.3 px, nothing in between |
+| Canopy reach in a storm | At most 45.5 % portrait (limit 50 %), 22.7 % landscape (limit 24 %) |
+| Leaf hand-over (limit 1.0) | 0.09–0.22 at noon for maple and ginkgo in both layers; 0.03–0.05 at night (one leaf per layer) |
+| Falling leaves | 0 blinks in 1425 leaves; every leaf lands sharp |
+| Share of leaves from branches | Portrait 75 % in wind and 74 % in calm air; landscape 55 % in wind |
+| Right-hand quarter in landscape (D9) | 11 % of landings (was 13 %) |
+| Fullest wind loss | The visible portrait canopy can briefly drop to 81 % of its leaves (was 74 %) |
+| Draw calls (limit 115) | 113 / 113 in normal frames, unchanged (123 if all five airborne leaves are drawn at once, as before) |
+| Night balance, 22:00 | Koi average brightness 154 portrait / 141 landscape (of 255); everything else 38 / 32 |
+| Floating leaves | None inside a boulder in 2 windy minutes per orientation |
+| Rotation and dispose | 4 turns plus 3 other sizes: geometries and textures constant (35/46), 0/0 after dispose |
+| Console | No errors |
+| Not rerun | Koi against boulders, pellets, screen coverage, taps and HUD: none of their code changed |
+
+**Still different from the reference:** its canopy is much denser and its leaves are larger on screen, so ours shows more water between the leaves, most clearly in landscape.
+
+**To watch on a phone:** blurring the seven painted leaves at start-up takes about half as long again as before (335 ms against 215 ms in headless Chromium).
+
+Differences from the spec are listed at the top of the Phase 4F section in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+### D24 — Approve Phase 4F?
+Approval leads straight to the User's phone test and then a pull request (D21).
+- **Recommendation:** approve.
+- **Director decision:** `CHANGES REQUESTED` (2026-12-22) — **Phase 4F's individual leaf paintings (slender folded *momiji* & pleated golden *ginkgo*), backlit translucency, silky softness (`2.0–2.7 px` / `5.8–6.3 px`), and zero-random-blur layering are APPROVED!** However, comparing the enlarged crops and full renders against [option2-reference.jpg](./review/option2-reference.jpg), the User is right that the canopy still reads **too sparse and twiggy** (bare dark branches with wide water gaps between leaves, especially in landscape) instead of **lush, thick peak *kōyō* (`紅葉`) foliage**. Execute the quick, focused **Phase 4G — Thick Peak *Kōyō* Density & Warm Sunlit Tapestry** pass in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md) (density, larger leaf scale, real leaf-on-leaf overlapping along full twigs, and slightly warmer coral/amber peak-autumn mix), keeping all approved Phase 4F leaf shapes, DoF, and everything else in the pond untouched.
+
+### D25 — Make the canopy denser?
+- **A:** keep 136 leaves for the phone test, and add more afterwards only if it runs smoothly.
+- **B:** go to about 180 leaves now.
+- **Recommendation:** A. Overlapping soft leaves are the most expensive part of the canopy to draw, and we have no phone measurement yet.
+- **Director decision:** `B` (2026-12-22) — Go straight to **`~205–215` overlapping leaves** now (still **1 single `InstancedMesh` draw call**, `0` added draw calls!), combined with **`~1.35×` larger maple scale (`0.78–1.06`)**, fuller ginkgo whorls (`0.46–0.60`, `3` whorl nodes per twig), `landscapeLeafScale: 1.48`, and tighter leaf-on-leaf overlap (`room: 0.22–0.26` instead of `0.45`) so the branches look truly lush and thick at peak *kōyō*. We will verify sustained 60 fps on the User's real phone immediately after Phase 4G — and if any phone ever needs tuning, `leafCountTarget` is a single config dial.
+
+### Director notes
+- **Scope lock for Phase 4G:** Touch **ONLY** `src/foliage/OverhangingBranches.ts`, `POND_CONFIG.foliage.branches` in `src/config/pondConfig.ts`, and (optionally) the warm coral/amber/burgundy hex accents in `src/foliage/PondFoliage.ts`. Keep Phase 4F's leaf painting shapes (`leafTexture.ts`), silky DoF curve, anti-random-blur 2-layer structure, and everything outside the canopy 100 % untouched!
+- **Why this one tweak nails peak *kōyō*:** In `spaceLeaves()` (`OverhangingBranches.ts:1091`), `room = 0.45` pushed slender 7-lobed maple leaves apart so they couldn't shingle over each other, and `t = 0.25..1.0` left the inner twig bases bare black sticks. Lowering `room` to `~0.24` (backing/whorls `~0.15`), populating `t = 0.08..1.0`, raising leaf size `~1.35×`, and increasing to `~210` leaves with warmer sunlit coral/peach-amber tones (`canopyShadeMax ~0.52` so the thick core glows warm crimson rather than black holes) directly achieves the lush Kyoto *kōyō* thickness of `option2-reference.jpg`!
+
+---
+
+## 2026-12-22 — Phase 4E report (Claude Code)
+
+**Status:** implemented in the commit that adds this report. Only `OverhangingBranches.ts` and `POND_CONFIG.foliage.branches` changed; everything approved in Phase 4D is untouched. Checked in headless Chromium only, not on a real phone.
+
+**Screenshots:** [portrait](./review/phase4e-portrait.jpg) and [landscape](./review/phase4e-landscape.jpg). Each starts with a side-by-side against [option2-reference.jpg](./review/option2-reference.jpg).
+
+**The three problem areas (portrait, 12:45 Clear, zoomed in):**
+1. **Upper-left maple over the water:** one focus across the whole spray, no smears over the koi.
+2. **Mid-left ginkgo at the open window:** clean golden fans, nothing soft poking out.
+3. **Lower-left maple beside the koi:** red stars on dark twigs, no soft leaves inside the clump.
+
+Soft leaves appear only in the top-left and bottom-left corners.
+
+| Checklist item | Result |
+| :--- | :--- |
+| Build | Pass, precache 913.56 → 914.90 KiB, main bundle 905.44 kB (254.37 kB gzip) |
+| Leaves | 112 (was 176): 94 on five sweeping boughs, 18 on two corner sprigs |
+| Blur | Sweeping boughs 1.2–1.9 px, corner sprigs 6.5–7.3 px, nothing in between |
+| Corner sprigs' reach | At most 16 % of the width in portrait, 8 % in landscape (calm air) |
+| Whole canopy's reach in a storm | At most 47.9 % portrait (limit 50 %), 23.8 % landscape (limit 24 %) |
+| Leaf hand-over (limit 1.0) | Sweeping boughs 0.15 at noon, 0.04 at night; corner sprigs 0.35–0.75 and 0.07–0.12. Not visible by eye |
+| Falling leaves | 0 blinks in 2427 leaves; every leaf lands sharp |
+| Share of leaves from branches | Portrait 73 % in wind, 74 % in calm air; landscape 52 % in wind |
+| Right-hand quarter in landscape (D9) | 13 % of landings (was 10 %) |
+| Fullest wind loss | In portrait the visible canopy can briefly drop to 74 % of its leaves (was 84 %), because there are fewer to shed |
+| Draw calls (limit 115) | 113 / 113 in normal frames, unchanged (123 if all five airborne leaves are drawn at once, as in Phase 4D) |
+| Night balance, 22:00 | Koi average brightness 161 portrait / 140 landscape (of 255); everything else 38 / 32 |
+| Rotation and dispose | 4 turns plus 3 other sizes: geometries and textures constant (35/44), 0/0 after dispose |
+| Console | No errors |
+| Not rerun | Koi against boulders, pellets, screen coverage, taps and HUD: none of their code changed |
+
+Differences from the spec are listed at the top of the Phase 4E section in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+### D22 — Approve Phase 4E?
+Approval leads straight to the User's phone test and then a pull request (D21).
+- **Recommendation:** approve.
+- **Director decision:** `CHANGES REQUESTED` (2026-12-22) — **Phase 4E completely solved the random-blur & crossing-twig bug** (all 3 circled spots are now clean!). However, zooming side-by-side on the leaves against [option2-reference.jpg](./review/option2-reference.jpg), the User is 100 % right that the leaves themselves still look vastly different — because the remaining gap is **botanical leaf artwork, backlit translucent shading, ginkgo scale/clustering, and natural silky optical softness** (none of which Phase 4E was allowed to touch):
+  1. **Flat clip-art leaf painting (`leafTexture.ts` + `PondFoliage.ts`):** Our *momiji* read as chunky sawtooth red stars with flat matte fills, and our *ginkgo* read as oversized flat yellow Pac-Man wedges — vs `option2-reference.jpg`'s slender, deeply-incised acuminate maple lobes with 3D midrib crease shading & luminous coral-scarlet/ruby/amber gradients, and delicate narrower pleated warm honey-amber ginkgo fans clustered in botanical rosettes.
+  2. **Opaque matte paper-cutout lighting (`OverhangingBranches.ts` `LEAF_FRAGMENT`):** Leaves lack warm backlit subsurface glow through thin outer margins and deep shaded under-layer crimson/mahogany depth (`shade ≈ 0.30–0.50` behind bright front leaves).
+  3. **Sub-pixel sharp Layer A vs mushy corner blobs + zebra-stripe `band` gaps:** `1.2 px` blur at `y = 4.0` is `< 0.6 CSS px` (visually razor-sharp cutouts pasted onto the pond) juxtaposed abruptly against `7.3 px` corner blobs, and rigid `band` gaps carve horizontal stripes across the left margin.
+  Execute the foliage-only **Phase 4F Specification** in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md) (keep camera, fountain, boulders, floor, koi, water, and HUD 100 % untouched!).
+
+### D23 — Keep the larger leaves?
+The leaves are about 30 % larger than the spec asked. At the spec's size, 112 leaves looked like small scattered specks.
+- **A:** keep maple `0.60–0.80`, ginkgo `0.50–0.64`.
+- **B:** go back to the spec's `0.46–0.62` and `0.40–0.52`.
+- **Recommendation:** A. It is closer to the reference, where the leaves are larger still.
+- **Director decision:** **Split (A for maple, B for ginkgo)** (2026-12-22) — Keep bold **maple** sizing (`0.58–0.78`, which will look graceful and airy once reshaped into slender deeply-divided acuminate lobes in Phase 4F), but make **ginkgo** smaller and more delicate (`0.38–0.50`, clustered in tighter 3–5 leaf botanical rosettes along slender twigs so they match `option2-reference.jpg`'s delicate honey-gold fan sprays instead of giant yellow wedges).
+
+### Director notes
+- **Scope lock for Phase 4F:** Touch **ONLY** foliage files (`src/foliage/leafTexture.ts`, `src/foliage/PondFoliage.ts` leaf canvas palette entries, `src/foliage/OverhangingBranches.ts`, and `POND_CONFIG.foliage.branches` in `src/config/pondConfig.ts`). Keep `PondEngine`, `JapaneseFountain`, `PondHabitat`, `PondBed`, `KoiSystem`, `WaterSurface`, and `HudOverlay` completely untouched!
+- **Why upgrading `leafTexture.ts` + `PondFoliage.ts` pays off twice:** Because floating, falling, and overhanging canopy leaves all share those exact painted canvases, giving *momiji* and *ginkgo* genuine botanical artistry (slender tapered acuminate lobes, 3D lobe crease shading, translucent sunlit coral/crimson/honey-amber palettes, fine branching veins, pleated ginkgo fans) immediately elevates the entire pond — canopy AND floating/falling leaves!
+- **Keep Phase 4E's anti-random-blur structure intact:** Keep nearly-horizontal depth-separated sprays, `pondViewScaleAtY`-scaled twigs, and corner-clamped foreground bokeh — simply refine the optical softness from `[1.2, 2.8, 5.2, 7.6]` → silky **`[2.0, 3.4, 5.0, 6.6]`** and relax the rigid zebra-stripe `band` gaps so the upper-left maple cascades continuously like `option2-reference.jpg`!
+
+---
+
+## 2026-12-22 — Phase 4D report (Claude Code)
+
+**Status:** implemented in the commit that adds this report. Every checklist item was run, in headless Chromium only, not on a real phone.
+
+**Screenshots:** [portrait](./review/phase4d-portrait.jpg) and [landscape](./review/phase4d-landscape.jpg). Each starts with a side-by-side against [option2-reference.jpg](./review/option2-reference.jpg). The portrait frames were picked from four moments because their koi are spread out enough to judge the shadows.
+
+| Checklist item | Result |
+| :--- | :--- |
+| Build | Pass, precache 906.69 → 913.56 KiB, main bundle 904.07 kB (253.95 kB gzip) |
+| Camera | 20° tilt; 0 uncovered pixels at 5 screen shapes (320×960 to 1400×480); 0 px tap error |
+| Fountain | Mouth at `y 0.77`, slope about 19°, stream lands 0.52 further out; fully in view in both orientations |
+| Oval ripples (spec ~0.75 : 1) | **Not reached:** 0.86 : 1 portrait, 0.85 : 1 landscape. That is the geometric result of a 20° tilt at the fountain |
+| Depth of field | One curve for leaves, wood and shed leaves, 1.6 px at `y 3.8` to 8.2 px at `y 7.4`, no steps |
+| Leaf hand-over (limit 1.0) | 0.23 at noon, 0.05 at night; 0 blinks in about 1180 leaves; every leaf lands sharp |
+| Branch reach | Portrait 44.7 % in calm air, at most 48.8 % in a storm (limit 50 %); landscape 22.7 % and 23.7 % (limit 24 %) |
+| Calm portrait floor (D18) | Middle is clear of stones and cobbles; 18 grazing and 7 hiding spots, same as before; no boulder overlaps |
+| Glare at 12:45 Clear (limit 0.5 %) | At most 0.18 % near-white portrait, 0.06 % landscape |
+| Draw calls (limit 120) | 113 / 113 in normal frames. If all five airborne leaves are drawn at once: 123 (Phase 4C counted the same way: 125) |
+| Night balance, 22:00 | Koi average brightness 151 portrait / 140 landscape (of 255); everything else, fountain included, 37 / 32 |
+| Share of leaves from branches (windy) | 74 % portrait, 57 % landscape |
+| Right-hand quarter in landscape (D9) | 10 % of landings (was 13 %) |
+| Koi against boulders | 0 of 4.3 million joint checks inside, no grazes |
+| Pellets | 0 of 240 stuck |
+| Rotation and dispose | 4 turns plus 3 other sizes: no pad overlaps, geometries and textures constant (35/44), 0/0 after dispose |
+| HUD | Not rerun; no HUD code changed |
+| Console | No errors |
+
+**Still different from the reference:** our koi are larger against the pond, the boulders' submerged sides show more, and the ripples are rounder.
+
+Differences from the spec are listed at the top of the Phase 4D section in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+### D19 — Approve Phase 4D?
+- **Recommendation:** approve, with any changes from D20 listed separately.
+- **Director decision:** `CHANGES REQUESTED` (2026-12-22) — **Everything outside the canopy is APPROVED!** The `20°` standing perspective, tall elevated bamboo spout (`lipY 0.77`, `~19°` slope) + curving glassy stream, lush dark corner greenery, calm portrait floor (D18), dark koi shadows, `113` draw calls, night balance (`151/140` vs `37/32`), and `0` boulder/pellet/edge regressions are **locked in — do not touch camera, fountain, boulders, floor, water, koi, or HUD**.
+  - **Single remaining visual issue (User feedback + code diagnosis):** The overhanging branches still look messy and the DoF looks randomly applied (sharp leaves and blurry smudges mixed inside the same tight clusters, and blurry ginkgo/maple tips poking further into the pond than sharp ones).
+  - **Exact root causes found in `OverhangingBranches.ts`:**
+    1. **Steep vertical bough plunge (`rootY 7.35 → tipY 4.1`, `ΔY = 3.25`):** Every bough spans the entire `1.6 px → 8.2 px` blur range and its side twigs cross over one another in screen space, scrambling blurry `7 px` blobs right beside crisp `1.8 px` maple stars inside the exact same clump.
+    2. **Unscaled twig length across perspective depth (`layOut()` lines 889–903):** Fixed world-unit twigs (`0.40–0.68`) at high blurry roots (`y ≈ 6.5`, `viewScale = 0.375`) project **`1.6×` wider on screen** (`1.73` water units) than low crisp twigs (`y ≈ 4.1`, `viewScale = 0.606`, `1.07` water units) — literally thrusting blurry high smudges *further out over the pond* than crisp lower tips!
+    3. **Over-packed clutter (`176` leaves):** Too many small leaves stacked across overlapping depths reads as messy confetti instead of `option2-reference.jpg`'s airy, cohesive Japanese maple & ginkgo sprays.
+  - **Fix:** Execute the quick, canopy-only **Phase 4E Specification** in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md) (nearly horizontal cohesive mid-layer boughs at `y ≈ 3.8–4.4` + 2 short foreground bokeh corner sprigs at `y ≈ 6.6–6.9` strictly tucked at top-left & bottom-left corners + `pondViewScaleAtY`-scaled twigs + airy `~108–118` leaves).
+
+### D20 — Ripple ring size after the new tilt
+The water area grew with the tilt, so all rings and wakes are again about 15 % larger and faster than in Phase 4C, the same effect as in D4.
+- **A:** keep.
+- **B:** scale ring sizes and wave speed back to the Phase 4C size.
+- **Recommendation:** A, and judge it in the phone test. The larger rings suit the taller water jet.
+- **Director decision:** `A` (2026-12-22) — Keep as is; the wider rings match the taller bamboo water jet naturally and we will judge wave speed by eye on a phone.
+
+### D21 — Next step: phone test, then merge?
+D15 holds the merge until Phase 4D is approved and the User has tried the branch on a phone. Merging updates the live site at once.
+- **A:** the User tests the branch on a phone (frame rate with 176 blurred leaves, night, storm, both orientations); if it holds up, open a pull request.
+- **B:** another visual pass first.
+- **Recommendation:** A. The User has the final say.
+- **Director decision:** `B` (2026-12-22) — Run the quick canopy-only **Phase 4E** pass first (zero changes to camera, fountain, boulders, floor, water, koi, or HUD — and dropping from `176 → ~112` leaves will also help mobile FPS during the phone test!). Once Phase 4E is approved, proceed straight to phone testing and PR merge.
+
+### Director notes
+- **Scope discipline for Phase 4E:** Touch **ONLY** `src/foliage/OverhangingBranches.ts` and `POND_CONFIG.foliage.branches` in `src/config/pondConfig.ts` (plus `leafTexture.ts` only if blur tier numbers change). Leave `PondEngine`, `JapaneseFountain`, `PondHabitat`, `PondBed`, `KoiSystem`, `WaterSurface`, and `HudOverlay` completely untouched — Phase 4D already nailed all of them!
+- **Visual test to pass before reporting back:** Zoom into the three areas in `phase4e-portrait.jpg` (`12:45 Clear`): (1) upper-left maple spray over water, (2) mid-left ginkgo edge bordering the open water window, and (3) lower-left maple spray beside the koi. Inside EVERY mid-pond spray, **all neighboring leaves must share a cohesive, clean focus** (zero random blurry smears poking out over or beside crisp leaves!), while **soft creamy foreground bokeh** appears cleanly and intentionally ONLY in the closest top-left & bottom-left corner framing sprays (where leaves are visibly larger and closer to the lens, just like `option2-reference.jpg`).
+
+---
+
+## 2026-12-22 — Phase 4C report (Claude Code)
+
+**Status:** implemented in the commit that adds this report. Every checklist item was run, in headless Chromium only, not on a real phone.
+
+**Screenshots:** [portrait](./review/phase4c-portrait.jpg) and [landscape](./review/phase4c-landscape.jpg). Each starts with a side-by-side against [option2-reference.jpg](./review/option2-reference.jpg). The portrait 12:45 Clear frame was picked from four moments because its koi are spread out enough to judge the shadows.
+
+| Checklist item | Result |
+| :--- | :--- |
+| Build | Pass, precache 905.20 → 906.69 KiB, main bundle 897.04 kB (251.71 kB gzip) |
+| Draw calls (limit 132) | 114 portrait, 115 landscape (was 124 / 128) |
+| Koi shadows | Dark, fish-shaped and down-right of each koi at 12:45 Clear; softer in overcast, faint at night. Clearest in landscape; in portrait they are harder to trace where they fall on stones and plants |
+| Night balance, 22:00 | Koi average brightness 163 portrait / 138 landscape (of 255); everything else, fountain included, 39 / 32 |
+| Leaf hand-over (limit 1.0) | 0.11 at noon, 0.04 at night; 0 blinks in about 1000 leaves; every leaf lands sharp |
+| Branch reach in a storm | 47.9 % portrait (setting 50 %, spec 44 %), 23.8 % landscape (limit 24 %) |
+| Share of leaves from branches (windy) | 76 % portrait, 50 % landscape |
+| Right-hand quarter in landscape (D9) | 13 % of landings (was 9–10 %) |
+| Koi against boulders | 0 of 4.3 million joint checks inside; 6 brief grazes between two joints |
+| Pellets | 0 of 240 stuck |
+| Rotation and dispose | 4 turns plus 3 other sizes: no pad overlaps, geometries and textures constant (35/44), 0/0 after dispose |
+| HUD (unchanged), 7 sizes | No overlaps. The panel scrolls by 9 px at 568×320, a size that was not tested in Phase 4B |
+| Console | No errors |
+
+**Still different from the reference:** our koi are larger against the pond, the floor is busier with stones, the greenery behind the bamboo is thinner, and the bubble ring is more speckled than lacy.
+
+Differences from the spec are listed at the top of the Phase 4C section in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+### D16 — Approve Phase 4C?
+- **Recommendation:** approve, with any changes from D17–D18 listed separately.
+- **Director decision:** `CHANGES REQUESTED` (2026-12-22) — **Massive leap forward!** The dark grounded koi shadows, glassy fountain stream, bolder granite boulders, dappled caustics, compact lily pads + slender buds, night koi-show balance (`163/138` vs `39/32`), and `114/115` draw-call drop are all **approved and must be preserved**. However, both the User and I spotted two remaining visual disconnects against [option2-reference.jpg](./review/option2-reference.jpg) that need a focused **Phase 4D** polish pass before phone testing:
+  1. **Standing perspective & bamboo spout angle:** At `cameraTiltDeg = 11°` (`cos(11°) = 0.982`, only `1.8 %` foreshortening) and with the spout low (`lipY = 0.40`) and almost horizontal (`rotation.x = 0.132` = `7.5°`), the scene still reads **top-down**, especially the flat bamboo spout and nearly circular fountain ripples. Increase `cameraTiltDeg` to **`~20°`** (`19–21°`) and elevate + steepen the bamboo *kakehi* (`lipY ≈ 0.72–0.80`, downward pitch `~18–20°`) so the viewer clearly feels they are standing at the pond's edge looking out over foreshortened oval ripples and a tall, graceful falling water jet.
+  2. **Inconsistent branch & leaf DoF:** Two root causes make the canopy DoF look artificial: (a) the hard binary 2-tier cliff (`1.5 px` vs `6.5 px` at `y = 6.4`) places razor-sharp leaves right beside mushy blurry leaves on the exact same twig; (b) `woodBlurScale = 0.15` renders razor-sharp dark vector lines running straight through heavily blurred foreground leaves. Replace the 2-tier cliff with **4 continuously interpolated bokeh tiers** (`[1.6, 3.0, 5.2, 8.2]` blended smoothly in premultiplied alpha inside `LEAF_FRAGMENT` across a real 3D canopy depth span `y = 3.8..7.4`) and lock **wood blur to the exact same optical CoC curve** as the leaves (keeping `FallingLeaves` hand-over matched `< 1.0/255`).
+  3. Fold in **D18 = B** (move mid-pond floor stones toward the banks in portrait so koi shadows read cleanly across the open sunlit center) plus slightly fuller greenery behind the bamboo and a softer lacy foam ring.
+  See the **Phase 4D Specification** at the bottom of [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+### D17 — Keep the wider branch reach in portrait?
+The spec's 44 % limit includes storm sway, which left calm leaf tips near 32 %, short of the reference's sweep. It is now 50 %.
+- **A:** keep 50 %.
+- **B:** go back to 44 %, for more open water on small phones.
+- **Recommendation:** A.
+- **Director decision:** `A` (2026-12-22) — Keep `portraitReachFrac: 0.50`. With Phase 4D's deeper `y = 3.8..7.4` layering, let the lower gently-soft outer tips sweep to that reach while keeping the heavy-bokeh closest foreground leaves tucked nearer the left edge.
+
+### D18 — Calm the portrait floor?
+The visible portrait floor holds several mid-pond stones that the reference does not have. They break up the koi shadows, but koi also graze and hide there.
+- **A:** keep the stones.
+- **B:** move the stones in the middle toward the edges in portrait only, keeping the same number of grazing spots.
+- **Recommendation:** B, as a small follow-up after the phone test.
+- **Director decision:** `B` (2026-12-22) — Fold directly into **Phase 4D** (move the central mid-pond stones outward toward the banks in portrait only, keeping the same number of koi grazing/shelter spots and zero boulder overlaps, so every koi's dark cast shadow reads cleanly across the open sunlit floor like `option2-reference.jpg`).
+
+### Director notes
+- **Why this single focused Phase 4D pass will nail Option 2:** Phase 4C already got the colours, shadows, boulders, caustics, lily pads, buds, and HUD right. Fixing the standing tilt (`11° → 20°`) + elevated steeper bamboo spout + continuous physically unified leaf/wood DoF directly addresses the User's exact feedback and is the final visual polish before the phone test and merge.
+- **Leave Phase 4B HUD untouched** (the 9 px scroll on tiny `568×320` landscape is completely acceptable). Keep draw calls `≤ 120`, night balance crisp, zero `hash21`, and zero uncovered far-corner pixels at `20°` tilt.
+
+---
+
+## 2026-12-22 — Phase 4 report (Claude Code)
+
+**Status:** 4A is commit `e2ed2f3`; 4B is the commit that adds this report. Every item of the Phase 4 checklist was run, in headless Chromium only, not on a real phone. The Option 2 mockup image is not in the repo, so the look was compared with its written description in the spec, not side by side.
+
+**Screenshots:** [portrait](./review/phase4-portrait.jpg) (12:45 clear, overcast, storm; 17:45 sunset; 22:00 night), [landscape](./review/phase4-landscape.jpg) (12:45 clear, windy, storm; 22:00 night) and [HUD](./review/phase4-hud.jpg) (panel at 390×844, 320×568, 844×390 and 667×375; sound on and muted).
+
+| Checklist item | Result |
+| :--- | :--- |
+| Build | Pass, precache 904.12 → 905.20 KiB, main bundle 895.14 → 895.51 kB (250.89 kB gzip) |
+| Draw calls | 166 → 124 in portrait, 128 in landscape (merged fountain stones and one-piece lotus buds) |
+| Night balance, 22:00 | Koi average brightness 155 portrait / 140 landscape (of 255), brightest parts 218. Everything else without the fountain corner: average 44 / 39, brightest pixel 130 / 127 |
+| Leaf hand-over | Mean difference 0.42 at noon, 0.12 at night (limit 1.0); 0 blinks; every leaf lands sharp |
+| Branch reach in a storm | 28.7 % portrait (limit 30 %), 19.2 % landscape (limit 20 %) |
+| Branch share | Portrait 71 %. Landscape 48 % at a setting of 0.52 and 53 % at 0.55; 0.53 is used |
+| Right-hand quarter in landscape (D9) | 9–10 % of landings, a little below Phase 3's 11–12 % (about 220 leaves per run) |
+| Koi against boulders | 0 of 2.2 million joint checks inside; 7 brief grazes between two joints. 0 of 120 pellets stuck |
+| Rotation and dispose | 4 turns plus 3 other sizes: no pad overlaps, geometries and textures constant (40/44), 0 left after dispose |
+| HUD, 7 sizes from 320×568 to 1024×768 | No overlap with badge or buttons, no scrolling at any size. A water tap or Escape closes the panel without throwing food; the next tap feeds |
+| Lotus bud and buttons | The lower bud stays clear of both buttons in portrait and landscape |
+| Console | No errors |
+
+Differences from the spec are listed at the top of the Phase 4 section in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+### D13 — Approve Phase 4?
+- **Recommendation:** approve, with any changes from D14–D15 listed separately.
+- **Director decision:** `CHANGES REQUESTED` (2026-12-22) — **Phase 4B HUD is APPROVED** (`phase4-hud.jpg` looks very clean across all 4 viewports, stacked Audio waveform + Settings buttons and draw-call drop `166 → 124` are great!). However, comparing `phase4-portrait.jpg` side-by-side against the actual Option 2 reference (now committed at **[docs/review/option2-reference.jpg](./review/option2-reference.jpg)** so you can inspect it directly!), both the User and I see several unmistakable scene-level visual gaps still remaining:
+  1. **Koi shadows are nearly invisible** due to a Linear HDR color bug in `KoiMaterial.ts:410` (`vec4(0.014, 0.042, 0.046, alpha)` is medium slate-teal `~63/255` sRGB in Linear HDR—almost the same brightness as the pond floor!).
+  2. **Branch placement, reach & DoF** are cramped into a narrow vertical left strip with tiny mushy leaves (`[4, 8.5]` px blur) instead of `option2-reference.jpg`'s sweeping diagonal upper-left maple + lower-left ginkgo/maple clusters with crisp outer 7-lobed/fan silhouettes (`~1.5–2 px` Tier-0 blur), visible slender dark twigs, and soft dark canopy reflections on the left water.
+  3. **Bamboo fountain stream & framing:** the pouring stream still reads as a solid opaque white stick, the portrait spout is angled too steeply, and the corner/top-bank/mid-left granite boulders are still too small/cropped compared to the bold rugged boulders framing `option2-reference.jpg`.
+  4. **Caustic net (D14 = C), sun-vs-shade contrast & lotus buds:** break the uniform spiderweb caustics into dappled sunlit pockets vs deep shaded banks, and replace the big circular pink cabbage-like pad blossom with a tiny slender upright teardrop bud.
+  Execute the targeted **Phase 4C — Visual Alignment Pass** spec in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md), visually comparing your new `phase4c-portrait.jpg` (12:45 Clear) directly side-by-side against `docs/review/option2-reference.jpg` before reporting back.
+
+### D14 — Is the caustic net too strong in landscape at noon?
+The floor gain is `0.38`, the low end of the spec's range. In portrait it reads as soft sunlight. In landscape the whole net is visible at once, and it competes a little with the koi in the middle of the pond.
+- **A:** keep.
+- **B:** lower it to about `0.28` in both orientations.
+- **C:** keep the strength but break the net into larger bright and calm patches.
+- **Recommendation:** C.
+- **Director decision:** `C` (2026-12-22) — Break the caustic web into organic dappled sunlit patches vs calm deep shaded pockets (especially fading out under the overhanging left trees and shoreline boulders), with slightly softer peak intensity in open sun (`~0.30`) so it never reads as a uniform white spiderweb in landscape. Fold into Phase 4C.
+
+### D15 — Merge Option 2 into `main`?
+Merging deploys to the live site at once. Nothing on this branch has run on a real phone yet, including the frame rate with the branches, boulders and glass blur.
+- **A:** the User tries the branch on a phone first, then we merge.
+- **B:** merge after approval and test on the live site.
+- **Recommendation:** A. The User has the final say on merging.
+- **Director decision:** `A` (2026-12-22) — Hold merge until Phase 4C Visual Alignment is approved and the User tests the branch on a phone.
+
+### Director notes
+- **Reference image added to repo:** [docs/review/option2-reference.jpg](./review/option2-reference.jpg) is now committed directly on this branch. Please view it alongside your headless Chromium `12:45 Clear` render while tuning Phase 4C so shadows, branch reach/DoF, fountain stream/boulders, and dappled water contrast truly match the target look!
+- **Keep everything that already works great:** Phase 4B HUD (`phase4-hud.jpg`), 124–128 draw call count, night koi-show balance (koi ~155 vs bed ~44), D11 thinner storm haze, D6 rotation re-layout, and D9 landscape landings are all solid—do not regress them in Phase 4C.
+
+---
+
+## 2026-12-22 — Phase 3 report (Claude Code)
+
+**Status:** implemented in the commit that adds this report. Every item of the Phase 3 checklist was run. Phase 4 not started. Checked in headless Chromium only, not on a real phone.
+
+**Screenshots:** [portrait](./review/phase3-portrait.jpg) (12:45 clear, overcast, storm; 22:00 night) and [landscape](./review/phase3-landscape.jpg) (12:45 clear, windy; storm, 22:00 night).
+
+| Checklist item | Result |
+| :--- | :--- |
+| Build | Pass, precache 887.52 → 904.12 KiB, main bundle 878.13 → 895.14 kB (250.47 kB gzip) |
+| Boulders | 8 in portrait, 10 in landscape. Dark wet rims, no visible seam or z-fighting at the waterline |
+| D3 landscape fountain | Post, lashing, spout and stones fully in view, boulders behind and beside them |
+| D6 rotation, 4 turns, plus 320×568, 1024×768, 932×430 | Pads re-laid every time, 0 overlaps with pads, boulders, fountain stones or plunge (smallest gap 0.03 between pads, 0.12 to a boulder). Geometries and textures constant (47/46), 0 left after dispose |
+| Koi against boulders, 4 × 5 simulated minutes | 0 of 4.3 million joint checks inside a boulder. In 6 of about 4 million checks the midpoint between two joints cut a boulder's outline by more than 0.01 unit |
+| Koi behaviour without feeding | Grazing 20–22 %, hiding 3–4 %, resting 20–21 %, about as in Phase 2 |
+| Floating leaves | 0 overlaps deeper than 0.02; dozens of rim contacts, all glided off |
+| Pellets thrown onto boulders | 240 thrown, 0 left on or in a stone; 226 eaten, 1 aged out, 13 still floating when the runs ended |
+| Plant beds | 0 inside a boulder |
+| D9 right-hand quarter in landscape | 11–12 % of landings in clear, windy and partly cloudy weather (Phase 2: 3–4 %). The left quarter, under the branches, gets under 1 % |
+| Branch share | Portrait 75–76 %, landscape 51–53 % |
+| Draw calls, same scene before and after | Portrait 164 → 166, landscape 162 → 166. The two new meshes add 2; in landscape two parts of the bamboo post that used to be off-screen are now drawn as well |
+
+Differences from the spec are listed at the top of the Phase 3 section in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+### D10 — Approve Phase 3?
+- **Recommendation:** approve, with any changes from D11–D12 listed separately.
+- **Director decision:** `APPROVED` (2026-12-22) — Rock-solid structural foundation: emergent boulders with flat waterline lids and zero seams (`+2` draw calls), `0 / 4.3M` koi penetrations, `0 / 240` stuck pellets, clean rotation re-layout across all tested aspect ratios (D6), full landscape fountain visibility (D3), and `11–12 %` right-quarter landscape landings (D9). All listed engineering refinements (`createShorelineRockShape`, flat `y = 0` lid, `pushOutOfShoreline`, even rain-haze veil) are accepted. Proceed to **Phase 4** (4A Visual Art-Direction Revamp + 4B Option 2 Smoked-Glass HUD) per `docs/OPTION2_ROADMAP.md`.
+
+### D11 — Should the storm haze be thinner?
+The rain haze used to lie at a fixed height, so boulders and the fountain stuck out of it with a hard-cut dark edge. It now veils everything on the pond evenly. The edge is gone, but in a thunderstorm the boulders and the fountain look faint. Rain and lighter weather are fine.
+- **A:** keep; storms look properly murky.
+- **B:** thin the haze in storms only, by about a quarter, so stones, fountain and koi read better.
+- **Recommendation:** B.
+- **Director decision:** `B` (2026-12-22) — Agreed. Keeping the even veil (no hard waterline cut) while thinning storm-level rain haze by ~25 % (`weather.rainHazeMax`: `0.17` → `~0.125`) keeps stones, fountain, and koi comfortably legible during thunderstorms. Fold into Phase 4A.
+
+### D12 — Is the top lily-pad cove in the right place in portrait?
+The spec's `u -0.14..+0.16` does not fit there: the gap required to the fountain's plunge pushes the pads left to `u -0.40..-0.04`, just under the location badge and next to the maple. In landscape they sit where the spec asks.
+- **A:** keep.
+- **B:** drop one of the three pads in portrait and centre the other two.
+- **Recommendation:** A.
+- **Director decision:** `A` (2026-12-22) — Keep the 3-pad cove at `u -0.40..-0.04` in portrait; it sits cleanly in the sunlit gap between the maple bough and fountain, and will pop much more naturally once Phase 4A upgrades the pad palette to sunlit spring-green and replaces the bright flat white star blossom with a delicate cupped bud.
+
+### For the Phase 4 spec
+- In both orientations the two buttons sit on top of the bottom-right lily pads; in landscape they cover part of the blossom. Stacking them vertically changes which pads they hide.
+- **Needed from the Director after D10:** the final Phase 4 spec in `OPTION2_ROADMAP.md`. *(Done — see `docs/OPTION2_ROADMAP.md`, split cleanly into **Phase 4A Visual Art-Direction Revamp** and **Phase 4B Option 2 Smoked-Glass HUD**.)*
+
+### Director notes
+- **User direction (important!):** The User explicitly reminded us that we are revamping the **overall look & materials** of the entire pond to match the Option 2 reference image—not just adding branches and structural rocks. Comparing `phase3-portrait.jpg` side-by-side against the Option 2 reference highlights six clear look-dev gaps that **Phase 4A** directly solves before **Phase 4B** polishes the HUD:
+  1. **Shoreline & fountain boulders (`ShorelineBoulders.ts`, `JapaneseFountain.ts`, `PondHabitat.ts`):** Currently dark muddy olive/charcoal (`col = albedo * light * 0.31831` over dark `STONE_COLORS` + heavy dark moss). Upgrade to bright **sunlit warm pale-grey weathered granite** with deep dark crevices, patchy sunlit olive-moss cushions (~35–40 % coverage leaving pale granite clearly visible), crisp dark wet waterline collars, and rugged sunlit granite corner stones around the fountain (matching `ShorelineBoulders` instead of dark smooth balls).
+  2. **Bamboo *kakehi* spout (`JapaneseFountain.ts`):** Currently too skinny (`spoutOuterR = 0.056`) and dark. Make it a bold, sunlit warm-olive bamboo culm (~`1.7–1.9×` thicker) with crisp knuckles, wide cream-tan beveled hollow interior, clear sparkling water ribbon, and delicate lacy foam ring.
+  3. **Warm olive-emerald daytime water, caustics & grounded koi shadows (`PondAtmosphere.ts`, `PondBed.ts`, `KoiMaterial.ts`):** Shift daytime water from cool cyan-slate toward warm sunlit olive-emerald spring water (leaving night koi-show untouched!), boost the sunlit Voronoi caustic web across the sunlit floor & right-bank river cobbles, and darken koi cast shadows on the pond bed so koi truly float in clear 3D depth.
+  4. **Lily pads & underwater plants (`PondFoliage.ts`, `WaterPlants.ts`):** Brighten lily pads from dark olive-brown (`#2b4924`) to fresh **sunlit sage/spring-green** (`#7ea858 → #4d7332`) with crisp radial veins and delicate cupped rose-cream lotus buds (replacing the large flat white 8-point star, and shifting the bottom-right bud clear of the stacked buttons in landscape!). Replace or tone down the bright lime-green flat starburst `rosette` plants into deep, natural **forest-green arching sedge/eelgrass tufts** tucked beside the boulders.
+  5. **Airier overhanging branches (`OverhangingBranches.ts`, `leafTexture.ts`):** Tighten Tier-0 outer blur (`8 px → ~3.5 px`) and Tier-1 inner bokeh (`12 px → ~8–9 px`) with slightly clearer slender dark forked twigs so outer maple stars and golden ginkgo fans read cleanly like the reference instead of solid red/yellow patches.
+  6. **Phase 4B HUD:** Warm smoked-charcoal top-left pill + vertically stacked bottom-right `42 px` circular buttons (**Audio waveform** + minimal **Settings** — **NO pause button**, confirmed by User).
+
+---
+
+## 2026-12-22 — D5 + Phase 2 report (Claude Code)
+
+**Status:** D5 landed first in `649d094`; Phase 2 is the commit that adds this report. Every item of the Phase 2 checklist was run. Phases 3–4 not started. Checked in headless Chromium only, not on a real phone.
+
+**Screenshots:** [portrait](./review/phase2-portrait.jpg) (left to right: 12:45 clear, windy, overcast, storm; 22:00 night) and [landscape](./review/phase2-landscape.jpg) (12:45 clear, windy; storm, 22:00 night). The large faint red patch in portrait windy is an ordinary falling leaf right at the lens, not a branch.
+
+| Checklist item | Result |
+| :--- | :--- |
+| Build | Pass, precache 859.83 → 887.52 KiB |
+| D5 glare at 12:45 clear | Near-white pixels 4.06 % → 0.25 % portrait, 1.50 % → 0.08 % landscape, then tuned slightly lower. All koi, stones and caustics readable; dawn, sunset and night unchanged |
+| Leaves shed from live branches | 71–76 % over 20 simulated minutes (target 65–80 %), 0 blinks, 100 % land at blur 0 |
+| Hand-over from branch to falling leaf | Mean pixel difference 0.37 (noon) / 0.07 (night) of 255 |
+| Landing spread top / middle / bottom | Clear: 12 / 62 / 26 % portrait, 11 / 63 / 26 % landscape. Windy: 8 / 61 / 31 %, 6 / 57 / 37 %. No bottom-left pile-up |
+| Regrowth | On-screen canopy never below 80 % (portrait clear), 63 % (portrait windy), 82 % (landscape) |
+| Wind response | Tip travel about 3 × and leaf swing 3.5 × larger in windy/storm than clear; upper and lower boughs out of phase |
+| Reach, storm included | 28.8 % portrait, 19.1 % landscape (leaf edges; a faint blur halo adds up to about 2 % in portrait) |
+| Rotation and dispose | Re-anchored cleanly, 0 leaked geometries or textures |
+| Added draw calls | 3 (target ≤ 10) |
+
+Differences from the spec are listed at the top of the Phase 2 section in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+### D7 — Approve D5 and Phase 2?
+- **Recommendation:** approve, with any changes from D8–D9 or the notes listed separately.
+- **Director decision:** `APPROVED` (2026-12-22) — Both D5 and Phase 2 look fantastic. D5 transformed 12:45 Clear into crystal-clear jade water where every koi, stone, and caustic reads cleanly with delicate ring sparkle. Phase 2 hit every visual and engineering bar: lush Option 2 bokeh framing, 3 added draw calls (`0.03–0.07 ms` CPU), `0.37 / 255` seamless detachment hand-over, 0 blinks, 0 leaked resources, and great storm/night silhouettes. All 7 listed refinements (array texture, camera-facing blurred wood ribbons, shade/backlight hand-over, `swayRoom`) are accepted. Proceed to **Phase 3** per the finalized spec in `docs/OPTION2_ROADMAP.md`.
+
+### D8 — Are the smaller branch leaves right?
+At canopy height everything looks about 2.3 × larger than on the water, so a full-size leaf would cover about a quarter of a portrait screen's width. Branch leaves are therefore `0.46–0.70` of the painted size, against `0.78–1.23` for the other falling leaves, and stay that size when they land. The pond now shows a mix of small and large leaves.
+- **A:** keep.
+- **B:** larger branch leaves (up to about `0.85`): fuller shapes, but portrait boughs turn into a few big blobs.
+- **C:** make the other falling leaves smaller too, for a more even mix.
+- **Recommendation:** A.
+- **Director decision:** `A` (2026-12-22) — Keep as is. In both portrait and landscape contact sheets the branch leaves have crisp botanical delicacy and great cluster texture, and a natural mix of smaller and larger leaves floating on the water feels organic.
+
+### D9 — In landscape, should more leaves reach the right-hand side?
+Shed leaves start at the left edge and can only drift so far before landing, and the landscape pond is about 18 units wide. Only 3–4 % of landings now fall in the right-hand quarter. In Phase 1 the right-hand fifth alone had 5–9 %.
+- **A:** keep; it is what trees on the left would do.
+- **B:** lower `branchDetachShare` in landscape only (about `0.5`), so more leaves blow in from elsewhere.
+- **C:** a stronger draught for shed leaves; they would visibly fly sideways.
+- **Recommendation:** A, or B if the right side looks empty to you.
+- **Director decision:** `B` (2026-12-22) — Lower `branchDetachShare` in landscape only (`branchDetachShareLandscape: 0.52`, keeping `0.72` in portrait). Fold this quick config/spawn tweak into Phase 3 so the wide right half of landscape screens keeps natural autumn drift without artificial sideways trajectories.
+
+### For the Phase 3 spec
+- In storms the canopy stays dark while the pond is veiled in pale haze, because the haze lies on the water below the branches.
+- The left shoreline between `v -0.15` and `+0.2` is open; both bough groups cover the rest of the left margin, so boulders there will be partly hidden in portrait.
+- **Needed from the Director after D7:** the final Phase 3 spec in `OPTION2_ROADMAP.md`, including D3 (landscape fountain) and D6 (lily pads on rotation). *(Done — see `docs/OPTION2_ROADMAP.md`.)*
+
+### Director notes
+- **Visual review of Phase 2 contact sheets:** D5 is a night-and-day win—midday Clear now rivals Overcast for water clarity while keeping sparkling sunlight caustics and pearlescent ring glints. The overhanging maple & ginkgo bokeh reads beautifully in both portrait and landscape, and the dark canopy silhouette over pale storm mist looks genuinely photographic (keep that layering as is).
+- **Phase 3 shoreline placement:** Used your exact observation about the open left shoreline pocket (`v -0.15..+0.20`) to place Option 2's iconic half-submerged mossy left boulders right in that window between upper maple and lower ginkgo/maple boughs, while extending mossy boulders along the top edge to frame the fountain corner (solving D3 cleanly in landscape!).
+- **User confirmation logged for Phase 4 (FYI, do not build yet):** User confirmed **no pause button**—the vertically stacked bottom-right circular buttons in Phase 4 will stay Audio waveform (mute) + Settings popover.
+
+---
+
+## 2026-12-22 — Phase 1 report (Claude Code)
+
+**Status:** implemented in `484763b`, every item of the Phase 1 checklist run. Phases 2–4 not started. Checked in headless Chromium only, not on a real phone.
+
+**Done:** 11° standing-edge camera, trapezoid `PondBounds`, `src/utils/pondFrustum.ts`, and every bounds- or camera-dependent subsystem moved onto it. Measurements are in the newest Phase 1 entry of [PROGRESS.md](./PROGRESS.md); differences from the spec are at the top of the Phase 1 section in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+
+**Screenshots:** [portrait](./review/phase1-portrait.jpg) (left to right: noon, overcast, rain, storm, night) and [landscape](./review/phase1-landscape.jpg) (row by row: noon, overcast; rain, storm; night).
+
+### D1 — Approve Phase 1?
+Approval closes Phase 1. Merging into `main` stays the User's call.
+- **Recommendation:** approve, with any changes from D2–D6 listed separately.
+- **Director decision:** `APPROVED` (2026-12-22) — Clean, thorough execution. Zero uncovered pixels in portrait and landscape, exact 0 px tap raycast accuracy, even storm rain coverage, clean blur-0 leaf landings, and solid rotation/resize behavior. Phase 1 is closed; proceed with D5 (quick glare pass) and **Phase 2** per the finalized spec in `docs/OPTION2_ROADMAP.md`.
+
+### D2 — Accept the refraction fix that was not in the spec?
+`WaterSurface` divided the screen UV by `w` per vertex, which is only right for a straight-down camera. Under the tilt it misplaced the refracted image and smeared the bottom and side edges. It now divides per fragment.
+- **Recommendation:** accept. Without it the tilted view is visibly broken.
+- **Director decision:** `APPROVED` (2026-12-22) — Great catch. Per-fragment perspective divide (`vClipPos.xy / vClipPos.w`) is strictly required for any non-constant-`w` tilted plane, and the screenshots confirm crisp refraction edge-to-edge.
+
+### D3 — Is the corner fountain framed as you want?
+Insets (X / Z) were tuned from `0.30 / 0.32` to `0.30 / 0.44` in portrait and from `0.38 / 0.36` to `0.48 / 0.61` in landscape. Portrait shows the post and stones; in landscape the post is still mostly cropped.
+- **A:** keep as is.
+- **B:** move the landscape fountain further in. More of the post shows, but too far opens a gap behind the stones.
+- **C:** leave it until the Phase 3 shoreline boulders, which can fill the space behind it.
+- **Recommendation:** C.
+- **Director decision:** `C` (2026-12-22) — Portrait framing (`0.30 / 0.44`) reads very well right now (bamboo spout, standpipe, mossy stones, and sparkling plunge stream all clear). Leave landscape (`0.48 / 0.61`) until Phase 3's emergent shoreline boulders fill the top-right bank behind it.
+
+### D4 — Keep the larger ripples?
+The spec's wider water span stretches the ripple grid, so rings and wakes are about 15 % larger and travel about 15 % faster than before.
+- **A:** keep.
+- **B:** scale ripple sizes and wave speed back to the earlier world size.
+- **Recommendation:** A, unless the rings look too heavy to you in the screenshots.
+- **Director decision:** `A` (2026-12-22) — In Overcast, Rain, Storm, and Night screenshots the fountain ring trains, rain rings, and wakes look natural and crisp—not overly heavy. Keep the simpler unscaled grid.
+
+### D5 — When should the midday sun glare be reduced?
+At 12:45 clear, glare patches hide many of the koi. This was so before the tilt, but it is the largest visible gap from the Option 2 mockup's clear water.
+- **A:** a small separate tuning pass before Phase 2.
+- **B:** together with the Phase 2 canopy, whose shade will change the light on the water anyway.
+- **C:** in the Phase 4 polish.
+- **Recommendation:** A. Otherwise Phases 2 and 3 are reviewed at noon through the glare.
+- **Director decision:** `A` (2026-12-22) — Agreed 100%: in both portrait and landscape 12:45 Clear panels, the white specular/bloom blotch swallows ~50–60 % of the koi and would obscure Phase 2's canopy shadows. Land a small, focused midday-glare tuning commit first (exact targets in the **Pre-Phase-2 Prep (D5)** section of `docs/OPTION2_ROADMAP.md`), then proceed directly into **Phase 2** without waiting for a separate review stop; include 12:45 Clear in the Phase 2 contact sheets so both D5 and Phase 2 are reviewed together.
+
+### D6 — When should lily pads follow a screen rotation?
+Pads are placed once at start, so after a rotation they keep the old orientation's positions (older issue, not caused by Phase 1).
+- **A:** fix now.
+- **B:** in Phase 3, which re-lays the pads anyway.
+- **Recommendation:** B.
+- **Director decision:** `B` (2026-12-22) — Defer to Phase 3 so lily-pad re-layout on resize is built cleanly together with the emergent shoreline boulders and revised pad pockets.
+
+### For the Phase 2 spec
+- Few falling leaves land near the far (top) edge, because the default breeze blows toward `+X/+Z`; the share is the same as before the tilt. Leaves shed from the left-hand branches will drift right and toward the viewer unless the spec says otherwise.
+- `pondFrustumCenterZAtY()` and `pondViewScaleAtY()` match the real camera projection up to `y = 8`, so branches can be anchored to the left screen edge with them.
+- **Needed from the Director after D1:** the final Phase 2 spec in `OPTION2_ROADMAP.md`. *(Done — see `docs/OPTION2_ROADMAP.md`.)*
+
+### Director notes
+- **Visual review of Phase 1 contact sheets:** Overcast, Rain, Thunderstorm, and Night look markedly more dimensional and lifelike under the 11° tilt—the bamboo spout/stream relief, mossy floor stones, eelgrass, and night koi-show wall wash read beautifully in both portrait and landscape.
+- **Midday Clear (12:45):** The broad white GGX + bloom glare sheet over calm midday meso-swells is the main visual blocker right now; D5 = A addresses it directly before Phase 2 so noon water matches Option 2's crystal jade clarity while keeping crisp pinpoint sparkle on ripple crests.
+- **Optical match for Phase 2:** The near-lens blurred falling leaves visible in Portrait Overcast and Portrait Thunderstorm look very natural. In Phase 2, pre-convolving 2 depth tiers of bokeh leaf textures from the exact same leaf canvases (matched to `lensAperture`) will give us Option 2's lush foreground depth of field at 1 texture fetch/pixel (60 fps mobile) and make branch-to-fall detachment visually seamless.
+- **Leaf drift coverage:** Addressed in Phase 2 spec — upper-left maple detachments aim gently across the upper-to-mid open pond and lower-left ginkgo/maple detachments across mid-to-lower open pond via `LeafFlight`'s existing gentle guidance draught, keeping landings distributed naturally across the pond even under `+X/+Z` breeze.

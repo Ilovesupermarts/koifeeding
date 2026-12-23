@@ -4,12 +4,20 @@ import type { KoiVariety, MoodId, MoodPreset, TimePresetId, WeatherCondition } f
  * Central configuration for the koi pond simulation.
  * All spatial units are in arbitrary Three.js world meters:
  * - Water surface lies at y = 0.
- * - Pond bed lies around y = -2.2 (with gentle natural depth variation).
- * - Camera looks straight down from y = +13.5 along -Y.
+ * - Pond bed lies around y = -2.65 (`bedDepth`, with gentle natural depth variation).
+ * - Camera stands at the near (+Z) edge, `cameraHeight` (10.4) above the water, looking at
+ *   (0, 0, 0) tilted `cameraTiltDeg` (20°) forward from straight down. -Z is the top of the
+ *   screen; the visible water is a trapezoid (see `PondBounds` & `src/utils/pondFrustum.ts`).
  */
 export const POND_CONFIG = {
-  /** Camera vertical height above the water surface (closer natural standing perspective for true depth scale cues). */
-  cameraHeight: 10.6,
+  /** Camera vertical height above the water surface (world units). */
+  cameraHeight: 10.4,
+  /**
+   * Forward tilt from straight-down vertical (degrees; 0 = pure top-down).
+   * Someone standing at the near (+Z) edge, looking down at (0, 0, 0): stones show their sides, the
+   * bamboo spout stands clear of the water and ripple rings foreshorten into ovals.
+   */
+  cameraTiltDeg: 20,
   /** Camera vertical field-of-view in degrees (natural standing eye perspective over a real garden pond). */
   cameraFov: 42,
   /** Average depth of the dark-olive pond bed below y = 0. */
@@ -53,6 +61,33 @@ export const POND_CONFIG = {
   },
 
   /** Water GPU ripple solver settings. */
+  /**
+   * Sun & moon glare on the water. Calm swells stay transparent so koi, stones and caustics are
+   * always readable; ripple slope (fountain rings, wakes, rain, splashes) brings out the sparkle.
+   */
+  waterGlare: {
+    /** Glare left on calm water (ripple slope adds up to 1.6). */
+    calmSpecFloor: 0.03,
+    /** GGX ribbon and soft sheen gains. */
+    ribbonGain: 0.011,
+    sheenGain: 0.006,
+    /** Broad-glare cap at high sun, below the bloom pass threshold (1.04). */
+    highSunSpecCap: 0.95,
+    /** Sun height (normalized direction y) over which the cap closes in. */
+    highSunStart: 0.55,
+    highSunFull: 0.75,
+    /** Mirror share of calm water under a clear high sun (≈ 0.084 otherwise): lets the floor read. */
+    highSunCalmSheen: 0.02,
+    /** Glitter left on calm water, and added by gentle swells. */
+    calmGlitterFloor: 0.04,
+    swellGlitterGain: 0.2,
+    /** Pinpoint sparkle: needle gain, crest exponent (higher = finer points), gain and HDR cap. */
+    needleGain: 0.0035,
+    pinpointExponent: 520,
+    pinpointGain: 2,
+    glitterCap: 2.2,
+  },
+
   ripple: {
     /**
      * Ripple grid density: the grid holds about `resolution²` texels, shaped to the water
@@ -191,6 +226,8 @@ export const POND_CONFIG = {
      * without something visibly touching the water.
      */
     surfaceWakeDepth: 0.14,
+    /** Extra slant of the koi shadows [x, z], so they show beside the fish under a high noon sun. */
+    shadowSlant: [0.38, 0.34] as readonly [number, number],
     /** Head-up pitch (radians) of each front spine segment (1..6) at full "looking up" to feed. */
     eatPitch: [1.0, 0.86, 0.62, 0.38, 0.18, 0.06],
     /** Soft personal space radius for natural jostling without hard clipping. */
@@ -305,37 +342,129 @@ export const POND_CONFIG = {
     /** Minimum height of spine joints above the floor or a stone (snout / body). */
     floorClearanceSnout: 0.05,
     floorClearanceBody: 0.13,
+    /** Sideways distance (× scale) of the snout and body spine from boulders in the shoreline. */
+    boulderClearanceSnout: 0.12,
+    boulderClearanceBody: 0.16,
   },
 
   /**
    * Natural pond habitat on the floor (`PondHabitat`, `PondRocks`, `WaterPlants`, `PondBed`).
-   * Positions are normalized to the visible pond (fraction of halfWidth / halfHeight) so the
+   * Positions are normalized to the visible pond trapezoid (`pondXZFromNorm()`) so the
    * layout fits portrait and landscape screens; sizes are world units.
    */
   habitat: {
     /**
-     * Feature stones: [x, z, radius, height, mossiness 0..1, seed]. Three loose clusters (upper
-     * left, lower right, bottom left) plus a low stone near the middle; the open centre stays
-     * clear for feeding. The tallest stones reach above the deepest koi, which swim around them.
+     * Feature stones: [x, z, radius, height, mossiness 0..1, seed, orientation?]. On wide screens
+     * three loose clusters (upper left, lower right, bottom left). On tall screens they line the
+     * two sides, so the floor in the middle stays calm and the koi's shadows read unbroken. The
+     * tallest stones reach above the deepest koi, which swim around them.
      */
     rocks: [
-      [-0.62, -0.3, 0.52, 1.05, 0.85, 11],
-      [-0.3, -0.42, 0.34, 0.56, 0.7, 12],
-      [-0.72, -0.04, 0.28, 0.42, 0.9, 13],
-      [-0.44, -0.12, 0.15, 0.2, 0.4, 14],
-      [0.62, 0.38, 0.6, 0.66, 0.9, 21],
-      [0.82, 0.14, 0.3, 0.95, 0.75, 22],
-      [0.36, 0.52, 0.21, 0.28, 0.5, 23],
-      [0.72, 0.64, 0.17, 0.22, 0.6, 24],
-      [-0.52, 0.78, 0.42, 0.62, 0.85, 31],
-      [-0.2, 0.86, 0.25, 0.38, 0.6, 32],
-      [-0.8, 0.6, 0.2, 0.28, 0.7, 33],
-      [0.12, 0.1, 0.3, 0.3, 0.95, 41],
-    ] as readonly (readonly [number, number, number, number, number, number])[],
+      [-0.62, -0.3, 0.52, 1.05, 0.85, 11, 'landscape'],
+      [-0.3, -0.42, 0.34, 0.56, 0.7, 12, 'landscape'],
+      [-0.72, -0.04, 0.28, 0.42, 0.9, 13, 'landscape'],
+      [-0.44, -0.12, 0.15, 0.2, 0.4, 14, 'landscape'],
+      [0.62, 0.38, 0.6, 0.66, 0.9, 21, 'landscape'],
+      [0.82, 0.14, 0.3, 0.95, 0.75, 22, 'landscape'],
+      [0.36, 0.52, 0.21, 0.28, 0.5, 23, 'landscape'],
+      [0.72, 0.64, 0.17, 0.22, 0.6, 24, 'landscape'],
+      [-0.52, 0.78, 0.42, 0.62, 0.85, 31, 'landscape'],
+      [-0.2, 0.86, 0.25, 0.38, 0.6, 32, 'landscape'],
+      [-0.8, 0.6, 0.2, 0.28, 0.7, 33, 'landscape'],
+      [0.7, 0.0, 0.3, 0.3, 0.95, 41, 'landscape'],
+      // Low, rounded olive-brown stones scattered over the right-hand floor.
+      [0.68, -0.13, 0.25, 0.2, 0.3, 51, 'landscape'],
+      [0.9, -0.02, 0.17, 0.15, 0.2, 52, 'landscape'],
+      [0.5, 0.02, 0.15, 0.12, 0.15, 53, 'landscape'],
+      [0.88, 0.54, 0.22, 0.17, 0.3, 54, 'landscape'],
+      // Tall screens: under the boughs on the left, along the bank on the right.
+      [-0.856, -0.536, 0.46, 1, 0.85, 11, 'portrait'],
+      [-0.61, -0.683, 0.3, 0.54, 0.7, 12, 'portrait'],
+      [-0.812, -0.378, 0.24, 0.4, 0.9, 13, 'portrait'],
+      [0.838, -0.218, 0.15, 0.2, 0.4, 14, 'portrait'],
+      [0.693, 0.483, 0.48, 0.62, 0.9, 21, 'portrait'],
+      [0.778, -0.044, 0.28, 0.9, 0.75, 22, 'portrait'],
+      [0.685, 0.693, 0.2, 0.28, 0.5, 23, 'portrait'],
+      [0.809, 0.766, 0.17, 0.22, 0.6, 24, 'portrait'],
+      [-0.604, 0.53, 0.42, 0.62, 0.85, 31, 'portrait'],
+      [-0.12, 0.841, 0.24, 0.38, 0.6, 32, 'portrait'],
+      [-0.905, 0.417, 0.2, 0.28, 0.7, 33, 'portrait'],
+      [0.657, -0.151, 0.28, 0.3, 0.95, 41, 'portrait'],
+      [0.607, -0.255, 0.21, 0.18, 0.3, 51, 'portrait'],
+      [0.926, -0.124, 0.17, 0.15, 0.2, 52, 'portrait'],
+      [0.729, 0.049, 0.14, 0.12, 0.15, 53, 'portrait'],
+      [0.945, 0.641, 0.2, 0.17, 0.3, 54, 'portrait'],
+    ] as readonly (readonly [
+      number,
+      number,
+      number,
+      number,
+      number,
+      number,
+      ('portrait' | 'landscape')?,
+    ])[],
+    /** Mossy boulders standing out of the water along the pond's edge. */
+    shoreline: {
+      /**
+       * [u, v, waterline radius, height above the water, mossiness 0..1, seed, orientation?].
+       * They hug the edge (further in on wide screens, whose sides are seen at a slant), leaving
+       * the middle, the top left (location badge) and the bottom right (lily pads, buttons) open.
+       */
+      boulders: [
+        // Top bank, leading into the corner fountain.
+        [-0.05, -0.84, 0.66, 0.36, 0.45, 71, 'portrait'],
+        [0.38, -0.86, 0.62, 0.42, 0.5, 62, 'portrait'],
+        [0.5, -0.92, 0.76, 0.42, 0.9, 62, 'landscape'],
+        [0.585, -0.84, 0.46, 0.22, 0.7, 71, 'landscape'],
+        [0.74, -0.96, 0.66, 0.34, 0.75, 63, 'landscape'],
+        [0.99, -0.94, 0.62, 0.36, 0.9, 72, 'landscape'],
+        // Shoulder stone below the fountain.
+        [0.94, -0.44, 0.56, 0.36, 0.5, 74, 'portrait'],
+        [0.965, -0.4, 0.5, 0.3, 0.8, 74, 'landscape'],
+        // Mid-left pair in the gap between the maple and ginkgo boughs.
+        [-0.9, 0.13, 0.66, 0.4, 0.65, 65, 'portrait'],
+        [-0.92, -0.16, 0.6, 0.38, 0.6, 66, 'portrait'],
+        [-0.95, 0.06, 0.62, 0.36, 0.85, 65, 'landscape'],
+        [-0.965, -0.2, 0.46, 0.22, 0.75, 66, 'landscape'],
+        // Lower left, under the ginkgo; right shoulder; bottom edge.
+        [-0.82, 0.88, 0.64, 0.38, 0.65, 67, 'portrait'],
+        [-0.95, 0.95, 0.5, 0.28, 0.8, 67, 'landscape'],
+        [1.0, 0.19, 0.4, 0.18, 0.7, 68, 'portrait'],
+        [0.975, 0.22, 0.44, 0.2, 0.7, 68, 'landscape'],
+        [0.12, 1.0, 0.36, 0.14, 0.7, 69],
+      ] as readonly (readonly [
+        number,
+        number,
+        number,
+        number,
+        number,
+        number,
+        ('portrait' | 'landscape')?,
+      ])[],
+      /**
+       * How much wider a boulder is at its foot than on the waterline (share of its radius): the
+       * slanting view shows a broad stone running out into the floor, not a pillar.
+       */
+      footFlare: 0.42,
+      /** Icosphere subdivision: these outlines are seen close up, unlike the floor stones. */
+      detail: 9,
+      /** Wet band above the water (world units) and how dark soaked stone gets. */
+      wetLine: 0.095,
+      wetDarken: 0.58,
+      /** Night: spill from the wall fixtures on the crowns, and a faint fill (koi stay brightest). */
+      nightWashGain: 0.2,
+      nightKeyFill: 0.02,
+      /** Free water between a boulder's foot and grazing or hiding spots (world units). */
+      spotClearance: 0.35,
+      /** Distance of a plant bed from a boulder's foot (share of the bed's radius). */
+      plantClearance: 0.5,
+    },
     /** Small half-buried cobbles scattered across the floor (random, fixed seed). */
     cobbleCount: 14,
     cobbleRadiusMin: 0.07,
     cobbleRadiusMax: 0.17,
+    /** Tall screens: calm floor kept free of cobbles, an oval at [u, v] with half-axes [u, v]. */
+    calmFloorPortrait: [0.08, 0.12, 0.62, 0.72] as const,
     /** Bank stones lining the pond walls (just outside the surface view, seen on the bed). */
     bankStoneNormOffset: 1.16,
     bankStoneSpacing: 0.95,
@@ -351,17 +480,19 @@ export const POND_CONFIG = {
      */
     plants: [
       [-0.84, -0.54, 0, 0.42, 1.45],
-      [0.42, 0.72, 0, 0.38, 1.25],
-      [-0.82, 0.48, 0, 0.32, 1.15],
-      [-0.32, -0.04, 1, 0.36, 0.28],
-      [-0.18, 0.62, 1, 0.32, 0.24],
-      [0.32, 0.22, 1, 0.28, 0.22],
-      [0.9, 0.34, 2, 0.34, 0.92],
+      [0.46, 0.7, 0, 0.42, 1.35],
+      [-0.66, 0.25, 0, 0.38, 1.3],
+      // Short sedge tufts at the feet of the edge boulders, and one small rosette by a stone.
+      [-0.84, -0.06, 0, 0.24, 0.8],
+      [-0.72, 0.92, 0, 0.26, 0.85],
+      [0.86, 0.28, 0, 0.24, 0.8],
+      [0.24, 0.62, 1, 0.22, 0.18],
+      [0.84, 0.42, 2, 0.34, 0.92],
       [-0.5, -0.64, 2, 0.3, 0.8],
       [0.06, 0.94, 2, 0.3, 0.72],
     ] as readonly (readonly [number, number, number, number, number])[],
     /** Plant blade counts per bed (eelgrass ribbons, rosette leaves, hornwort stems). */
-    eelgrassBlades: 26,
+    eelgrassBlades: 40,
     rosetteLeaves: 12,
     hornwortStems: 9,
     /** Slow underwater current sway: amplitude (world units at the tip) and the extra in wind. */
@@ -385,6 +516,8 @@ export const POND_CONFIG = {
     tapSpreadRadius: 0.56,
     /** Lifetime in seconds before an uneaten pellet gently softens and sinks. */
     maxAgeSeconds: 42,
+    /** Gap between a floating pellet's centre and a shoreline boulder's rim (a koi's lips fit in). */
+    boulderClearance: 0.12,
     /** Minimum time (ms) between drag-scatter spawns while finger slides slowly in water. */
     dragSpawnIntervalMs: 155,
     /** Downward gravitational acceleration (world units / s^2) for airborne arcs. */
@@ -430,7 +563,26 @@ export const POND_CONFIG = {
 
   /** Botanical surface elements (lily pads, ginkgo, momiji) and realistic water-damped leaf physics. */
   foliage: {
-    lilyPadCount: 8,
+    /**
+     * Lily pads: [u, v, scale, rotation, lotus bud?]. Two compact clusters beside the open centre:
+     * a cove at the top, just left of the middle, and the bottom-right corner.
+     */
+    /** Light the pads lose at full night (they would outshine the koi beside the wall lamps). */
+    lilyPadNightDim: 0.5,
+    lilyPads: [
+      [0.04, -0.7, 0.5, 0.6, true],
+      [-0.1, -0.62, 0.42, 2.1],
+      [0.2, -0.74, 0.4, -1.1],
+      [-0.1, -0.75, 0.36, 2.6],
+      [0.58, 0.73, 0.56, 3.4, true],
+      [0.6, 0.9, 0.5, 1.4],
+      [0.88, 0.62, 0.5, -2.4],
+      [0.88, 0.87, 0.46, 0.2],
+    ] as readonly (readonly [number, number, number, number, boolean?])[],
+    /** Free water (world units) a pad keeps from boulders, the fountain's stones and its plunge. */
+    lilyPadBoulderGap: 0.12,
+    lilyPadStoneGap: 0.14,
+    lilyPadPlungeGap: 0.62,
     ginkgoLeafCount: 5,
     momijiLeafCount: 6,
     /** Contact radius (× baseScale) matching the painted rim of a floating lily pad. */
@@ -449,10 +601,99 @@ export const POND_CONFIG = {
     leafCollisionIterations: 4,
 
     /**
+     * Maple & ginkgo boughs reaching over the left edge of the pond, high above the water and
+     * so out of focus (same lens as the falling leaves). They sway in the weather wind, shade
+     * the pond floor and shed most of the falling leaves.
+     */
+    branches: {
+      /** Canopy height range: sweeping boughs near the bottom, corner sprigs near the top of it. */
+      heightMin: 3.8,
+      heightMax: 7.0,
+      /**
+       * Lens blur (pixels of a 128 px leaf) baked at heights evenly spaced from `heightMin` to
+       * `heightMax`. Leaves and wood in between take the blur in between (`canopyBlurPxAt()`).
+       */
+      blurRadiusPx: [2.0, 3.4, 5.0, 6.6] as readonly number[],
+      /** Blur of the wood as a share of the blur of a leaf at the same height. */
+      woodBlurMatch: 0.9,
+      /** Furthest reach from the left edge: share of the visible width, and a world-unit cap. */
+      portraitReachFrac: 0.5,
+      landscapeReachFrac: 0.24,
+      maxReachWorldAtY: 2.9,
+      /** Part of that reach (world units) kept free at rest: room to sway toward the pond. */
+      swayRoom: 0.12,
+
+      /** Leaves on all boughs together, and their size (× `LEAF_PLANE_SIZE`). */
+      leafCountTarget: 214,
+      momijiScaleMin: 0.78,
+      momijiScaleMax: 1.06,
+      ginkgoScaleMin: 0.46,
+      ginkgoScaleMax: 0.6,
+      /** Size of the corner sprigs' leaves: so close to the lens they still look the largest. */
+      foregroundLeafScale: 0.76,
+      /** Extra leaf size on wide screens, which show more of the pond and so every leaf smaller. */
+      landscapeLeafScale: 1.48,
+
+      /** Slow breathing sway in still air (share of the bough's length). */
+      calmBreezeAmp: 0.012,
+      /** Boughs: natural frequency (Hz), damping ratio, tip bend per unit of wind and its limit. */
+      boughFreqMin: 0.34,
+      boughFreqMax: 0.52,
+      boughDamping: 0.4,
+      boughBendGain: 0.085,
+      boughBendMax: 0.17,
+      /** Twigs: quicker springs that lag behind their bough's motion. */
+      twigFreqMin: 0.82,
+      twigFreqMax: 1.3,
+      twigDamping: 0.26,
+      twigLagGain: 0.55,
+      twigBendGain: 0.12,
+      twigBendMax: 0.3,
+      /** Leaves: flutter frequency (Hz) and swing (radians), and downwind lean per unit of wind. */
+      leafFlutterFreqMin: 1.6,
+      leafFlutterFreqMax: 2.9,
+      leafFlutterAmpCalm: 0.045,
+      leafFlutterAmpWind: 0.24,
+      leafLeanGain: 0.28,
+      /** Gusts travelling across the garden (seconds; pauses shrink and strength grows with wind). */
+      gustIntervalMin: 4.5,
+      gustIntervalMax: 11.5,
+      gustDurationMin: 1.8,
+      gustDurationMax: 4.2,
+      gustStrengthWindGain: 0.95,
+      gustTravelSpeed: 1.15,
+
+      /** Share of falling leaves that let go of a branch (the rest blow in or fall from above). */
+      branchDetachShare: 0.75,
+      /** The same in landscape, where shed leaves cannot drift as far as the right-hand side. */
+      branchDetachShareLandscape: 0.53,
+      /** Seconds before a bare spot buds again, and for the new leaf to reach full size. */
+      detachCooldownSec: 18,
+      regrowDurationSec: 28,
+      /** Kick (world units/s) a twig gets as a leaf snaps free. */
+      gustRecoilKick: 0.09,
+      /** Height by which a shed leaf has lost the canopy's backlight (floating leaves have none). */
+      canopyGlowFadeY: 1.2,
+
+      /** Dappled shade on the pond floor, one soft cluster per twig. */
+      shadowOpacityMax: 0.5,
+      shadowSunReachScale: 0.1,
+      shadowClusterSize: 1.75,
+      shadowBlurPx: 3.5,
+      /** Sunlight glowing through the leaves, and the night fixtures' faint underglow. */
+      backlitTranslucency: 0.3,
+      nightRimGain: 0.55,
+      /** Light lost by leaves deep under others (0..1): gives the foliage its depth. */
+      canopyShadeMax: 0.52,
+    },
+
+    /**
      * Leaves shed by the trees above: they fall past the viewer (blurred by a real lens blur
      * while close to the screen), flutter down, land, float, and finally get waterlogged & sink.
      */
     falling: {
+      /** Speed (world units / s) of a leaf sliding off a shoreline boulder it came down on. */
+      stoneSlideSpeed: 0.55,
       /** Leaves in the air at the same time (each one has its own blur material). */
       maxAirborne: 5,
       /** Seconds before the first leaf after the app opens. */
@@ -472,9 +713,14 @@ export const POND_CONFIG = {
       gustStaggerMax: 1.5,
       /** Share of leaves that start right in front of the viewer (the rest blow in from the side). */
       nearLensShare: 0.62,
+      /** The same on wide screens, whose sides a leaf starting at the lens cannot reach. */
+      nearLensShareLandscape: 0.25,
+      /** Wide screens: leftmost landing spot (normalized) and how far across a leaf may glide. */
+      landscapeTargetMin: -0.4,
+      landscapeGlide: 2.4,
       /** Start height ranges (the camera is at `cameraHeight`). */
-      nearStartYMin: 9.1,
-      nearStartYMax: 9.7,
+      nearStartYMin: 8.9,
+      nearStartYMax: 9.5,
       sideStartYMin: 5.2,
       sideStartYMax: 8.0,
 
@@ -493,6 +739,8 @@ export const POND_CONFIG = {
       gravity: 3.2,
       /** Steady falling speed lying flat (world units/s; edge-on dives are faster). */
       flatFallSpeed: 1.25,
+      /** Gentle downward start of a leaf letting go of a branch (world units/s). */
+      releaseSpeed: 0.12,
       /** Drag along the leaf's face, as a fraction of the drag across it. */
       edgeDragRatio: 0.04,
       /** Centre-of-pressure lead (world units): larger = quicker, tighter sway. */
@@ -555,9 +803,31 @@ export const POND_CONFIG = {
     /** Inner turbulent plunge core radius (world units) that shallow koi instinctively veer or duck around. */
     plungeRadius: 0.88,
     /** Radius (world units) of the corner stone cluster that koi, pellets, and leaves steer clear of. */
-    stoneObstacleRadius: 0.92,
+    stoneObstacleRadius: 1.0,
+    /**
+     * Bank greenery among the corner stones, in the fountain's own axes (+z = the way the water
+     * flows): [x, y, z, size, seed, kind]. kind 0 = mondo grass tuft, 1 = fern.
+     */
+    greenery: [
+      [-0.66, 0.2, 0.02, 0.44, 5, 0],
+      [0.3, 0.62, -0.28, 0.5, 6, 1],
+      [0.62, 0.3, 0.12, 0.44, 7, 0],
+      [-0.3, 0.72, -0.5, 0.52, 8, 1],
+      [0.36, 0.5, -0.62, 0.56, 9, 1],
+      [-0.78, 0.3, -0.42, 0.54, 10, 1],
+      [0.86, 0.3, 0.02, 0.5, 11, 1],
+      [0.26, 0.6, -0.06, 0.38, 12, 0],
+      [-0.62, 0.5, -0.86, 0.56, 13, 0],
+      [0.02, 0.7, -0.86, 0.6, 14, 1],
+    ] as readonly (readonly [number, number, number, number, number, number])[],
+    /** Sway of the greenery tips (share of their length): in still air, and extra per unit of wind. */
+    greenerySwayCalm: 0.03,
+    greenerySwayWind: 0.16,
+    /** Distance of the fountain from the top-right corner of the view [x, z]. */
+    insetPortrait: [0.5, 1.36] as readonly [number, number],
+    insetLandscape: [1.95, 1.62] as readonly [number, number],
     /** Number of pooled 3D airborne splash droplets ejecting around the impact crown. */
-    dropletCount: 40,
+    dropletCount: 30,
     /** Ripple from a falling spray droplet: a tiny, short single ring. */
     dropletSplashSize: 0.44,
     dropletSplashStrength: 0.012,
@@ -574,7 +844,7 @@ export const POND_CONFIG = {
    */
   nightLighting: {
     /**
-     * Recessed wall fixtures: normalized XZ on the pond rim (fraction of halfWidth / halfHeight),
+     * Recessed wall fixtures: normalized XZ on the visible pond rim (`pondXZFromNorm()`),
      * each aimed horizontally at the pond centre. Staggered so no two face each other head-on.
      * The first sits beside the corner fountain and also uplights its stream.
      */
@@ -691,7 +961,7 @@ export const POND_CONFIG = {
      * Grey rain-curtain haze over the whole pond at full rain strength (scaled by rainStrength²):
      * a downpour veils the koi and pond bed, a drizzle barely at all.
      */
-    rainHazeMax: 0.17,
+    rainHazeMax: 0.125,
     /** Thunderstorm lightning flash interval bounds (seconds). */
     lightningIntervalMin: 8.5,
     lightningIntervalMax: 18.0,

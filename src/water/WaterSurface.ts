@@ -4,19 +4,19 @@ import type { MoodPreset } from '../types/pond';
 import { NIGHT_LIGHTING_GLSL, glslFloat as f } from '../utils/nightLightingGlsl';
 
 const NL = POND_CONFIG.nightLighting;
+const WG = POND_CONFIG.waterGlare;
 
 const WATER_VERTEX = /* glsl */ `
   varying vec2 vUv;
-  varying vec2 vScreenUv;
+  varying vec4 vClipPos;
   varying vec3 vWorldPos;
 
   void main() {
     vUv = uv;
     vec4 worldPosition = modelMatrix * vec4(position, 1.0);
     vWorldPos = worldPosition.xyz;
-    vec4 clipPos = projectionMatrix * viewMatrix * worldPosition;
-    vScreenUv = clipPos.xy / clipPos.w * 0.5 + 0.5;
-    gl_Position = clipPos;
+    vClipPos = projectionMatrix * viewMatrix * worldPosition;
+    gl_Position = vClipPos;
   }
 `;
 
@@ -62,7 +62,7 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform vec3 uSunDir;
 
   varying vec2 vUv;
-  varying vec2 vScreenUv;
+  varying vec4 vClipPos;
   varying vec3 vWorldPos;
 
   const float PI = 3.14159265359;
@@ -154,6 +154,10 @@ const WATER_FRAGMENT = /* glsl */ `
   }
 
   void main() {
+    // Divided per pixel: w varies across the tilted plane, so a per-vertex divide would misplace
+    // the refracted underwater image.
+    vec2 screenUv = vClipPos.xy / vClipPos.w * 0.5 + 0.5;
+
     // 1. Sample 3x3 Scharr gradient from the isotropic GPU wave solver (square texels in world space).
     //    Gradients are the world-space normal tilt (-dh/dx, -dh/dz). Ripple UV v grows toward -Z
     //    (v = 0.5 - z / span), so -dh/dz = +dh/dv: the "up" (+v) samples come first in gy.
@@ -209,9 +213,9 @@ const WATER_FRAGMENT = /* glsl */ `
     //    uRefractAspect keeps the shift the same world length on both screen axes (round rings).
     vec2 baseRefract = vec2(-macroNormal.x, macroNormal.z) * uRefractAspect * uRefractionStrength;
     float dispersion = uDispersionBase + smoothstep(0.03, 0.42, rippleSlope) * uDispersionRipple;
-    vec2 uvR = clamp(vScreenUv + baseRefract * (1.0 + dispersion), 0.001, 0.999);
-    vec2 uvG = clamp(vScreenUv + baseRefract, 0.001, 0.999);
-    vec2 uvB = clamp(vScreenUv + baseRefract * (1.0 - dispersion), 0.001, 0.999);
+    vec2 uvR = clamp(screenUv + baseRefract * (1.0 + dispersion), 0.001, 0.999);
+    vec2 uvG = clamp(screenUv + baseRefract, 0.001, 0.999);
+    vec2 uvB = clamp(screenUv + baseRefract * (1.0 - dispersion), 0.001, 0.999);
 
     vec3 underwater = vec3(
       texture2D(uUnderwaterMap, uvR).r,
@@ -234,14 +238,14 @@ const WATER_FRAGMENT = /* glsl */ `
 
     // Sample the 100% seamlessly tileable sky/cloud dome using hardware RepeatWrapping (never fract()
     // in shader, which breaks mipmap derivatives and creates a 1px seam line on wrap boundaries).
-    vec2 envUv = vScreenUv * 0.78 + vec2(0.11)
+    vec2 envUv = screenUv * 0.78 + vec2(0.11)
       + reflectDir.xz * 0.34
       - uEnvOffset;
     vec4 envSample = texture2D(uEnvReflectMap, envUv);
 
     // Soft overhanging garden canopy framing anchored organically around the pond perimeter
     // (swaying gently with the breeze rather than sliding across the center of the water).
-    vec2 edgeCoord = (vScreenUv - 0.5) * 2.0 + reflectDir.xz * 0.18;
+    vec2 edgeCoord = (screenUv - 0.5) * 2.0 + reflectDir.xz * 0.18;
     float edgeNoise = texture2D(uNoiseTex, edgeCoord * 0.15 + vec2(sin(uTime * 0.18) * 0.02, cos(uTime * 0.15) * 0.02)).g;
     float perimeterCanopy = smoothstep(0.68, 1.32, length(edgeCoord) + (edgeNoise - 0.5) * 0.38) * 0.56;
     float skyOpen = clamp(envSample.r * (1.0 - perimeterCanopy), 0.0, 1.0);
@@ -253,6 +257,14 @@ const WATER_FRAGMENT = /* glsl */ `
     vec3 canopyTint = mix(uCanopyReflectColor, uSunColor * 0.48, envSample.g * 0.42 * (1.0 - uCloudCover * 0.72));
     vec3 envColor = mix(canopyTint, skyTint, skyOpen);
 
+    // The boughs over the left bank mirrored in the water: broken dark foliage, rocking with the
+    // ripples. It hides some of the pond below, as a dark reflection does.
+    float leftBank = 1.0 - smoothstep(0.02, 0.34, screenUv.x + (edgeNoise - 0.5) * 0.3);
+    float leaves = texture2D(uNoiseTex, vWorldPos.xz * 0.36 + reflectDir.xz * 0.5).g;
+    float mirroredBough = leftBank * smoothstep(0.34, 0.62, leaves) * uDirectLightStrength * (1.0 - uCloudCover * 0.5);
+    underwater *= mix(vec3(1.0), vec3(0.55, 0.62, 0.60), mirroredBough);
+    envColor = mix(envColor, uCanopyReflectColor * 0.35, mirroredBough);
+
     // Distant thunderstorm sheet-lightning briefly illuminates the reflected sky dome.
     vec3 lightningTint = vec3(0.76, 0.86, 1.08);
     envColor += lightningTint * uLightningFlash * (0.55 + 0.85 * skyOpen);
@@ -261,7 +273,11 @@ const WATER_FRAGMENT = /* glsl */ `
     // only a faint extra sky sheen rides on ripple walls (a strong boost paints rings as white tubes).
     float rippleMirrorBoost = smoothstep(0.03, 0.40, rippleSlope) * 0.16
                             + smoothstep(0.020, 0.14, totalSlope) * 0.05;
-    float reflFactor = clamp((0.055 + fresnel * 1.40 + rippleMirrorBoost) * uReflectionStrength, 0.0, 0.48);
+    // Under a high sun the sky sheen on calm water fades: it lay like milk over the floor and hid
+    // the koi shadows.
+    float highSun = smoothstep(${f(WG.highSunStart)}, ${f(WG.highSunFull)}, sunDir.y);
+    float calmSheen = mix(0.055 + fresnel * 1.40, ${f(WG.highSunCalmSheen)}, highSun * uDirectLightStrength * (1.0 - uCloudCover));
+    float reflFactor = clamp((max(calmSheen, 0.0) + rippleMirrorBoost) * uReflectionStrength, 0.0, 0.48);
 
     // 4. Translucent subsurface water scatter (luminous jade/aqua glow inside backlit ripple crests).
     float cloudMask = cloudLightMask(vWorldPos.xz);
@@ -303,14 +319,17 @@ const WATER_FRAGMENT = /* glsl */ `
     float ndothMicro = max(dot(microNormal, halfVec), 0.0);
     float ndothGlint = max(dot(glintNormal, halfVec), 0.0);
 
+    // Near noon the sun stands almost behind the viewer and every gentle swell mirrors it: hold
+    // the broad glare below the bloom threshold so only ripple crests sparkle.
     float specRough = uGlareRoughness;
     float softRough = clamp(uGlareRoughness * 2.6, 0.14, 0.42);
-    float ggxRippleRibbon = ggxDistribution(ndothMicro, specRough) * 0.024;
-    float ggxSoftSheen    = ggxDistribution(ndothMacro, softRough) * (0.015 + uCloudCover * 0.014);
-    float rippleSpecGain  = 0.22 + smoothstep(0.010, 0.32, rippleSlope) * 1.60;
+    float ggxRippleRibbon = ggxDistribution(ndothMicro, specRough) * ${f(WG.ribbonGain)};
+    float ggxSoftSheen    = ggxDistribution(ndothMacro, softRough) * (${f(WG.sheenGain)} + uCloudCover * 0.014);
+    // Calm swells stay transparent; ripple slope (rings, wakes, splashes) drives the glare.
+    float rippleSpecGain  = ${f(WG.calmSpecFloor)} + smoothstep(0.010, 0.32, rippleSlope) * 1.60;
     vec3 directTint = mix(uSunColor, uSkyReflectColor, uCloudCover * 0.55);
     vec3 liquidSpec = directTint * min(
-      2.8,
+      mix(2.8, ${f(WG.highSunSpecCap)}, highSun),
       (ggxRippleRibbon * uDirectLightStrength + ggxSoftSheen * (0.45 + 0.55 * uDirectLightStrength))
         * rippleSpecGain
         * canopyLightMask
@@ -330,19 +349,19 @@ const WATER_FRAGMENT = /* glsl */ `
 
     // Razor-sharp continuous capillary diamond glints (HDR spikes > 1.1 trigger selective bloom!).
     float glintRough = clamp(uGlareRoughness * 0.42, 0.018, 0.068);
-    float ggxNeedle = ggxDistribution(ndothGlint, glintRough) * 0.0085;
-    float sharpCrestPinpoint = pow(ndothGlint, mix(340.0, 95.0, uCloudCover)) * (3.6 * (1.0 - uCloudCover * 0.72));
+    float ggxNeedle = ggxDistribution(ndothGlint, glintRough) * ${f(WG.needleGain)};
+    float sharpCrestPinpoint = pow(ndothGlint, mix(${f(WG.pinpointExponent)}, 95.0, uCloudCover)) * (${f(WG.pinpointGain)} * (1.0 - uCloudCover * 0.72));
     float shimmerMod = 0.55 + 0.45 * sin(
       dot(vWorldPos.xz, vec2(11.3, -9.7)) + uTime * 3.2 + hC * 18.0
     ) * cos(
       dot(vWorldPos.xz, vec2(-8.9, -12.1)) - uTime * 2.7
     );
-    float glitterMask = (0.28 + smoothstep(0.012, 0.28, rippleSlope) * 0.90 + smoothstep(0.03, 0.16, totalSlope) * 0.65)
+    float glitterMask = (${f(WG.calmGlitterFloor)} + smoothstep(0.012, 0.28, rippleSlope) * 0.90 + smoothstep(0.03, 0.16, totalSlope) * ${f(WG.swellGlitterGain)})
                       * canopyLightMask
                       * uGlitterStrength
                       * (0.25 + 0.75 * uDirectLightStrength);
     vec3 sparkleTint = mix(uSunColor, vec3(1.0, 0.99, 0.95), 0.42);
-    vec3 diamondGlitter = sparkleTint * min(4.6, (ggxNeedle + sharpCrestPinpoint * shimmerMod) * glitterMask);
+    vec3 diamondGlitter = sparkleTint * min(${f(WG.glitterCap)}, (ggxNeedle + sharpCrestPinpoint * shimmerMod) * glitterMask);
 
     // Subtle crisp aerated meniscus highlight on energetic splashes, rain impacts, and feeding gulps.
     float crestMeniscus = smoothstep(0.22, 0.65, rippleSlope) * clamp(-waveCurv * 6.5 + 0.45, 0.0, 1.0);
@@ -464,7 +483,8 @@ export class WaterSurface {
 
   /**
    * Screen-UV scale that turns a world-space refraction shift into equal on-screen lengths on
-   * both axes. The water plane has the screen's aspect, so its span ratio is the screen's.
+   * both axes. The water plane's span ratio is `aspect · cos(tilt)` (`PondEngine.waterSpanFor`):
+   * the screen's aspect with the tilted camera's foreshortening along Z.
    */
   private static refractAspect(width: number, height: number, out: THREE.Vector2): THREE.Vector2 {
     const shorter = Math.min(width, height);

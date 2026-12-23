@@ -256,8 +256,20 @@ export interface PondRock {
   topY: number;
   /** 0 bare .. 1 thickly mossed (feature stones are grazed). */
   mossiness: number;
-  /** 'feature' stones in the pond, 'cobble' pebbles, 'bank' stones lining the walls. */
-  readonly kind: 'feature' | 'cobble' | 'bank';
+  /**
+   * 'feature' stones in the pond, 'cobble' pebbles, 'bank' stones lining the walls, 'shoreline'
+   * boulders standing out of the water along the edge.
+   */
+  readonly kind: 'feature' | 'cobble' | 'bank' | 'shoreline';
+}
+
+/** Waterline outline (a circle on `y = 0`) of a boulder standing out of the water. */
+export interface ShorelineCollider {
+  readonly x: number;
+  readonly z: number;
+  readonly radius: number;
+  /** Height of its dry top above the water. */
+  readonly height: number;
 }
 
 /** Where koi graze: moss on a stone, a water-plant bed, or the soft silt floor. */
@@ -297,10 +309,27 @@ export interface ForageNibbleEvent {
   strength: number;
 }
 
+/**
+ * The visible pond, projected from the tilted camera onto the water plane (y = 0): a trapezoid,
+ * wider along the far (top of screen) edge. Use the helpers in `src/utils/pondFrustum.ts`.
+ */
 export interface PondBounds {
+  /** Visible half-width on y = 0 through the screen centre (z = 0). */
   readonly halfWidth: number;
+  /** Average visible half-height on y = 0: `(bottomZ - topZ) * 0.5`. */
   readonly halfHeight: number;
   readonly bedDepth: number;
+  /** World Z of the far (top of screen, -Z) visible water edge on y = 0. */
+  readonly topZ: number;
+  /** World Z of the near (bottom of screen, +Z) visible water edge on y = 0. */
+  readonly bottomZ: number;
+  /** Visible half-width on y = 0 along the far (top) screen edge (`z = topZ`). */
+  readonly topHalfWidth: number;
+  /** Visible half-width on y = 0 along the near (bottom) screen edge (`z = bottomZ`). */
+  readonly bottomHalfWidth: number;
+  /** Live camera world Y and Z (camera sits at `(0, cameraY, cameraZ)` looking at `(0, 0, 0)`). */
+  readonly cameraY: number;
+  readonly cameraZ: number;
 }
 
 /**

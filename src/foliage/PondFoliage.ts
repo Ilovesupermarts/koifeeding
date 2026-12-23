@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
-import type { FountainDisturbance, MoodPreset, PondBounds } from '../types/pond';
+import type { AtmosphereState, FountainDisturbance, MoodPreset, PondBounds, ShorelineCollider } from '../types/pond';
+import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
 import {
   FallingLeaves,
   LEAF_CURL,
@@ -9,7 +10,13 @@ import {
   type LeafKind,
   type LeafLanding,
 } from './FallingLeaves';
-import { addLeafUnderside, createLeafTextureFromCanvas } from './leafTexture';
+import {
+  addLeafUnderside,
+  createLeafTextureFromCanvas,
+  paintGinkgoLeafCanvas,
+  paintMomijiLeafCanvas,
+} from './leafTexture';
+import { OverhangingBranches, type BranchLeafDetachment } from './OverhangingBranches';
 import { SinkingLeaves } from './SinkingLeaves';
 
 interface LocalCircle {
@@ -29,13 +36,12 @@ interface WorldCircle {
  * on the 0.46×0.46 plane (canvas top -> -z, canvas bottom -> +z). Prevents invisible-gap repulsion.
  */
 const GINKGO_SHAPE: readonly LocalCircle[] = [
-  { x: 0.0, z: 0.068, r: 0.032 }, // Fan base near petiole
-  { x: -0.062, z: -0.024, r: 0.054 }, // Left inner fan lobe
-  { x: 0.062, z: -0.024, r: 0.054 }, // Right inner fan lobe
-  { x: -0.126, z: -0.028, r: 0.038 }, // Left upper-outer fan lobe
-  { x: 0.126, z: -0.028, r: 0.038 }, // Right upper-outer fan lobe
-  { x: -0.158, z: -0.004, r: 0.026 }, // Left outer wing corner
-  { x: 0.158, z: -0.004, r: 0.026 }, // Right outer wing corner
+  { x: 0.0, z: 0.058, r: 0.022 }, // Fan base near petiole
+  { x: 0.0, z: -0.002, r: 0.046 }, // Middle of the fan
+  { x: -0.050, z: -0.058, r: 0.038 }, // Left half, up to the rim
+  { x: 0.050, z: -0.058, r: 0.038 }, // Right half, up to the rim
+  { x: -0.090, z: -0.030, r: 0.029 }, // Left corner
+  { x: 0.090, z: -0.030, r: 0.029 }, // Right corner
 ];
 
 /**
@@ -43,20 +49,20 @@ const GINKGO_SHAPE: readonly LocalCircle[] = [
  * leaf contour on the 0.46×0.46 plane so leaves only interact when actual lobes make physical contact.
  */
 const MOMIJI_SHAPE: readonly LocalCircle[] = [
-  { x: 0.0, z: 0.026, r: 0.042 }, // Central palm hub
-  { x: 0.0, z: -0.049, r: 0.032 }, // Center lobe belly
-  { x: 0.0, z: -0.112, r: 0.022 }, // Center lobe mid
-  { x: 0.0, z: -0.155, r: 0.011 }, // Center lobe tip
-  { x: -0.047, z: -0.032, r: 0.029 }, // Upper-left lobe belly
-  { x: 0.047, z: -0.032, r: 0.029 }, // Upper-right lobe belly
-  { x: -0.081, z: -0.089, r: 0.017 }, // Upper-left lobe tip
-  { x: 0.081, z: -0.089, r: 0.017 }, // Upper-right lobe tip
-  { x: -0.070, z: 0.012, r: 0.024 }, // Mid-left lobe belly
-  { x: 0.070, z: 0.012, r: 0.024 }, // Mid-right lobe belly
-  { x: -0.116, z: -0.010, r: 0.014 }, // Mid-left lobe tip
-  { x: 0.116, z: -0.010, r: 0.014 }, // Mid-right lobe tip
-  { x: -0.058, z: 0.057, r: 0.017 }, // Lower-left lobe
-  { x: 0.058, z: 0.057, r: 0.017 }, // Lower-right lobe
+  { x: 0.0, z: 0.036, r: 0.03 }, // Where the lobes meet
+  { x: 0.0, z: -0.044, r: 0.027 }, // Centre lobe belly
+  { x: 0.0, z: -0.098, r: 0.020 }, // Centre lobe middle
+  { x: 0.0, z: -0.139, r: 0.009 }, // Centre lobe tip
+  { x: -0.051, z: -0.019, r: 0.025 }, // Upper lobe belly, left
+  { x: 0.051, z: -0.019, r: 0.025 }, // Upper lobe belly, right
+  { x: -0.083, z: -0.057, r: 0.019 }, // Upper lobe middle, left
+  { x: 0.083, z: -0.057, r: 0.019 }, // Upper lobe middle, right
+  { x: -0.065, z: 0.029, r: 0.021 }, // Middle lobe belly, left
+  { x: 0.065, z: 0.029, r: 0.021 }, // Middle lobe belly, right
+  { x: -0.104, z: 0.019, r: 0.016 }, // Middle lobe middle, left
+  { x: 0.104, z: 0.019, r: 0.016 }, // Middle lobe middle, right
+  { x: -0.043, z: 0.065, r: 0.014 }, // Lower lobe belly, left
+  { x: 0.043, z: 0.065, r: 0.014 }, // Lower lobe belly, right
 ];
 
 function computeShapeBoundRadius(shape: readonly LocalCircle[]): number {
@@ -75,12 +81,16 @@ const MOMIJI_BOUND_RADIUS = computeShapeBoundRadius(MOMIJI_SHAPE);
 interface LilyPadItem {
   readonly mesh: THREE.Mesh;
   readonly shadowMesh: THREE.Mesh;
-  readonly anchorX: number;
-  readonly anchorZ: number;
-  readonly baseScale: number;
+  /** Pocket position, normalized to the visible pond. */
+  readonly u: number;
+  readonly v: number;
+  /** World position its stem holds it at (`layoutLilyPads()`). */
+  anchorX: number;
+  anchorZ: number;
   readonly baseRotation: number;
   readonly phase: number;
   readonly radius: number;
+  readonly layoutWeight: number;
   readonly mass: number;
   offsetX: number;
   offsetZ: number;
@@ -145,12 +155,15 @@ const STEM_FLIP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0
  *
  * `FallingLeaves` drops new leaves from the trees above; each joins the floating leaves where it
  * lands. When too many float, the longest-floating one gets waterlogged (`SinkingLeaves`).
+ * `OverhangingBranches` frames the left edge with living boughs that shed most of those leaves.
  */
 export class PondFoliage implements FallingLeafHost {
   public readonly surfaceGroup = new THREE.Group();
   public readonly shadowGroup = new THREE.Group();
 
   private readonly lilyPads: LilyPadItem[] = [];
+  /** Pads and lotus buds, dimmed together at night. */
+  private readonly lilyPadMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly lilyPadColliders: Array<{ x: number; z: number; radius: number }> = [];
   private readonly leaves: DriftingLeafItem[] = [];
   private readonly disposableTextures: THREE.Texture[] = [];
@@ -163,7 +176,8 @@ export class PondFoliage implements FallingLeafHost {
   public windDirX = 0.7;
   public windDirZ = 0.7;
   public bounds: PondBounds;
-  public fountain: Readonly<FountainDisturbance> | null = null;
+  public fountain: Readonly<FountainDisturbance> | null;
+  public shorelineColliders: readonly ShorelineCollider[];
 
   private readonly leafMaterials: Record<LeafKind, THREE.MeshStandardMaterial[]> = {
     ginkgo: [],
@@ -174,19 +188,29 @@ export class PondFoliage implements FallingLeafHost {
   private readonly leafShadowMaterial: THREE.MeshBasicMaterial;
   private readonly fallingLeaves: FallingLeaves;
   private readonly sinkingLeaves: SinkingLeaves;
+  private readonly branches: OverhangingBranches;
   private readonly tmpVec = new THREE.Vector3();
+  private readonly tmpAnchor = { x: 0, z: 0 };
 
   /** `onLeafTouchdown` fires when a falling leaf lands on open water (world x, z). */
   constructor(
     bounds: PondBounds,
     mood: MoodPreset,
     private readonly onLeafTouchdown: (x: number, z: number) => void,
+    underwaterLightPositions: readonly THREE.Vector3[],
+    noiseTexture: THREE.Texture,
+    fountain: Readonly<FountainDisturbance>,
+    shorelineColliders: readonly ShorelineCollider[],
   ) {
     this.bounds = bounds;
+    this.fountain = fountain;
+    this.shorelineColliders = shorelineColliders;
     this.updateSunOffset(mood);
-    this.buildLilyPads(bounds);
+    this.buildLilyPads();
+    this.layoutLilyPads();
 
-    const leafTextures = this.createLeafTextures();
+    const leafCanvases = PondFoliage.paintLeafCanvases();
+    const leafTextures = this.createLeafTextures(leafCanvases);
     this.leafGeometry = this.createLeafGeometry();
     this.leafShadowGeometry = new THREE.PlaneGeometry(0.48, 0.48);
     this.leafShadowGeometry.rotateX(-Math.PI / 2);
@@ -202,22 +226,38 @@ export class PondFoliage implements FallingLeafHost {
     this.disposableMaterials.push(this.leafShadowMaterial);
     this.buildAutumnLeaves(bounds);
 
+    this.branches = new OverhangingBranches(
+      bounds,
+      leafCanvases,
+      mood,
+      underwaterLightPositions,
+      noiseTexture,
+    );
     this.fallingLeaves = new FallingLeaves(
       this,
       leafTextures,
       this.leafShadowGeometry,
       this.leafShadowMaterial,
+      this.branches.lightUniforms,
     );
     this.sinkingLeaves = new SinkingLeaves(this.leafGeometry, this.leafMaterials.ginkgo[0]);
-    this.surfaceGroup.add(this.fallingLeaves.surfaceGroup, this.sinkingLeaves.surfaceGroup);
-    this.shadowGroup.add(this.fallingLeaves.shadowGroup, this.sinkingLeaves.deepGroup);
+    this.surfaceGroup.add(
+      this.fallingLeaves.surfaceGroup,
+      this.sinkingLeaves.surfaceGroup,
+      this.branches.surfaceGroup,
+    );
+    this.shadowGroup.add(
+      this.fallingLeaves.shadowGroup,
+      this.sinkingLeaves.deepGroup,
+      this.branches.shadowGroup,
+    );
   }
 
   public get floatingLeafCount(): number {
     return this.leaves.length;
   }
 
-  /** True when a leaf of this radius would lie on open water, clear of pads, leaves & fountain. */
+  /** True when a leaf of this radius would lie on open water, clear of pads, leaves, fountain & boulders. */
   public isOpenWater(x: number, z: number, radius: number): boolean {
     const f = this.fountain;
     if (f) {
@@ -225,6 +265,9 @@ export class PondFoliage implements FallingLeafHost {
         return false;
       }
       if (Math.hypot(x - f.impactX, z - f.impactZ) < f.plungeRadius + radius) return false;
+    }
+    for (const stone of this.shorelineColliders) {
+      if (Math.hypot(x - stone.x, z - stone.z) < stone.radius + radius + 0.3) return false;
     }
     for (const pad of this.lilyPads) {
       if (Math.hypot(x - pad.worldX, z - pad.worldZ) < pad.radius + radius) return false;
@@ -242,8 +285,9 @@ export class PondFoliage implements FallingLeafHost {
     const { position, velocity, quaternion } = landing;
     // Blown past the edge of the pond: nobody sees it land.
     if (
-      Math.abs(position.x) > this.bounds.halfWidth + 0.4 ||
-      Math.abs(position.z) > this.bounds.halfHeight + 0.4
+      Math.abs(position.x) > pondHalfWidthAtZ(this.bounds, position.z) + 0.4 ||
+      position.z < this.bounds.topZ - 0.4 ||
+      position.z > this.bounds.bottomZ + 0.4
     ) {
       return;
     }
@@ -281,6 +325,29 @@ export class PondFoliage implements FallingLeafHost {
     this.windStrength = strength;
     this.windDirX = dirX;
     this.windDirZ = dirZ;
+    this.branches.setWind(strength, dirX, dirZ);
+  }
+
+  /** Re-anchors lily pads and overhanging branches after the visible pond changed (rotation, resize). */
+  public resize(
+    bounds: PondBounds,
+    fountain: Readonly<FountainDisturbance>,
+    shorelineColliders: readonly ShorelineCollider[],
+  ): void {
+    this.bounds = bounds;
+    this.fountain = fountain;
+    this.shorelineColliders = shorelineColliders;
+    this.layoutLilyPads();
+    this.branches.resize(bounds);
+  }
+
+  public setLightningFlash(flash: number): void {
+    this.branches.setLightningFlash(flash);
+  }
+
+  /** Lets a leaf go from a branch, for `FallingLeaves` to carry on (`null` when none is ready). */
+  public tryDetachBranchLeaf(preferredKind?: LeafKind): Readonly<BranchLeafDetachment> | null {
+    return this.branches.tryDetachLeaf(preferredKind);
   }
 
   /** Zero-allocation read-only positions and radii of floating lily pads for pellet deflection. */
@@ -339,7 +406,10 @@ export class PondFoliage implements FallingLeafHost {
     this.bounds = bounds;
     this.fountain = fountain ?? null;
 
-    // 0. Leaves in the air (touchdowns join `leaves` below in this same frame) and under water.
+    // 0. Branches first: a leaf shed below continues from this frame's twig position.
+    this.branches.update(dt, elapsedTime, bounds);
+
+    // Leaves in the air (touchdowns join `leaves` below in this same frame) and under water.
     this.fallingLeaves.update(dt, elapsedTime);
     if (this.leaves.length > cfg.falling.maxFloating && this.sinkingLeaves.hasRoom) {
       this.sinkOldestLeaf(bounds);
@@ -454,9 +524,31 @@ export class PondFoliage implements FallingLeafHost {
       }
     }
 
+    // 1c. Pads swinging on their stems stop at the shoreline boulders.
+    for (const pad of this.lilyPads) {
+      for (const stone of this.shorelineColliders) {
+        const dx = pad.worldX - stone.x;
+        const dz = pad.worldZ - stone.z;
+        const dist = Math.hypot(dx, dz);
+        const overlap = stone.radius + pad.radius - dist;
+        if (overlap <= 0 || dist < 1e-5) continue;
+        const nx = dx / dist;
+        const nz = dz / dist;
+        pad.worldX += nx * overlap;
+        pad.worldZ += nz * overlap;
+        pad.offsetX += nx * overlap;
+        pad.offsetZ += nz * overlap;
+        const vn = pad.velX * nx + pad.velZ * nz;
+        if (vn < 0) {
+          pad.velX -= nx * vn;
+          pad.velZ -= nz * vn;
+        }
+      }
+    }
+
     // 2. Integrate drifting autumn ginkgo & momiji leaves riding a coherent pond surface current.
-    const wrapX = bounds.halfWidth + 0.95;
-    const wrapZ = bounds.halfHeight + 0.95;
+    const wrapMinZ = bounds.topZ - 0.95;
+    const wrapMaxZ = bounds.bottomZ + 0.95;
     const dragAlpha = 1 - Math.exp(-cfg.leafWaterDrag * dt);
     const angularDragAlpha = 1 - Math.exp(-cfg.leafAngularDrag * dt);
 
@@ -538,19 +630,22 @@ export class PondFoliage implements FallingLeafHost {
       leaf.rotation += leaf.angularVelocity * dt;
 
       // Soft toroidal wrap off-screen so autumn leaves drift endlessly across the pond.
+      // (Z first: the visible width depends on it.)
       let wrapped = false;
+      if (leaf.position.y > wrapMaxZ) {
+        leaf.position.y = wrapMinZ + 0.1;
+        wrapped = true;
+      } else if (leaf.position.y < wrapMinZ) {
+        leaf.position.y = wrapMaxZ - 0.1;
+        wrapped = true;
+      }
+      const viewHalfX = pondHalfWidthAtZ(bounds, leaf.position.y);
+      const wrapX = viewHalfX + 0.95;
       if (leaf.position.x > wrapX) {
         leaf.position.x = -wrapX + 0.1;
         wrapped = true;
       } else if (leaf.position.x < -wrapX) {
         leaf.position.x = wrapX - 0.1;
-        wrapped = true;
-      }
-      if (leaf.position.y > wrapZ) {
-        leaf.position.y = -wrapZ + 0.1;
-        wrapped = true;
-      } else if (leaf.position.y < -wrapZ) {
-        leaf.position.y = wrapZ - 0.1;
         wrapped = true;
       }
       if (wrapped && this.leaves.length > initialLeafCount) {
@@ -564,11 +659,11 @@ export class PondFoliage implements FallingLeafHost {
           if (other === leaf) continue;
           const minClear = leaf.boundRadius + other.boundRadius + 0.05;
           if (Math.hypot(leaf.position.x - other.position.x, leaf.position.y - other.position.y) < minClear) {
-            if (Math.abs(leaf.position.x) > bounds.halfWidth) {
+            if (Math.abs(leaf.position.x) > viewHalfX) {
               leaf.position.y = THREE.MathUtils.clamp(
                 leaf.position.y + (leaf.position.y >= 0 ? -minClear : minClear),
-                -wrapZ + 0.2,
-                wrapZ - 0.2,
+                wrapMinZ + 0.2,
+                wrapMaxZ - 0.2,
               );
             } else {
               leaf.position.x = THREE.MathUtils.clamp(
@@ -849,97 +944,21 @@ export class PondFoliage implements FallingLeafHost {
         }
       }
 
-      // 3c. Drifting leaf ↔ corner fountain stone exact rim contact.
-      if (fountain) {
-        const stoneR = fountain.stoneRadius + 0.02;
-        for (let i = 0; i < leafCount; i++) {
-          const leaf = this.leaves[i];
-          const bdx = leaf.position.x - fountain.stoneCenterX;
-          const bdz = leaf.position.y - fountain.stoneCenterZ;
-          const maxBroad = leaf.boundRadius + stoneR;
-          if (bdx * bdx + bdz * bdz >= maxBroad * maxBroad) continue;
-
-          let bestOverlap = 0;
-          let bestNx = fountain.flowDirX;
-          let bestNz = fountain.flowDirZ;
-          let bestCx = 0;
-          let bestCz = 0;
-
-          const circles = leaf.worldCircles;
-          for (let cIdx = 0; cIdx < circles.length; cIdx++) {
-            const c = circles[cIdx];
-            const dx = c.x - fountain.stoneCenterX;
-            const dz = c.z - fountain.stoneCenterZ;
-            const sumR = c.r + stoneR;
-            const distSq = dx * dx + dz * dz;
-            if (distSq >= sumR * sumR) continue;
-
-            const dist = Math.sqrt(distSq);
-            const overlap = sumR - dist;
-            if (overlap > bestOverlap) {
-              bestOverlap = overlap;
-              if (dist > 1e-5) {
-                bestNx = dx / dist;
-                bestNz = dz / dist;
-              } else {
-                bestNx = fountain.flowDirX;
-                bestNz = fountain.flowDirZ;
-              }
-              const contactOffset = stoneR - overlap * 0.5;
-              bestCx = fountain.stoneCenterX + bestNx * contactOffset;
-              bestCz = fountain.stoneCenterZ + bestNz * contactOffset;
-            }
-          }
-
-          if (bestOverlap <= 0) continue;
-          leaf.overlap = Math.max(leaf.overlap, bestOverlap);
-          if (leaf.settling) bestOverlap *= slideShare * 2;
-
-          const shiftX = bestNx * bestOverlap;
-          const shiftZ = bestNz * bestOverlap;
-          leaf.position.x += shiftX;
-          leaf.position.y += shiftZ;
-          this.shiftLeafWorldCircles(leaf, shiftX, shiftZ);
-
-          if (iter === 0 && !leaf.settling) {
-            const rx = bestCx - leaf.position.x;
-            const rz = bestCz - leaf.position.y;
-            const vLeafX = leaf.velocity.x + leaf.angularVelocity * rz;
-            const vLeafZ = leaf.velocity.y - leaf.angularVelocity * rx;
-            const vn = vLeafX * bestNx + vLeafZ * bestNz;
-
-            if (vn < 0) {
-              const rCrossN = rz * bestNx - rx * bestNz;
-              const denomN = leaf.invMass + rCrossN * rCrossN * leaf.invInertia;
-              const jn = (-(1 + cfg.leafRestitution) * vn) / denomN;
-
-              const tx = -bestNz;
-              const tz = bestNx;
-              const vt = vLeafX * tx + vLeafZ * tz;
-              const rCrossT = rz * tx - rx * tz;
-              const denomT = leaf.invMass + rCrossT * rCrossT * leaf.invInertia;
-              const jt = THREE.MathUtils.clamp(
-                -vt / denomT,
-                -cfg.leafContactFriction * jn,
-                cfg.leafContactFriction * jn,
-              );
-
-              const jx = jn * bestNx + jt * tx;
-              const jz = jn * bestNz + jt * tz;
-
-              leaf.velocity.x += jx * leaf.invMass;
-              leaf.velocity.y += jz * leaf.invMass;
-              leaf.angularVelocity = THREE.MathUtils.clamp(
-                leaf.angularVelocity + (rz * jx - rx * jz) * leaf.invInertia,
-                -1.6,
-                1.6,
-              );
-
-              if (vn < -0.004) {
-                this.redirectCourse(leaf, cfg.leafCourseBlend);
-              }
-            }
-          }
+      // 3c. Drifting leaf ↔ fountain stonework & shoreline boulders.
+      for (let i = 0; i < leafCount; i++) {
+        const leaf = this.leaves[i];
+        if (fountain) {
+          this.resolveStoneContact(
+            leaf,
+            fountain.stoneCenterX,
+            fountain.stoneCenterZ,
+            fountain.stoneRadius + 0.02,
+            slideShare * 2,
+            iter === 0,
+          );
+        }
+        for (const stone of this.shorelineColliders) {
+          this.resolveStoneContact(leaf, stone.x, stone.z, stone.radius + 0.02, slideShare * 2, iter === 0);
         }
       }
     }
@@ -1002,11 +1021,109 @@ export class PondFoliage implements FallingLeafHost {
     }
   }
 
+  /**
+   * Keeps a floating leaf off a round stone standing out of the water, touching with its painted
+   * outline and turning around the contact point. Settling leaves only slide by `slideShare`.
+   */
+  private resolveStoneContact(
+    leaf: DriftingLeafItem,
+    stoneX: number,
+    stoneZ: number,
+    stoneR: number,
+    slideShare: number,
+    applyImpulse: boolean,
+  ): void {
+    const bdx = leaf.position.x - stoneX;
+    const bdz = leaf.position.y - stoneZ;
+    const maxBroad = leaf.boundRadius + stoneR;
+    if (bdx * bdx + bdz * bdz >= maxBroad * maxBroad) return;
+
+    let bestOverlap = 0;
+    let bestNx = 0;
+    let bestNz = 0;
+    let bestCx = 0;
+    let bestCz = 0;
+    for (const c of leaf.worldCircles) {
+      const dx = c.x - stoneX;
+      const dz = c.z - stoneZ;
+      const sumR = c.r + stoneR;
+      const distSq = dx * dx + dz * dz;
+      if (distSq >= sumR * sumR) continue;
+
+      const dist = Math.sqrt(distSq);
+      const overlap = sumR - dist;
+      if (overlap <= bestOverlap) continue;
+      bestOverlap = overlap;
+      // Dead centre: leave toward the middle of the pond.
+      const toMiddle = Math.hypot(stoneX, stoneZ) || 1;
+      bestNx = dist > 1e-5 ? dx / dist : -stoneX / toMiddle;
+      bestNz = dist > 1e-5 ? dz / dist : -stoneZ / toMiddle;
+      const contactOffset = stoneR - overlap * 0.5;
+      bestCx = stoneX + bestNx * contactOffset;
+      bestCz = stoneZ + bestNz * contactOffset;
+    }
+
+    if (bestOverlap <= 0) return;
+    leaf.overlap = Math.max(leaf.overlap, bestOverlap);
+    if (leaf.settling) bestOverlap *= slideShare;
+
+    const shiftX = bestNx * bestOverlap;
+    const shiftZ = bestNz * bestOverlap;
+    leaf.position.x += shiftX;
+    leaf.position.y += shiftZ;
+    this.shiftLeafWorldCircles(leaf, shiftX, shiftZ);
+    if (!applyImpulse || leaf.settling) return;
+
+    const cfg = POND_CONFIG.foliage;
+    const rx = bestCx - leaf.position.x;
+    const rz = bestCz - leaf.position.y;
+    const vLeafX = leaf.velocity.x + leaf.angularVelocity * rz;
+    const vLeafZ = leaf.velocity.y - leaf.angularVelocity * rx;
+    const vn = vLeafX * bestNx + vLeafZ * bestNz;
+    if (vn >= 0) return;
+
+    const rCrossN = rz * bestNx - rx * bestNz;
+    const denomN = leaf.invMass + rCrossN * rCrossN * leaf.invInertia;
+    const jn = (-(1 + cfg.leafRestitution) * vn) / denomN;
+
+    const tx = -bestNz;
+    const tz = bestNx;
+    const vt = vLeafX * tx + vLeafZ * tz;
+    const rCrossT = rz * tx - rx * tz;
+    const denomT = leaf.invMass + rCrossT * rCrossT * leaf.invInertia;
+    const jt = THREE.MathUtils.clamp(
+      -vt / denomT,
+      -cfg.leafContactFriction * jn,
+      cfg.leafContactFriction * jn,
+    );
+
+    const jx = jn * bestNx + jt * tx;
+    const jz = jn * bestNz + jt * tz;
+    leaf.velocity.x += jx * leaf.invMass;
+    leaf.velocity.y += jz * leaf.invMass;
+    leaf.angularVelocity = THREE.MathUtils.clamp(
+      leaf.angularVelocity + (rz * jx - rx * jz) * leaf.invInertia,
+      -1.6,
+      1.6,
+    );
+    if (vn < -0.004) this.redirectCourse(leaf, cfg.leafCourseBlend);
+  }
+
   public applyMood(mood: MoodPreset, lerpFactor = 1): void {
     this.updateSunOffset(mood, lerpFactor);
+    this.branches.applyMood(mood, lerpFactor);
+    if ('nightFactor' in mood) {
+      const night = (mood as AtmosphereState).nightFactor;
+      const light = 1 - POND_CONFIG.foliage.lilyPadNightDim * night;
+      for (const material of this.lilyPadMaterials) {
+        const c = material.color;
+        c.setScalar(THREE.MathUtils.lerp(c.r, light, lerpFactor));
+      }
+    }
   }
 
   public dispose(): void {
+    this.branches.dispose();
     this.fallingLeaves.dispose();
     this.sinkingLeaves.dispose();
     for (const t of this.disposableTextures) t.dispose();
@@ -1020,8 +1137,9 @@ export class PondFoliage implements FallingLeafHost {
     if (index < 0) return;
     const leaf = this.leaves[index];
     const inView =
-      Math.abs(leaf.position.x) < bounds.halfWidth + leaf.boundRadius &&
-      Math.abs(leaf.position.y) < bounds.halfHeight + leaf.boundRadius;
+      Math.abs(leaf.position.x) < pondHalfWidthAtZ(bounds, leaf.position.y) + leaf.boundRadius &&
+      leaf.position.y > bounds.topZ - leaf.boundRadius &&
+      leaf.position.y < bounds.bottomZ + leaf.boundRadius;
     if (inView) this.sinkingLeaves.sink(leaf.mesh, leaf.rotation, leaf.phase);
     this.removeFloatingLeaf(index);
   }
@@ -1077,7 +1195,7 @@ export class PondFoliage implements FallingLeafHost {
   // =========================================================================
   // Lily Pads (Suiren) Construction
   // =========================================================================
-  private buildLilyPads(bounds: PondBounds): void {
+  private buildLilyPads(): void {
     const padTexA = this.createLilyPadTexture(false);
     const padTexB = this.createLilyPadTexture(true);
     const padShadowTex = this.createSoftCircleShadowTexture(0.55);
@@ -1120,74 +1238,35 @@ export class PondFoliage implements FallingLeafHost {
       depthWrite: false,
     });
     this.disposableMaterials.push(matA, matB, shadowMat);
+    this.lilyPadMaterials.push(matA, matB);
 
-    // Artfully frame the pond corners/edges so the center stays serene & open for koi feeding.
-    const hw = Math.max(bounds.halfWidth, 2.4);
-    const hh = Math.max(bounds.halfHeight, 3.6);
-    const clusters: Array<{ nx: number; nz: number; scale: number; rot: number; bud?: boolean }> = [
-      { nx: -0.78, nz: -0.78, scale: 1.05, rot: 0.6, bud: true },
-      { nx: -0.56, nz: -0.88, scale: 0.72, rot: 2.1 },
-      { nx: -0.88, nz: -0.54, scale: 0.64, rot: -1.1 },
-      { nx: 0.76, nz: 0.76, scale: 1.12, rot: 3.4, bud: true },
-      { nx: 0.52, nz: 0.87, scale: 0.76, rot: 1.4 },
-      { nx: 0.88, nz: 0.50, scale: 0.68, rot: -2.4 },
-      { nx: 0.86, nz: -0.18, scale: 0.80, rot: 2.6 },
-      { nx: -0.82, nz: 0.78, scale: 0.82, rot: 0.2 },
-    ];
+    const budGeo = PondFoliage.createLotusBudGeometry();
+    const budMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.6,
+      side: THREE.DoubleSide,
+    });
+    this.disposableGeometries.push(budGeo);
+    this.disposableMaterials.push(budMat);
+    this.lilyPadMaterials.push(budMat);
 
-    const count = Math.min(POND_CONFIG.foliage.lilyPadCount, clusters.length);
-    const padRadiusBase = POND_CONFIG.foliage.lilyPadCollisionRadius;
-    const anchors = clusters.slice(0, count).map((c) => ({
-      x: c.nx * hw,
-      z: c.nz * hh,
-      radius: padRadiusBase * c.scale,
-      weight: c.bud ? 0.25 : 1.0,
-    }));
-
-    // Gently relax cluster anchors so adjacent pads nestle edge-to-edge without overlapping on narrow screens.
-    for (let pass = 0; pass < 14; pass++) {
-      for (let i = 0; i < count; i++) {
-        for (let j = i + 1; j < count; j++) {
-          const a = anchors[i];
-          const b = anchors[j];
-          const dx = b.x - a.x;
-          const dz = b.z - a.z;
-          const minDist = (a.radius + b.radius) * 1.04;
-          const distSq = dx * dx + dz * dz;
-          if (distSq >= minDist * minDist) continue;
-
-          const dist = Math.sqrt(distSq);
-          const nx = dist > 1e-5 ? dx / dist : 1;
-          const nz = dist > 1e-5 ? dz / dist : 0;
-          const overlap = minDist - dist;
-          const wSum = a.weight + b.weight;
-          a.x -= nx * overlap * (a.weight / wSum);
-          a.z -= nz * overlap * (a.weight / wSum);
-          b.x += nx * overlap * (b.weight / wSum);
-          b.z += nz * overlap * (b.weight / wSum);
-        }
-      }
-    }
-
-    for (let i = 0; i < count; i++) {
-      const c = clusters[i];
-      const anchorX = anchors[i].x;
-      const anchorZ = anchors[i].z;
-      const radius = anchors[i].radius;
-
+    POND_CONFIG.foliage.lilyPads.forEach(([u, v, scale, rotation, bud], i) => {
       const mesh = new THREE.Mesh(padGeo, i % 2 === 0 ? matA : matB);
-      mesh.scale.setScalar(c.scale);
+      mesh.scale.setScalar(scale);
       mesh.renderOrder = 12;
 
-      // Add a delicate pale-cream / blush water-lily blossom to two anchor pads.
-      if (c.bud) {
-        const flower = this.createWaterLilyFlower();
-        flower.position.set(0.06, 0.035, -0.04);
+      // A small closed lotus bud rises beside each cluster's anchor pad.
+      if (bud) {
+        const flower = new THREE.Mesh(budGeo, budMat);
+        // Leaning well over from the pad's rim, so its teardrop shape shows from above.
+        flower.position.set(0.3, 0.02, -0.26);
+        flower.rotation.set(-0.95, i * 1.3, -0.35);
+        flower.renderOrder = 13;
         mesh.add(flower);
       }
 
       const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
-      shadowMesh.scale.setScalar(c.scale * 1.08);
+      shadowMesh.scale.setScalar(scale * 1.08);
       shadowMesh.renderOrder = 1;
 
       this.surfaceGroup.add(mesh);
@@ -1196,95 +1275,172 @@ export class PondFoliage implements FallingLeafHost {
       this.lilyPads.push({
         mesh,
         shadowMesh,
-        anchorX,
-        anchorZ,
-        baseScale: c.scale,
-        baseRotation: c.rot,
+        u,
+        v,
+        anchorX: 0,
+        anchorZ: 0,
+        baseRotation: rotation,
         phase: i * 1.43,
-        radius,
-        mass: c.scale * c.scale,
+        radius: POND_CONFIG.foliage.lilyPadCollisionRadius * scale,
+        // The pads carrying a blossom hold their place; the others make room.
+        layoutWeight: bud ? 0.25 : 1,
+        mass: scale * scale,
         offsetX: 0,
         offsetZ: 0,
         velX: 0,
         velZ: 0,
-        worldX: anchorX,
-        worldZ: anchorZ,
+        worldX: 0,
+        worldZ: 0,
       });
-      this.lilyPadColliders.push({
-        x: anchorX,
-        z: anchorZ,
-        radius: 0.54 * c.scale,
-      });
-    }
+      this.lilyPadColliders.push({ x: 0, z: 0, radius: 0.54 * scale });
+    });
   }
 
-  /** Creates a delicate multi-petal ivory/blush water lily flower. */
-  private createWaterLilyFlower(): THREE.Group {
-    const flower = new THREE.Group();
-    const petalGeo = new THREE.ConeGeometry(0.058, 0.19, 5);
-    petalGeo.scale(1.0, 1.0, 0.38);
-    petalGeo.translate(0, 0.085, 0);
-    const centerGeo = new THREE.SphereGeometry(0.048, 8, 6);
-    this.disposableGeometries.push(petalGeo, centerGeo);
-
-    const outerMat = new THREE.MeshStandardMaterial({
-      color: 0xf7e7e4,
-      roughness: 0.55,
-      emissive: 0x261717,
-      emissiveIntensity: 0.2,
-    });
-    const innerMat = new THREE.MeshStandardMaterial({
-      color: 0xfff8f2,
-      roughness: 0.5,
-      emissive: 0x2b241d,
-      emissiveIntensity: 0.25,
-    });
-    const stamenMat = new THREE.MeshStandardMaterial({
-      color: 0xe8b948,
-      roughness: 0.65,
-    });
-    this.disposableMaterials.push(outerMat, innerMat, stamenMat);
-
-    // Outer ring (8 open petals)
-    for (let i = 0; i < 8; i++) {
-      const p = new THREE.Mesh(petalGeo, outerMat);
-      const a = (i / 8) * Math.PI * 2;
-      p.rotation.order = 'YXZ';
-      p.rotation.y = a;
-      p.rotation.x = 1.08;
-      flower.add(p);
+  /**
+   * Anchors the lily pads in their pockets for the current view, side by side without overlapping
+   * and clear of the fountain and the shoreline boulders. Moves the existing pads (no allocation).
+   */
+  private layoutLilyPads(): void {
+    const { bounds, fountain, lilyPads } = this;
+    const cfg = POND_CONFIG.foliage;
+    // Very narrow screens spread the corner pocket over at least 1.95 x 3.6 half-extents (partly
+    // off-screen); the other pads stay where they are.
+    const spreadX = Math.max(1, 1.95 / bounds.halfWidth);
+    const spreadZ = Math.max(1, 3.6 / bounds.halfHeight);
+    for (const pad of lilyPads) {
+      const p = pondXZFromNorm(bounds, pad.u, pad.v, this.tmpAnchor);
+      pad.anchorX = p.x * (Math.abs(pad.u) > 0.4 && Math.abs(pad.v) > 0.4 ? spreadX : 1);
+      pad.anchorZ = p.z * spreadZ;
     }
-    // Inner ring (6 cupped petals)
-    for (let i = 0; i < 6; i++) {
-      const p = new THREE.Mesh(petalGeo, innerMat);
-      const a = (i / 6) * Math.PI * 2 + 0.3;
-      p.scale.setScalar(0.76);
-      p.rotation.order = 'YXZ';
-      p.rotation.y = a;
-      p.rotation.x = 0.68;
-      flower.add(p);
-    }
-    const core = new THREE.Mesh(centerGeo, stamenMat);
-    core.position.y = 0.035;
-    flower.add(core);
 
-    return flower;
+    for (let pass = 0; pass < 60; pass++) {
+      for (let i = 0; i < lilyPads.length; i++) {
+        const a = lilyPads[i];
+        for (let j = i + 1; j < lilyPads.length; j++) {
+          const b = lilyPads[j];
+          const dx = b.anchorX - a.anchorX;
+          const dz = b.anchorZ - a.anchorZ;
+          const minDist = (a.radius + b.radius) * 1.04;
+          const distSq = dx * dx + dz * dz;
+          if (distSq >= minDist * minDist) continue;
+
+          const dist = Math.sqrt(distSq);
+          const nx = dist > 1e-5 ? dx / dist : 1;
+          const nz = dist > 1e-5 ? dz / dist : 0;
+          const share = (minDist - dist) / (a.layoutWeight + b.layoutWeight);
+          a.anchorX -= nx * share * a.layoutWeight;
+          a.anchorZ -= nz * share * a.layoutWeight;
+          b.anchorX += nx * share * b.layoutWeight;
+          b.anchorZ += nz * share * b.layoutWeight;
+        }
+      }
+      for (const pad of lilyPads) {
+        if (fountain) {
+          PondFoliage.pushPadAnchor(
+            pad,
+            fountain.stoneCenterX,
+            fountain.stoneCenterZ,
+            fountain.stoneRadius + cfg.lilyPadStoneGap,
+          );
+          PondFoliage.pushPadAnchor(
+            pad,
+            fountain.impactX,
+            fountain.impactZ,
+            cfg.lilyPadPlungeGap,
+          );
+        }
+        for (const stone of this.shorelineColliders) {
+          PondFoliage.pushPadAnchor(pad, stone.x, stone.z, stone.radius + cfg.lilyPadBoulderGap);
+        }
+      }
+    }
+
+    lilyPads.forEach((pad, i) => {
+      pad.offsetX = pad.offsetZ = pad.velX = pad.velZ = 0;
+      pad.worldX = pad.anchorX;
+      pad.worldZ = pad.anchorZ;
+      this.lilyPadColliders[i].x = pad.anchorX;
+      this.lilyPadColliders[i].z = pad.anchorZ;
+    });
+  }
+
+  private static pushPadAnchor(pad: LilyPadItem, x: number, z: number, clearance: number): void {
+    const dx = pad.anchorX - x;
+    const dz = pad.anchorZ - z;
+    const dist = Math.hypot(dx, dz);
+    const min = clearance + pad.radius;
+    if (dist >= min || dist < 1e-5) return;
+    pad.anchorX = x + (dx / dist) * min;
+    pad.anchorZ = z + (dz / dist) * min;
+  }
+
+  /** A slender closed lotus bud on a short stalk: overlapping petals, cream at the foot, blush tips. */
+  private static createLotusBudGeometry(): THREE.BufferGeometry {
+    const cream = new THREE.Color(0xf3e6cf);
+    const blush = new THREE.Color(0xdba394);
+    const sepal = new THREE.Color(0x76804a);
+    const color = new THREE.Color();
+    // [height, radius] from the stalk over the swelling bud to its pointed tip.
+    const profile: ReadonlyArray<readonly [number, number]> = [
+      [0, 0.012], [0.07, 0.012], [0.085, 0.03], [0.12, 0.052], [0.165, 0.062],
+      [0.21, 0.056], [0.255, 0.04], [0.29, 0.02], [0.315, 0.002],
+    ];
+    const cols = 20;
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    profile.forEach(([y, radius], i) => {
+      const s = Math.max(0, (y - 0.085) / 0.23);
+      for (let j = 0; j <= cols; j++) {
+        const a = (j / cols) * Math.PI * 2;
+        // Five petal edges winding up the bud.
+        const fold = Math.pow(0.5 + 0.5 * Math.cos(a * 5 + s * 2.4), 6);
+        const r = radius * (1 + 0.07 * fold);
+        positions.push(Math.cos(a) * r, y, Math.sin(a) * r);
+        color.copy(cream).lerp(blush, Math.pow(s, 1.3) * 0.85).multiplyScalar(1 - 0.3 * fold);
+        color.lerp(sepal, 1 - THREE.MathUtils.smoothstep(s, 0.02, 0.3));
+        colors.push(color.r, color.g, color.b);
+        if (i > 0 && j > 0) {
+          const k = i * (cols + 1) + j;
+          const below = k - cols - 1;
+          indices.push(below - 1, k - 1, below, below, k - 1, k);
+        }
+      }
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
   }
 
   // =========================================================================
   // Drifting Autumn Ginkgo (Ichō) & Japanese Maple (Momiji) Leaves
   // =========================================================================
-  private createLeafTextures(): Record<LeafKind, THREE.Texture[]> {
-    const textures: Record<LeafKind, THREE.Texture[]> = {
+  /** Paints every leaf variant once; the canvases also feed the branches' blurred leaves. */
+  private static paintLeafCanvases(): Record<LeafKind, HTMLCanvasElement[]> {
+    return {
       ginkgo: [
-        this.createGinkgoLeafTexture('#e8bc38', '#c88c1e'),
-        this.createGinkgoLeafTexture('#f3cf52', '#d49d27'),
-      ],
+        { light: '#d3a152', deep: '#a06f2d' }, // warm honey-gold
+        { light: '#bd8b41', deep: '#835c25' }, // antique ochre-olive
+        { light: '#dfb164', deep: '#b07c31' }, // sunlit pale amber
+      ].map(paintGinkgoLeafCanvas),
       momiji: [
-        this.createMomijiLeafTexture('#c8281c', '#7f1210'),
-        this.createMomijiLeafTexture('#df4b1f', '#a62214'),
-        this.createMomijiLeafTexture('#d97822', '#9e2e16'),
-      ],
+        { centre: '#db6e5e', mid: '#bd403b', tip: '#7c2226' }, // sunlit coral-scarlet
+        { centre: '#b02d30', mid: '#821920', tip: '#4a0d14' }, // deep crimson
+        { centre: '#e8a553', mid: '#cd682d', tip: '#8c301b' }, // vermilion-amber
+        { centre: '#8c2a28', mid: '#64191c', tip: '#3a0e10' }, // wine-burgundy, in the shade
+      ].map(paintMomijiLeafCanvas),
+    };
+  }
+
+  private createLeafTextures(
+    canvases: Readonly<Record<LeafKind, readonly HTMLCanvasElement[]>>,
+  ): Record<LeafKind, THREE.Texture[]> {
+    const textures: Record<LeafKind, THREE.Texture[]> = {
+      ginkgo: canvases.ginkgo.map(createLeafTextureFromCanvas),
+      momiji: canvases.momiji.map(createLeafTextureFromCanvas),
     };
     for (const kind of ['ginkgo', 'momiji'] as const) {
       for (const map of textures[kind]) {
@@ -1402,13 +1558,16 @@ export class PondFoliage implements FallingLeafHost {
     };
 
     const cfg = POND_CONFIG.foliage;
-    const approxFountainX = bounds.halfWidth - 0.55;
-    const approxFountainZ = -bounds.halfHeight + 0.55;
+    const approxFountainX = bounds.topHalfWidth - 0.55;
+    const approxFountainZ = bounds.topZ + 0.55;
     const approxFountainR = POND_CONFIG.fountain.stoneObstacleRadius + 0.35;
 
     const isClearSpawn = (cx: number, cz: number, boundRadius: number, margin: number): boolean => {
       if (Math.hypot(cx - approxFountainX, cz - approxFountainZ) < approxFountainR + boundRadius + margin) {
         return false;
+      }
+      for (const stone of this.shorelineColliders) {
+        if (Math.hypot(cx - stone.x, cz - stone.z) < stone.radius + boundRadius + margin) return false;
       }
       for (const pad of this.lilyPads) {
         if (Math.hypot(cx - pad.anchorX, cz - pad.anchorZ) < pad.radius + boundRadius + margin) {
@@ -1430,11 +1589,14 @@ export class PondFoliage implements FallingLeafHost {
       const scale = kind === 'ginkgo' ? 0.78 + rand() * 0.34 : 0.85 + rand() * 0.38;
       const boundRadius = (kind === 'ginkgo' ? GINKGO_BOUND_RADIUS : MOMIJI_BOUND_RADIUS) * scale;
 
-      let x = (rand() * 2 - 1) * bounds.halfWidth * 0.92;
-      let z = (rand() * 2 - 1) * bounds.halfHeight * 0.92;
+      const pos = { x: 0, z: 0 };
+      const samplePos = () => {
+        const u = (rand() * 2 - 1) * 0.92;
+        return pondXZFromNorm(bounds, u, (rand() * 2 - 1) * 0.92, pos);
+      };
+      let { x, z } = samplePos();
       for (let attempt = 0; attempt < 48; attempt++) {
-        const candX = (rand() * 2 - 1) * bounds.halfWidth * 0.92;
-        const candZ = (rand() * 2 - 1) * bounds.halfHeight * 0.92;
+        const { x: candX, z: candZ } = samplePos();
         if (isClearSpawn(candX, candZ, boundRadius, attempt < 28 ? 0.14 : 0.03)) {
           x = candX;
           z = candZ;
@@ -1490,10 +1652,10 @@ export class PondFoliage implements FallingLeafHost {
     ctx.closePath();
 
     const grad = ctx.createRadialGradient(cx, cy, baseR * 0.06, cx, cy, baseR);
-    grad.addColorStop(0.0, '#3e5e2e');
-    grad.addColorStop(0.45, '#2b4924');
-    grad.addColorStop(0.82, autumnBronzeHint ? '#434522' : '#213a1c');
-    grad.addColorStop(1.0, autumnBronzeHint ? '#56391f' : '#2a3b20');
+    grad.addColorStop(0.0, '#8cab68');
+    grad.addColorStop(0.5, '#6c8e4c');
+    grad.addColorStop(0.86, autumnBronzeHint ? '#6b7434' : '#4f713a');
+    grad.addColorStop(1.0, autumnBronzeHint ? '#7a5432' : '#557a38');
     ctx.fillStyle = grad;
     ctx.fill();
 
@@ -1513,7 +1675,7 @@ export class PondFoliage implements FallingLeafHost {
       const mr = 14 + rnd() * 28;
       const mg = ctx.createRadialGradient(mx, my, 2, mx, my, mr);
       const isBronze = autumnBronzeHint && d > baseR * 0.55 && rnd() > 0.45;
-      mg.addColorStop(0, isBronze ? 'rgba(105, 58, 28, 0.36)' : 'rgba(84, 122, 56, 0.16)');
+      mg.addColorStop(0, isBronze ? 'rgba(128, 78, 40, 0.34)' : 'rgba(146, 184, 92, 0.16)');
       mg.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = mg;
       ctx.fillRect(0, 0, size, size);
@@ -1530,7 +1692,7 @@ export class PondFoliage implements FallingLeafHost {
       const ex = cx + Math.cos(a + bend * 0.5) * baseR * 0.96;
       const ey = cy + Math.sin(a + bend * 0.5) * baseR * 0.96;
 
-      ctx.strokeStyle = 'rgba(138, 176, 98, 0.22)';
+      ctx.strokeStyle = 'rgba(182, 214, 134, 0.38)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
@@ -1538,7 +1700,7 @@ export class PondFoliage implements FallingLeafHost {
       ctx.stroke();
 
       // Forked secondary venation near outer margin.
-      ctx.strokeStyle = 'rgba(128, 165, 92, 0.14)';
+      ctx.strokeStyle = 'rgba(182, 214, 134, 0.24)';
       ctx.lineWidth = 1.0;
       for (const side of [-1, 1]) {
         const fa = a + bend * 0.6 + side * 0.14;
@@ -1580,165 +1742,6 @@ export class PondFoliage implements FallingLeafHost {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 4;
     return tex;
-  }
-
-  /** Paints an authentic wide pleated fan-shaped golden Japanese ginkgo (Ichō) leaf. */
-  private createGinkgoLeafTexture(lightGold: string, deepGold: string): THREE.DataTexture {
-    const size = 256;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d')!;
-    ctx.clearRect(0, 0, size, size);
-
-    const cx = size * 0.5;
-    const baseY = size * 0.74;
-
-    // Slender golden-brown stem (petiole)
-    ctx.strokeStyle = '#9c6e1b';
-    ctx.lineWidth = 3.2;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(cx - 2, size * 0.94);
-    ctx.quadraticCurveTo(cx - 5, size * 0.83, cx, baseY);
-    ctx.stroke();
-
-    // True broad wedge-fan ginkgo blade (~135° fan arc with gentle wavy scalloped edge & subtle cleft).
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(cx, baseY);
-
-    const fanRadius = size * 0.49;
-    const leftAngle = -Math.PI * 0.5 - 1.08;
-    const rightAngle = -Math.PI * 0.5 + 1.08;
-    const arcSteps = 44;
-
-    for (let i = 0; i <= arcSteps; i++) {
-      const t = i / arcSteps;
-      const a = leftAngle + t * (rightAngle - leftAngle);
-      // Natural scalloped margin + shallow authentic central cleft around t = 0.5.
-      const cleft = Math.exp(-Math.pow((t - 0.5) / 0.055, 2)) * 0.24;
-      const scallop = Math.sin(t * Math.PI * 11) * 0.018 + Math.sin(t * Math.PI * 5) * 0.016;
-      const r = fanRadius * (1.0 - cleft + scallop);
-      const px = cx + Math.cos(a) * r;
-      const py = baseY + Math.sin(a) * r;
-      ctx.lineTo(px, py);
-    }
-    ctx.closePath();
-
-    const grad = ctx.createRadialGradient(cx, baseY, 10, cx, baseY - fanRadius * 0.55, fanRadius);
-    grad.addColorStop(0.0, '#9e7d22'); // Hints of olive-amber near stem base
-    grad.addColorStop(0.28, deepGold);
-    grad.addColorStop(0.75, lightGold);
-    grad.addColorStop(1.0, '#d89b24'); // Slightly browned crispy autumn outer rim
-    ctx.fillStyle = grad;
-    ctx.fill();
-
-    // Fine parallel dichotomous veins radiating across the pleated fan.
-    ctx.clip();
-    ctx.strokeStyle = 'rgba(130, 82, 14, 0.28)';
-    ctx.lineWidth = 1.1;
-    for (let i = -14; i <= 14; i++) {
-      const a = -Math.PI * 0.5 + i * 0.078;
-      ctx.beginPath();
-      ctx.moveTo(cx, baseY);
-      ctx.lineTo(cx + Math.cos(a) * fanRadius * 1.1, baseY + Math.sin(a) * fanRadius * 1.1);
-      ctx.stroke();
-    }
-
-    // Subtle organic amber-brown autumn spots near outer rim.
-    ctx.fillStyle = 'rgba(130, 68, 16, 0.24)';
-    ctx.beginPath();
-    ctx.arc(cx - 42, baseY - 82, 10, 0, Math.PI * 2);
-    ctx.arc(cx + 50, baseY - 76, 8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    return createLeafTextureFromCanvas(canvas);
-  }
-
-  /** Paints an authentic finely serrated 7-lobed Japanese maple (Momiji / Acer palmatum) leaf. */
-  private createMomijiLeafTexture(brightRed: string, deepRed: string): THREE.DataTexture {
-    const size = 256;
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d')!;
-    ctx.clearRect(0, 0, size, size);
-
-    const cx = size * 0.5;
-    const cy = size * 0.60;
-
-    // Slender woody maple petiole
-    ctx.strokeStyle = '#6b1812';
-    ctx.lineWidth = 3.0;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(cx + 2, size * 0.94);
-    ctx.quadraticCurveTo(cx + 5, size * 0.78, cx, cy);
-    ctx.stroke();
-
-    const lobes = [
-      { angle: -Math.PI * 0.5, len: 0.49, width: 0.074 },
-      { angle: -Math.PI * 0.5 - 0.54, len: 0.44, width: 0.068 },
-      { angle: -Math.PI * 0.5 + 0.54, len: 0.44, width: 0.068 },
-      { angle: -Math.PI * 0.5 - 1.12, len: 0.35, width: 0.058 },
-      { angle: -Math.PI * 0.5 + 1.12, len: 0.35, width: 0.058 },
-      { angle: -Math.PI * 0.5 - 1.76, len: 0.22, width: 0.044 },
-      { angle: -Math.PI * 0.5 + 1.76, len: 0.22, width: 0.044 },
-    ];
-
-    const grad = ctx.createRadialGradient(cx, cy, 8, cx, cy - 22, size * 0.49);
-    grad.addColorStop(0.0, deepRed);
-    grad.addColorStop(0.55, brightRed);
-    grad.addColorStop(0.92, '#d84f22');
-    grad.addColorStop(1.0, '#852012');
-
-    ctx.fillStyle = grad;
-    for (const lobe of lobes) {
-      const cosA = Math.cos(lobe.angle);
-      const sinA = Math.sin(lobe.angle);
-      const perpX = -sinA;
-      const perpY = cosA;
-
-      // Finely serrated tapering maple lobe contour.
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      const steps = 14;
-      for (let i = 1; i <= steps; i++) {
-        const s = i / steps;
-        const env = Math.sin(Math.pow(s, 0.72) * Math.PI);
-        const tooth = i < steps ? (i % 2 === 0 ? 1.18 : 0.84) : 0;
-        const w = size * lobe.width * env * tooth;
-        const dist = size * lobe.len * s;
-        ctx.lineTo(cx + cosA * dist + perpX * w, cy + sinA * dist + perpY * w);
-      }
-      for (let i = steps - 1; i >= 1; i--) {
-        const s = i / steps;
-        const env = Math.sin(Math.pow(s, 0.72) * Math.PI);
-        const tooth = i % 2 === 0 ? 1.18 : 0.84;
-        const w = size * lobe.width * env * tooth;
-        const dist = size * lobe.len * s;
-        ctx.lineTo(cx + cosA * dist - perpX * w, cy + sinA * dist - perpY * w);
-      }
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // Delicate dark crimson veins along each lobe.
-    ctx.strokeStyle = 'rgba(58, 10, 8, 0.42)';
-    ctx.lineWidth = 1.25;
-    for (const lobe of lobes) {
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(
-        cx + Math.cos(lobe.angle) * size * lobe.len * 0.86,
-        cy + Math.sin(lobe.angle) * size * lobe.len * 0.86,
-      );
-      ctx.stroke();
-    }
-
-    return createLeafTextureFromCanvas(canvas);
   }
 
   private createSoftCircleShadowTexture(alpha: number): THREE.CanvasTexture {

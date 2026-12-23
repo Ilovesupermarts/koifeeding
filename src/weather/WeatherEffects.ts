@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { AtmosphereState, PondBounds } from '../types/pond';
 import { NIGHT_LIGHTING_GLSL } from '../utils/nightLightingGlsl';
+import { pondHalfWidthAtZ, pondZFromNorm } from '../utils/pondFrustum';
 
 export interface WeatherEffectCallbacks {
   /**
@@ -419,6 +420,9 @@ export class WeatherEffects {
       },
       transparent: true,
       depthWrite: false,
+      // Between everything low over the pond and the camera: boulders and the fountain must not
+      // stick out of the layer with a hard edge where they rise through its height.
+      depthTest: false,
     });
 
     this.mistMesh = new THREE.Mesh(mistGeo, this.mistMaterial);
@@ -555,7 +559,11 @@ export class WeatherEffects {
       if (d.y <= 0) {
         d.active = false;
         // Fire visible splash crown and ripple right where the falling drop strikes the pond!
-        if (Math.abs(d.x) <= bounds.halfWidth * 1.06 && Math.abs(d.z) <= bounds.halfHeight * 1.06) {
+        if (
+          Math.abs(d.x) <= pondHalfWidthAtZ(bounds, d.z) * 1.06 &&
+          d.z >= bounds.topZ * 1.06 &&
+          d.z <= bounds.bottomZ * 1.06
+        ) {
           const rs = this.rainStrength;
           // Drizzle: tiny faint rings; Rain: small crisp rings; Heavy/Storm: larger, firmer rings.
           const splashSize = THREE.MathUtils.lerp(
@@ -659,8 +667,8 @@ export class WeatherEffects {
 
     // Pick landing target inside the visible pond and backtrack to spawn height so wind-slanted
     // drops still land cleanly across the whole pond!
-    const targetX = (Math.random() * 2 - 1) * bounds.halfWidth * 1.04;
-    const targetZ = (Math.random() * 2 - 1) * bounds.halfHeight * 1.04;
+    const targetZ = pondZFromNorm(bounds, (Math.random() * 2 - 1) * 1.04);
+    const targetX = (Math.random() * 2 - 1) * pondHalfWidthAtZ(bounds, targetZ) * 1.04;
     const spawnY = cfg.rainSpawnHeight * (0.82 + Math.random() * 0.34);
     const flightTime = spawnY / fallSpeed;
 

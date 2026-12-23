@@ -657,7 +657,7 @@ export function createKoiGeometry(): THREE.BufferGeometry {
  * so each koi's underwater shadow bends in exact synchrony with its flexible spine.
  */
 export function createKoiShadowGeometry(): THREE.BufferGeometry {
-  const segLen = 28;
+  const segLen = 40;
   const positions: number[] = [];
   const uvs: number[] = [];
   const spines: number[] = [];
@@ -667,13 +667,13 @@ export function createKoiShadowGeometry(): THREE.BufferGeometry {
     const s = i / segLen;
     let bodyW: number;
     if (s <= KOI_BODY_SPINE_END) {
-      bodyW = koiBodyHalfWidth(s / KOI_BODY_SPINE_END) * 1.4;
+      bodyW = koiBodyHalfWidth(s / KOI_BODY_SPINE_END) * 1.16;
     } else {
       const sl = (s - KOI_BODY_SPINE_END) / (1 - KOI_BODY_SPINE_END);
-      // Upright tail casts only a narrow streak of shadow that fades toward the forked tips.
-      bodyW = THREE.MathUtils.lerp(0.05, 0.11, sl);
+      // The tail fin fans out toward its tips.
+      bodyW = THREE.MathUtils.lerp(0.055, 0.17, sl);
     }
-    const pectoralBoost = Math.exp(-Math.pow((s - 0.2) / 0.07, 2)) * 0.17;
+    const pectoralBoost = Math.exp(-Math.pow((s - 0.25) / 0.055, 2)) * 0.15;
     const pelvicBoost = Math.exp(-Math.pow((s - 0.41) / 0.04, 2)) * 0.05;
     const halfW = bodyW + pectoralBoost + pelvicBoost;
 

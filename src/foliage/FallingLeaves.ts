@@ -1,8 +1,23 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
-import type { FountainDisturbance, PondBounds } from '../types/pond';
+import type { FountainDisturbance, PondBounds, ShorelineCollider } from '../types/pond';
+import { NIGHT_LIGHTING_GLSL } from '../utils/nightLightingGlsl';
+import {
+  pondFrustumCenterZAtY,
+  pondHalfWidthAtZ,
+  pondViewScaleAtY,
+  pondXZFromNorm,
+  pondZFromNorm,
+} from '../utils/pondFrustum';
 import { LeafFlight, type LeafBreeze } from './leafFlight';
-import { LEAF_UNDERSIDE_GLSL } from './leafTexture';
+import {
+  BOKEH_LEAF_INSET,
+  BOKEH_BLUR_UNIT,
+  CANOPY_LIGHT_GLSL,
+  LEAF_UNDERSIDE_GLSL,
+  type CanopyLightUniforms,
+} from './leafTexture';
+import type { BranchLeafDetachment } from './OverhangingBranches';
 
 export type LeafKind = 'ginkgo' | 'momiji';
 
@@ -33,10 +48,14 @@ export interface FallingLeafHost {
   readonly windDirX: number;
   readonly windDirZ: number;
   readonly fountain: Readonly<FountainDisturbance> | null;
+  /** Boulders standing out of the water (waterline circles). */
+  readonly shorelineColliders: readonly ShorelineCollider[];
   readonly floatingLeafCount: number;
   /** True when a leaf of this radius would land on open water. */
   isOpenWater(x: number, z: number, radius: number): boolean;
   onLeafLanded(landing: Readonly<LeafLanding>): void;
+  /** Takes a leaf off an overhanging branch, if one is ready to fall. */
+  tryDetachBranchLeaf?(preferredKind?: LeafKind): Readonly<BranchLeafDetachment> | null;
 }
 
 interface FallingLeaf {
@@ -52,6 +71,12 @@ interface FallingLeaf {
   scale: number;
   curl: number;
   curlPhase: number;
+  /** Daylight share it left its branch with (`BranchLeafDetachment.shade`). */
+  shade: number;
+  /** Height it was shed at (0 = not from a branch). */
+  shedY: number;
+  /** Blur (world units) baked into the branch leaf beyond the lens blur, easing out in flight. */
+  blurCarry: number;
 }
 
 interface LeafUniforms {
@@ -69,12 +94,19 @@ interface LeafUniforms {
   uCurl: { value: number };
   /** Lens blur disc radius (world units). */
   uBlur: { value: number };
+  /** How much of the canopy's light (backlight, underglow, shade) is still on the leaf, and its shade. */
+  uCanopyShare: { value: number };
+  uCanopyShade: { value: number };
 }
 
 const BLUR_TAPS = 24;
 
 const VERTEX_PARS = /* glsl */ `
   varying vec2 vLeafPlane;
+  varying vec3 vCanopyRim;
+  uniform float uCanopyShare;
+  ${NIGHT_LIGHTING_GLSL}
+  ${CANOPY_LIGHT_GLSL}
 `;
 
 const FRAGMENT_PARS = /* glsl */ `
@@ -89,6 +121,11 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform float uLeafSize;
   uniform float uCurl;
   uniform float uBlur;
+  uniform float uCanopyShare;
+  uniform float uCanopyShade;
+  varying vec3 vCanopyRim;
+  ${NIGHT_LIGHTING_GLSL}
+  ${CANOPY_LIGHT_GLSL}
   ${LEAF_UNDERSIDE_GLSL}
 
   // Leaf-space point (x across, z along the stem) seen at a horizontal offset from the leaf's
@@ -155,9 +192,22 @@ const NORMAL_FRAGMENT = /* glsl */ `
   vec3 nonPerturbedNormal = normal;
 `;
 
+/** A leaf fresh off its branch keeps the canopy's light, fading as it drops out of it. */
+const CANOPY_LIGHT_FRAGMENT = /* glsl */ `
+  if (uCanopyShare > 0.0) {
+    vec3 canopyN = normalize(leafNormal * uFace);
+    outgoingLight += uCanopyShare
+      * canopyBacklight(diffuseColor.rgb, leafQ / uLeafSize, canopyN, uCanopyShade);
+    outgoingLight += diffuseColor.rgb * vCanopyRim;
+    outgoingLight *= mix(1.0, uCanopyShade, uCanopyShare);
+  }
+  #include <opaque_fragment>
+`;
+
 /**
- * Autumn leaves shed from the trees above the viewer: they appear blurred right in front of the
- * screen (or blow in from the side), flutter down on `LeafFlight` physics while coming into
+ * Autumn leaves shed from the trees above the viewer: most let go of an overhanging branch
+ * (`FallingLeafHost.tryDetachBranchLeaf`), others appear blurred right in front of the
+ * screen (or blow in from the side). They flutter down on `LeafFlight` physics while coming into
  * focus, and touch the water sharp, where `FallingLeafHost.onLeafLanded` takes them over.
  *
  * Each airborne leaf is drawn on a horizontal quad large enough for its blur disc; the fragment
@@ -185,6 +235,7 @@ export class FallingLeaves {
   /** Leaves of the current gust still to be shaken loose. */
   private gustLeft = 0;
 
+  private readonly tmpTarget = { x: 0, z: 0 };
   private readonly tmpX = new THREE.Vector3();
   private readonly tmpY = new THREE.Vector3();
   private readonly tmpZ = new THREE.Vector3();
@@ -197,6 +248,7 @@ export class FallingLeaves {
     private readonly textures: Readonly<Record<LeafKind, readonly THREE.Texture[]>>,
     shadowGeometry: THREE.BufferGeometry,
     shadowMaterial: THREE.MeshBasicMaterial,
+    private readonly canopyLight: CanopyLightUniforms,
   ) {
     this.quadGeometry = new THREE.PlaneGeometry(2, 2);
     this.quadGeometry.rotateX(-Math.PI / 2);
@@ -213,6 +265,8 @@ export class FallingLeaves {
         uLeafSize: { value: LEAF_PLANE_SIZE },
         uCurl: { value: LEAF_CURL },
         uBlur: { value: 0 },
+        uCanopyShare: { value: 0 },
+        uCanopyShade: { value: 1 },
       };
       const material = this.createMaterial(uniforms);
       // Drawn fully transparent in the first frame, so the shader compiles at startup and the
@@ -242,6 +296,9 @@ export class FallingLeaves {
         scale: 1,
         curl: LEAF_CURL,
         curlPhase: 0,
+        shade: 1,
+        shedY: 0,
+        blurCarry: 0,
       });
     }
   }
@@ -251,7 +308,7 @@ export class FallingLeaves {
     const host = this.host;
 
     this.nextFallIn -= dt;
-    if (this.nextFallIn <= 0) this.scheduleFall();
+    if (this.nextFallIn <= 0) this.scheduleFall(elapsedTime);
 
     const gust = 0.8 + 0.2 * Math.sin(elapsedTime * 0.9);
     const windX = host.windDirX * host.windStrength * cfg.windGain * gust;
@@ -266,19 +323,15 @@ export class FallingLeaves {
       const { position, normal } = leaf.flight;
       this.breeze.x = windX;
       this.breeze.z = windZ;
+      // Air slips round the bamboo and stonework: keeps leaves from falling through them.
       if (fountain) {
-        // Air slips round the bamboo and stonework: keeps leaves from falling through them.
-        const dx = position.x - fountain.stoneCenterX;
-        const dz = position.z - fountain.stoneCenterZ;
-        const dist = Math.hypot(dx, dz);
-        const reach = fountain.stoneRadius + 1.1;
-        if (dist > 1e-3 && dist < reach && position.y < 5) {
-          const push = (2.4 * (1 - dist / reach)) / Math.min(1, Math.max(position.y, 1) / 6);
-          this.breeze.x += (dx / dist) * push;
-          this.breeze.z += (dz / dist) * push;
-        }
+        this.slipRound(position, fountain.stoneCenterX, fountain.stoneCenterZ, fountain.stoneRadius + 1.1, 5);
+      }
+      for (const stone of host.shorelineColliders) {
+        this.slipRound(position, stone.x, stone.z, stone.radius + 0.6, 2.5);
       }
       leaf.flight.step(dt, this.breeze);
+      for (const stone of host.shorelineColliders) this.slideOffStone(leaf.flight, stone, dt);
 
       // A tilted leaf touches the water with its lower edge first.
       const lean = Math.sqrt(Math.max(0, 1 - normal.y * normal.y));
@@ -291,6 +344,35 @@ export class FallingLeaves {
     this.warmedUp = true;
   }
 
+  /** Bends the air round an obstacle for a leaf within `reach` of it and below `maxY`. */
+  private slipRound(position: THREE.Vector3, x: number, z: number, reach: number, maxY: number): void {
+    const dx = position.x - x;
+    const dz = position.z - z;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= 1e-3 || dist >= reach || position.y >= maxY) return;
+    const push = (2.4 * (1 - dist / reach)) / Math.min(1, Math.max(position.y, 1) / 6);
+    this.breeze.x += (dx / dist) * push;
+    this.breeze.z += (dz / dist) * push;
+  }
+
+  /** A leaf that still comes down on a boulder's crown slides over it and into the water. */
+  private slideOffStone(flight: LeafFlight, stone: ShorelineCollider, dt: number): void {
+    const { position, velocity } = flight;
+    const dx = position.x - stone.x;
+    const dz = position.z - stone.z;
+    const dist = Math.hypot(dx, dz);
+    const rim = stone.radius + 0.12;
+    if (dist >= rim || dist < 1e-3) return;
+    const q = dist / rim;
+    const surface = (stone.height + 0.04) * Math.sqrt(1 - q * q);
+    if (position.y > surface) return;
+    position.y = surface;
+    velocity.multiplyScalar(Math.max(0, 1 - dt * 6));
+    const slide = POND_CONFIG.foliage.falling.stoneSlideSpeed * (0.4 + 0.6 * q) * dt;
+    position.x += (dx / dist) * slide;
+    position.z += (dz / dist) * slide;
+  }
+
   public dispose(): void {
     this.quadGeometry.dispose();
     for (const leaf of this.slots) {
@@ -299,11 +381,11 @@ export class FallingLeaves {
     }
   }
 
-  private scheduleFall(): void {
+  private scheduleFall(elapsedTime: number): void {
     const cfg = POND_CONFIG.foliage.falling;
     const windy = Math.max(0, this.host.windStrength - 0.16);
 
-    this.spawn();
+    this.spawn(elapsedTime);
 
     if (this.gustLeft > 0) {
       this.gustLeft--;
@@ -326,13 +408,25 @@ export class FallingLeaves {
     );
   }
 
-  private spawn(): void {
+  private spawn(elapsedTime: number): void {
     const cfg = POND_CONFIG.foliage.falling;
     // Hold back while older leaves are still sinking to make room.
     if (this.host.floatingLeafCount >= cfg.maxFloating + cfg.maxAirborne) return;
     const leaf = this.slots.find((l) => !l.active);
     if (!leaf) return;
     const { bounds, windDirX, windDirZ, windStrength } = this.host;
+
+    const { branchDetachShare, branchDetachShareLandscape } = POND_CONFIG.foliage.branches;
+    const landscape = bounds.halfWidth > bounds.halfHeight;
+    if (Math.random() < (landscape ? branchDetachShareLandscape : branchDetachShare)) {
+      const shed = this.host.tryDetachBranchLeaf?.();
+      if (shed) {
+        this.launchFromBranch(leaf, shed, elapsedTime);
+        return;
+      }
+    }
+    leaf.shedY = 0;
+    leaf.blurCarry = 0;
 
     leaf.kind = Math.random() < 0.45 ? 'ginkgo' : 'momiji';
     leaf.variant = Math.floor(Math.random() * this.textures[leaf.kind].length);
@@ -342,49 +436,113 @@ export class FallingLeaves {
     leaf.curlPhase = Math.random() * Math.PI * 2;
     leaf.material.map = this.textures[leaf.kind][leaf.variant];
 
-    // Aim for a patch of open water.
+    // Aim for a patch of open water. On wide screens the branches already strew the left side.
     const radius = 0.24 * leaf.scale;
+    const leftmost = landscape ? cfg.landscapeTargetMin : -0.84;
     let targetX = 0;
     let targetZ = 0;
     for (let attempt = 0; attempt < 24; attempt++) {
-      targetX = (Math.random() * 2 - 1) * bounds.halfWidth * 0.84;
-      targetZ = (Math.random() * 2 - 1) * bounds.halfHeight * 0.84;
+      targetZ = pondZFromNorm(bounds, (Math.random() * 2 - 1) * 0.84);
+      targetX = THREE.MathUtils.lerp(leftmost, 0.84, Math.random()) * pondHalfWidthAtZ(bounds, targetZ);
       if (this.host.isOpenWater(targetX, targetZ, radius + 0.15)) break;
     }
 
-    // Visible half-size of the pond view at height y (0 at the camera, full size at the water).
-    const cameraY = POND_CONFIG.cameraHeight;
+    // At height y the view is the water-level trapezoid scaled by `view` (0 at the camera, full
+    // size at the water) around the camera's centre ray at `centerZ`.
     let x: number;
     let y: number;
     let z: number;
-    if (Math.random() < cfg.nearLensShare) {
+    if (Math.random() < (landscape ? cfg.nearLensShareLandscape : cfg.nearLensShare)) {
       // Shed right in front of the viewer: starts within the narrow view near the lens.
-      y = THREE.MathUtils.lerp(cfg.nearStartYMin, cfg.nearStartYMax, Math.random());
-      const view = 1 - y / cameraY;
-      x = (Math.random() * 2 - 1) * bounds.halfWidth * view * 1.1;
-      z = (Math.random() * 2 - 1) * bounds.halfHeight * view * 1.1;
+      y = Math.min(
+        THREE.MathUtils.lerp(cfg.nearStartYMin, cfg.nearStartYMax, Math.random()),
+        bounds.cameraY - 0.7,
+      );
+      const view = pondViewScaleAtY(bounds, y) * 1.1;
+      const waterZ = pondZFromNorm(bounds, Math.random() * 2 - 1);
+      x = (Math.random() * 2 - 1) * pondHalfWidthAtZ(bounds, waterZ) * view;
+      z = pondFrustumCenterZAtY(bounds, y) + waterZ * view;
     } else {
       // Blows in from just outside the frame, mostly from upwind.
       y = THREE.MathUtils.lerp(cfg.sideStartYMin, cfg.sideStartYMax, Math.random());
-      const view = 1 - y / cameraY;
+      const view = pondViewScaleAtY(bounds, y);
       const lean = 0.35 + windStrength;
       const angle = Math.random() * Math.PI * 2;
       const dirX = Math.cos(angle) - windDirX * lean;
       const dirZ = Math.sin(angle) - windDirZ * lean;
-      const edgeX = bounds.halfWidth * view + 0.55;
-      const edgeZ = bounds.halfHeight * view + 0.55;
+      const edgeX = bounds.topHalfWidth * view + 0.55;
+      const edgeZ = (dirZ < 0 ? -bounds.topZ : bounds.bottomZ) * view + 0.55;
       const toEdge = Math.min(
         edgeX / Math.max(Math.abs(dirX), 1e-3),
         edgeZ / Math.max(Math.abs(dirZ), 1e-3),
       );
       x = dirX * toEdge;
-      z = dirZ * toEdge;
+      z = pondFrustumCenterZAtY(bounds, y) + dirZ * toEdge;
+      if (landscape) {
+        // A wide view is further across than a leaf can glide: let it in over the far or near edge
+        // abreast of its target, or past the side edge where the target lies beyond that.
+        const reach = cfg.landscapeGlide;
+        x = targetX + THREE.MathUtils.clamp(x - targetX, -reach, reach);
+        if (Math.abs(x) < edgeX) {
+          z = pondFrustumCenterZAtY(bounds, y) + (dirZ < 0 ? -edgeZ : edgeZ);
+        }
+      }
     }
 
     leaf.flight.launch(x, y, z, targetX, targetZ);
     leaf.active = true;
     leaf.mesh.visible = true;
     leaf.shadow.visible = true;
+  }
+
+  /** Carries on from a branch leaf's exact pose, momentum, blur and light, in the same frame. */
+  private launchFromBranch(
+    leaf: FallingLeaf,
+    shed: Readonly<BranchLeafDetachment>,
+    elapsedTime: number,
+  ): void {
+    const { bounds } = this.host;
+    leaf.kind = shed.kind;
+    leaf.variant = shed.variant;
+    leaf.scale = shed.scale;
+    leaf.curl = LEAF_CURL * (1 + Math.random() * 0.8);
+    leaf.curlPhase = Math.random() * Math.PI * 2;
+    leaf.material.map = this.textures[leaf.kind][leaf.variant];
+    leaf.shade = shed.shade;
+    leaf.shedY = shed.position.y;
+    leaf.blurCarry =
+      (shed.blurPx / (BOKEH_BLUR_UNIT * BOKEH_LEAF_INSET)) * LEAF_PLANE_SIZE * leaf.scale -
+      this.lensBlurAt(shed.position.y);
+
+    // Upper boughs feed the far and middle water, lower boughs the middle and near water.
+    const upper = shed.branchZone === 'upper';
+    const radius = 0.24 * leaf.scale;
+    const target = this.tmpTarget;
+    for (let attempt = 0; attempt < 24; attempt++) {
+      pondXZFromNorm(
+        bounds,
+        THREE.MathUtils.lerp(-0.45, upper ? 0.78 : 0.75, Math.random()),
+        upper
+          ? THREE.MathUtils.lerp(-0.76, 0.4, Math.random())
+          : THREE.MathUtils.lerp(-0.15, 0.76, Math.random()),
+        target,
+      );
+      if (this.host.isOpenWater(target.x, target.z, radius + 0.15)) break;
+    }
+
+    const { position: p } = shed;
+    leaf.flight.launch(p.x, p.y, p.z, target.x, target.z, shed.velocity, shed.quaternion);
+    leaf.active = true;
+    leaf.mesh.visible = true;
+    leaf.shadow.visible = true;
+    this.syncLeaf(leaf, elapsedTime);
+  }
+
+  /** Thin-lens blur disc radius at a height: 0 near the water, the full aperture at the camera. */
+  private lensBlurAt(y: number): number {
+    const { lensAperture, focusDepth } = POND_CONFIG.foliage.falling;
+    const { cameraY } = this.host.bounds;
+    return lensAperture * THREE.MathUtils.clamp((y - focusDepth) / (cameraY - focusDepth), 0, 1);
   }
 
   private land(leaf: FallingLeaf): void {
@@ -406,14 +564,14 @@ export class FallingLeaves {
   /** Projects the leaf's pose toward the camera and sizes its quad, blur, fade and shadow. */
   private syncLeaf(leaf: FallingLeaf, elapsedTime: number): void {
     const cfg = POND_CONFIG.foliage.falling;
-    const cameraY = POND_CONFIG.cameraHeight;
+    const { cameraY, cameraZ } = this.host.bounds;
     const { flight, uniforms, mesh, shadow } = leaf;
     const p = flight.position;
 
     const ax = this.tmpX.set(1, 0, 0).applyQuaternion(flight.quaternion);
     const ay = this.tmpY.copy(flight.normal);
     const az = this.tmpZ.set(0, 0, 1).applyQuaternion(flight.quaternion);
-    const view = this.tmpView.set(p.x, p.y - cameraY, p.z).normalize();
+    const view = this.tmpView.set(p.x, p.y - cameraY, p.z - cameraZ).normalize();
 
     // A real leaf is never a perfect plane: seen edge-on it keeps a thin sliver.
     const facing = ay.dot(view);
@@ -450,8 +608,21 @@ export class FallingLeaves {
 
     // Focused on the water: the blur disc grows linearly with distance from it, up to the full
     // lens aperture at the camera (thin-lens blur measured at the leaf's own depth).
-    const blur =
-      cfg.lensAperture * THREE.MathUtils.clamp((p.y - cfg.focusDepth) / (cameraY - cfg.focusDepth), 0, 1);
+    let blur = this.lensBlurAt(p.y);
+    if (leaf.shedY > 0) {
+      // Fresh off a branch: ease the branch leaf's pre-baked blur and canopy light out.
+      const branches = POND_CONFIG.foliage.branches;
+      const carry = THREE.MathUtils.smoothstep(p.y, leaf.shedY - 1.5, leaf.shedY);
+      blur = Math.max(0, blur + leaf.blurCarry * carry);
+      uniforms.uCanopyShare.value = THREE.MathUtils.smoothstep(
+        p.y,
+        branches.canopyGlowFadeY,
+        leaf.shedY,
+      );
+      uniforms.uCanopyShade.value = leaf.shade;
+    } else {
+      uniforms.uCanopyShare.value = 0;
+    }
     uniforms.uBlur.value = blur;
 
     // The quad must hold the whole projected leaf (corner radius, stretched off-axis) + its blur.
@@ -460,9 +631,11 @@ export class FallingLeaves {
     mesh.position.copy(p);
     mesh.scale.set(extent, 1, extent);
     // Draw nearer leaves over farther ones; below the mist veil draw with the floating leaves.
-    mesh.renderOrder = p.y > 0.28 ? 21 + p.y : 13;
+    // Above the branches (wood 28, leaves 29) it passes in front of them, lower down behind.
+    const overCanopy = p.y > POND_CONFIG.foliage.branches.heightMax ? 3 : 0;
+    mesh.renderOrder = p.y > 0.28 ? 21 + overCanopy + p.y : 13;
     leaf.material.opacity = THREE.MathUtils.smoothstep(
-      cameraY - p.y,
+      Math.hypot(p.x, cameraY - p.y, p.z - cameraZ),
       cfg.nearFadeStart,
       cfg.nearFadeEnd,
     );
@@ -489,18 +662,22 @@ export class FallingLeaves {
       metalness: 0.02,
     });
     material.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, uniforms);
+      Object.assign(shader.uniforms, uniforms, this.canopyLight);
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>\n${VERTEX_PARS}`)
         .replace(
           '#include <begin_vertex>',
           /* glsl */ `#include <begin_vertex>
-          vLeafPlane = vec2(modelMatrix[0].x * position.x, modelMatrix[2].z * position.z);`,
+          vLeafPlane = vec2(modelMatrix[0].x * position.x, modelMatrix[2].z * position.z);
+          vCanopyRim = uCanopyShare > 0.0
+            ? canopyNightRim(modelMatrix[3].xyz) * uCanopyShare
+            : vec3(0.0);`,
         );
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\n${FRAGMENT_PARS}`)
         .replace('#include <map_fragment>', MAP_FRAGMENT)
-        .replace('#include <normal_fragment_begin>', NORMAL_FRAGMENT);
+        .replace('#include <normal_fragment_begin>', NORMAL_FRAGMENT)
+        .replace('#include <opaque_fragment>', CANOPY_LIGHT_FRAGMENT);
     };
     material.customProgramCacheKey = () => 'falling-leaf';
     return material;

@@ -10,7 +10,7 @@ import { formatDecimalHours } from '../weather/WeatherService';
  * Includes:
  * - Top-left frosted-glass Location & Weather corner badge (location pin, city name, weather icon & condition)
  * - A gentle first-load prompt that dissolves permanently after the first tap on the water
- * - Bottom-right matte-glass controls: audio mute toggle + settings popover
+ * - Bottom-right smoked-glass column: sound waveform toggle above the settings popover button
  * - Settings popover: Live Local sync, 24h Time of Day slider & quick presets, 9 Weather conditions
  *   (snow excluded), and Koi School count (6–10)
  */
@@ -79,7 +79,7 @@ export class HudOverlay {
       <span class="pond-hint__en">Tap or flick to scatter feed</span>
     `;
 
-    // 3. Subtle frosted-glass bottom-right corner controls.
+    // 3. Smoked-glass buttons stacked in the bottom-right corner.
     const controls = document.createElement('div');
     controls.className = 'hud-controls';
 
@@ -101,9 +101,10 @@ export class HudOverlay {
     this.menuBtn.setAttribute('aria-label', 'Pond weather and lighting settings');
     this.menuBtn.setAttribute('aria-expanded', 'false');
     this.menuBtn.innerHTML = `
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <circle cx="12" cy="12" r="4"></circle>
-        <path d="M12 3v2M12 19v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M3 12h2M19 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4 8h7.4M18.6 8H20M4 16h1.4M12.6 16H20"></path>
+        <circle cx="15" cy="8" r="2.7"></circle>
+        <circle cx="9" cy="16" r="2.7"></circle>
       </svg>
     `;
     this.menuBtn.addEventListener('click', () => this.toggleMenu());
@@ -413,23 +414,19 @@ export class HudOverlay {
     }
   }
 
+  /** Five-bar sound wave; muted, the bars sink and a slash crosses them. */
   private renderSoundIcon(muted: boolean): void {
+    const bars = (muted ? [2, 4, 6, 4, 2] : [4, 9, 14, 9, 4])
+      .map((height, i) => `M${4 + i * 4} ${12 - height / 2}v${height}`)
+      .join('');
     this.soundBtn.setAttribute('aria-pressed', String(!muted));
-    this.soundBtn.innerHTML = muted
-      ? `
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
-          <line x1="22" y1="9" x2="16" y2="15"></line>
-          <line x1="16" y1="9" x2="22" y2="15"></line>
-        </svg>
-      `
-      : `
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
-          <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-          <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-        </svg>
-      `;
+    this.soundBtn.classList.toggle('hud-icon-btn--muted', muted);
+    this.soundBtn.innerHTML = `
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true">
+        <path d="${bars}"></path>
+        ${muted ? '<path d="M4.5 19.5l15-15"></path>' : ''}
+      </svg>
+    `;
   }
 }
 

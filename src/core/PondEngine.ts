@@ -7,6 +7,7 @@ import { PondAudio } from '../audio/PondAudio';
 import { POND_CONFIG } from '../config/pondConfig';
 import { BubbleSystem } from '../effects/BubbleSystem';
 import { DebrisPuffSystem } from '../effects/DebrisPuffSystem';
+import { ShorelineBoulders } from '../pond/ShorelineBoulders';
 import { PondFoliage } from '../foliage/PondFoliage';
 import { PelletSystem } from '../food/PelletSystem';
 import { JapaneseFountain } from '../fountain/JapaneseFountain';
@@ -23,6 +24,7 @@ import type {
   WeatherCondition,
 } from '../types/pond';
 import { createSeamlessNoiseTexture } from '../utils/noiseTexture';
+import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
 import { RippleSimulation } from '../water/RippleSimulation';
 import { WaterSurface } from '../water/WaterSurface';
 import {
@@ -107,6 +109,7 @@ export class PondEngine {
   private readonly noiseTexture: THREE.DataTexture;
   private readonly pondBed: PondBed;
   private readonly habitat: PondHabitat;
+  private readonly shorelineBoulders: ShorelineBoulders;
   private readonly debrisPuffs: DebrisPuffSystem;
   private readonly koiSystem: KoiSystem;
   private readonly waterSurface: WaterSurface;
@@ -239,20 +242,30 @@ export class PondEngine {
     canvas.className = 'pond-canvas';
     container.appendChild(canvas);
 
-    // Top-down camera with subtle natural FOV for organic depth parallax.
+    // Standing at the pond's near (+Z) edge, leaning slightly over the water: a gentle forward
+    // tilt with a natural FOV. Screen up stays world -Z and screen right stays +X.
+    const tiltRad = THREE.MathUtils.degToRad(POND_CONFIG.cameraTiltDeg);
+    const cameraY = POND_CONFIG.cameraHeight;
+    const cameraZ = Math.tan(tiltRad) * cameraY;
     this.camera = new THREE.PerspectiveCamera(
       POND_CONFIG.cameraFov,
       width / height,
       0.5,
       40,
     );
-    this.camera.position.set(0, POND_CONFIG.cameraHeight, 0);
+    if (tiltRad < 1e-4) {
+      // Straight down: +Y is the view axis, so world -Z is given as screen up.
+      this.camera.up.set(0, 0, -1);
+    } else {
+      this.camera.up.set(0, 1, 0);
+    }
+    this.camera.position.set(0, cameraY, cameraZ);
     this.camera.lookAt(0, 0, 0);
+    this.camera.updateProjectionMatrix();
+    this.camera.updateMatrixWorld(true);
 
     this.bounds = this.computePondBounds(width / height);
-    // Slight overscan on the water plane so refraction UV shifts never reveal border edges.
-    this.waterSpanX = this.bounds.halfWidth * 2.15;
-    this.waterSpanZ = this.bounds.halfHeight * 2.15;
+    [this.waterSpanX, this.waterSpanZ] = PondEngine.waterSpanFor(this.bounds);
 
     // Shared world positions of the recessed perimeter night-lighting fixtures.
     this.underwaterLightPositions = POND_CONFIG.nightLighting.fixtureAnchors.map(
@@ -352,6 +365,8 @@ export class PondEngine {
       this.noiseTexture,
       this.cloudDriftOffset,
     );
+    this.shorelineBoulders = new ShorelineBoulders(this.habitat, this.pondBed.shared);
+    this.fountain.attachStoneMaterial(this.shorelineBoulders.material);
     this.koiSystem = new KoiSystem(
       this.bounds,
       this.targetAtmosphere,
@@ -360,7 +375,15 @@ export class PondEngine {
       this.habitat,
     );
     this.debrisPuffs = new DebrisPuffSystem(this.noiseTexture);
-    this.foliage = new PondFoliage(this.bounds, this.targetAtmosphere, this.onLeafTouchdown);
+    this.foliage = new PondFoliage(
+      this.bounds,
+      this.targetAtmosphere,
+      this.onLeafTouchdown,
+      this.underwaterLightPositions,
+      this.noiseTexture,
+      this.fountain.getState(),
+      this.habitat.getShorelineColliders(),
+    );
     this.pellets = new PelletSystem(this.targetAtmosphere);
     this.bubbles = new BubbleSystem();
     this.weatherEffects = new WeatherEffects(
@@ -399,6 +422,11 @@ export class PondEngine {
     this.koiSystem.applyMood(this.targetAtmosphere, 1);
     this.waterSurface.applyMood(this.targetAtmosphere, 1);
     this.fountain.applyMood(this.targetAtmosphere, 1);
+    this.fountain.setWind(
+      this.targetAtmosphere.windStrength,
+      this.targetAtmosphere.windDirX,
+      this.targetAtmosphere.windDirZ,
+    );
     this.foliage.setWind(
       this.targetAtmosphere.windStrength,
       this.targetAtmosphere.windDirX,
@@ -423,6 +451,7 @@ export class PondEngine {
     this.surfaceScene.add(this.waterSurface.mesh);
     this.surfaceScene.add(this.pellets.shadowMesh);
     this.surfaceScene.add(this.foliage.surfaceGroup);
+    this.surfaceScene.add(this.shorelineBoulders.mesh);
     this.surfaceScene.add(this.fountain.surfaceGroup);
     this.surfaceScene.add(this.pellets.mesh);
     this.surfaceScene.add(this.bubbles.mesh);
@@ -632,6 +661,7 @@ export class PondEngine {
     this.noiseTexture.dispose();
     this.pondBed.dispose();
     this.habitat.dispose();
+    this.shorelineBoulders.dispose();
     this.debrisPuffs.dispose();
     this.koiSystem.dispose();
     this.waterSurface.dispose();
@@ -652,15 +682,56 @@ export class PondEngine {
   // =========================================================================
   // Coordinate & Event Handling
   // =========================================================================
+  /**
+   * The visible trapezoid of the water plane, from exact ray-plane intersections of the screen's
+   * right-hand corners and right edge middle. Call after the camera's projection is up to date.
+   */
   private computePondBounds(aspect: number): PondBounds {
-    const vFovRad = THREE.MathUtils.degToRad(POND_CONFIG.cameraFov);
-    const halfHeight = Math.tan(vFovRad * 0.5) * POND_CONFIG.cameraHeight;
-    const halfWidth = halfHeight * aspect;
+    this.camera.updateMatrixWorld(true);
+    const { y: cameraY, z: cameraZ } = this.camera.position;
+    // Straight-down fallback; a ray can only miss the water with a tilt beyond 90° - fov / 2.
+    const flatHalfHeight =
+      Math.tan(THREE.MathUtils.degToRad(POND_CONFIG.cameraFov) * 0.5) * cameraY;
+    const flatHalfWidth = flatHalfHeight * aspect;
+
+    const top = this.castNdcToWater(1, 1);
+    const topHalfWidth = top ? Math.abs(top.x) : flatHalfWidth;
+    const topZ = top ? top.z : -flatHalfHeight;
+    const bottom = this.castNdcToWater(1, -1);
+    const bottomHalfWidth = bottom ? Math.abs(bottom.x) : flatHalfWidth;
+    const bottomZ = bottom ? bottom.z : flatHalfHeight;
+    const middle = this.castNdcToWater(1, 0);
+    const halfWidth = middle ? Math.abs(middle.x) : flatHalfWidth;
+
     return {
       halfWidth,
-      halfHeight,
+      halfHeight: (bottomZ - topZ) * 0.5,
       bedDepth: POND_CONFIG.bedDepth,
+      topZ,
+      bottomZ,
+      topHalfWidth,
+      bottomHalfWidth,
+      cameraY,
+      cameraZ,
     };
+  }
+
+  /**
+   * World size of the water plane & ripple grid, centred at the origin: the furthest visible edge
+   * on each axis plus overscan, so refraction shifts never reveal a border. Both maxima lie on
+   * the far edge, where `topHalfWidth / |topZ| = aspect · cos(tilt)`: the span ratio also carries
+   * the on-screen foreshortening that `WaterSurface.refractAspect()` needs.
+   */
+  private static waterSpanFor(b: PondBounds): [number, number] {
+    return [
+      Math.max(b.topHalfWidth, b.bottomHalfWidth) * 2.25,
+      Math.max(Math.abs(b.topZ), Math.abs(b.bottomZ)) * 2.25,
+    ];
+  }
+
+  /** Stereo position (-0.85..0.85) of a sound on the water, from where it appears on screen. */
+  private audioPanAt(x: number, z: number): number {
+    return THREE.MathUtils.clamp(x / Math.max(pondHalfWidthAtZ(this.bounds, z), 1), -0.85, 0.85);
   }
 
   private worldToRippleUv(worldX: number, worldZ: number): { u: number; v: number } {
@@ -701,10 +772,15 @@ export class PondEngine {
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
 
-    this.pointerNdc.set(
+    return this.castNdcToWater(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
+  }
+
+  /** Water point (y = 0) seen at a screen position in NDC. Returns the shared `hitPoint`. */
+  private castNdcToWater(ndcX: number, ndcY: number): THREE.Vector3 | null {
+    this.pointerNdc.set(ndcX, ndcY);
     this.raycaster.setFromCamera(this.pointerNdc, this.camera);
     const hit = this.raycaster.ray.intersectPlane(this.waterPlane, this.hitPoint);
     return hit ? this.hitPoint : null;
@@ -874,8 +950,7 @@ export class PondEngine {
     this.applyRenderSize(width, height);
 
     this.bounds = this.computePondBounds(width / height);
-    this.waterSpanX = this.bounds.halfWidth * 2.15;
-    this.waterSpanZ = this.bounds.halfHeight * 2.15;
+    [this.waterSpanX, this.waterSpanZ] = PondEngine.waterSpanFor(this.bounds);
     this.syncUnderwaterLightPositions();
     this.ripples.resize(this.renderer, this.waterSpanX, this.waterSpanZ);
     this.waterSurface.resize(this.waterSpanX, this.waterSpanZ);
@@ -883,6 +958,8 @@ export class PondEngine {
     this.fountain.resize(this.bounds);
     this.habitat.resize(this.bounds, this.fountain.getState());
     this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight, this.waterSpanX, this.waterSpanZ);
+    this.shorelineBoulders.syncGeometry();
+    this.foliage.resize(this.bounds, this.fountain.getState(), this.habitat.getShorelineColliders());
     this.weatherEffects.resize(this.waterSpanX, this.waterSpanZ);
     this.atmosphereDirty = true;
     this.resetFrameStats(performance.now());
@@ -1102,6 +1179,7 @@ export class PondEngine {
       this.koiSystem.applyMood(atm, 1);
       this.waterSurface.applyMood(atm, 1);
       this.fountain.applyMood(atm, 1);
+      this.fountain.setWind(atm.windStrength, atm.windDirX, atm.windDirZ);
       this.foliage.applyMood(atm);
       this.foliage.setWind(atm.windStrength, atm.windDirX, atm.windDirZ);
       this.pellets.applyMood(atm);
@@ -1136,6 +1214,7 @@ export class PondEngine {
     const flash = this.weatherEffects.lightningFlash;
     this.underwaterSun.intensity = atm.sunLightIntensity * 0.84;
     this.surfaceSun.intensity = atm.sunLightIntensity + flash * 1.45;
+    this.shorelineBoulders.syncLight(this.surfaceAmbient, this.surfaceSun);
     this.renderer.toneMappingExposure = atm.exposure;
     this.bloomPass.strength = atm.bloomStrength;
 
@@ -1193,6 +1272,7 @@ export class PondEngine {
       this.foliage.getLilyPadColliders(),
       this.onPelletSplash,
       fountainState,
+      this.habitat.getShorelineColliders(),
     );
 
     // 4. Step koi school AI, steering, fountain reactions, wakes, and surface gulps.
@@ -1227,6 +1307,7 @@ export class PondEngine {
     this.wavePhase += (0.85 + atm.windStrength * 0.95) * dt;
 
     this.fountain.setLightningFlash(flash);
+    this.foliage.setLightningFlash(flash);
     this.foliage.update(dt, this.elapsedTime, this.bounds, koiPositions, fountainState);
     this.bubbles.update(dt);
     this.ripples.update(this.renderer, dt);
@@ -1302,7 +1383,7 @@ export class PondEngine {
     isSkip: boolean;
   }): void => {
     const energy = THREE.MathUtils.clamp((splash.impactSpeed - 1.8) / 4.2, 0.25, 1.4);
-    const pan = THREE.MathUtils.clamp(splash.x / Math.max(this.bounds.halfWidth, 1), -0.85, 0.85);
+    const pan = this.audioPanAt(splash.x, splash.z);
 
     if (splash.isSkip) {
       const sk = POND_CONFIG.ripple.pelletSkipSplash;
@@ -1359,7 +1440,7 @@ export class PondEngine {
     this.bubbles.spawnGulpBurst(gulp.x, gulp.z, gulp.intensity);
     this.foliage.applyTapImpulse(gulp.x, gulp.z);
     this.pellets.addSurfaceWave(gulp.x, gulp.z, 0.68 * gulp.intensity, this.waveSpeed);
-    const pan = THREE.MathUtils.clamp(gulp.x / Math.max(this.bounds.halfWidth, 1), -0.85, 0.85);
+    const pan = this.audioPanAt(gulp.x, gulp.z);
     this.audio.playKoiGulp(pan, gulp.intensity);
   };
 
@@ -1417,8 +1498,7 @@ export class PondEngine {
     const lampY = -POND_CONFIG.nightLighting.fixtureDepth;
     for (let i = 0; i < anchors.length; i++) {
       const [ax, az] = anchors[i];
-      const wx = ax * this.bounds.halfWidth;
-      const wz = az * this.bounds.halfHeight;
+      const { x: wx, z: wz } = pondXZFromNorm(this.bounds, ax, az);
       this.underwaterLightPositions[i].set(wx, lampY, wz);
       if (this.surfaceUpLights[i]) {
         this.surfaceUpLights[i].position.set(wx, 0.35, wz);

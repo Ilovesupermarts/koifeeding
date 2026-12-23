@@ -143,7 +143,7 @@ const PLANT_FRAGMENT = /* glsl */ `
     float liveDim;
     vec3 live = liveRippleCaustic(p, liveDim);
     float sunUp = clamp(normalize(uSunDir).y, 0.0, 1.0);
-    vec3 glow = albedo * uSunColor * thin * (0.25 + 0.55 * t) * sunUp * cloud * (0.2 + uCausticStrength);
+    vec3 glow = albedo * uSunColor * thin * (0.14 + 0.3 * t) * sunUp * cloud * (0.2 + uCausticStrength);
     vec3 caustic = (vec3(ambientCaustic(p)) * 0.2 + live * 0.7) * uSunColor * uCausticStrength * (0.3 + 0.7 * t) * cloud * 0.8;
     col = col * mix(1.0, liveDim, 0.5) + glow + caustic * albedo * 3.0;
 
@@ -321,7 +321,7 @@ export class WaterPlants {
       const rz = bed.z + Math.sin(a) * d;
       root.set(rx, habitat.bedHeightAt(rx, rz) - 0.02, rz);
       const length = bed.height * (0.55 + rng() * 0.6);
-      const width = 0.045 + rng() * 0.035;
+      const width = 0.024 + rng() * 0.018;
       const lean = baseAngle + (rng() - 0.5) * 1.8;
       const lx = Math.sin(lean);
       const lz = Math.cos(lean);
@@ -330,9 +330,9 @@ export class WaterPlants {
       const rand = rng();
       const old = rng();
       tint.setRGB(
-        THREE.MathUtils.lerp(0.08, 0.2, old * old),
-        THREE.MathUtils.lerp(0.25, 0.19, old * old) * (0.85 + rng() * 0.3),
-        THREE.MathUtils.lerp(0.05, 0.06, old),
+        THREE.MathUtils.lerp(0.024, 0.07, old * old),
+        THREE.MathUtils.lerp(0.068, 0.07, old * old) * (0.85 + rng() * 0.3),
+        THREE.MathUtils.lerp(0.022, 0.024, old),
       );
       side.set(-lz, 0, lx);
       P.copy(root);
@@ -374,7 +374,7 @@ export class WaterPlants {
       const H = bed.height * (0.6 + rng() * 0.5);
       const W = L * (0.2 + rng() * 0.08);
       const rand = rng();
-      tint.setRGB(0.11 + rng() * 0.05, 0.29 + rng() * 0.08, 0.06 + rng() * 0.03);
+      tint.setRGB(0.032 + rng() * 0.02, 0.085 + rng() * 0.03, 0.026 + rng() * 0.012);
       const first = b.vertexCount;
       for (let s = 0; s <= segs; s++) {
         const t = s / segs;
@@ -417,7 +417,7 @@ export class WaterPlants {
       const lean = rng() * Math.PI * 2;
       const tilt = 0.08 + rng() * 0.3;
       const rand = rng();
-      tint.setRGB(0.06 + rng() * 0.03, 0.18 + rng() * 0.06, 0.045 + rng() * 0.02);
+      tint.setRGB(0.02 + rng() * 0.012, 0.054 + rng() * 0.022, 0.02 + rng() * 0.01);
       const segs = 8;
       P.copy(root);
       side.set(-Math.cos(lean), 0, Math.sin(lean));

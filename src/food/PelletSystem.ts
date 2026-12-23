@@ -6,7 +6,9 @@ import type {
   Pellet,
   PelletSplashEvent,
   PondBounds,
+  ShorelineCollider,
 } from '../types/pond';
+import { pondHalfWidthAtZ } from '../utils/pondFrustum';
 
 interface SurfaceWaveRing {
   x: number;
@@ -245,21 +247,20 @@ export class PelletSystem {
     const perpX = -dirZ;
     const perpZ = dirX;
 
-    const limX = bounds.halfWidth * 0.87;
-    const limZ = bounds.halfHeight * 0.87;
+    const inset = 0.87;
 
     // Launch near the fingertip release point so pellets visibly fly away from the gesture.
-    let originX = THREE.MathUtils.clamp(releaseX, -limX, limX);
-    let originZ = THREE.MathUtils.clamp(releaseZ, -limZ, limZ);
+    let originZ = PelletSystem.clampZ(bounds, releaseZ, inset);
+    let originX = PelletSystem.clampX(bounds, releaseX, originZ, inset);
 
-    let maxSafeDist = this.distanceToBounds(originX, originZ, dirX, dirZ, limX, limZ);
+    let maxSafeDist = this.distanceToBounds(originX, originZ, dirX, dirZ, bounds, inset);
     // If the swipe already ended right against the far pond rim, step launch slightly back along
     // the flick path so the user still sees a clean ballistic arc land in front of the bank.
     if (maxSafeDist < 0.85) {
       const pullBack = Math.min(flickLen * 0.45, 1.35);
-      originX = THREE.MathUtils.clamp(originX - dirX * pullBack, -limX, limX);
-      originZ = THREE.MathUtils.clamp(originZ - dirZ * pullBack, -limZ, limZ);
-      maxSafeDist = this.distanceToBounds(originX, originZ, dirX, dirZ, limX, limZ);
+      originZ = PelletSystem.clampZ(bounds, originZ - dirZ * pullBack, inset);
+      originX = PelletSystem.clampX(bounds, originX - dirX * pullBack, originZ, inset);
+      maxSafeDist = this.distanceToBounds(originX, originZ, dirX, dirZ, bounds, inset);
     }
 
     // Primary determinant is flick length; brisk release speed adds subtle tactile responsiveness.
@@ -287,15 +288,16 @@ export class PelletSystem {
       const forwardDist = Math.max(0.35, centerThrow * distMult);
       const lateralSpread = (Math.random() - 0.5) * (0.42 + centerThrow * 0.25);
 
-      const targetX = THREE.MathUtils.clamp(
-        originX + dirX * forwardDist + perpX * lateralSpread,
-        -bounds.halfWidth * 0.91,
-        bounds.halfWidth * 0.91,
-      );
-      const targetZ = THREE.MathUtils.clamp(
+      const targetZ = PelletSystem.clampZ(
+        bounds,
         originZ + dirZ * forwardDist + perpZ * lateralSpread,
-        -bounds.halfHeight * 0.91,
-        bounds.halfHeight * 0.91,
+        0.91,
+      );
+      const targetX = PelletSystem.clampX(
+        bounds,
+        originX + dirX * forwardDist + perpX * lateralSpread,
+        targetZ,
+        0.91,
       );
 
       const sx = originX + perpX * (Math.random() - 0.5) * 0.16 + dirX * (Math.random() - 0.5) * 0.1;
@@ -339,7 +341,8 @@ export class PelletSystem {
     koiPositions: ReadonlyArray<{ x: number; y: number; z: number; speed: number }>,
     lilyPads: ReadonlyArray<{ x: number; z: number; radius: number }>,
     onSplash: (event: PelletSplashEvent) => void,
-    fountain?: Readonly<FountainDisturbance>,
+    fountain: Readonly<FountainDisturbance> | undefined,
+    boulders: readonly ShorelineCollider[],
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
     this.lastElapsedTime = elapsedTime;
@@ -347,8 +350,9 @@ export class PelletSystem {
 
     const cfg = POND_CONFIG.pellets;
     const maxAge = cfg.maxAgeSeconds;
-    const limX = bounds.halfWidth * 0.94;
-    const limZ = bounds.halfHeight * 0.94;
+    const inset = 0.94;
+    const minZ = bounds.topZ * inset;
+    const maxZ = bounds.bottomZ * inset;
 
     // Retire expired expanding wave rings.
     for (const ring of this.waveRings) {
@@ -374,13 +378,14 @@ export class PelletSystem {
         p.position.z += p.velocity.y * dt;
 
         // Soft ricochet off visible pond banks if an energetic flick reaches the rim in mid-air.
+        if (p.position.z < minZ || p.position.z > maxZ) {
+          p.position.z = PelletSystem.clampZ(bounds, p.position.z, inset);
+          p.velocity.y *= -0.45;
+        }
+        const limX = pondHalfWidthAtZ(bounds, p.position.z) * inset;
         if (Math.abs(p.position.x) > limX) {
           p.position.x = Math.sign(p.position.x) * limX;
           p.velocity.x *= -0.45;
-        }
-        if (Math.abs(p.position.z) > limZ) {
-          p.position.z = Math.sign(p.position.z) * limZ;
-          p.velocity.y *= -0.45;
         }
 
         p.airVelocity -= cfg.gravity * dt;
@@ -406,6 +411,35 @@ export class PelletSystem {
             p.airVelocity = Math.max(0.95, Math.abs(p.airVelocity) * 0.38);
             p.velocity.x = p.velocity.x * 0.35 + nx * 1.35;
             p.velocity.y = p.velocity.y * 0.35 + nz * 1.35;
+          }
+        }
+
+        // Bounce off the domed tops of the shoreline boulders, always toward the open water.
+        if (p.airVelocity < 0) {
+          for (const stone of boulders) {
+            const dx = p.position.x - stone.x;
+            const dz = p.position.z - stone.z;
+            const dist = Math.hypot(dx, dz);
+            if (dist >= stone.radius) continue;
+            const q = dist / stone.radius;
+            const surface = stone.height * Math.sqrt(1 - q * q);
+            if (p.airHeight > surface + 0.02) continue;
+            const toMiddle = Math.hypot(stone.x, stone.z) || 1;
+            let nx = (dist > 0.001 ? dx / dist : 0) - (stone.x / toMiddle) * 0.7;
+            let nz = (dist > 0.001 ? dz / dist : 0) - (stone.z / toMiddle) * 0.7;
+            const nLen = Math.hypot(nx, nz) || 1;
+            nx /= nLen;
+            nz /= nLen;
+            p.airHeight = surface + 0.03;
+            p.airVelocity = Math.max(0.85, Math.abs(p.airVelocity) * 0.34);
+            p.velocity.x = p.velocity.x * 0.35 + nx * 1.2;
+            p.velocity.y = p.velocity.y * 0.35 + nz * 1.2;
+            p.angularVelocity.set(
+              (Math.random() - 0.5) * 14,
+              (Math.random() - 0.5) * 12,
+              (Math.random() - 0.5) * 14,
+            );
+            break;
           }
         }
 
@@ -656,13 +690,32 @@ export class PelletSystem {
         }
 
         // Keep floating pellets smoothly cushioned inside visible pond banks.
+        if (p.position.z < minZ || p.position.z > maxZ) {
+          p.position.z = PelletSystem.clampZ(bounds, p.position.z, inset);
+          p.velocity.y *= -0.42;
+        }
+        const limX = pondHalfWidthAtZ(bounds, p.position.z) * inset;
         if (Math.abs(p.position.x) > limX) {
           p.position.x = Math.sign(p.position.x) * limX;
           p.velocity.x *= -0.42;
         }
-        if (Math.abs(p.position.z) > limZ) {
-          p.position.z = Math.sign(p.position.z) * limZ;
-          p.velocity.y *= -0.42;
+
+        // Slide round the shoreline boulders (after the banks, so a pellet never ends up in one).
+        for (const stone of boulders) {
+          const dx = p.position.x - stone.x;
+          const dz = p.position.z - stone.z;
+          const dist = Math.hypot(dx, dz);
+          const minR = stone.radius + cfg.boulderClearance;
+          if (dist >= minR || dist < 0.001) continue;
+          const nx = dx / dist;
+          const nz = dz / dist;
+          p.position.x = stone.x + nx * minR;
+          p.position.z = stone.z + nz * minR;
+          const vn = p.velocity.x * nx + p.velocity.y * nz;
+          if (vn < 0) {
+            p.velocity.x -= nx * vn * 1.25;
+            p.velocity.y -= nz * vn * 1.25;
+          }
         }
 
         // G. Damped spring buoyancy + wave surface height + end-of-life gentle sinking.
@@ -835,23 +888,39 @@ export class PelletSystem {
     };
   }
 
-  /** Ray-box intersection distance from (ox, oz) along unit (dx, dz) to [-limX, limX] x [-limZ, limZ]. */
+  /** Distance from (ox, oz) along unit (dx, dz) to the visible trapezoid scaled by `inset`. */
   private distanceToBounds(
     ox: number,
     oz: number,
     dx: number,
     dz: number,
-    limX: number,
-    limZ: number,
+    bounds: PondBounds,
+    inset: number,
   ): number {
-    let tx = Infinity;
-    if (dx > 1e-4) tx = (limX - ox) / dx;
-    else if (dx < -1e-4) tx = (-limX - ox) / dx;
-
     let tz = Infinity;
-    if (dz > 1e-4) tz = (limZ - oz) / dz;
-    else if (dz < -1e-4) tz = (-limZ - oz) / dz;
+    if (dz > 1e-4) tz = (bounds.bottomZ * inset - oz) / dz;
+    else if (dz < -1e-4) tz = (bounds.topZ * inset - oz) / dz;
 
-    return Math.max(0, Math.min(tx, tz));
+    // The side edges slant: the half-width changes by `slope` per unit of z along the way.
+    const slope =
+      ((bounds.bottomHalfWidth - bounds.topHalfWidth) / (bounds.bottomZ - bounds.topZ)) * inset;
+    const limX = pondHalfWidthAtZ(bounds, oz) * inset;
+    const closingRight = dx - slope * dz;
+    const closingLeft = -dx - slope * dz;
+    const right = closingRight > 1e-4 ? (limX - ox) / closingRight : Infinity;
+    const left = closingLeft > 1e-4 ? (limX + ox) / closingLeft : Infinity;
+
+    return Math.max(0, Math.min(tz, right, left));
+  }
+
+  /** Clamps world z between the visible far and near water edges, scaled by `inset`. */
+  private static clampZ(bounds: PondBounds, z: number, inset: number): number {
+    return THREE.MathUtils.clamp(z, bounds.topZ * inset, bounds.bottomZ * inset);
+  }
+
+  /** Clamps world x between the visible side edges at world `z`, scaled by `inset`. */
+  private static clampX(bounds: PondBounds, x: number, z: number, inset: number): number {
+    const limX = pondHalfWidthAtZ(bounds, z) * inset;
+    return THREE.MathUtils.clamp(x, -limX, limX);
   }
 }
