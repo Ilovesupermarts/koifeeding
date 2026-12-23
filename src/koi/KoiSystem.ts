@@ -16,11 +16,11 @@ import type {
 import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
 import {
   createKoiGeometry,
-  createKoiShadowGeometry,
   KOI_MOUTH_CENTER,
   KOI_UNIT_LENGTH,
 } from './KoiGeometry';
-import { createKoiMaterial, createKoiShadowMaterial } from './KoiMaterial';
+import { createKoiMaterial } from './KoiMaterial';
+import { KoiShadows } from './KoiShadows';
 import { createKoiScaleNormalMap, generateKoiTexture } from './KoiTextureGenerator';
 
 const SPINE_NODES = POND_CONFIG.koi.spineSegments;
@@ -41,8 +41,6 @@ interface KoiAgent {
   readonly mesh: THREE.Mesh;
   readonly material: THREE.ShaderMaterial;
   readonly texture: THREE.CanvasTexture;
-  readonly shadowMesh: THREE.Mesh;
-  readonly shadowMaterial: THREE.ShaderMaterial;
   readonly scale: number;
   readonly segLength: number;
   readonly baseCruiseSpeed: number;
@@ -150,7 +148,7 @@ export class KoiSystem {
   /** Other large swimmers (`PondFauna.swimmers`: xyz, radius 0 while on land) koi make room for. */
   public companions: readonly THREE.Vector4[] = [];
   private readonly sharedGeometry: THREE.BufferGeometry;
-  private readonly sharedShadowGeometry: THREE.BufferGeometry;
+  private readonly shadows: KoiShadows;
   private readonly sharedScaleNormalMap: THREE.CanvasTexture;
   private readonly agents: KoiAgent[] = [];
   private readonly activePositions: Array<{ x: number; y: number; z: number; speed: number }> = [];
@@ -197,7 +195,6 @@ export class KoiSystem {
     this.habitat = habitat;
     this.habitatVersion = habitat ? habitat.version : -1;
     this.sharedGeometry = createKoiGeometry();
-    this.sharedShadowGeometry = createKoiShadowGeometry();
     this.sharedScaleNormalMap = createKoiScaleNormalMap();
 
     this.activeCount = THREE.MathUtils.clamp(
@@ -212,9 +209,11 @@ export class KoiSystem {
       const variety = DEFAULT_KOI_ROSTER[i % DEFAULT_KOI_ROSTER.length];
       const agent = this.createAgent(i, variety, bounds, mood, i < this.activeCount);
       this.agents.push(agent);
-      this.group.add(agent.shadowMesh);
       this.group.add(agent.mesh);
     }
+
+    this.shadows = new KoiShadows(this.sunOffset);
+    this.group.add(this.shadows.mesh);
   }
 
   public get count(): number {
@@ -239,7 +238,6 @@ export class KoiSystem {
       }
       this.agents[i].active = visible;
       this.agents[i].mesh.visible = visible;
-      this.agents[i].shadowMesh.visible = visible;
     }
   }
 
@@ -1198,6 +1196,8 @@ export class KoiSystem {
         }
       }
     }
+    // Active koi always come first.
+    this.shadows.update(this.agents, this.activeCount, bounds);
   }
 
   public setLightningFlash(flash: number): void {
@@ -1230,7 +1230,7 @@ export class KoiSystem {
       );
       this.nightFactor = THREE.MathUtils.lerp(this.nightFactor, atm.nightFactor, lerpFactor);
     }
-    // Crisp dark shadows under a bright sun, fading with cloud and nightfall.
+    // Dark shadows under a bright sun, fading with cloud and nightfall.
     const shadowStrength = atm
       ? THREE.MathUtils.clamp(atm.directLightStrength, 0.15, 1) *
         (1 - atm.cloudCover * 0.55) *
@@ -1262,28 +1262,17 @@ export class KoiSystem {
         );
         (u.uUnderwaterLightColor.value as THREE.Color).lerp(underColor, lerpFactor);
       }
-
-      const shadow = koi.shadowMaterial.uniforms;
-      shadow.uShadowStrength.value = THREE.MathUtils.lerp(
-        shadow.uShadowStrength.value as number,
-        shadowStrength,
-        lerpFactor,
-      );
-      (shadow.uSunOffset.value as THREE.Vector2).lerp(
-        this.sunOffset,
-        lerpFactor,
-      );
     }
+    this.shadows.setStrength(shadowStrength, lerpFactor);
   }
 
   public dispose(): void {
     this.sharedGeometry.dispose();
-    this.sharedShadowGeometry.dispose();
+    this.shadows.dispose();
     this.sharedScaleNormalMap.dispose();
     for (const koi of this.agents) {
       koi.texture.dispose();
       koi.material.dispose();
-      koi.shadowMaterial.dispose();
     }
   }
 
@@ -1743,17 +1732,6 @@ export class KoiSystem {
     mesh.renderOrder = 20 + Math.round((startY + 3.0) * 100);
     mesh.visible = active;
 
-    const shadowMaterial = createKoiShadowMaterial(
-      renderSpine,
-      scale,
-      -bounds.bedDepth,
-      this.sunOffset,
-    );
-    const shadowMesh = new THREE.Mesh(this.sharedShadowGeometry, shadowMaterial);
-    shadowMesh.frustumCulled = false;
-    shadowMesh.renderOrder = 2;
-    shadowMesh.visible = active;
-
     const cfg = POND_CONFIG.koi;
     const baseCruiseSpeed = THREE.MathUtils.lerp(
       cfg.cruiseSpeedMin,
@@ -1767,8 +1745,6 @@ export class KoiSystem {
       mesh,
       material,
       texture,
-      shadowMesh,
-      shadowMaterial,
       scale,
       segLength,
       baseCruiseSpeed,

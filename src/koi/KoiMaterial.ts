@@ -355,71 +355,6 @@ const KOI_FRAGMENT = /* glsl */ `
   }
 `;
 
-const SHADOW_VERTEX = /* glsl */ `
-  attribute float aSpine;
-
-  uniform float uScale;
-  uniform float uBedY;
-  uniform vec2 uSunOffset;
-  uniform float uShadowStrength; // direct sun left by clouds and dusk (0..1)
-
-  ${GLSL_SPINE_EVAL}
-
-  varying vec2 vUv;
-  varying float vOpacity;
-  varying float vSoftness;
-
-  void main() {
-    vUv = uv;
-
-    vec3 spineCenter;
-    vec3 forward;
-    sampleSpine(aSpine, spineCenter, forward);
-
-    vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), forward));
-    float heightAboveBed = max(0.08, spineCenter.y - uBedY);
-
-    // The floor lies further from the viewer than the fish, which would pull shadows toward the
-    // middle of the view and hide them behind fish near the edges. Following the line of sight
-    // most of the way keeps every shadow on the side away from the sun.
-    float sightline = (cameraPosition.y - uBedY) / max(cameraPosition.y - spineCenter.y, 0.1);
-    float follow = mix(1.0, sightline, 0.85);
-    float spread = uScale * (0.96 + heightAboveBed * 0.05) * follow;
-    vec2 beside = cameraPosition.xz + (spineCenter.xz - cameraPosition.xz) * follow;
-    vec3 bedPos = vec3(
-      beside.x + uSunOffset.x * heightAboveBed * 0.46,
-      uBedY + 0.085,
-      beside.y + uSunOffset.y * heightAboveBed * 0.46
-    );
-    bedPos += right * (position.x * spread);
-    // Lie on the gently rolling floor (same as bedUndulation() in PondHabitat.ts), never under it.
-    bedPos.y += sin(bedPos.x * 0.48) * cos(bedPos.z * 0.42) * 0.14 + sin(bedPos.x * 1.1 + bedPos.z * 0.9) * 0.04;
-
-    vOpacity = clamp(0.92 - heightAboveBed * 0.05, 0.62, 0.86) * uShadowStrength;
-    vSoftness = clamp(0.18 + heightAboveBed * 0.22, 0.18, 0.72);
-
-    gl_Position = projectionMatrix * viewMatrix * vec4(bedPos, 1.0);
-  }
-`;
-
-const SHADOW_FRAGMENT = /* glsl */ `
-  precision highp float;
-
-  varying vec2 vUv;
-  varying float vOpacity;
-  varying float vSoftness;
-
-  void main() {
-    float across = abs(vUv.x - 0.5) * 2.0;
-    float edgeSoft = 1.0 - smoothstep(max(0.24, 0.92 - vSoftness * 0.3), 1.0, across);
-    float tipSoft = smoothstep(0.0, 0.05, vUv.y) * (1.0 - smoothstep(0.86, 1.0, vUv.y));
-    float alpha = edgeSoft * tipSoft * vOpacity;
-    if (alpha < 0.01) discard;
-    // Near black in linear light: the old slate tone was as bright as the floor it should darken.
-    gl_FragColor = vec4(0.0006, 0.0020, 0.0022, alpha);
-  }
-`;
-
 /**
  * Creates a spline-skinned ShaderMaterial for an individual koi with dramatic underwater
  * depth distinction, surface emergence gloss, and micro-scale normal lighting.
@@ -460,34 +395,6 @@ export function createKoiMaterial(
     },
     transparent: true,
     depthWrite: true,
-    side: THREE.DoubleSide,
-  });
-}
-
-/**
- * Creates a spline-deformed pond-bed shadow material that curves, offsets, and softens
- * dynamically with each koi's elevation above the riverbed.
- */
-export function createKoiShadowMaterial(
-  spineUniformArray: THREE.Vector3[],
-  scale: number,
-  bedY: number,
-  sunOffset: THREE.Vector2,
-): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
-    vertexShader: SHADOW_VERTEX,
-    fragmentShader: SHADOW_FRAGMENT,
-    uniforms: {
-      uSpinePos: { value: spineUniformArray },
-      uScale: { value: scale },
-      uBedY: { value: bedY },
-      uShadowStrength: { value: 1 },
-      uSunOffset: { value: sunOffset.clone() },
-    },
-    transparent: true,
-    depthWrite: false,
-    // Falls over stones and plants as well as the floor (the koi themselves are drawn later).
-    depthTest: false,
     side: THREE.DoubleSide,
   });
 }

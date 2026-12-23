@@ -9,6 +9,7 @@ import {
   pondXZFromNorm,
   pondZFromNorm,
 } from '../utils/pondFrustum';
+import { airborneOrder, lensBlurAt, lensFadeAt } from '../utils/lens';
 import { LeafFlight, type LeafBreeze } from './leafFlight';
 import {
   BOKEH_LEAF_INSET,
@@ -518,7 +519,7 @@ export class FallingLeaves {
     leaf.shedY = shed.position.y;
     leaf.blurCarry =
       (shed.blurPx / (BOKEH_BLUR_UNIT * BOKEH_LEAF_INSET)) * LEAF_PLANE_SIZE * leaf.scale -
-      this.lensBlurAt(shed.position.y);
+      lensBlurAt(bounds, shed.position.y);
 
     // Upper boughs feed the far and middle water, lower boughs the middle and near water.
     const upper = shed.branchZone === 'upper';
@@ -543,13 +544,6 @@ export class FallingLeaves {
     this.syncLeaf(leaf, elapsedTime);
   }
 
-  /** Thin-lens blur disc radius at a height: 0 near the water, the full aperture at the camera. */
-  private lensBlurAt(y: number): number {
-    const { lensAperture, focusDepth } = POND_CONFIG.foliage.falling;
-    const { cameraY } = this.host.bounds;
-    return lensAperture * THREE.MathUtils.clamp((y - focusDepth) / (cameraY - focusDepth), 0, 1);
-  }
-
   private land(leaf: FallingLeaf): void {
     leaf.active = false;
     leaf.mesh.visible = false;
@@ -567,7 +561,6 @@ export class FallingLeaves {
 
   /** Projects the leaf's pose toward the camera and sizes its quad, blur and fade. */
   private syncLeaf(leaf: FallingLeaf, elapsedTime: number): void {
-    const cfg = POND_CONFIG.foliage.falling;
     const { cameraY, cameraZ } = this.host.bounds;
     const { flight, uniforms, mesh } = leaf;
     const p = flight.position;
@@ -612,7 +605,7 @@ export class FallingLeaves {
 
     // Focused on the water: the blur disc grows linearly with distance from it, up to the full
     // lens aperture at the camera (thin-lens blur measured at the leaf's own depth).
-    let blur = this.lensBlurAt(p.y);
+    let blur = lensBlurAt(this.host.bounds, p.y);
     if (leaf.shedY > 0) {
       // Fresh off a branch: ease the branch leaf's pre-baked blur and canopy light out.
       const branches = POND_CONFIG.foliage.branches;
@@ -636,13 +629,8 @@ export class FallingLeaves {
     mesh.scale.set(extent, 1, extent);
     // Draw nearer leaves over farther ones; below the mist veil draw with the floating leaves.
     // Above the branches (wood 28, leaves 29) it passes in front of them, lower down behind.
-    const overCanopy = p.y > POND_CONFIG.foliage.branches.heightMax ? 3 : 0;
-    mesh.renderOrder = p.y > 0.28 ? 21 + overCanopy + p.y : 13;
-    leaf.material.opacity = THREE.MathUtils.smoothstep(
-      Math.hypot(p.x, cameraY - p.y, p.z - cameraZ),
-      cfg.nearFadeStart,
-      cfg.nearFadeEnd,
-    );
+    mesh.renderOrder = p.y > 0.28 ? airborneOrder(p.y) : 13;
+    leaf.material.opacity = lensFadeAt(this.host.bounds, p.x, p.y, p.z);
   }
 
   /** Shadow on the pond floor: far, wide and faint while high, joining the floating leaf's. */

@@ -400,6 +400,8 @@ export class PondEngine {
       this.shorelineBoulders,
       this.pondBed.plants.koiSphereSlots,
       this.faunaEvents,
+      supportsHalfFloat,
+      msaaSamples,
     );
     this.koiSystem.companions = this.fauna.swimmers;
     this.pellets = new PelletSystem(this.targetAtmosphere);
@@ -1499,6 +1501,7 @@ export class PondEngine {
   };
 
   private renderFrame(): void {
+    this.fauna.renderPictures(this.renderer, this.camera);
     // Pass 1: Render linear HDR underwater pond bed, live ripple caustics, submerged lights, shadows, and koi.
     this.renderer.setRenderTarget(this.underwaterTarget);
     this.renderer.render(this.underwaterScene, this.camera);
