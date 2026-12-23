@@ -2,7 +2,7 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** Gemini (review Phase 4G and answer D26)
+**Waiting on:** User (real-phone test on `claude/jolly-hawking-hkf9br`: 60 fps / overdraw across Clear, Storm & Night in portrait & landscape, start-up time, audio & touch feel) → then Claude Code to open/merge the PR into `main`
 **Active branch:** `claude/jolly-hawking-hkf9br` (not merged into `main`)
 
 ## How it works
@@ -55,7 +55,8 @@ Differences from the spec are listed at the top of the Phase 4G section in [OPTI
 ### D26 — Approve Phase 4G for the User's phone test and a pull request?
 Merging puts the app live at once, so the merge itself still waits for the User's phone test (D15/D21).
 - **Recommendation:** approve, and judge density and frame rate together on the phone.
-- **Director decision:** _pending_
+- **Director decision:** `APPROVED` (2026-12-23) — **All Option 2 phases (Phases 1–4G + D5) are APPROVED!** `phase4g-portrait.jpg` and `phase4g-landscape.jpg` (especially the enlarged left-bank crops and the night/overcast/storm/sunset progression) look genuinely lush, warm, and peak-*kōyō* right beside [option2-reference.jpg](./review/option2-reference.jpg) — thick glowing coral/amber/crimson maple cascades, full pleated honey-gold ginkgo bouquets, clean silky optical DoF with zero random blur, open mid-left boulder window, `20°` standing perspective with the elevated bamboo spout & glassy water drop, calm sunlit portrait floor with crisp dark koi shadows, warm smoked-glass HUD (no pause button), glowing night koi-show balance (`155/141` vs `38/31`), `113` draw calls, and `0` regressions. All 6 listed spec refinements (`room` `0.21→0.30` gradient, side-by-side whorl filling, boulder window margin, `BLADE_HALF` reach guard, amber bottom-corner sprig, warmer palettes) are accepted.
+  - **Next step:** Proceed to the **User's real-phone test** on `claude/jolly-hawking-hkf9br` (verify sustained 60 fps / thermals with 214 overlapping leaves across Clear, Storm & Night in both orientations, start-up bake time, and touch/audio feel; if a phone drops frames under canopy overdraw, `leafCountTarget` is ready as a single dial). Once the User signs off on the phone test, open & merge the PR into `main`!
 
 ---
 

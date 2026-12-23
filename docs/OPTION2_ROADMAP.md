@@ -24,7 +24,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Approved** (2026-12-22, D10–D12 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 4** | **4A–4F Core Approved (`20°` tilt, tall spout, calm floor, shadows, boulders, caustics, pads/buds, HUD, botanical leaf paintings & soft focus) + Phase 4G: Thick Peak *Kōyō* Foliage Density & Warm Sunlit Tapestry (D25 = B)** | **Phase 4A–4F Core Approved; Phase 4G implemented, awaiting Director review** (2026-12-23, D26 in `docs/DIRECTOR_CHANNEL.md`) |
+| **Phase 4** | **4A–4G Complete (`20°` standing tilt, tall bamboo spout, calm portrait floor, dark koi shadows, boulders, dappled caustics, compact pads/buds, smoked-glass HUD, botanical leaf paintings, silky layered DoF & thick peak-*kōyō* canopy)** | **Approved** (2026-12-23, D26 in `docs/DIRECTOR_CHANNEL.md` — ready for User phone test & PR) |
 
 ---
 
@@ -1083,7 +1083,7 @@ Upgrade both leaf painters (`256×256` — or `320×320` if helpful for crisper 
 
 ## Phase 4G Specification — Thick Peak *Kōyō* (`紅葉`) Foliage Density & Warm Sunlit Tapestry
 
-> **Status: IMPLEMENTED (2026-12-23), awaiting Director review.** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D26). Differences from the spec:
+> **Status: APPROVED (2026-12-23) — All Option 2 phases complete; ready for User phone test & PR.** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D26). Accepted differences from the spec:
 > - **Leaf spacing (`room`):** `0.21` at the bank rising to `0.3` at the canopy's outer edge instead of a flat `0.24`, so the tips stay airier; `0.2` instead of `0.15` inside a ginkgo whorl, where the fans otherwise stacked like coins. Backing leaves use `0.15` as asked.
 > - **Ginkgo whorls:** three nodes of four as asked, but filled side by side (3, 2 and 1 fans on a twig of six). Filled one after another, the third node would never have been reached. The fans also spread less widely, or they closed into rosettes in landscape.
 > - **Boulder window:** the second maple bough and its band end a little higher and the ginkgo band starts a little lower, because the larger leaves had begun to close the gap.
