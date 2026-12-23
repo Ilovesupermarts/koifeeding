@@ -9,6 +9,7 @@ import {
 } from '../utils/underwaterShadingGlsl';
 import { bedUndulation, type PondHabitat } from './PondHabitat';
 import { PondRocks } from './PondRocks';
+import { UnderwaterCurrent } from './UnderwaterCurrent';
 import { WaterPlants } from './WaterPlants';
 
 const NL = POND_CONFIG.nightLighting;
@@ -225,6 +226,8 @@ export class PondBed {
   public readonly group = new THREE.Group();
   public readonly rocks: PondRocks;
   public readonly plants: WaterPlants;
+  /** Surges along the floor: they lay the plants over and sweep sunken leaves away. */
+  public readonly current = new UnderwaterCurrent();
   private readonly floorMesh: THREE.Mesh;
   private readonly floorMaterial: THREE.ShaderMaterial;
   /** Uniforms shared by everything on the floor (and `ShorelineBoulders`). */
@@ -287,7 +290,7 @@ export class PondBed {
     this.group.add(this.floorMesh);
 
     this.rocks = new PondRocks(habitat, this.shared);
-    this.plants = new WaterPlants(habitat, this.shared);
+    this.plants = new WaterPlants(habitat, this.shared, this.current);
     this.group.add(this.rocks.mesh, this.plants.mesh);
     this.syncHabitat();
   }

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
+import type { UnderwaterCurrent, WaterFlow } from '../pond/UnderwaterCurrent';
 import type { AtmosphereState, ForageKind, MoodPreset } from '../types/pond';
 
 const PUFF_VERTEX = /* glsl */ `
@@ -66,6 +67,7 @@ export class DebrisPuffSystem {
   private readonly dummy = new THREE.Object3D();
   private next = 0;
   private readonly tmpColor = new THREE.Color();
+  private readonly flow: WaterFlow = { velocity: new THREE.Vector3(), shear: 0 };
 
   constructor(noiseTexture: THREE.Texture) {
     const count = POND_CONFIG.habitat.puffParticles;
@@ -154,7 +156,8 @@ export class DebrisPuffSystem {
     (this.material.uniforms.uVeil.value as THREE.Color).setHex(mood.waterDeepColor);
   }
 
-  public update(dt: number): void {
+  /** `current` carries the clouds along. */
+  public update(dt: number, current: UnderwaterCurrent): void {
     let visible = 0;
     for (const p of this.puffs) {
       if (!p.active) continue;
@@ -167,6 +170,10 @@ export class DebrisPuffSystem {
       p.vel.multiplyScalar(drag);
       p.vel.y -= (p.kind === 0 ? 0.012 : 0.03) * dt;
       p.pos.addScaledVector(p.vel, dt);
+      if (current.isRunning) {
+        current.sample(p.pos.x, p.pos.z, 0.15, this.flow);
+        p.pos.addScaledVector(this.flow.velocity, 0.7 * dt);
+      }
       const t = p.age / p.life;
       const size = p.size + p.grow * Math.sqrt(t);
       const alpha = p.alpha * Math.min(1, t * 6) * (1 - t) * (1 - t);

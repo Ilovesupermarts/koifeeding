@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
+import type { PondHabitat } from '../pond/PondHabitat';
+import type { UnderwaterCurrent } from '../pond/UnderwaterCurrent';
 import type { AtmosphereState, FountainDisturbance, MoodPreset, PondBounds, ShorelineCollider } from '../types/pond';
 import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
+import type { UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import {
   FallingLeaves,
   LEAF_CURL,
@@ -10,14 +13,17 @@ import {
   type LeafKind,
   type LeafLanding,
 } from './FallingLeaves';
+import { FLOATING_SHADOW, LeafShadows } from './LeafShadows';
 import {
-  addLeafUnderside,
   createLeafTextureFromCanvas,
   paintGinkgoLeafCanvas,
   paintMomijiLeafCanvas,
+  patchFloatingLeaf,
 } from './leafTexture';
+import { LeafWetness } from './leafWetness';
+import { LilyPadPools } from './lilyPadPools';
 import { OverhangingBranches, type BranchLeafDetachment } from './OverhangingBranches';
-import { SinkingLeaves } from './SinkingLeaves';
+import { SinkingLeaves, type SunkenLeaf } from './SinkingLeaves';
 
 interface LocalCircle {
   readonly x: number;
@@ -78,9 +84,34 @@ function computeShapeBoundRadius(shape: readonly LocalCircle[]): number {
 const GINKGO_BOUND_RADIUS = computeShapeBoundRadius(GINKGO_SHAPE);
 const MOMIJI_BOUND_RADIUS = computeShapeBoundRadius(MOMIJI_SHAPE);
 
+/** Damped rocking of something afloat: a small tilt (rotation vector, world x and z) and its speed. */
+interface Rocking {
+  x: number;
+  z: number;
+  velX: number;
+  velZ: number;
+}
+
+/** Small ring on the water (`POND_CONFIG.foliage`). */
+export interface LeafSplash {
+  readonly size: number;
+  readonly strength: number;
+  readonly durationScale: number;
+}
+
+/** What the foliage does to the rest of the pond (world positions). */
+export interface PondFoliageEvents {
+  /** A leaf touches or leaves the water's surface; `wave` rocks pellets floating nearby. */
+  onLeafSplash(x: number, z: number, splash: LeafSplash, wave: number): void;
+  /** A sunken leaf stirs up the floor. */
+  onSilt(x: number, y: number, z: number, strength: number): void;
+}
+
 interface LilyPadItem {
   readonly mesh: THREE.Mesh;
   readonly shadowMesh: THREE.Mesh;
+  readonly pools: LilyPadPools;
+  readonly rocking: Rocking;
   /** Pocket position, normalized to the visible pond. */
   readonly u: number;
   readonly v: number;
@@ -102,8 +133,8 @@ interface LilyPadItem {
 
 interface DriftingLeafItem {
   readonly mesh: THREE.Mesh;
-  readonly shadowMesh: THREE.Mesh;
-  readonly kind: LeafKind;
+  /** Its painting's layer in the drop map and among the sunken leaves. */
+  readonly layer: number;
   readonly phase: number;
   readonly spinSpeed: number;
   readonly localCircles: readonly LocalCircle[];
@@ -130,13 +161,34 @@ interface DriftingLeafItem {
   overlap: number;
   /** Height above its floating position while lying on a pad or another leaf. */
   lift: number;
+  /** Touched open water with one edge; the slap of the whole blade is still to come. */
+  flopPending: boolean;
+  readonly rocking: Rocking;
+  /** Seconds afloat, and after how many it starts to go under by itself. */
+  afloat: number;
+  readonly soaksAfter: number;
+  /** Set while it is awash: its part under water, seconds since that began and how long it takes. */
+  sunken: SunkenLeaf | null;
+  awashAge: number;
+  awashTime: number;
+  /** Way it leans while awash (angle of the tilt axis, leaf space). */
+  awashSide: number;
 }
+
+/** Share of the time awash after which the last edge slips under. */
+const SLIP_FROM = 0.78;
+/** Extra lean while it does. */
+const SLIP_LEAN = 0.45;
+/** From the middle of a leaf to the end of its stem (world units at scale 1). */
+const STEM_REACH = 0.21;
 
 /** Overlap (world units) small enough to hand a settled leaf over to solid contact unseen. */
 const SETTLED_OVERLAP = 0.015;
 /** Height a leaf rests at on top of a lily pad or another leaf. */
 const RESTING_LIFT = 0.07;
 const UP = new THREE.Vector3(0, 1, 0);
+const TILT_AXIS = new THREE.Vector3();
+const TILT = new THREE.Quaternion();
 const STEM_FLIP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI);
 
 /**
@@ -154,8 +206,11 @@ const STEM_FLIP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0
  * so water ripples organically refract the shadows!).
  *
  * `FallingLeaves` drops new leaves from the trees above; each joins the floating leaves where it
- * lands. When too many float, the longest-floating one gets waterlogged (`SinkingLeaves`).
- * `OverhangingBranches` frames the left edge with living boughs that shed most of those leaves.
+ * lands, with a ripple. After a while the smaller ones get waterlogged (and the longest-floating one
+ * when too many float): one side dips under, then the leaf sinks, rests on the floor and is swept
+ * out by the undercurrent (`SinkingLeaves`). `OverhangingBranches` frames the left edge with living
+ * boughs that shed most of those leaves. In the rain `LeafWetness` beads them all with water, and
+ * pools gather on the lily pads (`LilyPadPools`).
  */
 export class PondFoliage implements FallingLeafHost {
   public readonly surfaceGroup = new THREE.Group();
@@ -179,78 +234,84 @@ export class PondFoliage implements FallingLeafHost {
   public fountain: Readonly<FountainDisturbance> | null;
   public shorelineColliders: readonly ShorelineCollider[];
 
+  private readonly wetness: LeafWetness;
   private readonly leafMaterials: Record<LeafKind, THREE.MeshStandardMaterial[]> = {
     ginkgo: [],
     momiji: [],
   };
+  /** Layer of the first painting of each kind. */
+  private readonly leafLayers: Readonly<Record<LeafKind, number>>;
   private readonly leafGeometry: THREE.PlaneGeometry;
-  private readonly leafShadowGeometry: THREE.PlaneGeometry;
-  private readonly leafShadowMaterial: THREE.MeshBasicMaterial;
+  private readonly shadows: LeafShadows;
   private readonly fallingLeaves: FallingLeaves;
   private readonly sinkingLeaves: SinkingLeaves;
   private readonly branches: OverhangingBranches;
   private readonly tmpVec = new THREE.Vector3();
+  private readonly tmpSpin = new THREE.Vector3();
   private readonly tmpAnchor = { x: 0, z: 0 };
 
-  /** `onLeafTouchdown` fires when a falling leaf lands on open water (world x, z). */
+  /** `shading`, `current`: the pond floor's light and undercurrent (owned by `PondBed`). */
   constructor(
     bounds: PondBounds,
     mood: MoodPreset,
-    private readonly onLeafTouchdown: (x: number, z: number) => void,
-    underwaterLightPositions: readonly THREE.Vector3[],
-    noiseTexture: THREE.Texture,
+    habitat: PondHabitat,
     fountain: Readonly<FountainDisturbance>,
-    shorelineColliders: readonly ShorelineCollider[],
+    shading: UnderwaterShadingUniforms,
+    current: UnderwaterCurrent,
+    private readonly events: PondFoliageEvents,
   ) {
     this.bounds = bounds;
     this.fountain = fountain;
-    this.shorelineColliders = shorelineColliders;
+    this.shorelineColliders = habitat.getShorelineColliders();
     this.updateSunOffset(mood);
-    this.buildLilyPads();
+
+    // Layers of every texture array over all foliage: ginkgo leaves, momiji leaves, lily pads.
+    const leafCanvases = PondFoliage.paintLeafCanvases();
+    const allLeaves = [...leafCanvases.ginkgo, ...leafCanvases.momiji];
+    const padCanvases = [PondFoliage.paintLilyPadCanvas(false), PondFoliage.paintLilyPadCanvas(true)];
+    this.leafLayers = { ginkgo: 0, momiji: leafCanvases.ginkgo.length };
+    this.wetness = new LeafWetness(allLeaves, padCanvases);
+    this.buildLilyPads(padCanvases, allLeaves.length);
     this.layoutLilyPads();
 
-    const leafCanvases = PondFoliage.paintLeafCanvases();
     const leafTextures = this.createLeafTextures(leafCanvases);
     this.leafGeometry = this.createLeafGeometry();
-    this.leafShadowGeometry = new THREE.PlaneGeometry(0.48, 0.48);
-    this.leafShadowGeometry.rotateX(-Math.PI / 2);
-    this.disposableGeometries.push(this.leafGeometry, this.leafShadowGeometry);
+    this.disposableGeometries.push(this.leafGeometry);
     const shadowTexture = this.createSoftCircleShadowTexture(0.36);
     this.disposableTextures.push(shadowTexture);
-    this.leafShadowMaterial = new THREE.MeshBasicMaterial({
-      map: shadowTexture,
-      transparent: true,
-      opacity: 0.32,
-      depthWrite: false,
-    });
-    this.disposableMaterials.push(this.leafShadowMaterial);
+    const { falling, sunken } = POND_CONFIG.foliage;
+    this.shadows = new LeafShadows(
+      shadowTexture,
+      falling.maxFloating + 2 * falling.maxAirborne + sunken.maxLeaves,
+    );
     this.buildAutumnLeaves(bounds);
 
     this.branches = new OverhangingBranches(
       bounds,
       leafCanvases,
       mood,
-      underwaterLightPositions,
-      noiseTexture,
+      shading.uUnderwaterLightPos.value,
+      shading.uNoiseTex.value,
+      this.wetness.uniforms,
     );
     this.fallingLeaves = new FallingLeaves(
       this,
       leafTextures,
-      this.leafShadowGeometry,
-      this.leafShadowMaterial,
+      this.shadows,
       this.branches.lightUniforms,
+      this.wetness.uniforms,
+      this.leafLayers,
     );
-    this.sinkingLeaves = new SinkingLeaves(this.leafGeometry, this.leafMaterials.ginkgo[0]);
-    this.surfaceGroup.add(
-      this.fallingLeaves.surfaceGroup,
-      this.sinkingLeaves.surfaceGroup,
-      this.branches.surfaceGroup,
-    );
-    this.shadowGroup.add(
-      this.fallingLeaves.shadowGroup,
-      this.sinkingLeaves.deepGroup,
-      this.branches.shadowGroup,
-    );
+    this.sinkingLeaves = new SinkingLeaves(allLeaves, shading, habitat, current, events.onSilt);
+    this.sinkingLeaves.strew(bounds, sunken.restingAtStart, allLeaves.length);
+    this.surfaceGroup.add(this.fallingLeaves.surfaceGroup, this.branches.surfaceGroup);
+    this.shadowGroup.add(this.shadows.mesh, this.sinkingLeaves.mesh, this.branches.shadowGroup);
+    this.applyMood(mood);
+  }
+
+  /** Leaves lying on the pond floor. */
+  public get restingLeafCount(): number {
+    return this.sinkingLeaves.restingCount;
   }
 
   public get floatingLeafCount(): number {
@@ -317,7 +378,96 @@ export class PondFoliage implements FallingLeafHost {
     for (const pad of this.lilyPads) {
       if (Math.hypot(position.x - pad.worldX, position.z - pad.worldZ) < pad.radius) return;
     }
-    this.onLeafTouchdown(position.x, position.z);
+    // Its low edge touches first, the blade slaps down a moment later (`update()`).
+    const cfg = POND_CONFIG.foliage.falling;
+    const down = this.tmpVec.set(0, flipped ? -1 : 1, 0).applyQuaternion(quaternion);
+    const reach = leaf.boundRadius * Math.max(down.y, 0.3);
+    const lean = Math.hypot(down.x, down.z) || 1;
+    this.events.onLeafSplash(
+      position.x + (down.x / lean) * reach,
+      position.z + (down.z / lean) * reach,
+      cfg.contactSplash,
+      0,
+    );
+    leaf.flopPending = true;
+    // Falling flat, it swings past level and rocks a little.
+    const swing = cfg.rockKick * (0.4 + 0.6 * Math.min(lean, 1));
+    leaf.rocking.velX -= (down.z / lean) * swing;
+    leaf.rocking.velZ += (down.x / lean) * swing;
+  }
+
+  /** The blade comes down flat: it pushes the water out all round its outline. */
+  private flop(leaf: DriftingLeafItem): void {
+    leaf.flopPending = false;
+    const cfg = POND_CONFIG.foliage.falling;
+    const reach = leaf.boundRadius * cfg.flopReach;
+    for (let i = 0; i < cfg.flopPoints; i++) {
+      const a = leaf.rotation + ((i + 0.5) / cfg.flopPoints) * Math.PI * 2;
+      this.events.onLeafSplash(
+        leaf.position.x + Math.sin(a) * reach,
+        leaf.position.y + Math.cos(a) * reach,
+        cfg.flopSplash,
+        i === 0 ? cfg.landingSurfaceWave : 0,
+      );
+    }
+  }
+
+  /**
+   * A raindrop comes down at (x, z). If it hits a lily pad or a floating leaf, that nods under it
+   * and the height it was struck at is returned; `null` over open water.
+   */
+  public catchRain(x: number, z: number, energy: number): number | null {
+    const { wetness, falling } = POND_CONFIG.foliage;
+    for (const leaf of this.leaves) {
+      if (Math.hypot(x - leaf.position.x, z - leaf.position.y) > leaf.boundRadius) continue;
+      for (const c of leaf.worldCircles) {
+        const dx = x - c.x;
+        const dz = z - c.z;
+        if (dx * dx + dz * dz > c.r * c.r * 1.3) continue;
+        PondFoliage.strike(leaf.rocking, x - leaf.position.x, z - leaf.position.y, falling.rainKick * energy);
+        return leaf.mesh.position.y + 0.01;
+      }
+    }
+    for (const pad of this.lilyPads) {
+      const dx = x - pad.worldX;
+      const dz = z - pad.worldZ;
+      const scale = pad.mesh.scale.x;
+      if (Math.hypot(dx, dz) > pad.radius * 0.94) continue;
+      PondFoliage.strike(pad.rocking, dx, dz, (wetness.padKick * energy) / scale);
+      const yaw = pad.mesh.rotation.y;
+      pad.pools.strike(
+        (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / scale,
+        (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / scale,
+        0.35 + 0.4 * energy,
+      );
+      return pad.mesh.position.y + 0.02;
+    }
+    return null;
+  }
+
+  /** A tap at (dx, dz) from the middle pushes that side down. */
+  private static strike(rocking: Rocking, dx: number, dz: number, kick: number): void {
+    const dist = Math.hypot(dx, dz) || 1;
+    rocking.velX += (dz / dist) * kick;
+    rocking.velZ -= (dx / dist) * kick;
+  }
+
+  /** Swings back to level. */
+  private static rock(rocking: Rocking, hz: number, decay: number, dt: number): void {
+    const stiffness = (2 * Math.PI * hz) ** 2;
+    rocking.velX += (-stiffness * rocking.x - 2 * decay * rocking.velX) * dt;
+    rocking.velZ += (-stiffness * rocking.z - 2 * decay * rocking.velZ) * dt;
+    rocking.x += rocking.velX * dt;
+    rocking.z += rocking.velZ * dt;
+  }
+
+  /** Orientation of something afloat: turned by `yaw`, then tilted (rotation vector, world x and z). */
+  private static floatPose(out: THREE.Quaternion, yaw: number, tiltX: number, tiltZ: number): void {
+    const tilt = Math.hypot(tiltX, tiltZ);
+    out.setFromAxisAngle(UP, yaw);
+    if (tilt < 1e-6) return;
+    TILT.setFromAxisAngle(TILT_AXIS.set(tiltX / tilt, 0, tiltZ / tilt), tilt);
+    out.premultiply(TILT);
   }
 
   /** Updates live weather breeze driving autumn leaf surface drift and gentle lily pad sway. */
@@ -339,9 +489,11 @@ export class PondFoliage implements FallingLeafHost {
     this.shorelineColliders = shorelineColliders;
     this.layoutLilyPads();
     this.branches.resize(bounds);
+    this.sinkingLeaves.resize(bounds);
   }
 
   public setLightningFlash(flash: number): void {
+    this.wetness.setLightningFlash(flash);
     this.branches.setLightningFlash(flash);
   }
 
@@ -405,16 +557,15 @@ export class PondFoliage implements FallingLeafHost {
     const cfg = POND_CONFIG.foliage;
     this.bounds = bounds;
     this.fountain = fountain ?? null;
+    this.wetness.update(dt);
+    this.shadows.begin();
 
     // 0. Branches first: a leaf shed below continues from this frame's twig position.
     this.branches.update(dt, elapsedTime, bounds);
 
-    // Leaves in the air (touchdowns join `leaves` below in this same frame) and under water.
+    // Leaves in the air (touchdowns join `leaves` below in this same frame).
     this.fallingLeaves.update(dt, elapsedTime);
-    if (this.leaves.length > cfg.falling.maxFloating && this.sinkingLeaves.hasRoom) {
-      this.sinkOldestLeaf(bounds);
-    }
-    this.sinkingLeaves.update(dt);
+    this.soakLeaves(dt, bounds);
 
     // 1. Integrate tethered floating lily pads (spring back gently to their submerged stem anchor).
     for (let idx = 0; idx < this.lilyPads.length; idx++) {
@@ -559,6 +710,7 @@ export class PondFoliage implements FallingLeafHost {
       const leaf = this.leaves[idx];
       leaf.overlap = 0;
       leaf.landing = leaf.landing > 0.002 ? leaf.landing * landingFade : 0;
+      if (leaf.flopPending && leaf.landing < cfg.falling.flopAt) this.flop(leaf);
 
       // Very slow natural meander of subtle individual wind-catch / curl drift.
       leaf.courseAngle += Math.sin(elapsedTime * 0.14 + leaf.phase) * 0.08 * dt;
@@ -648,7 +800,7 @@ export class PondFoliage implements FallingLeafHost {
         leaf.position.x = wrapX - 0.1;
         wrapped = true;
       }
-      if (wrapped && this.leaves.length > initialLeafCount) {
+      if (wrapped && (this.leaves.length > initialLeafCount || leaf.sunken)) {
         // Fallen leaves that drift out of view make room for new ones.
         this.removeFloatingLeaf(idx);
         continue;
@@ -969,9 +1121,19 @@ export class PondFoliage implements FallingLeafHost {
       const bob = Math.sin(elapsedTime * 1.3 + pad.phase) * 0.006;
 
       pad.mesh.position.set(pad.worldX, 0.026 + bob, pad.worldZ);
-      pad.mesh.rotation.y = pad.baseRotation + Math.sin(elapsedTime * 0.32 + pad.phase) * 0.05;
-      pad.mesh.rotation.x = Math.sin(elapsedTime * 1.1 + pad.phase) * 0.025 + pad.velZ * 0.14;
-      pad.mesh.rotation.z = Math.cos(elapsedTime * 0.95 + pad.phase) * 0.025 - pad.velX * 0.14;
+      const { rocking } = pad;
+      PondFoliage.rock(rocking, cfg.wetness.padHz, cfg.wetness.padDecay, dt);
+      const yaw = pad.baseRotation + Math.sin(elapsedTime * 0.32 + pad.phase) * 0.05;
+      const tiltX = Math.sin(elapsedTime * 1.1 + pad.phase) * 0.025 + pad.velZ * 0.14 + rocking.x;
+      const tiltZ = Math.cos(elapsedTime * 0.95 + pad.phase) * 0.025 - pad.velX * 0.14 + rocking.z;
+      pad.mesh.rotation.set(tiltX, yaw, tiltZ);
+      // Water on it runs to the low side (downhill is (-tiltZ, tiltX), turned into pad space).
+      pad.pools.update(
+        dt,
+        this.wetness.poolLevel,
+        -tiltZ * Math.cos(yaw) - tiltX * Math.sin(yaw),
+        -tiltZ * Math.sin(yaw) + tiltX * Math.cos(yaw),
+      );
 
       if (this.lilyPadColliders[idx]) {
         this.lilyPadColliders[idx].x = pad.worldX;
@@ -983,42 +1145,77 @@ export class PondFoliage implements FallingLeafHost {
         bedShadowY,
         pad.worldZ + this.sunOffsetZ * bounds.bedDepth * 0.36,
       );
-      pad.shadowMesh.rotation.y = pad.mesh.rotation.y;
+      pad.shadowMesh.rotation.y = yaw;
     }
 
     // 5. Sync post-collision drifting autumn leaf meshes and pond-bed shadows.
     const liftEase = 1 - Math.exp(-5 * dt);
-    for (const leaf of this.leaves) {
+    const shadowReach = bounds.bedDepth * 0.36;
+    for (let idx = this.leaves.length - 1; idx >= 0; idx--) {
+      const leaf = this.leaves[idx];
+      const { mesh, rocking } = leaf;
       if (leaf.settling && leaf.overlap < SETTLED_OVERLAP && leaf.landing < 0.1) leaf.settling = false;
       const restingLift = leaf.settling && leaf.overlap > 0 ? RESTING_LIFT : 0;
       // At touchdown it is still held up by its lean, so it may rise onto a pad at once.
       leaf.lift += (restingLift - leaf.lift) * (leaf.landing > 0.9 ? 1 : liftEase);
       const bobY = 0.02 + leaf.lift + Math.sin(elapsedTime * 1.8 + leaf.phase) * 0.005;
-      leaf.mesh.position.set(
+      mesh.position.set(
         leaf.position.x,
         THREE.MathUtils.lerp(bobY, Math.max(bobY, leaf.landingY), leaf.landing),
         leaf.position.y,
       );
-      leaf.mesh.rotation.y = leaf.rotation;
-      leaf.mesh.rotation.x =
+      PondFoliage.rock(rocking, cfg.falling.rockHz, cfg.falling.rockDecay, dt);
+      let tiltX =
         Math.sin(elapsedTime * 1.4 + leaf.phase) * 0.04 +
-        THREE.MathUtils.clamp(leaf.velocity.y * 0.16, -0.08, 0.08);
-      leaf.mesh.rotation.z =
+        THREE.MathUtils.clamp(leaf.velocity.y * 0.16, -0.08, 0.08) +
+        rocking.x;
+      let tiltZ =
         Math.cos(elapsedTime * 1.2 + leaf.phase) * 0.04 -
-        THREE.MathUtils.clamp(leaf.velocity.x * 0.16, -0.08, 0.08);
-      if (leaf.flipped) leaf.mesh.quaternion.multiply(STEM_FLIP);
-      if (leaf.landing > 0) {
-        // Flop from the touchdown pose down onto the water.
-        leaf.mesh.quaternion.slerp(leaf.landingQuaternion, leaf.landing);
+        THREE.MathUtils.clamp(leaf.velocity.x * 0.16, -0.08, 0.08) +
+        rocking.z;
+
+      let slipped = false;
+      if (leaf.sunken) {
+        // One side soaks through and dips under, then the rest of the leaf slides after it.
+        leaf.awashAge += dt;
+        const share = Math.min(leaf.awashAge / leaf.awashTime, 1);
+        const soaked = THREE.MathUtils.smoothstep(share, 0, 0.4);
+        const slip = Math.max(share - SLIP_FROM, 0) / (1 - SLIP_FROM);
+        slipped = share >= 1;
+        const lean = cfg.sunken.awashTilt * (soaked + SLIP_LEAN * slip * slip);
+        const side = leaf.awashSide - leaf.rotation;
+        tiltX += Math.cos(side) * lean;
+        tiltZ += Math.sin(side) * lean;
+        mesh.position.y =
+          mesh.position.y * (1 - soaked) - PondFoliage.slipDepth(leaf.scale) * slip * slip;
       }
 
-      leaf.shadowMesh.position.set(
-        leaf.position.x + this.sunOffsetX * bounds.bedDepth * 0.36,
+      PondFoliage.floatPose(mesh.quaternion, leaf.rotation, tiltX, tiltZ);
+      if (leaf.flipped) mesh.quaternion.multiply(STEM_FLIP);
+      if (leaf.landing > 0) {
+        // Flop from the touchdown pose down onto the water.
+        mesh.quaternion.slerp(leaf.landingQuaternion, leaf.landing);
+      }
+      if (leaf.sunken) this.sinkingLeaves.followAwash(leaf.sunken, mesh);
+      if (slipped) {
+        this.letSink(idx);
+        continue;
+      }
+
+      this.shadows.add(
+        leaf.position.x + this.sunOffsetX * shadowReach,
         bedShadowY + 0.01,
-        leaf.position.y + this.sunOffsetZ * bounds.bedDepth * 0.36,
+        leaf.position.y + this.sunOffsetZ * shadowReach,
+        leaf.rotation,
+        leaf.scale * 1.05,
+        FLOATING_SHADOW,
       );
-      leaf.shadowMesh.rotation.y = leaf.rotation;
     }
+
+    // 6. Leaves under water.
+    this.sinkingLeaves.update(dt, bounds, koiPositions);
+    this.sinkingLeaves.addShadows(this.shadows, this.sunOffsetX, this.sunOffsetZ);
+    this.shadows.end();
   }
 
   /**
@@ -1113,6 +1310,8 @@ export class PondFoliage implements FallingLeafHost {
     this.updateSunOffset(mood, lerpFactor);
     this.branches.applyMood(mood, lerpFactor);
     if ('nightFactor' in mood) {
+      this.wetness.applyAtmosphere(mood as AtmosphereState);
+      this.sinkingLeaves.applyAtmosphere(mood as AtmosphereState);
       const night = (mood as AtmosphereState).nightFactor;
       const light = 1 - POND_CONFIG.foliage.lilyPadNightDim * night;
       for (const material of this.lilyPadMaterials) {
@@ -1126,29 +1325,76 @@ export class PondFoliage implements FallingLeafHost {
     this.branches.dispose();
     this.fallingLeaves.dispose();
     this.sinkingLeaves.dispose();
+    this.shadows.dispose();
+    this.wetness.dispose();
     for (const t of this.disposableTextures) t.dispose();
     for (const m of this.disposableMaterials) m.dispose();
     for (const g of this.disposableGeometries) g.dispose();
   }
 
-  /** The longest-floating leaf gets waterlogged and sinks (or just goes, if it is out of view). */
-  private sinkOldestLeaf(bounds: PondBounds): void {
-    const index = this.leaves.findIndex((leaf) => !leaf.settling);
+  /**
+   * Picks leaves that have soaked up enough water to go under: small ones when their time has come,
+   * the longest-floating one of any size when the water gets crowded.
+   */
+  private soakLeaves(dt: number, bounds: PondBounds): void {
+    const cfg = POND_CONFIG.foliage;
+    let awash = 0;
+    for (const leaf of this.leaves) {
+      leaf.afloat += dt;
+      if (leaf.sunken) awash++;
+    }
+    const crowded = this.leaves.length > cfg.falling.maxFloating;
+    const spare = this.leaves.length - awash - cfg.sunken.minFloating;
+    if (awash >= cfg.sunken.maxAwash || (!crowded && spare <= 0)) return;
+    const index = this.leaves.findIndex(
+      (leaf) => !leaf.sunken && !leaf.settling && leaf.landing === 0 && (crowded || leaf.afloat >= leaf.soaksAfter),
+    );
     if (index < 0) return;
     const leaf = this.leaves[index];
     const inView =
       Math.abs(leaf.position.x) < pondHalfWidthAtZ(bounds, leaf.position.y) + leaf.boundRadius &&
       leaf.position.y > bounds.topZ - leaf.boundRadius &&
       leaf.position.y < bounds.bottomZ + leaf.boundRadius;
-    if (inView) this.sinkingLeaves.sink(leaf.mesh, leaf.rotation, leaf.phase);
+    if (!inView) {
+      // Nobody sees it go; one that is not in the way may drift back in first.
+      if (crowded) this.removeFloatingLeaf(index);
+      return;
+    }
+    leaf.sunken = this.sinkingLeaves.startAwash(leaf.layer, leaf.scale);
+    leaf.awashAge = 0;
+    leaf.awashTime = THREE.MathUtils.lerp(cfg.sunken.awashMin, cfg.sunken.awashMax, Math.random());
+  }
+
+  /** How deep a leaf has to go for its last edge to be under water. */
+  private static slipDepth(scale: number): number {
+    const lean = POND_CONFIG.foliage.sunken.awashTilt * (1 + SLIP_LEAN);
+    return (STEM_REACH * Math.sin(lean) + LEAF_CURL * STEM_REACH * STEM_REACH) * scale + 0.012;
+  }
+
+  /** The last edge is under: the leaf sinks with the momentum it slipped away with. */
+  private letSink(index: number): void {
+    const leaf = this.leaves[index];
+    const { sunken } = leaf;
+    if (!sunken) return;
+    const cfg = POND_CONFIG.foliage.sunken;
+    const slipTime = leaf.awashTime * (1 - SLIP_FROM);
+    const leanRate = (2 * cfg.awashTilt * SLIP_LEAN) / slipTime;
+    const side = leaf.awashSide - leaf.rotation;
+    this.sinkingLeaves.letSink(
+      sunken,
+      this.tmpVec.set(leaf.velocity.x, (-2 * PondFoliage.slipDepth(leaf.scale)) / slipTime, leaf.velocity.y),
+      this.tmpSpin.set(Math.cos(side) * leanRate, leaf.angularVelocity, Math.sin(side) * leanRate),
+    );
+    leaf.sunken = null;
+    this.events.onLeafSplash(leaf.position.x, leaf.position.y, cfg.slipSplash, 0);
     this.removeFloatingLeaf(index);
   }
 
   private removeFloatingLeaf(index: number): void {
     const [leaf] = this.leaves.splice(index, 1);
+    if (leaf.sunken) this.sinkingLeaves.release(leaf.sunken);
     // Geometry and materials are shared: nothing to dispose per leaf.
     this.surfaceGroup.remove(leaf.mesh);
-    this.shadowGroup.remove(leaf.shadowMesh);
   }
 
   /** Transforms a leaf's local silhouette sub-circles into world XZ coordinates without allocations. */
@@ -1195,11 +1441,16 @@ export class PondFoliage implements FallingLeafHost {
   // =========================================================================
   // Lily Pads (Suiren) Construction
   // =========================================================================
-  private buildLilyPads(): void {
-    const padTexA = this.createLilyPadTexture(false);
-    const padTexB = this.createLilyPadTexture(true);
+  /** `firstLayer`: layer of the first pad painting in the drop map. */
+  private buildLilyPads(canvases: readonly HTMLCanvasElement[], firstLayer: number): void {
+    const padTextures = canvases.map((canvas) => {
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      return tex;
+    });
     const padShadowTex = this.createSoftCircleShadowTexture(0.55);
-    this.disposableTextures.push(padTexA, padTexB, padShadowTex);
+    this.disposableTextures.push(...padTextures, padShadowTex);
 
     const padGeo = new THREE.PlaneGeometry(1.15, 1.15, 6, 6);
     padGeo.rotateX(-Math.PI / 2);
@@ -1215,30 +1466,13 @@ export class PondFoliage implements FallingLeafHost {
     shadowGeo.rotateX(-Math.PI / 2);
     this.disposableGeometries.push(padGeo, shadowGeo);
 
-    const matA = new THREE.MeshStandardMaterial({
-      map: padTexA,
-      transparent: true,
-      alphaTest: 0.15,
-      roughness: 0.56,
-      metalness: 0.02,
-      side: THREE.DoubleSide,
-    });
-    const matB = new THREE.MeshStandardMaterial({
-      map: padTexB,
-      transparent: true,
-      alphaTest: 0.15,
-      roughness: 0.62,
-      metalness: 0.02,
-      side: THREE.DoubleSide,
-    });
     const shadowMat = new THREE.MeshBasicMaterial({
       map: padShadowTex,
       transparent: true,
       opacity: 0.44,
       depthWrite: false,
     });
-    this.disposableMaterials.push(matA, matB, shadowMat);
-    this.lilyPadMaterials.push(matA, matB);
+    this.disposableMaterials.push(shadowMat);
 
     const budGeo = PondFoliage.createLotusBudGeometry();
     const budMat = new THREE.MeshStandardMaterial({
@@ -1251,7 +1485,17 @@ export class PondFoliage implements FallingLeafHost {
     this.lilyPadMaterials.push(budMat);
 
     POND_CONFIG.foliage.lilyPads.forEach(([u, v, scale, rotation, bud], i) => {
-      const mesh = new THREE.Mesh(padGeo, i % 2 === 0 ? matA : matB);
+      const painting = i % canvases.length;
+      const pools = new LilyPadPools(
+        padTextures[painting],
+        painting === 0 ? 0.56 : 0.62,
+        firstLayer + painting,
+        this.wetness.uniforms,
+        i,
+      );
+      this.disposableMaterials.push(pools.material);
+      this.lilyPadMaterials.push(pools.material);
+      const mesh = new THREE.Mesh(padGeo, pools.material);
       mesh.scale.setScalar(scale);
       mesh.renderOrder = 12;
 
@@ -1275,6 +1519,8 @@ export class PondFoliage implements FallingLeafHost {
       this.lilyPads.push({
         mesh,
         shadowMesh,
+        pools,
+        rocking: { x: 0, z: 0, velX: 0, velZ: 0 },
         u,
         v,
         anchorX: 0,
@@ -1443,7 +1689,7 @@ export class PondFoliage implements FallingLeafHost {
       momiji: canvases.momiji.map(createLeafTextureFromCanvas),
     };
     for (const kind of ['ginkgo', 'momiji'] as const) {
-      for (const map of textures[kind]) {
+      for (const [variant, map] of textures[kind].entries()) {
         const material = new THREE.MeshStandardMaterial({
           map,
           transparent: true,
@@ -1452,7 +1698,7 @@ export class PondFoliage implements FallingLeafHost {
           metalness: 0.02,
           side: THREE.DoubleSide,
         });
-        addLeafUnderside(material);
+        patchFloatingLeaf(material, this.leafLayers[kind] + variant, this.wetness.uniforms);
         this.leafMaterials[kind].push(material);
         this.disposableMaterials.push(material);
         this.disposableTextures.push(map);
@@ -1495,12 +1741,7 @@ export class PondFoliage implements FallingLeafHost {
     mesh.scale.setScalar(scale);
     mesh.renderOrder = 13;
 
-    const shadowMesh = new THREE.Mesh(this.leafShadowGeometry, this.leafShadowMaterial);
-    shadowMesh.scale.setScalar(scale * 1.05);
-    shadowMesh.renderOrder = 2;
-
     this.surfaceGroup.add(mesh);
-    this.shadowGroup.add(shadowMesh);
 
     const spinSpeed = (rand() - 0.5) * 0.08;
     const courseAngle = rand() * Math.PI * 2;
@@ -1509,6 +1750,10 @@ export class PondFoliage implements FallingLeafHost {
     // Flat floating leaf rotational inertia (gyration radius 0.105*scale incl. added water inertia).
     const gyration = 0.105 * scale;
     const inertia = mass * gyration * gyration;
+    const { sunken } = POND_CONFIG.foliage;
+    const soaks = scale <= sunken.smallScaleMax && rand() < sunken.smallSoakChance;
+    // The first leaves have been afloat for a while already.
+    const afloat = landing ? 0 : rand() * sunken.soakMax * 0.7;
     const landingQuaternion = new THREE.Quaternion();
     if (landing) {
       landingQuaternion.copy(landing.quaternion);
@@ -1518,8 +1763,7 @@ export class PondFoliage implements FallingLeafHost {
 
     const leaf: DriftingLeafItem = {
       mesh,
-      shadowMesh,
-      kind,
+      layer: this.leafLayers[kind] + (variant % materials.length),
       phase: rand() * Math.PI * 2,
       spinSpeed,
       localCircles,
@@ -1544,6 +1788,14 @@ export class PondFoliage implements FallingLeafHost {
       settling: landing !== null,
       overlap: 0,
       lift: 0,
+      flopPending: false,
+      rocking: { x: 0, z: 0, velX: 0, velZ: 0 },
+      afloat,
+      soaksAfter: soaks ? THREE.MathUtils.lerp(sunken.soakMin, sunken.soakMax, rand()) : Infinity,
+      sunken: null,
+      awashAge: 0,
+      awashTime: 1,
+      awashSide: rand() * Math.PI * 2,
     };
     this.updateLeafWorldCircles(leaf);
     this.leaves.push(leaf);
@@ -1619,7 +1871,7 @@ export class PondFoliage implements FallingLeafHost {
   // =========================================================================
   // Procedural Naturalistic Botanical Canvas Textures
   // =========================================================================
-  private createLilyPadTexture(autumnBronzeHint: boolean): THREE.CanvasTexture {
+  private static paintLilyPadCanvas(autumnBronzeHint: boolean): HTMLCanvasElement {
     const size = 256;
     const canvas = document.createElement('canvas');
     canvas.width = size;
@@ -1711,23 +1963,6 @@ export class PondFoliage implements FallingLeafHost {
       }
     }
 
-    // Subtle waxy beaded water droplets glistening on the leaf surface.
-    for (let d = 0; d < 4; d++) {
-      const a = startA + 0.4 + rnd() * (endA - startA - 0.8);
-      const dist = baseR * (0.25 + rnd() * 0.52);
-      const dx = cx + Math.cos(a) * dist;
-      const dy = cy + Math.sin(a) * dist;
-      const dr = 2.2 + rnd() * 2.4;
-      ctx.fillStyle = 'rgba(20, 32, 18, 0.35)';
-      ctx.beginPath();
-      ctx.arc(dx + 1, dy + 1, dr, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(220, 238, 224, 0.52)';
-      ctx.beginPath();
-      ctx.arc(dx, dy, dr * 0.85, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
     // Center petiole dimple shadow.
     const dimple = ctx.createRadialGradient(cx, cy, 1, cx, cy, 10);
     dimple.addColorStop(0, 'rgba(14, 24, 12, 0.6)');
@@ -1737,11 +1972,7 @@ export class PondFoliage implements FallingLeafHost {
     ctx.arc(cx, cy, 10, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
-
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 4;
-    return tex;
+    return canvas;
   }
 
   private createSoftCircleShadowTexture(alpha: number): THREE.CanvasTexture {

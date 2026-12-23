@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import { createRng } from '../pond/rockGeometry';
 import { glslFloat } from '../utils/nightLightingGlsl';
+import { WET_LEAF_GLSL, type WetLeafUniforms } from './leafWetness';
 
 /** Paler, slightly washed-out underside, shared by floating and falling leaves (they must match). */
 export const LEAF_UNDERSIDE_GLSL = /* glsl */ `
@@ -431,11 +432,11 @@ export const CANOPY_LIGHT_GLSL = /* glsl */ `
 `;
 
 /**
- * Turns a painted leaf canvas into a mipmapped texture whose transparent texels carry the leaf's
- * mean colour (a canvas stores them as black), so mip levels and the falling leaves' lens blur
- * never pick up a dark fringe.
+ * A painted leaf's pixels (v = 0 at the bottom). Transparent texels carry the leaf's mean colour
+ * (a canvas stores them as black), so mip levels and the falling leaves' lens blur never pick up
+ * a dark fringe.
  */
-export function createLeafTextureFromCanvas(canvas: HTMLCanvasElement): THREE.DataTexture {
+function bledLeafPixels(canvas: HTMLCanvasElement): Uint8Array {
   const { width, height } = canvas;
   const src = canvas.getContext('2d')!.getImageData(0, 0, width, height).data;
 
@@ -469,7 +470,13 @@ export function createLeafTextureFromCanvas(canvas: HTMLCanvasElement): THREE.Da
       out[to + x + 3] = a;
     }
   }
+  return out;
+}
 
+/** Turns a painted leaf canvas into a mipmapped texture. */
+export function createLeafTextureFromCanvas(canvas: HTMLCanvasElement): THREE.DataTexture {
+  const { width, height } = canvas;
+  const out = bledLeafPixels(canvas);
   const tex = new THREE.DataTexture(out, width, height, THREE.RGBAFormat, THREE.UnsignedByteType);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -480,15 +487,53 @@ export function createLeafTextureFromCanvas(canvas: HTMLCanvasElement): THREE.Da
   return tex;
 }
 
-/** Makes the underside of a floating leaf's double-sided material paler, as on a real leaf. */
-export function addLeafUnderside(material: THREE.MeshStandardMaterial): void {
+/**
+ * Shades a floating leaf's double-sided standard material: a paler underside, rain (`wetLayer`:
+ * its layer in the drop map), and a waterline where part of a waterlogged leaf lies under water:
+ * the surface pass draws only what is dry, `SinkingLeaves` the rest.
+ */
+export function patchFloatingLeaf(
+  material: THREE.MeshStandardMaterial,
+  wetLayer: number,
+  wet: WetLeafUniforms,
+): void {
   material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, wet, { uWetLayer: { value: wetLayer } });
+    const varyings = /* glsl */ `
+      varying vec3 vLeafX;
+      varying vec3 vLeafZ;
+      varying float vLeafHeight;
+    `;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>\n${varyings}`)
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `#include <begin_vertex>
+        vLeafX = normalize(modelMatrix[0].xyz);
+        vLeafZ = normalize(modelMatrix[2].xyz);
+        vLeafHeight = (modelMatrix * vec4(transformed, 1.0)).y;`,
+      );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${LEAF_UNDERSIDE_GLSL}`)
+      .replace(
+        '#include <common>',
+        `#include <common>\n${varyings}\nuniform float uWetLayer;\n${LEAF_UNDERSIDE_GLSL}\n${WET_LEAF_GLSL}`,
+      )
       .replace(
         '#include <map_fragment>',
         /* glsl */ `#include <map_fragment>
+        if (vLeafHeight < -0.002) discard;
         if (!gl_FrontFacing) diffuseColor.rgb = leafUnderside(diffuseColor.rgb);`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        /* glsl */ `
+        if (uWetness > 0.0) {
+          outgoingLight = wetLeaf(outgoingLight, vMapUv, uWetLayer, vLeafX, vLeafZ, 0.0, 1.0);
+        }
+        // Soaked and dark where the water licks at it.
+        outgoingLight *= mix(0.6, 1.0, smoothstep(-0.002, 0.01, vLeafHeight));
+        diffuseColor.a *= smoothstep(-0.002, 0.002, vLeafHeight);
+        #include <opaque_fragment>`,
       );
   };
   material.customProgramCacheKey = () => 'floating-leaf';
@@ -500,6 +545,8 @@ export const BOKEH_LEAF_INSET = 0.72;
 export const BOKEH_BLUR_UNIT = 128;
 /** Side of the bokeh leaves (texels): the lowest leaves are only gently blurred. */
 const BOKEH_SIZE = 256;
+/** Side of a leaf under water (texels): it is seen from further away, through moving water. */
+const SUNKEN_LEAF_SIZE = 128;
 /** Side of the canopy-shadow cluster texture (texels). */
 const CLUSTER_SIZE = 128;
 
@@ -628,7 +675,7 @@ function discBlur(canvas: HTMLCanvasElement, radius: number): Uint8Array {
   return out;
 }
 
-function createBokehCanvas(size: number): CanvasRenderingContext2D {
+function createScratchCanvas(size: number): CanvasRenderingContext2D {
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -637,7 +684,7 @@ function createBokehCanvas(size: number): CanvasRenderingContext2D {
   return ctx;
 }
 
-function finishBokehTexture(tex: THREE.DataTexture | THREE.DataArrayTexture): void {
+function finishLeafTexture(tex: THREE.DataTexture | THREE.DataArrayTexture): void {
   tex.format = THREE.RGBAFormat;
   tex.type = THREE.UnsignedByteType;
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -645,6 +692,21 @@ function finishBokehTexture(tex: THREE.DataTexture | THREE.DataArrayTexture): vo
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true;
   tex.needsUpdate = true;
+}
+
+/** Every painted leaf as one layer of a single texture, so all sunken leaves share a draw call. */
+export function createLeafArrayTexture(leaves: readonly HTMLCanvasElement[]): THREE.DataArrayTexture {
+  const size = SUNKEN_LEAF_SIZE;
+  const data = new Uint8Array(size * size * 4 * leaves.length);
+  const ctx = createScratchCanvas(size);
+  leaves.forEach((leaf, i) => {
+    ctx.clearRect(0, 0, size, size);
+    ctx.drawImage(leaf, 0, 0, size, size);
+    data.set(bledLeafPixels(ctx.canvas), i * size * size * 4);
+  });
+  const tex = new THREE.DataArrayTexture(data, size, size, leaves.length);
+  finishLeafTexture(tex);
+  return tex;
 }
 
 /**
@@ -658,7 +720,7 @@ export function createBokehLeafTexture(
 ): THREE.DataArrayTexture {
   const layerBytes = BOKEH_SIZE * BOKEH_SIZE * 4;
   const data = new Uint8Array(layerBytes * leaves.length * blurRadiiPx.length);
-  const ctx = createBokehCanvas(BOKEH_SIZE);
+  const ctx = createScratchCanvas(BOKEH_SIZE);
   const side = BOKEH_SIZE * BOKEH_LEAF_INSET;
   const inset = (BOKEH_SIZE - side) / 2;
   leaves.forEach((leaf, i) => {
@@ -674,7 +736,7 @@ export function createBokehLeafTexture(
     BOKEH_SIZE,
     leaves.length * blurRadiiPx.length,
   );
-  finishBokehTexture(tex);
+  finishLeafTexture(tex);
   return tex;
 }
 
@@ -683,7 +745,7 @@ export function createCanopyShadowClusterTexture(
   leaves: readonly HTMLCanvasElement[],
   blurRadiusPx: number,
 ): THREE.DataTexture {
-  const ctx = createBokehCanvas(CLUSTER_SIZE);
+  const ctx = createScratchCanvas(CLUSTER_SIZE);
   const S = CLUSTER_SIZE;
   // Leaf stems meet the twig; each entry: position along & beside the twig, turn, size.
   const stamps = [
@@ -714,6 +776,6 @@ export function createCanopyShadowClusterTexture(
     data[i + 2] = 4;
   }
   const tex = new THREE.DataTexture(data, S, S);
-  finishBokehTexture(tex);
+  finishLeafTexture(tex);
   return tex;
 }
