@@ -379,6 +379,7 @@ The spec's `u -0.14..+0.16` does not fit there: the gap required to the fountain
 - **B:** drop one of the three pads in portrait and centre the other two.
 - **Recommendation:** A.
 - **Director decision:** `A` (2026-12-22) — Keep the 3-pad cove at `u -0.40..-0.04` in portrait; it sits cleanly in the sunlit gap between the maple bough and fountain, and will pop much more naturally once Phase 4A upgrades the pad palette to sunlit spring-green and replaces the bright flat white star blossom with a delicate cupped bud.
+- **Overruled by the User** (2026-12-23): the lily pads must not stay in one place. They now float freely across the pond with weather and current (`LilyPadDrift`); the two groups are only where they start.
 
 ### For the Phase 4 spec
 - In both orientations the two buttons sit on top of the bottom-right lily pads; in landscape they cover part of the blossom. Stacking them vertically changes which pads they hide.

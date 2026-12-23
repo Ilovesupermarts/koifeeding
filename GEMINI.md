@@ -1,7 +1,7 @@
 # GEMINI.md — Co-Development Guide
 
 This repository is a meditative **Japanese Koi Feeding PWA**, seen standing over the pond's edge (a 20° tilt from straight down), built with **Three.js + TypeScript + Vite (`vite-plugin-pwa`)**.
-It is designed for **mobile-first portrait & landscape play**: calm sunlit crystal jade-teal Japanese garden pond, 6–10 serene Nishikigoi koi, a corner mossy-stone & bamboo *kakehi* fountain with pouring water and splash disturbances, floating lily pads, autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves fluttering down from above and drifting on the water, a natural pond floor (silt, gravel, sunken leaves, mossy stones and swaying water plants) where koi graze and hide, GPU water ripples with photorealistic sunlight glitter & live floor caustics, and procedural Web Audio.
+It is designed for **mobile-first portrait & landscape play**: calm sunlit crystal jade-teal Japanese garden pond, 6–10 serene Nishikigoi koi, a corner mossy-stone & bamboo *kakehi* fountain with pouring water and splash disturbances, lily pads drifting with wind and current, autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves fluttering down from above and drifting on the water, a natural pond floor (silt, gravel, sunken leaves, mossy stones and swaying water plants) where koi graze and hide, GPU water ripples with photorealistic sunlight glitter & live floor caustics, and procedural Web Audio.
 
 ---
 
@@ -57,7 +57,9 @@ src/
 ├── food/
 │   └── PelletSystem.ts          # Instanced tap/flick/drag koi-esa pellets with 3D ballistics, buoyancy, fountain outflow, wind drift, wave coupling & shadows
 ├── foliage/
-│   ├── PondFoliage.ts           # Mottled lily pads (+ lotus buds) in two clusters, re-laid on resize, & drifting autumn ginkgo/momiji riding current + weather wind; two-stage touchdown ripples, rocking, rain caught by pads & leaves, soaking & going under; owns all other foliage classes
+│   ├── PondFoliage.ts           # Mottled lily pads (+ lotus buds) & autumn ginkgo/momiji drifting with current + weather wind; two-stage touchdown ripples, rocking, rain caught by pads & leaves, soaking & going under; owns all other foliage classes
+│   ├── lilyPadDrift.ts          # `LilyPadDrift`: free motion of the lily pads (current, gusts, fountain outflow, koi & splash pushes, steering round stones, loose rafts, floating back in upwind)
+│   ├── surfaceFlow.ts           # `surfaceFlowAt()`: the pond's surface current, shared by pads and floating leaves
 │   ├── leafWetness.ts           # `LeafWetness` (how wet, pool level, drop map) & `WET_LEAF_GLSL`: rain beads on every leaf and pad
 │   ├── lilyPadPools.ts          # Rain pools on each lily pad: gather, run to the low side, ring under drops, dry up
 │   ├── LeafShadows.ts           # Floor shadows of all loose leaves (falling, floating, sunken) in one draw call
@@ -163,6 +165,13 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - The painted leaves in `leafTexture.ts` feed canopy, falling, floating and sinking leaves alike. When a silhouette changes, refit `GINKGO_SHAPE` / `MOMIJI_SHAPE` in `PondFoliage.ts` to it, or floating leaves push each other across a visible gap.
    - `PondFoliage.update()` steps the branches **before** the falling leaves. Draw order: wood `28`, canopy leaves `29`, airborne leaves `21 + y` below `heightMax` (behind the canopy) and `24 + y` above it (in front).
    - `update()` and `tryDetachLeaf()` allocate nothing; the detachment object is reused, so read it at once.
+
+11. **Drifting Lily Pads (`POND_CONFIG.foliage.lilyPadDrift`, `LilyPadDrift`)**
+   - Pads are **never tied to a place**: `foliage.lilyPads` is only where they float when the app opens. Speed and direction come from the live weather and the pond itself: `surfaceFlowAt()` (the same water as the floating leaves, with a little of the undercurrent), `OverhangingBranches.windAt()` (the same gusts that shake the boughs), the fountain's outflow, koi near the surface and splashes. Do not give pads a wind or current of their own that leaves and boughs do not feel, except their small private eddies.
+   - Everything acts through velocity (`waterGrip`, `cushion`), so a pad never jumps. The one exception is a pad fully out of view: `floatBackIn()` puts it just outside another edge where the drift leads in, clear of stones and pads. A pad's shadow lies further inside the view than the pad, so it fades by `insetOf()` before that happens.
+   - Pads stay clear of boulders, the fountain's stones and the falling stream (`plungeRadius`): the flow is bent round them (`steerRound()`), and pads pressed into a pocket are led out by an eddy (`leavePocket()`) together with the pads lying against them. After changing speeds or boulders, simulate several minutes with wind from all sides: no pad should hang in one spot for minutes.
+   - A resize keeps each pad at its place on the screen (normalized to the pond trapezoid) and moves it only where it would overlap something.
+   - A pad's yaw turns freely: read `pad.yaw`, never `mesh.rotation.y`; tilt it with `floatPose()` (world axes).
 
 ---
 
