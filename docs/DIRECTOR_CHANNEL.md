@@ -2,8 +2,8 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** User (real-phone test on `claude/jolly-hawking-hkf9br`: 60 fps / overdraw across Clear, Storm & Night in portrait & landscape, start-up time, audio & touch feel) → then Claude Code merges draft PR #26 into `main`, only after the User confirms the phone test passed
-**Active branch:** `claude/jolly-hawking-hkf9br` (not merged into `main`)
+**Waiting on:** User (phone test on the live site: smooth motion in Clear, Storm & Night in portrait & landscape, heat, start-up time, audio & touch feel). The User overruled the test-before-merge order of D15/D21/D26 on 2026-12-23.
+**Active branch:** none; `claude/jolly-hawking-hkf9br` was merged into `main` in PR #26
 
 ## How it works
 

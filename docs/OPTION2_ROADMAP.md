@@ -24,7 +24,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Approved** (2026-12-22, D10–D12 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 4** | **4A–4G Complete (`20°` standing tilt, tall bamboo spout, calm portrait floor, dark koi shadows, boulders, dappled caustics, compact pads/buds, smoked-glass HUD, botanical leaf paintings, silky layered DoF & thick peak-*kōyō* canopy)** | **Approved** (2026-12-23, D26 in `docs/DIRECTOR_CHANNEL.md` — ready for User phone test & PR) |
+| **Phase 4** | **4A–4G Complete (`20°` standing tilt, tall bamboo spout, calm portrait floor, dark koi shadows, boulders, dappled caustics, compact pads/buds, smoked-glass HUD, botanical leaf paintings, silky layered DoF & thick peak-*kōyō* canopy)** | **Approved** (2026-12-23, D26 in `docs/DIRECTOR_CHANNEL.md` — merged in PR #26, User phone test on the live site) |
 
 ---
 
