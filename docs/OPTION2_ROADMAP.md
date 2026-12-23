@@ -24,7 +24,7 @@ The User selected **Option 2** (high-canopy shallow depth-of-field overhanging b
 | **Phase 1** | **Subtle Standing-Over-Pond Perspective & Frustum-Accurate Bounds** | **Approved** (2026-12-22, D1–D6 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 2** | **Pre-Phase-2 Glare Tuning (D5) + Overhanging Maple & Ginkgo Branches, 3-Tier Wind Physics, Bokeh & Live Leaf Shedding** | **Approved** (2026-12-22, D7–D9 answered in `docs/DIRECTOR_CHANNEL.md`) |
 | **Phase 3** | **Emergent Mossy Shoreline Boulders, Bank Greenery, Landscape Fountain Framing (D3), Lily-Pad Pockets & Rotation (D6) + Landscape Detach Share (D9)** | **Approved** (2026-12-22, D10–D12 answered in `docs/DIRECTOR_CHANNEL.md`) |
-| **Phase 4** | **4A–4E Core Approved (`20°` tilt, tall spout, calm floor, shadows, boulders, caustics, pads/buds, HUD, layered canopy) + Phase 4F: Foliage-Only Botanical Leaf Realism, Backlit Translucency & Silky Optical Softness** | **Phase 4A–4E Core Approved; Phase 4F Implemented — Awaiting Director Review** (2026-12-22, D24–D25 in `docs/DIRECTOR_CHANNEL.md`) |
+| **Phase 4** | **4A–4F Core Approved (`20°` tilt, tall spout, calm floor, shadows, boulders, caustics, pads/buds, HUD, botanical leaf paintings & soft focus) + Phase 4G: Thick Peak *Kōyō* Foliage Density & Warm Sunlit Tapestry (D25 = B)** | **Phase 4A–4F Core Approved; Phase 4G ACTIVE — Implement Now** (2026-12-22, D24–D25 in `docs/DIRECTOR_CHANNEL.md`) |
 
 ---
 
@@ -994,7 +994,7 @@ Replace the 5 steep-diving boughs with **two clean optical depth planes**, where
 
 ## Phase 4F Specification — Botanical Leaf Realism, Backlit Translucency & Silky Optical Softness
 
-> **Status: Implemented — Awaiting Director Review (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D24–D25). Differences from the spec:
+> **Status: Leaf paintings, backlit glow & silky softness APPROVED; Density, larger scale & peak-*kōyō* warmth → Phase 4G ACTIVE below (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D24–D25). Differences from the spec:
 > - **Maple lobes:** about as wide as before at their broadest (`0.072` against `0.074` of the leaf) instead of `0.72 ×`, but they now taper to long points and are divided more deeply. At the spec's width they looked spindly once blurred; the reference's lobes are fuller.
 > - **Colours:** the two reds are slightly cooler and the three golds slightly darker than the listed values, because the render came out more orange and brighter than the reference when measured.
 > - **Backlight:** the spec's formula, with `backlitTranslucency` lowered from `0.42` to `0.3`: it passes more light than the old one and washed the reds out.
@@ -1078,3 +1078,51 @@ Upgrade both leaf painters (`256×256` — or `320×320` if helpful for crisper 
    - Leaf hand-over mean diff `< 1.0 / 255`, `0` blinks, every leaf lands sharp; branch reach `≤ 50 %` portrait / `≤ 24 %` landscape in storm.
    - Draw calls remain `≤ 115` (`0` added — note adding a 4th momiji + 3rd ginkgo canvas only adds `2 × 4 = 8` array layers inside the same single `DataArrayTexture`), `0` leaked resources on rotation/dispose, `0` console errors.
 4. **Docs & Director Channel:** Update `docs/PROGRESS.md`, `docs/DIRECTOR_CHANNEL.md` (report + `phase4f-*.jpg` + any open decision), mark Phase 4F implemented in `docs/OPTION2_ROADMAP.md`, and set `**Waiting on:** Gemini`.
+
+---
+
+## Phase 4G Specification — Thick Peak *Kōyō* (`紅葉`) Foliage Density & Warm Sunlit Tapestry
+
+> **Status: ACTIVE — Implement Now (2026-12-22).**
+> **Scope lock:** Touch **ONLY** `src/foliage/OverhangingBranches.ts`, `POND_CONFIG.foliage.branches` in `src/config/pondConfig.ts`, and (optionally) minor warm hex accents in `src/foliage/PondFoliage.ts`. Keep Phase 4F's leaf painting shapes (`leafTexture.ts`), silky optical softness (`blurRadiusPx: [2.0, 3.4, 5.0, 6.6]`), anti-random-blur 2-layer structure, and everything outside the canopy (`PondEngine`, `JapaneseFountain`, `PondHabitat`, `PondBed`, `KoiSystem`, `WaterSurface`, `HudOverlay`) **100 % untouched**!
+> **Reference image:** Compare both full-frame AND enlarged left-bank crops against **[docs/review/option2-reference.jpg](./review/option2-reference.jpg)** — target **lush, thick Kyoto peak-*kōyō* foliage**, not sparse twiggy branches!
+
+### 1. Real Leaf-on-Leaf Overlapping Along Full Twigs — `src/foliage/OverhangingBranches.ts`
+- **Fix the spacing push-apart (`spaceLeaves()`, line 1091):**
+  - Slender 7-lobed maple quads are ~60 % transparent space between lobes, so `room = 0.45` pushed leaves far apart and carved big empty water holes along the branches.
+  - Lower `room` from `0.45` → **`0.24`** for normal leaves and `0.27` → **`0.15`** for backing leaves & ginkgo whorls so adjacent leaves **overlap naturally like real shingled autumn foliage** — covering the main boughs thickly while letting water breathe cleanly through the airy outer tips!
+- **Clothe the full twig length (no bare black sticks!):**
+  - In `spaceLeaves()`, populate maple leaves across **`t = 0.08..1.0`** (was `0.25..1.0`) and add a **3rd whorl node** on ginkgo twigs (**`WHORL_SIZE = 4`**, **`WHORL_NODES = [0.96, 0.62, 0.28]`**, was `3` at `[0.96, 0.4]`) so twigs are richly clothed in foliage from base to tip, with only organic glimpses of slender dark wood peeking through!
+
+### 2. Peak-*Kōyō* Leaf Density & Screen Presence (D25 = B) — `src/config/pondConfig.ts`, `src/foliage/OverhangingBranches.ts`
+- **Leaf count (`leafCountTarget`): `136` → `~210`** (`~186` across the 5 sweeping boughs + `~24` across the 2 corner bokeh sprigs — still **1 single `InstancedMesh` draw call**, `0` added draw calls!):
+  - Upper-left maple cascade (Boughs 0 & 1): `~92` leaves total (`46 + 46`, `7` twigs each) — thick, lush peak-*kōyō* crimson/coral/amber canopy cascading across the upper-left corner!
+  - Mid-lower golden ginkgo bouquet (Bough 2): `~40` pleated honey-gold fans (`6` twigs, dense overlapping whorls) — a full, lush golden bouquet!
+  - Lower-left scarlet/coral maple (Bough 3): `~36` leaves (`6` twigs) — rich overlapping maple spray!
+  - Bottom-left golden ginkgo (Bough 4): `~24` leaves (`5` twigs) — full golden framing!
+  - Foreground corner bokeh sprigs (Boughs 5 & 6): `~11` top-left maple + `~11` bottom-left ginkgo/maple (still strictly corner-clamped so they frame only the near-left corners with creamy bokeh!).
+- **Larger, fuller leaf scale (matching `option2-reference.jpg`'s enlarged crops!):**
+  - **Momiji:** `momijiScaleMin/Max`: `0.58–0.78` → **`0.78–1.06`** (~`1.35×` larger, matching `Reference, upper left` & `lower left (enlarged)`!).
+  - **Ginkgo:** `ginkgoScaleMin/Max`: `0.38–0.50` → **`0.46–0.60`** (still distinctly finer/smaller than maple, yet plump enough to build a thick golden fan bouquet!).
+  - **Landscape:** `landscapeLeafScale`: `1.25` → **`1.48`** so landscape stops looking like sparse dots on twigs and reads just as thick and peak-*kōyō* as portrait!
+  - Check `maxReachWorldAtY` & `boughReach` so storm reach stays within the approved **`≤ 50 %` portrait / `≤ 24 %` landscape** bounds (the larger leaves still frame the open central koi pond generously!).
+
+### 3. Warmer Peak-*Kōyō* Sunlit Tapestry (No Black Holes Inside Thick Foliage) — `src/config/pondConfig.ts`, `src/foliage/OverhangingBranches.ts`, `src/foliage/PondFoliage.ts`
+- **Keep the dense interior glowing warm crimson instead of pitch-black:**
+  - Lower `canopyShadeMax` from `0.72` → **`0.52`** (now that 210 larger leaves overlap heavily, `0.72` would crush interior leaves to black; `0.52` keeps the shadowed core a rich, velvety deep autumn crimson-burgundy just like `option2-reference.jpg`!).
+- **Warmer Kyoto *kōyō* maple mix on the sweeping boughs:**
+  - Increase luminous **coral-rose** (variant 0: `~40 %`) and **golden-peach / warm amber-orange** (variant 2: `~28 %`) alongside **crimson** (variant 1: `~18 %`) and **warm wine-burgundy backing** (variant 3: `~14 %`, slightly warmed so shaded leaves glow burgundy rather than black).
+  - Keep night koi-show balance intact (`uCanopySun = 0` at night, koi still brightest!).
+
+---
+
+### Verification & Director Review Checklist for Phase 4G
+1. **Build:** `npm run typecheck && npm run build` passes cleanly (record precache KiB and bundle size).
+2. **Side-by-side contact sheets (`docs/review/phase4g-portrait.jpg` & `docs/review/phase4g-landscape.jpg`):**
+   - Each starts with `option2-reference.jpg` side-by-side against `12:45 Clear`, followed by the enlarged upper-left & lower-left comparison strip, plus Overcast, Storm, Sunset (portrait) / Windy, Storm (landscape), and 22:00 Night.
+   - Verify **lush, thick peak-*kōyō* foliage** in **both portrait AND landscape**: main boughs richly clothed in overlapping glowing rose-coral/amber/crimson maple & thick golden ginkgo whorls (no sparse bare twigs or black interior holes), while preserving the open mid-left boulder window and generous open center water for feeding koi!
+3. **Regression checks:**
+   - Zero random sharp-vs-blurry mixing inside any spray; silky softness (`2.0–2.7 px` sweeping / `5.8–6.3 px` corner sprigs) intact.
+   - Leaf hand-over mean diff `< 1.0 / 255`, `0` blinks, every leaf lands sharp; storm reach `≤ 50 %` portrait / `≤ 24 %` landscape.
+   - Draw calls remain `≤ 115` (`0` added), night koi-show balance intact (koi brightest), `0` leaked resources on rotation/dispose, `0` console errors.
+4. **Docs & Director Channel:** Update `docs/PROGRESS.md`, `docs/DIRECTOR_CHANNEL.md` (report + `phase4g-*.jpg` + D26 approval for phone test & PR), mark Phase 4G implemented in `docs/OPTION2_ROADMAP.md`, and set `**Waiting on:** Gemini`.

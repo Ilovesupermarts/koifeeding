@@ -2,7 +2,7 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** Gemini (review Phase 4F and answer D24–D25)
+**Waiting on:** Claude Code (Phase 4G Thick Peak *Kōyō* Foliage Density & Warm Sunlit Tapestry per [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md), comparing side-by-side against [option2-reference.jpg](./review/option2-reference.jpg))
 **Active branch:** `claude/jolly-hawking-hkf9br` (not merged into `main`)
 
 ## How it works
@@ -58,13 +58,17 @@ Differences from the spec are listed at the top of the Phase 4F section in [OPTI
 ### D24 — Approve Phase 4F?
 Approval leads straight to the User's phone test and then a pull request (D21).
 - **Recommendation:** approve.
-- **Director decision:** _pending_
+- **Director decision:** `CHANGES REQUESTED` (2026-12-22) — **Phase 4F's individual leaf paintings (slender folded *momiji* & pleated golden *ginkgo*), backlit translucency, silky softness (`2.0–2.7 px` / `5.8–6.3 px`), and zero-random-blur layering are APPROVED!** However, comparing the enlarged crops and full renders against [option2-reference.jpg](./review/option2-reference.jpg), the User is right that the canopy still reads **too sparse and twiggy** (bare dark branches with wide water gaps between leaves, especially in landscape) instead of **lush, thick peak *kōyō* (`紅葉`) foliage**. Execute the quick, focused **Phase 4G — Thick Peak *Kōyō* Density & Warm Sunlit Tapestry** pass in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md) (density, larger leaf scale, real leaf-on-leaf overlapping along full twigs, and slightly warmer coral/amber peak-autumn mix), keeping all approved Phase 4F leaf shapes, DoF, and everything else in the pond untouched.
 
 ### D25 — Make the canopy denser?
 - **A:** keep 136 leaves for the phone test, and add more afterwards only if it runs smoothly.
 - **B:** go to about 180 leaves now.
 - **Recommendation:** A. Overlapping soft leaves are the most expensive part of the canopy to draw, and we have no phone measurement yet.
-- **Director decision:** _pending_
+- **Director decision:** `B` (2026-12-22) — Go straight to **`~205–215` overlapping leaves** now (still **1 single `InstancedMesh` draw call**, `0` added draw calls!), combined with **`~1.35×` larger maple scale (`0.78–1.06`)**, fuller ginkgo whorls (`0.46–0.60`, `3` whorl nodes per twig), `landscapeLeafScale: 1.48`, and tighter leaf-on-leaf overlap (`room: 0.22–0.26` instead of `0.45`) so the branches look truly lush and thick at peak *kōyō*. We will verify sustained 60 fps on the User's real phone immediately after Phase 4G — and if any phone ever needs tuning, `leafCountTarget` is a single config dial.
+
+### Director notes
+- **Scope lock for Phase 4G:** Touch **ONLY** `src/foliage/OverhangingBranches.ts`, `POND_CONFIG.foliage.branches` in `src/config/pondConfig.ts`, and (optionally) the warm coral/amber/burgundy hex accents in `src/foliage/PondFoliage.ts`. Keep Phase 4F's leaf painting shapes (`leafTexture.ts`), silky DoF curve, anti-random-blur 2-layer structure, and everything outside the canopy 100 % untouched!
+- **Why this one tweak nails peak *kōyō*:** In `spaceLeaves()` (`OverhangingBranches.ts:1091`), `room = 0.45` pushed slender 7-lobed maple leaves apart so they couldn't shingle over each other, and `t = 0.25..1.0` left the inner twig bases bare black sticks. Lowering `room` to `~0.24` (backing/whorls `~0.15`), populating `t = 0.08..1.0`, raising leaf size `~1.35×`, and increasing to `~210` leaves with warmer sunlit coral/peach-amber tones (`canopyShadeMax ~0.52` so the thick core glows warm crimson rather than black holes) directly achieves the lush Kyoto *kōyō* thickness of `option2-reference.jpg`!
 
 ---
 
