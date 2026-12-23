@@ -54,6 +54,10 @@ export const SHORELINE_STONE_COLORS = [0xb2afa5, 0xa8a397, 0x9b9990, 0xbdb9ae, 0
 /** Warm olive-grey and tan stones on the pond floor. */
 const STONE_COLORS = [0x7f7a68, 0x877459, 0x686957, 0x70745d, 0x8a7156, 0x968d77, 0x6c6350];
 
+/** Longest sideways step (world units) and most steps per call when sliding round a boulder. */
+const SLIDE_STEP = 0.05;
+const SLIDE_STEPS = 5;
+
 /**
  * The natural pond floor habitat: water-worn stones (feature stones in loose clusters, scattered
  * cobbles, bank stones along the walls and shoreline boulders standing out of the water),
@@ -100,6 +104,56 @@ export class PondHabitat {
     return profile[Math.ceil(t * (SHORELINE_PROFILE_STEPS - 1))];
   }
 
+  /**
+   * Moves something at `from` toward `p` round the shoreline boulders and writes where it gets to
+   * into `p`. It slides along their outlines in small steps, so unlike a push to the nearest way
+   * out it can never jump to a boulder's far side. In a notch too tight to enter it stays outside.
+   */
+  public slideAlongShoreline(from: Readonly<THREE.Vector3>, p: THREE.Vector3, clearance: number): void {
+    let touches = false;
+    for (const inst of this.shoreline) {
+      const reach = inst.rock.radius + clearance + SLIDE_STEP * SLIDE_STEPS;
+      if (Math.abs(from.x - inst.rock.x) < reach && Math.abs(from.z - inst.rock.z) < reach) {
+        touches = true;
+        break;
+      }
+    }
+    if (!touches) return;
+    let x = from.x;
+    let z = from.z;
+    for (let step = 0; step < SLIDE_STEPS; step++) {
+      const gap = Math.hypot(p.x - x, p.z - z);
+      if (gap < 1e-5) break;
+      const share = Math.min(1, SLIDE_STEP / gap);
+      const startX = x;
+      const startZ = z;
+      x += (p.x - x) * share;
+      z += (p.z - z) * share;
+      let blocked = true;
+      for (let pass = 0; pass < 4 && blocked; pass++) {
+        blocked = false;
+        for (const inst of this.shoreline) {
+          const dx = x - inst.rock.x;
+          const dz = z - inst.rock.z;
+          const min = PondHabitat.radiusAt(inst, p.y) + clearance;
+          const dist = Math.hypot(dx, dz);
+          if (dist >= min - 1e-4 || dist < 1e-4) continue;
+          blocked = true;
+          x = inst.rock.x + (dx / dist) * min;
+          z = inst.rock.z + (dz / dist) * min;
+        }
+      }
+      if (blocked) {
+        x = startX;
+        z = startZ;
+        break;
+      }
+      if (share === 1) break;
+    }
+    p.x = x;
+    p.z = z;
+  }
+
   /** Slides a point under water sideways out of any shoreline boulder, `clearance` from its flank. */
   public pushOutOfShoreline(p: THREE.Vector3, clearance: number): void {
     let last: RockInstance | null = null;
@@ -143,7 +197,7 @@ export class PondHabitat {
 
   /**
    * Highest stone surface at (x, z), or -Infinity where no stone is. Shoreline boulders are left
-   * out: nothing swims over them, so they push sideways instead (`pushOutOfShoreline()`).
+   * out: nothing swims over them, so they push sideways instead (`slideAlongShoreline()`).
    */
   public rockHeightAt(x: number, z: number): number {
     let best = -Infinity;

@@ -345,6 +345,40 @@ export const POND_CONFIG = {
     /** Sideways distance (× scale) of the snout and body spine from boulders in the shoreline. */
     boulderClearanceSnout: 0.12,
     boulderClearanceBody: 0.16,
+    /**
+     * Smooth motion: nothing about a koi may change from one frame to the next.
+     * `liftRate`: fastest a joint is lifted over a stone rim (units/s). `depthSpeedMax`: fastest
+     * climb or dive when not feeding (units/s). `hoverTurnShare`: turn rate of a koi hanging still,
+     * as a share of a swimming one's, reached at `hoverTurnFullSpeed`. `settleEase`: how quickly
+     * (1/s) station-keeping, shoves and currents take hold. `spineStretchMax`: longest a body
+     * segment may get while the body slides round a boulder. `headSpeedSlack`: how much faster
+     * (units/s) than the koi swims its head may be pushed aside by a stone.
+     */
+    motion: {
+      liftRate: 1.6,
+      depthSpeedMax: 0.34,
+      depthEase: 3.2,
+      hoverTurnShare: 0.24,
+      hoverTurnFullSpeed: 0.42,
+      settleEase: 2.2,
+      cruiseSpeedRate: 1.3,
+      spineStretchMax: 1.25,
+      headSpeedSlack: 0.3,
+      /** Fastest any part of the body moves (units/s): hovering, and extra per unit of swimming speed. */
+      jointSpeedMin: 0.6,
+      jointSpeedSwim: 4,
+      /** Fastest turn of a koi that is not feeding or startled (radians/s). */
+      calmTurnMax: 1.8,
+      /** Drawn body: fastest change of speed (units/s²; hovering, extra per unit of
+       * swimming speed, feeding) and catch-up rate (1/s; calm, feeding). */
+      jointAccelCalm: 6,
+      jointAccelSwim: 22,
+      jointAccelRush: 40,
+      jointCatchUpCalm: 7,
+      jointCatchUpRush: 20,
+      /** How much harder it catches up per unit it has fallen behind. */
+      jointGapGain: 5,
+    },
   },
 
   /**
@@ -803,13 +837,27 @@ export const POND_CONFIG = {
   /** Corner Japanese bamboo fountain (kakehi) water stream, splash disturbance & koi reaction settings. */
   fountain: {
     /** Mean interval (seconds) between primary stream-plunge ripple pulses. */
-    pulseIntervalMin: 0.32,
-    pulseIntervalMax: 0.48,
+    pulseIntervalMin: 0.16,
+    pulseIntervalMax: 0.26,
+    /**
+     * The pour: radius of the jet at the lip (world units), how much of the thinning of falling
+     * water shows (1 = all of it), and how many times per second its streaks run the length of
+     * the stream (2.1 = true falling speed).
+     */
+    streamRadius: 0.092,
+    streamThinning: 0.45,
+    streamRunsPerSecond: 2.1,
+    /** Density of the foam where the jet strikes. */
+    foamStrength: 1.25,
+    /** Share of their light the pour, foam and splash lose at night. */
+    nightDim: 0.45,
     /** Splash source size & amplitude for the primary pouring stream impact (net-zero chirped rings). */
-    splashSizeMin: 0.68,
-    splashSizeMax: 0.90,
-    splashStrengthMin: 0.080,
-    splashStrengthMax: 0.122,
+    splashSizeMin: 0.5,
+    splashSizeMax: 0.8,
+    splashStrengthMin: 0.034,
+    splashStrengthMax: 0.062,
+    /** How far from the jet's centre the pulses strike: scattered, their rings never add up to bold bands. */
+    pulseScatter: 0.17,
     /** Analytical surface wave ring strength for rocking nearby floating pellets. */
     surfaceWaveStrength: 0.24,
     /** Outward surface current peak speed (world units / s) radiating from the plunge zone. */
@@ -842,8 +890,20 @@ export const POND_CONFIG = {
     /** Distance of the fountain from the top-right corner of the view [x, z]. */
     insetPortrait: [0.5, 1.36] as readonly [number, number],
     insetLandscape: [1.95, 1.62] as readonly [number, number],
-    /** Number of pooled 3D airborne splash droplets ejecting around the impact crown. */
-    dropletCount: 30,
+    /**
+     * Water thrown up where the jet strikes: sheets round the jet at once, then drops, scraps of
+     * torn water and wisps of mist in the air, and the speeds they are thrown up with (units/s;
+     * 3.1 rises about 0.49).
+     */
+    gushCount: 11,
+    gushUpMin: 1.5,
+    gushUpMax: 2.9,
+    dropletCount: 130,
+    tongueCount: 22,
+    mistCount: 12,
+    splashUpMin: 0.8,
+    splashUpMax: 3.1,
+    tongueUpMax: 2.2,
     /** Ripple from a falling spray droplet: a tiny, short single ring. */
     dropletSplashSize: 0.44,
     dropletSplashStrength: 0.012,
