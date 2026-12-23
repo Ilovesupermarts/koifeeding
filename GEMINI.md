@@ -88,7 +88,7 @@ src/
 ├── audio/
 │   └── PondAudio.ts             # Zero-asset procedural Web Audio (ambient water hush, fountain trickle, rain patter, garden wind, distant thunder, pellet plips, koi gulps, frog calls & plops, bell crickets at night)
 ├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (top-left location/weather badge, fade-away hint, stacked waveform sound toggle & settings buttons, live/custom timing & weather & count popover)
-├── ui/PondStatusBar.ts          # Time & battery drawn on the water while the installed app hides the system bars; fades the pond's edge into Chrome's black camera strip
+├── ui/PondStatusBar.ts          # Time & battery drawn on the water while the installed app hides the system bars; fades the pond's edge into Chrome's black camera strip, and asks Chrome for that strip again after switching apps
 └── styles/main.css              # Mobile-first safe-area CSS, touch-action locks, warm smoked-glass HUD & location badge
 ```
 
@@ -211,7 +211,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 ## Conventions
 
 - TypeScript strict mode (`noUnusedLocals`, `noUnusedParameters`) must pass via `npm run typecheck`.
-- **System bars:** never call the Fullscreen API (`requestFullscreen`): the browser then shows its own "to exit full screen…" notice, which a page cannot suppress. Keep the manifest at `display: 'fullscreen'` (the only setting that hides Android's navigation bar; `'standalone'` brings it back). Position top-edge UI with `var(--safe-top)`, never `env(safe-area-inset-top)` directly, so it clears the pond-drawn clock. The app is shared by link: never rely on users changing browser flags or phone settings.
+- **System bars:** never call the Fullscreen API (`requestFullscreen`): the browser then shows its own "to exit full screen…" notice, which a page cannot suppress. Keep the manifest at `display: 'fullscreen'` (the only setting that hides Android's navigation bar; `'standalone'` brings it back). Position top-edge UI with `var(--safe-top)`, never `env(safe-area-inset-top)` directly, so it clears the pond-drawn clock. Keep `viewport-fit=cover` in `index.html`: `PondStatusBar` briefly switches it to `auto` and back to win back the camera strip, and always leaves it at `cover`. The app is shared by link: never rely on users changing browser flags or phone settings.
 - Centralize magic numbers and visual tuning palettes in `src/config/pondConfig.ts`.
 - See [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) for detailed subsystem behavior, AI state transitions, and shader uniform tables.
 

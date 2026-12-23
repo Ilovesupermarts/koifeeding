@@ -14,6 +14,13 @@ const STRIP_CLASSES = {
 } as const;
 /** A larger gap (CSS px) between page and screen is split screen or a window, not a camera strip. */
 const MAX_STRIP_PX = 64;
+/**
+ * When to ask Chrome again for a strip it left black: pauses (ms) after the app (re)appears and
+ * between tries. Chrome itself is still hiding the system bars for about 300 ms after a return.
+ */
+const RECLAIM_DELAYS_MS = [700, 1500] as const;
+/** How long the strip is given up in between, so Android lays the window out both ways. */
+const RECLAIM_RELEASE_MS = 150;
 
 /**
  * The phone's time and battery, drawn straight onto the pond.
@@ -23,6 +30,10 @@ const MAX_STRIP_PX = 64;
  * and paints it near-black; a page can neither draw there nor colour it. The pond's edge then
  * fades into that strip (`.pond-strip-*` in main.css), so it reads as shade at the pond's rim
  * rather than a bar. Where Chrome does let the page cover the strip, the water simply fills it.
+ *
+ * Chrome takes the strip back whenever the app leaves the screen and does not always return it, so
+ * full screen and strip would alternate on switching apps. While a strip is left, the page lets go
+ * of it and asks again (`viewport-fit` auto -> cover) shortly after appearing.
  * In a browser tab the phone's own status bar is visible, so nothing is drawn.
  */
 export class PondStatusBar {
@@ -36,6 +47,8 @@ export class PondStatusBar {
   });
   private battery: BatteryManagerLike | null = null;
   private clockTimer = 0;
+  private hasStrip = false;
+  private reclaimTimer = 0;
   private disposed = false;
 
   constructor() {
@@ -57,18 +70,19 @@ export class PondStatusBar {
 
     this.fullscreenQuery.addEventListener('change', this.syncLayout);
     window.addEventListener('resize', this.syncLayout);
-    document.addEventListener('visibilitychange', this.tickClock);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.syncLayout();
-    this.tickClock();
+    this.onVisibilityChange();
     void this.connectBattery();
   }
 
   public dispose(): void {
     this.disposed = true;
     window.clearTimeout(this.clockTimer);
+    this.stopReclaim();
     this.fullscreenQuery.removeEventListener('change', this.syncLayout);
     window.removeEventListener('resize', this.syncLayout);
-    document.removeEventListener('visibilitychange', this.tickClock);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     for (const type of BATTERY_EVENTS) this.battery?.removeEventListener(type, this.renderBattery);
     document.documentElement.classList.remove(ACTIVE_CLASS, ...Object.values(STRIP_CLASSES));
     this.root.remove();
@@ -84,6 +98,7 @@ export class PondStatusBar {
     const side = window.screen.orientation?.angle === 270 ? 'right' : 'left';
     const strip = !active ? null : gapY > 1 ? 'top' : gapX > 1 ? side : null;
 
+    this.hasStrip = strip !== null;
     this.root.hidden = !active;
     const { classList } = document.documentElement;
     classList.toggle(ACTIVE_CLASS, active);
@@ -91,6 +106,35 @@ export class PondStatusBar {
       classList.toggle(STRIP_CLASSES[key], key === strip);
     }
   };
+
+  private readonly onVisibilityChange = (): void => {
+    this.tickClock();
+    this.stopReclaim();
+    if (document.visibilityState === 'visible') this.scheduleReclaim(0);
+  };
+
+  /** Asks Chrome again for the camera strip if it is still black after a moment. */
+  private scheduleReclaim(attempt: number): void {
+    if (attempt >= RECLAIM_DELAYS_MS.length) return;
+    this.reclaimTimer = window.setTimeout(() => {
+      this.syncLayout();
+      if (!this.hasStrip) {
+        this.scheduleReclaim(attempt + 1);
+        return;
+      }
+      setViewportFit('auto');
+      this.reclaimTimer = window.setTimeout(() => {
+        setViewportFit('cover');
+        this.scheduleReclaim(attempt + 1);
+      }, RECLAIM_RELEASE_MS);
+    }, RECLAIM_DELAYS_MS[attempt]);
+  }
+
+  /** Also puts `cover` back if the app is left in the middle of a try. */
+  private stopReclaim(): void {
+    window.clearTimeout(this.reclaimTimer);
+    setViewportFit('cover');
+  }
 
   /** Repaints the clock now and again just after each minute turns (paused while hidden). */
   private readonly tickClock = (): void => {
@@ -132,4 +176,12 @@ export class PondStatusBar {
     this.batteryEl.classList.toggle('pond-status__battery--charging', charging);
     this.batteryEl.hidden = false;
   };
+}
+
+/** Changes only the `viewport-fit` part of the page's viewport tag. */
+function setViewportFit(fit: 'auto' | 'cover'): void {
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="viewport"]');
+  if (!meta) return;
+  const content = meta.content.replace(/viewport-fit=\w+/, `viewport-fit=${fit}`);
+  if (content !== meta.content) meta.content = content;
 }
