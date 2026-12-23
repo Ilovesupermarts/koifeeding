@@ -353,13 +353,40 @@ export const POND_CONFIG = {
     boulderClearanceSnout: 0.12,
     boulderClearanceBody: 0.16,
     /**
+     * The way back to open water (`OpenWater`): inside the steering margins and `gap` clear of every
+     * stone standing out of the water (measured at height `depth`). `cell`: grid spacing. `passGap`:
+     * narrowest room a koi swims through; anything tighter counts `stoneCost` times as far. A koi
+     * between `pullFrom` and `pullFull` (world units) away from open water turns back to it,
+     * `pull` strong, and slows to `turnBackSpeed` of its pace while it faces the other way. Without
+     * room to turn it backs out at `backOutSpeed` (units/s). Food or a spot beside a stone draws it
+     * that much further in, `goalAwayMax` at most.
+     */
+    openWater: {
+      cell: 0.15,
+      gap: 0.42,
+      depth: -1.2,
+      passGap: 0.1,
+      stoneCost: 10,
+      pullFrom: 0.1,
+      pullFull: 0.7,
+      pull: 1.7,
+      turnBackSpeed: 0.45,
+      backOutSpeed: 0.4,
+      goalAwayMax: 1.2,
+    },
+    /**
      * Smooth motion: nothing about a koi may change from one frame to the next.
      * `liftRate`: fastest a joint is lifted over a stone rim (units/s). `depthSpeedMax`: fastest
      * climb or dive when not feeding (units/s). `hoverTurnShare`: turn rate of a koi hanging still,
      * as a share of a swimming one's, reached at `hoverTurnFullSpeed`. `settleEase`: how quickly
      * (1/s) station-keeping, shoves and currents take hold. `spineStretchMax`: longest a body
      * segment may get while the body slides round a boulder. `headSpeedSlack`: how much faster
-     * (units/s) than the koi swims its head may be pushed aside by a stone.
+     * (units/s) than the koi swims its head may be pushed aside by a stone. `stoneCushion`: share
+     * (1/s) of its distance to a boulder a koi may close, so it brakes softly against the stone.
+     * The head turns away from the body freely up to `neckBendFree` and never beyond `neckBendMax`
+     * (radians). `bendRecoverHead` / `bendRecoverBody`: how quickly (1/s) a joint bent beyond its limit
+     * straightens out. `hurryRise` / `hurryFall`: how quickly (1/s) a koi switches between calm and hurried motion
+     * (food, a fright), which have different limits below.
      */
     motion: {
       liftRate: 1.6,
@@ -371,6 +398,13 @@ export const POND_CONFIG = {
       cruiseSpeedRate: 1.3,
       spineStretchMax: 1.25,
       headSpeedSlack: 0.3,
+      stoneCushion: 9,
+      neckBendFree: 0.4,
+      neckBendMax: 0.8,
+      bendRecoverHead: 20,
+      bendRecoverBody: 8,
+      hurryRise: 7,
+      hurryFall: 3,
       /** Fastest any part of the body moves (units/s): hovering, and extra per unit of swimming speed. */
       jointSpeedMin: 0.6,
       jointSpeedSwim: 4,

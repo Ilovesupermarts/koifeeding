@@ -27,11 +27,19 @@ const WATER_OPTICS_GLSL = /* glsl */ `
     return 1.0 - ${f(CFG.nightDim)} * clamp(uUnderwaterLightIntensity, 0.0, 1.0);
   }
 
-  // The pond behind this pixel, displaced on screen the way a surface facing 'n' bends it.
-  vec3 pondThrough(vec3 n, float bend) {
+  // The pond behind this pixel, displaced on screen by water that leans by 'lean' from the way it
+  // would face if it let the light straight through. Never pass a whole normal: the camera is
+  // tilted, so even level water would then show the koi beneath it a few pixels off their place,
+  // and they would jump at its edge.
+  vec3 pondThrough(vec3 lean, float bend) {
     vec2 size = vec2(textureSize(uPond, 0));
-    vec2 shift = -(viewMatrix * vec4(n, 0.0)).xy * bend * vec2(size.y / size.x, 1.0);
+    vec2 shift = -(viewMatrix * vec4(lean, 0.0)).xy * bend * vec2(size.y / size.x, 1.0);
     return texture2D(uPond, clamp(gl_FragCoord.xy / size + shift, 0.002, 0.998)).rgb;
+  }
+
+  // Lean of a jet or a drop: a lens, straight through where it faces the viewer.
+  vec3 lensLean(vec3 n, vec3 v) {
+    return n - v * dot(n, v);
   }
 
   // What the water mirrors: bright broken sky overhead, dark garden round the horizon. This hard
@@ -140,7 +148,7 @@ export const STREAM_FRAGMENT = /* glsl */ `
     float ndotv = dot(n, v);
     float mirror = mirrorShare(ndotv);
     // Clear water: the pond bent through it, a little of its light lost, and the sky on its skin.
-    vec3 clear = pondThrough(n, 0.05) * vec3(0.9, 0.97, 0.96) + uWaterShallowColor * 0.05 * nightDim();
+    vec3 clear = pondThrough(lensLean(n, v), 0.05) * vec3(0.9, 0.97, 0.96) + uWaterShallowColor * 0.05 * nightDim();
     clear = mix(clear, surroundings(reflect(-v, n)), clamp(mirror * 1.6 + 0.06, 0.0, 0.92));
 
     // It leaves the spout as glass and takes in air as it falls, first along the threads.
@@ -216,7 +224,8 @@ export const BOIL_FRAGMENT = /* glsl */ `
     vec3 fine = noiseTilt(q1 * 6.0, 0.02) * w.x + noiseTilt(q2 * 6.0, 0.02) * w.y;
     vec2 slope = (big.xy * 2.2 + small.xy * 2.4 + fine.xy * 1.5) * heave;
     vec3 n = normalize(vec3(0.0, 1.0, 0.0) + vAxisX * slope.x - vAxisZ * slope.y);
-    vec3 water = pondThrough(n, 0.06);
+    // As strongly as the water around it, so a koi passing under its edge stays in one piece.
+    vec3 water = pondThrough(n - vec3(0.0, 1.0, 0.0), ${f(POND_CONFIG.ripple.refractionStrength)});
 
     // Bubbles driven under the surface: a pale, soft cloud deep in the green.
     float plume = exp(-r * r * 9.0) * (0.5 + 0.9 * big.z);
@@ -311,9 +320,11 @@ export const SHEET_FRAGMENT = /* glsl */ `
     mask *= (1.0 - smoothstep(0.82, 1.0, vLife.x)) * smoothstep(0.004, 0.02, vWorldPos.y);
     if (mask < 0.01) discard;
 
+    // A film is as thin as glass: whichever way it stands, only its wrinkles bend the light.
+    vec3 sheetN = n;
     n = normalize(n + vec3(wrinkle.x, 0.0, wrinkle.y) * 5.0);
     float mirror = mirrorShare(dot(n, v));
-    vec3 clear = pondThrough(n, 0.04) * 0.97;
+    vec3 clear = pondThrough(n - sheetN, 0.04) * 0.97;
     clear = mix(clear, surroundings(reflect(-v, n)), clamp(mirror * 1.5 + 0.1, 0.0, 0.95));
     float air = clamp(bead * (0.45 + 0.55 * film) + smoothstep(0.45, 0.7, film) * 0.45, 0.0, 0.9);
     vec3 color = mix(clear, airyWater(n, 0.5 + 0.5 * film), air) + glint(n, v, 180.0);
@@ -386,7 +397,7 @@ export const SPRAY_FRAGMENT = /* glsl */ `
       // A bead of clear water is a lens: it shows the pond upside down, the sky round its rim, a
       // hard glint on the sunny side and the gathered sunlight on the far one.
       float mirror = mirrorShare(dot(n, v));
-      color = pondThrough(n, 0.11) * 1.15 + uSkyReflectColor * (0.1 + 0.16 * n.y) * nightDim();
+      color = pondThrough(lensLean(n, v), 0.11) * 1.15 + uSkyReflectColor * (0.1 + 0.16 * n.y) * nightDim();
       color = mix(color, surroundings(reflect(-v, n)), clamp(mirror * 0.8 + 0.1, 0.0, 0.8));
       vec3 sun = normalize(uSunDir);
       vec3 across = sun - v * dot(sun, v);
@@ -405,7 +416,7 @@ export const SPRAY_FRAGMENT = /* glsl */ `
       float hole = 0.27 + 0.45 * vAge.x;
       float water = body * smoothstep(hole, hole + 0.14, film);
       n = normalize(n * 0.6 + vSide * torn.x * 9.0 + vAlong * torn.y * 9.0 + v * 0.35);
-      vec3 clear = mix(pondThrough(n, 0.05), surroundings(reflect(-v, n)), clamp(mirrorShare(dot(n, v)) * 1.5 + 0.12, 0.0, 0.95));
+      vec3 clear = mix(pondThrough(lensLean(n, v), 0.05), surroundings(reflect(-v, n)), clamp(mirrorShare(dot(n, v)) * 1.5 + 0.12, 0.0, 0.95));
       float air = smoothstep(hole + 0.02, hole + 0.3, film) * 0.72;
       color = mix(clear, airyWater(n, 0.3 + 0.7 * film), air) + glint(n, v, 90.0) * 0.8;
       alpha = water * 0.8 * smoothstep(0.0, 0.1, vAge.x) * (1.0 - smoothstep(0.6, 1.0, vAge.x));
