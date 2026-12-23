@@ -422,7 +422,7 @@ export class Terrapins {
     const wish = facing ? -(t.hurried ? 0.75 : CFG.walkSpeed + steep * 1.2) * go : 0;
     t.pace = approach(t.pace, wish, facing ? 3 : 6, dt);
     t.climb = Math.max(0, t.climb + (t.pace * dt) / way);
-    t.gait += dt * (Math.abs(turn) / dt * 6 + Math.abs(t.pace) * 24);
+    t.gait += Math.abs(turn) * 6 + Math.abs(t.pace) * 24 * dt;
     const sliding = THREE.MathUtils.smoothstep(-t.pace, 0.25, 0.6);
     this.step(dt, t, 1 - sliding);
     t.pose.tuck = approach(t.pose.tuck, sliding * 0.8, 5, dt);

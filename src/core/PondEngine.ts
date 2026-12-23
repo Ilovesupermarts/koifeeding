@@ -979,6 +979,7 @@ export class PondEngine {
 
     this.applyRenderSize(width, height);
 
+    const boundsBefore = this.bounds;
     this.bounds = this.computePondBounds(width / height);
     [this.waterSpanX, this.waterSpanZ] = PondEngine.waterSpanFor(this.bounds);
     this.syncUnderwaterLightPositions();
@@ -988,6 +989,7 @@ export class PondEngine {
     this.fountain.setUnderwaterTexture(this.underwaterTarget.texture);
     this.fountain.resize(this.bounds);
     this.habitat.resize(this.bounds, this.fountain.getState());
+    this.koiSystem.resize(boundsBefore, this.bounds, this.fountain.getState());
     this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight, this.waterSpanX, this.waterSpanZ);
     this.shorelineBoulders.syncGeometry();
     this.foliage.resize(this.bounds, this.fountain.getState(), this.habitat.getShorelineColliders());
@@ -1107,7 +1109,7 @@ export class PondEngine {
 
       if (this.resizePending) this.applyResize();
 
-      const dt = Math.min((now - this.lastTimestamp) / 1000, 0.05);
+      const dt = THREE.MathUtils.clamp((now - this.lastTimestamp) / 1000, 0, 0.05);
       this.lastTimestamp = now;
       this.elapsedTime += dt;
 
@@ -1224,6 +1226,11 @@ export class PondEngine {
   }
 
   private stepSimulation(dt: number): void {
+    // A frame without time (two frames with one timestamp, or the clock just reset on returning to
+    // the app) must not reach the pond: speeds are distances over time, and one 0 / 0 spreads from
+    // animal to animal until all koi are gone for good.
+    if (!(dt > 0)) return;
+
     // Periodically refresh real local clock when in Live time mode (every 15 seconds).
     if (this.envSettings.timeMode === 'live' && this.elapsedTime - this.lastLiveClockCheck >= 15) {
       this.lastLiveClockCheck = this.elapsedTime;
