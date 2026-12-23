@@ -222,8 +222,6 @@ interface Bough {
   swayZ: number;
   velX: number;
   velZ: number;
-  accX: number;
-  accZ: number;
   /** Wind felt this frame (≈ 0 still .. 2 storm gust). */
   force: number;
 }
@@ -262,8 +260,13 @@ interface CanopyLeaf {
   turn: number;
   readonly droop: number;
   readonly roll: number;
-  readonly omega: number;
+  /** Small leaves tremble faster than large ones, no two alike. */
+  readonly flutterRate: number;
+  /** Small offset in the wind, so neighbours move alike but never in step. */
   readonly phase: number;
+  /** Resting direction of the blade seen from above (unit vector, shorter when it hangs down). */
+  vaneX: number;
+  vaneZ: number;
   readonly restQuat: THREE.Quaternion;
   readonly quat: THREE.Quaternion;
   readonly pos: THREE.Vector3;
@@ -446,9 +449,10 @@ const WOOD_FRAGMENT = /* glsl */ `
 /**
  * Living boughs overhanging the pond's left edge, high above the water and out of focus.
  *
- * Wind reaches them in three coupled steps: each bough is a damped spring bending like a
- * cantilever (root fixed, tip swinging most), each twig a quicker spring carried and shaken by
- * its bough, each leaf flutters on its twig. Gusts travel across the garden, so the boughs never
+ * The wind is an irregular, travelling flow (`windAt()`, `wander()`), and all motion scales with
+ * its strength. Each bough bends with it and eases back without bouncing, each twig follows on
+ * its bough, and each leaf hangs from its stem: carried downwind, turning like a vane, fluttering
+ * only in stronger gusts. Gusts and eddies travel across the garden, so the boughs never
  * move as one. `tryDetachLeaf()` hands a leaf, with its true pose and momentum, to `FallingLeaves`.
  *
  * Three draw calls: wood ribbons and leaves (`surfaceGroup`, surface scene) and dappled shade on
@@ -468,6 +472,8 @@ export class OverhangingBranches {
   private readonly gusts: Gust[] = [];
   private nextGustIn = 1.5;
   private time = 0;
+  /** Clock of the turbulence: runs faster the harder it blows. */
+  private eddyTime = 0;
   private lastDt = 1 / 60;
 
   private readonly leafTexture: THREE.DataArrayTexture;
@@ -492,6 +498,8 @@ export class OverhangingBranches {
 
   private bounds: PondBounds;
   private windStrength = 0.16;
+  /** The same as foliage answers to it: light airs stir leaves a little more than in proportion. */
+  private breeze = 0.21;
   private windDirX = 0.7;
   private windDirZ = 0.7;
   private sunOffsetX = 0;
@@ -656,6 +664,7 @@ export class OverhangingBranches {
 
   public setWind(strength: number, dirX: number, dirZ: number): void {
     this.windStrength = strength;
+    this.breeze = strength ** CFG.breezeExponent;
     this.windDirX = dirX;
     this.windDirZ = dirZ;
   }
@@ -720,6 +729,7 @@ export class OverhangingBranches {
     this.bounds = bounds;
     this.time = elapsedTime;
     this.lastDt = dt;
+    this.eddyTime += dt * (CFG.eddyRateCalm + CFG.eddyRateWind * this.windStrength);
     this.updateGusts(dt);
     for (const bough of this.boughs) this.swingBough(bough, dt);
     for (const twig of this.twigs) this.swingTwig(twig, dt);
@@ -813,8 +823,6 @@ export class OverhangingBranches {
         swayZ: 0,
         velX: 0,
         velZ: 0,
-        accX: 0,
-        accZ: 0,
         force: 0,
       };
       this.boughs.push(bough);
@@ -870,8 +878,10 @@ export class OverhangingBranches {
           turn: terminal ? between(-0.3, 0.3) : side * between(0.65, 1.45),
           droop: between(0.08, 0.78),
           roll: between(-0.58, 0.58),
-          omega: Math.PI * 2 * between(CFG.leafFlutterFreqMin, CFG.leafFlutterFreqMax),
+          flutterRate: between(0.8, 1.25),
           phase: between(0, 40),
+          vaneX: 0,
+          vaneZ: 0,
           restQuat: new THREE.Quaternion(),
           quat: new THREE.Quaternion(),
           pos: new THREE.Vector3(),
@@ -908,7 +918,7 @@ export class OverhangingBranches {
   /** How far from that edge foliage may reach at rest. */
   private reachAt(edgeX: number): number {
     const frac = this.isPortrait() ? CFG.portraitReachFrac : CFG.landscapeReachFrac;
-    return Math.min(-2 * edgeX * frac, CFG.maxReachWorldAtY) - CFG.swayRoom;
+    return Math.min(-2 * edgeX * frac, CFG.maxReachWorldAtY) - this.swayRoom();
   }
 
   /** The same for one bough: corner sprigs stay within their own, much shorter reach. */
@@ -926,6 +936,10 @@ export class OverhangingBranches {
 
   private isPortrait(): boolean {
     return this.bounds.halfWidth < this.bounds.halfHeight;
+  }
+
+  private swayRoom(): number {
+    return this.isPortrait() ? CFG.portraitSwayRoom : CFG.landscapeSwayRoom;
   }
 
   /** Leaf size for the current view (portrait = 1). */
@@ -1046,6 +1060,9 @@ export class OverhangingBranches {
         a.set(-seenX, this.bounds.cameraY, this.bounds.cameraZ - seenZ).normalize();
         if (b.set(0, 1, 0).applyQuaternion(leaf.restQuat).dot(a) >= MIN_FACING) break;
       }
+      b.set(0, 0, -1).applyQuaternion(leaf.restQuat);
+      leaf.vaneX = b.x;
+      leaf.vaneZ = b.z;
     }
   }
 
@@ -1186,63 +1203,49 @@ export class OverhangingBranches {
     oldest.strength = this.windStrength * CFG.gustStrengthWindGain * (0.55 + 0.45 * Math.random());
   }
 
-  /** Wind at a point: uneven swells and gust fronts, all travelling downwind across the garden. */
+  /** How long ago the air now at a point crossed the middle of the garden (seconds). */
+  private windDelay(x: number, z: number): number {
+    const speed = CFG.gustTravelCalm + CFG.gustTravelWind * this.windStrength;
+    return (x * this.windDirX + z * this.windDirZ) / speed;
+  }
+
+  /** Wind at a point: irregular swells, lulls and gust fronts, all travelling downwind. */
   private windAt(x: number, z: number): number {
-    const along = x * this.windDirX + z * this.windDirZ;
-    const t = this.time - along / CFG.gustTravelSpeed;
-    let wind =
-      this.windStrength *
-      (0.62 + 0.24 * Math.sin(t * 0.83) + 0.17 * Math.sin(t * 1.61 + 1.3) + 0.1 * Math.sin(t * 2.87 + 4.1));
+    const delay = this.windDelay(x, z);
+    const t = this.eddyTime - delay;
+    const swell = 1 + 0.55 * wander(t * 0.55, 0) + 0.3 * wander(t * 1.3, 1);
+    let wind = this.breeze * 0.8 * Math.max(swell, 0.1);
     for (const gust of this.gusts) {
       // The front needs a moment to arrive: measured from the upwind corner of the canopy.
-      const age = t - gust.start - 1;
-      if (age <= 0 || age >= gust.duration) continue;
-      wind += gust.strength * Math.sin((age / gust.duration) * Math.PI) ** 2;
+      const age = (this.time - delay - gust.start - 1) / gust.duration;
+      if (age <= 0 || age >= 1) continue;
+      // Gusts build up quickly and die away slowly.
+      const rise = THREE.MathUtils.smootherstep(age, 0, 0.32);
+      wind += gust.strength * rise * (1 - THREE.MathUtils.smootherstep(age, 0.32, 1));
     }
     return wind;
   }
 
   private swingBough(bough: Bough, dt: number): void {
     const last = (BOUGH_NODES - 1) * 3;
-    const t = this.time;
+    const x = bough.live[last];
+    const z = bough.live[last + 2];
     // Eddies of its own on top of the shared wind: no two boughs move in step.
-    const eddy = 1 + 0.3 * Math.sin(t * 0.71 + bough.phase) + 0.22 * Math.sin(t * 1.37 + bough.phase * 2.3);
-    bough.force = this.windAt(bough.live[last], bough.live[last + 2]) * eddy;
-    const breath = CFG.calmBreezeAmp * bough.length;
-    const push = bough.force * CFG.boughBendGain * bough.length;
-    const goalX =
-      this.windDirX * push + breath * Math.sin(t * bough.omega * 0.37 + bough.phase);
-    const goalZ =
-      this.windDirZ * push + breath * Math.sin(t * bough.omega * 0.29 + bough.phase * 1.7);
-    const k = bough.omega * bough.omega;
-    const damp = 2 * CFG.boughDamping * bough.omega;
-    bough.accX = k * (goalX - bough.swayX) - damp * bough.velX;
-    bough.accZ = k * (goalZ - bough.swayZ) - damp * bough.velZ;
-    bough.velX += bough.accX * dt;
-    bough.velZ += bough.accZ * dt;
-    bough.swayX += bough.velX * dt;
-    bough.swayZ += bough.velZ * dt;
-    limitSway(bough, CFG.boughBendMax * bough.length);
+    bough.force = this.windAt(x, z) * (1 + 0.3 * wander(this.eddyTime * 0.7 + bough.phase, 2));
+    const push = (bough.force - CFG.steadyWindShare * this.breeze) * CFG.boughBendGain;
+    const side = bough.force * 0.45 * CFG.boughBendGain * wander(this.eddyTime * 0.45 + bough.phase, 3);
+    follow(bough, bough.length, this.windDirX * push - this.windDirZ * side,
+      this.windDirZ * push + this.windDirX * side, CFG.boughDamping, CFG.boughBendMax, dt);
   }
 
   private swingTwig(twig: Twig, dt: number): void {
-    const { bough } = twig;
-    const t = this.time;
-    const push = bough.force * CFG.twigBendGain * twig.length;
-    // Whippier side to side than along the wind.
-    const flex = push * 0.45 * Math.sin(t * twig.omega * 0.8 + twig.phase);
-    const breath = CFG.calmBreezeAmp * twig.length * Math.sin(t * twig.omega * 0.31 + twig.phase);
-    const goalX = this.windDirX * push - this.windDirZ * flex + breath;
-    const goalZ = this.windDirZ * push + this.windDirX * flex - breath;
-    const k = twig.omega * twig.omega;
-    const damp = 2 * CFG.twigDamping * twig.omega;
-    // The bough's own acceleration shakes the twig: it lags, then whips after.
-    const carry = twig.s * twig.s * CFG.twigLagGain;
-    twig.velX += (k * (goalX - twig.swayX) - damp * twig.velX - bough.accX * carry) * dt;
-    twig.velZ += (k * (goalZ - twig.swayZ) - damp * twig.velZ - bough.accZ * carry) * dt;
-    twig.swayX += twig.velX * dt;
-    twig.swayZ += twig.velZ * dt;
-    limitSway(twig, CFG.twigBendMax * twig.length);
+    // Lighter than its bough: it answers sooner, and to smaller eddies.
+    const t = this.eddyTime + twig.phase;
+    const force = twig.bough.force * (1 + 0.4 * wander(t * 0.9, 4));
+    const push = (force - CFG.steadyWindShare * this.breeze) * CFG.twigBendGain;
+    const side = force * 0.6 * CFG.twigBendGain * wander(t * 0.7, 5);
+    follow(twig, twig.length, this.windDirX * push - this.windDirZ * side,
+      this.windDirZ * push + this.windDirX * side, CFG.twigDamping, CFG.twigBendMax, dt);
   }
 
   // --------------------------------------------------------------------------------------------
@@ -1252,12 +1255,13 @@ export class OverhangingBranches {
   /** Bends the skeleton by the current sway, then hangs every leaf on it. */
   private pose(): void {
     const { tmpA: a, tmpB: b } = this;
+    const room = this.swayRoom();
     for (const bough of this.boughs) {
       const dip = (0.5 * (bough.swayX ** 2 + bough.swayZ ** 2)) / bough.length;
       for (let i = 0; i < BOUGH_NODES; i++) {
         const s = i / (BOUGH_NODES - 1);
         const bend = s * s;
-        bough.live[i * 3] = bough.rest[i * 3] + easeInward(bough.swayX * bend);
+        bough.live[i * 3] = bough.rest[i * 3] + easeInward(bough.swayX * bend, room);
         bough.live[i * 3 + 1] = bough.rest[i * 3 + 1] - dip * bend;
         bough.live[i * 3 + 2] = bough.rest[i * 3 + 2] + bough.swayZ * bend;
       }
@@ -1281,27 +1285,37 @@ export class OverhangingBranches {
         const z = twig.rest[i * 3 + 2];
         // Offset from rest, bough included, so the reach limit holds for the whole branch.
         const moved = carried + x * cos - z * sin - x + twig.swayX * bend;
-        twig.live[i * 3] = restX + x + easeInward(moved);
+        twig.live[i * 3] = restX + x + easeInward(moved, room);
         twig.live[i * 3 + 1] = a.y + twig.rest[i * 3 + 1];
         twig.live[i * 3 + 2] = a.z + x * sin + z * cos + twig.swayZ * bend;
       }
     }
 
-    const time = this.time;
+    const { windDirX, windDirZ } = this;
+    const steady = CFG.steadyWindShare * this.breeze;
     for (const leaf of this.leaves) {
       const { twig } = leaf;
-      const force = twig.bough.force;
-      const swing = CFG.leafFlutterAmpCalm + CFG.leafFlutterAmpWind * Math.min(force, 1.6);
-      const w = time * leaf.omega + leaf.phase;
+      this.sampleNodes(twig.live, TWIG_NODES, leaf.t, a);
+      // Eddies drift over the canopy, so ripples of movement run through the leaves downwind.
+      const t = this.eddyTime - this.windDelay(a.x, a.z) + leaf.phase * 0.03;
+      const wind = twig.bough.force * Math.max(1 + 0.6 * wander(t * 1.15, 6), 0);
+      const swing = THREE.MathUtils.clamp((wind - steady) * CFG.leafSwingGain, -0.2, CFG.leafSwingMax);
+      // Like a weather vane, the blade turns toward where the wind blows.
+      const across = leaf.vaneZ * windDirX - leaf.vaneX * windDirZ;
+      const turn =
+        (wind - steady) * CFG.leafTurnGain * across +
+        wind * CFG.leafSwayGain * wander(t * 0.9 + leaf.phase, 7);
+      const flutter =
+        CFG.leafFlutterAmp * THREE.MathUtils.smoothstep(wind, CFG.leafFlutterFrom, CFG.leafFlutterFull);
+      // Hangs from its stem: the wind carries the blade along, and gusts make it tremble.
+      leaf.quat.setFromAxisAngle(a.set(-windDirZ, 0, windDirX), swing);
+      this.tmpTurn.setFromAxisAngle(a.set(0, 1, 0), turn - twig.yaw);
       this.tmpEuler.set(
-        swing * Math.sin(w),
-        swing * 0.45 * Math.sin(w * 0.61 + 1.9),
-        swing * 0.8 * Math.sin(w * 0.83 + leaf.phase),
+        flutter * 0.4 * wander(this.time * 4.3 * leaf.flutterRate + leaf.phase, 8),
+        0,
+        wind * CFG.leafSwayGain * 0.45 * wander(t * 1.1 + leaf.phase * 1.7, 9) +
+          flutter * wander(this.time * 6.1 * leaf.flutterRate + leaf.phase * 2.3, 10),
       );
-      // Leaves lean downwind and turn with their twig.
-      a.set(this.windDirZ, 0, -this.windDirX);
-      leaf.quat.setFromAxisAngle(a, Math.min(force * CFG.leafLeanGain, 0.7));
-      this.tmpTurn.setFromAxisAngle(a.set(0, 1, 0), -twig.yaw);
       leaf.quat
         .multiply(this.tmpTurn)
         .multiply(leaf.restQuat)
@@ -1497,8 +1511,52 @@ function growth(leaf: CanopyLeaf): number {
  * Sway toward the pond (+X) eases off as it uses up the room before the reach limit, so even a
  * storm never pushes the canopy over the open water. Sway along the bank stays free.
  */
-function easeInward(sway: number): number {
-  return sway > 0 ? CFG.swayRoom * (1 - Math.exp(-sway / CFG.swayRoom)) : sway;
+function easeInward(sway: number, room: number): number {
+  return sway > 0 ? room * (1 - Math.exp(-sway / room)) : sway;
+}
+
+/** Random values behind `wander()`. */
+const WANDER = ((): Float32Array => {
+  const rng = createRng(9127);
+  return Float32Array.from({ length: 256 }, () => (rng() * 2 - 1) * 1.7);
+})();
+
+/**
+ * Aimless smooth motion around 0 (mostly within ±1): it has no beat and no
+ * sudden turns, unlike a sine. Each `lane` is an independent stream.
+ */
+function wander(x: number, lane: number): number {
+  const i = Math.floor(x);
+  const f = x - i;
+  const at = i + lane * 23;
+  const g = 1 - f;
+  // Uniform cubic B-spline: velocity and acceleration stay continuous.
+  return (
+    (WANDER[at & 255] * g * g * g +
+      WANDER[(at + 1) & 255] * (3 * f * f * f - 6 * f * f + 4) +
+      WANDER[(at + 2) & 255] * (3 * g * g * g - 6 * g * g + 4) +
+      WANDER[(at + 3) & 255] * f * f * f) /
+    6
+  );
+}
+
+/** Bends a limb toward the pose the wind asks for (shares of its length), easing in and out. */
+function follow(
+  part: Bough | Twig,
+  length: number,
+  goalX: number,
+  goalZ: number,
+  damping: number,
+  limit: number,
+  dt: number,
+): void {
+  const k = part.omega * part.omega;
+  const damp = 2 * damping * part.omega;
+  part.velX += (k * (goalX * length - part.swayX) - damp * part.velX) * dt;
+  part.velZ += (k * (goalZ * length - part.swayZ) - damp * part.velZ) * dt;
+  part.swayX += part.velX * dt;
+  part.swayZ += part.velZ * dt;
+  limitSway(part, limit * length);
 }
 
 /** Wood only bends so far: stops the sway (and its outward speed) at the limit. */

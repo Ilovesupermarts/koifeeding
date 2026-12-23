@@ -621,7 +621,8 @@ export const POND_CONFIG = {
       landscapeReachFrac: 0.24,
       maxReachWorldAtY: 2.9,
       /** Part of that reach (world units) kept free at rest: room to sway toward the pond. */
-      swayRoom: 0.12,
+      portraitSwayRoom: 0.12,
+      landscapeSwayRoom: 0.18,
 
       /** Leaves on all boughs together, and their size (× `LEAF_PLANE_SIZE`). */
       leafCountTarget: 214,
@@ -634,34 +635,49 @@ export const POND_CONFIG = {
       /** Extra leaf size on wide screens, which show more of the pond and so every leaf smaller. */
       landscapeLeafScale: 1.48,
 
-      /** Slow breathing sway in still air (share of the bough's length). */
-      calmBreezeAmp: 0.012,
-      /** Boughs: natural frequency (Hz), damping ratio, tip bend per unit of wind and its limit. */
-      boughFreqMin: 0.34,
-      boughFreqMax: 0.52,
-      boughDamping: 0.4,
-      boughBendGain: 0.085,
-      boughBendMax: 0.17,
-      /** Twigs: quicker springs that lag behind their bough's motion. */
-      twigFreqMin: 0.82,
-      twigFreqMax: 1.3,
-      twigDamping: 0.26,
-      twigLagGain: 0.55,
-      twigBendGain: 0.12,
-      twigBendMax: 0.3,
-      /** Leaves: flutter frequency (Hz) and swing (radians), and downwind lean per unit of wind. */
-      leafFlutterFreqMin: 1.6,
-      leafFlutterFreqMax: 2.9,
-      leafFlutterAmpCalm: 0.045,
-      leafFlutterAmpWind: 0.24,
-      leafLeanGain: 0.28,
-      /** Gusts travelling across the garden (seconds; pauses shrink and strength grows with wind). */
+      /**
+       * Everything below moves with the wind felt on the spot (≈ 0 still .. 1.6 storm gust), so
+       * the sway grows with the wind's strength and dies away in still air.
+       *
+       * Boughs and twigs: how quickly they follow the wind (Hz), damping ratio (near 1: they
+       * bend and ease back without ever bouncing), bend per unit of wind and its limit (shares
+       * of their length).
+       */
+      boughFreqMin: 0.36,
+      boughFreqMax: 0.54,
+      boughDamping: 0.92,
+      boughBendGain: 0.16,
+      boughBendMax: 0.2,
+      twigFreqMin: 0.8,
+      twigFreqMax: 1.2,
+      twigDamping: 0.88,
+      twigBendGain: 0.3,
+      twigBendMax: 0.36,
+      /** Wind strength (0..1) to the power of this is the wind the foliage feels. */
+      breezeExponent: 0.85,
+      /** Share of the average wind that is part of the resting pose: only gusts and lulls move it. */
+      steadyWindShare: 0.5,
+      /** Leaves swing downwind on their stems, turn with the wind and sway sideways (radians per unit of wind). */
+      leafSwingGain: 0.36,
+      leafTurnGain: 0.34,
+      leafSwayGain: 0.46,
+      leafSwingMax: 0.38,
+      /** Quick flutter (radians): only where a gust is stronger than `from`, full at `full`. */
+      leafFlutterAmp: 0.24,
+      leafFlutterFrom: 0.45,
+      leafFlutterFull: 1.2,
+      /** Turbulence: how fast it changes in still air, and how much faster per unit of wind. */
+      eddyRateCalm: 0.85,
+      eddyRateWind: 1.5,
+      /** Gusts crossing the garden (seconds; pauses shrink and strength grows with wind). */
       gustIntervalMin: 4.5,
       gustIntervalMax: 11.5,
-      gustDurationMin: 1.8,
-      gustDurationMax: 4.2,
-      gustStrengthWindGain: 0.95,
-      gustTravelSpeed: 1.15,
+      gustDurationMin: 2.6,
+      gustDurationMax: 5.5,
+      gustStrengthWindGain: 0.75,
+      /** Speed of gusts and eddies over the canopy (units/s): in still air, and added per unit of wind. */
+      gustTravelCalm: 0.9,
+      gustTravelWind: 2.4,
 
       /** Share of falling leaves that let go of a branch (the rest blow in or fall from above). */
       branchDetachShare: 0.75,
