@@ -1,7 +1,7 @@
 # CLAUDE.md — Co-Development Guide
 
 This repository is a meditative **Japanese Koi Feeding PWA**, seen standing over the pond's edge (a 20° tilt from straight down), built with **Three.js + TypeScript + Vite (`vite-plugin-pwa`)**.
-It is designed for **mobile-first portrait & landscape play**: calm sunlit crystal jade-teal Japanese garden pond, 6–10 serene Nishikigoi koi, a corner mossy-stone & bamboo *kakehi* fountain with pouring water and splash disturbances, lily pads drifting with wind and current, autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves fluttering down from above and drifting on the water, a natural pond floor (silt, gravel, sunken leaves, mossy stones and swaying water plants) where koi graze and hide, a living pond of frogs, terrapins, shoals of small fish, dragonflies, pond skaters and snails, GPU water ripples with photorealistic sunlight glitter & live floor caustics, and procedural Web Audio.
+It is designed for **mobile-first portrait & landscape play**: calm sunlit crystal jade-teal Japanese garden pond, 6–10 serene Nishikigoi koi, a corner mossy-stone & bamboo *kakehi* fountain with pouring water and splash disturbances, lily pads drifting with wind and current, autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves fluttering down from above and drifting on the water, a natural pond floor (silt, gravel, sunken leaves, mossy stones and swaying water plants) where koi graze and hide, a living pond of frogs, terrapins, shoals of small fish, dragonflies, pond skaters and snails, GPU water ripples with photorealistic sunlight glitter & live floor caustics, and a Web Audio soundscape by time of day.
 
 ---
 
@@ -92,7 +92,8 @@ src/
 │   ├── BubbleSystem.ts          # Pooled translucent surface gulp, splash, rain & fountain micro-bubbles (InstancedMesh)
 │   └── DebrisPuffSystem.ts      # Pooled silt clouds & algae flecks stirred up by grazing koi (InstancedMesh, underwater pass)
 ├── audio/
-│   └── PondAudio.ts             # Zero-asset procedural Web Audio (ambient water hush, fountain trickle, rain patter, garden wind, distant thunder, pellet plips, koi gulps, frog calls & plops, bell crickets at night)
+│   ├── PondAudio.ts             # Web Audio soundscape: synthesized (ambient water hush, rain patter, garden wind, distant thunder, pellet plips, koi gulps, frog calls & plops, bell crickets at night) plus three recordings by time of day (bamboo fountain, temple bell, birds)
+│   └── samples/                 # The three recordings (MP3) & README with sources, licences and how they were made
 ├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (top-left location/weather badge, fade-away hint, stacked waveform sound toggle & settings buttons, live/custom timing & weather & count popover)
 ├── ui/PondStatusBar.ts          # Time & battery drawn on the water while the installed app hides the system bars; fades the pond's edge into Chrome's black camera strip, and asks Chrome for that strip again after switching apps
 └── styles/main.css              # Mobile-first safe-area CSS, touch-action locks, warm smoked-glass HUD & location badge
@@ -220,6 +221,8 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 - Reuse shared geometries and `InstancedMesh` for stones, pellets, and bubbles—avoid per-frame allocations in `update()` loops.
 - Dispose every `BufferGeometry`, `Material`, `Texture`, and `WebGLRenderTarget` inside each subsystem's `dispose()` method (HMR relies on clean teardown).
 - Any new audio cue must stay inside `PondAudio.ts` and never load blocking network assets so offline PWA support stays intact.
+- Recordings are allowed (User decision, 2026-12-23): MP3 in `src/audio/samples` with a line in its README, imported in `PondAudio.ts`, fetched after the first tap (`fetchRecordings()`), precached by the service worker (`mp3` in `vite.config.ts`). The pond must sound complete without them.
+- **Every sound belongs to its time of day** (User rule): give it hours in `POND_CONFIG.sound` as `AtmosphereState.solarHour` (6 = sunrise, 18 = sunset where the user is), never clock hours, and read the *target* atmosphere, not the blended one, which sweeps through other hours on a time change. When its time or weather ends it fades out. Occasional sounds never play over each other (`updateGarden()`).
 
 ---
 

@@ -1,9 +1,17 @@
 import { POND_CONFIG } from '../config/pondConfig';
 import { croakEvery } from '../fauna/faunaWorld';
+import fountainUrl from './samples/bamboo-fountain.mp3';
+import birdsUrl from './samples/garden-birds.mp3';
+import bellUrl from './samples/temple-bell.mp3';
 
 /**
- * Pure procedural Web Audio API soundscape for the Japanese koi pond.
- * Requires zero external MP3/WAV assets so the PWA works 100% offline.
+ * Web Audio soundscape for the Japanese koi pond: mostly synthesized, plus three small recordings.
+ *
+ * Recorded (`samples/`, `POND_CONFIG.sound`), fetched after the first tap and kept offline by the
+ * service worker; nothing waits for them, and without them the pond simply sounds as synthesized:
+ * - The bamboo fountain, day and night (takes over from the synthesized trickle)
+ * - A distant temple bell around sunrise and sunset
+ * - Small birds on dry days
  *
  * Synthesizes:
  * - Whisper-soft filtered ambient garden water hush
@@ -14,6 +22,40 @@ import { croakEvery } from '../fauna/faunaWorld';
 const THUNDER_NOISE_SECONDS = 12;
 const THUNDER_ENVELOPE_POINTS = 512;
 const GULP_NOISE_VARIANTS = 4;
+/** Seconds before a recording that could not be fetched is asked for again (at the next tap). */
+const RECORDING_RETRY_SECONDS = 30;
+
+const RECORDINGS = { fountain: fountainUrl, bell: bellUrl, birds: birdsUrl } as const;
+type RecordingName = keyof typeof RECORDINGS;
+
+/** One playing piece of a recording. */
+interface PlayingPiece {
+  readonly source: AudioBufferSourceNode;
+  readonly gain: GainNode;
+  /** Audio clock time at which it is over. */
+  ends: number;
+}
+
+const between = ([from, to]: readonly [number, number]): number =>
+  from + Math.random() * (to - from);
+
+/** True while the temple bell rings (`margin`: solar hours of grace on both sides). */
+function bellHour(solarHour: number, margin = 0): boolean {
+  return POND_CONFIG.sound.bell.hours.some(
+    ([from, to]) => solarHour >= from - margin && solarHour < to + margin,
+  );
+}
+
+/** How much the birds sing at a solar hour (0..1). */
+function birdChorus(solarHour: number): number {
+  const { chorus } = POND_CONFIG.sound.birds;
+  for (let i = 1; i < chorus.length; i++) {
+    const [h0, v0] = chorus[i - 1];
+    const [h1, v1] = chorus[i];
+    if (solarHour >= h0 && solarHour < h1) return v0 + ((solarHour - h0) / (h1 - h0)) * (v1 - v0);
+  }
+  return 0;
+}
 
 export class PondAudio {
   private ctx: AudioContext | null = null;
@@ -37,6 +79,22 @@ export class PondAudio {
   /** A few pre-built decaying noise bursts for koi gulps (picked at random). */
   private gulpNoise: AudioBuffer[] = [];
   private readonly thunderEnvelope = new Float32Array(THUNDER_ENVELOPE_POINTS);
+  private readonly recordings: Partial<Record<RecordingName, AudioBuffer>> = {};
+  private readonly fetching = new Set<RecordingName>();
+  private recordingsRetryAt = 0;
+  /** The synthesized trickle, until the recorded fountain takes over. */
+  private trickleOut: GainNode | null = null;
+  private trickleSources: AudioScheduledSourceNode[] = [];
+  private fountainGain: GainNode | null = null;
+  private night = 0;
+  private fountainNight = 0;
+  private bell: PlayingPiece | null = null;
+  private bellBus: GainNode | null = null;
+  private birds: PlayingPiece | null = null;
+  private birdsOffset = 0;
+  /** Audio clock times of the next bell stroke and the next birds (negative: not their time). */
+  private bellAt = -1;
+  private birdsAt = -1;
 
   public get isMuted(): boolean {
     return this.muted;
@@ -66,6 +124,7 @@ export class PondAudio {
     if (!this.ambientStarted && !this.muted) {
       this.startAmbientWater();
     }
+    if (this.ambientStarted) this.fetchRecordings();
     this.scheduleNoisePrebuild();
   }
 
@@ -94,6 +153,13 @@ export class PondAudio {
     }
     if (!muted && this.ctx && !this.ambientStarted) {
       this.startAmbientWater();
+    }
+    if (muted) {
+      // No bell or birds the very moment the sound comes back.
+      this.bellAt = -1;
+      this.birdsAt = -1;
+    } else if (this.ambientStarted) {
+      this.fetchRecordings();
     }
   }
 
@@ -137,6 +203,11 @@ export class PondAudio {
 
   /** How much the night invites the bell crickets to sing: dark, dry and still. Call every frame. */
   public setNight(night: number, rain: number, wind: number): void {
+    this.night = night;
+    if (this.ctx && this.fountainGain && Math.abs(night - this.fountainNight) > 0.01) {
+      this.fountainNight = night;
+      this.fountainGain.gain.setTargetAtTime(this.fountainLevel(), this.ctx.currentTime, 1.5);
+    }
     const level =
       Math.max(0, (night - 0.45) / 0.55) *
       Math.max(0, 1 - rain * 6) *
@@ -149,6 +220,189 @@ export class PondAudio {
       this.ctx.currentTime,
       1.5,
     );
+  }
+
+  /**
+   * The sounds with a time of their own: the temple bell around sunrise and sunset, birds on dry
+   * days, never both at once. When their time is over they fade away. Call every frame.
+   */
+  public updateGarden(solarHour: number, rain: number, wind: number): void {
+    if (!this.ctx || !this.ambientStarted || this.ctx.state !== 'running') return;
+    const cfg = POND_CONFIG.sound;
+    const now = this.ctx.currentTime;
+    if (this.bell && now >= this.bell.ends) this.bell = null;
+    if (this.birds && now >= this.birds.ends) this.birds = null;
+
+    // As the minutes pass the last stroke may ring out; only a jump in time cuts it short.
+    if (this.bell && !bellHour(solarHour, 0.1)) this.fadeAway(this.bell, now);
+    if (!bellHour(solarHour)) this.bellAt = -1;
+    else if (this.bellAt < 0 && !this.muted) this.bellAt = now + between(cfg.bell.firstAfter);
+
+    const chorus = rain < cfg.birds.rainMax && wind < cfg.birds.windMax ? birdChorus(solarHour) : 0;
+    if (chorus <= 0) {
+      this.birdsAt = -1;
+      if (this.birds) this.fadeAway(this.birds, now);
+    } else if (this.birdsAt < 0 && !this.muted) this.birdsAt = now + between(cfg.birds.firstAfter);
+
+    if (this.bell || this.birds) return;
+    if (this.bellAt >= 0 && now >= this.bellAt && this.recordings.bell) {
+      this.bell = this.ringBell(this.recordings.bell, now);
+      this.bellAt = now + between(cfg.bell.every);
+      if (this.birdsAt >= 0) {
+        this.birdsAt = Math.max(this.birdsAt, this.bell.ends + cfg.pauseAfterBell);
+      }
+    } else if (this.birdsAt >= 0 && now >= this.birdsAt && this.recordings.birds) {
+      this.birds = this.singBirds(this.recordings.birds, now, chorus);
+      const pause = cfg.birds.pauseQuiet + (cfg.birds.pauseBusy - cfg.birds.pauseQuiet) * chorus;
+      this.birdsAt = this.birds.ends + pause * (0.7 + Math.random() * 0.6);
+    }
+  }
+
+  /** One stroke of the temple bell, with its echo off the hills. */
+  private ringBell(buffer: AudioBuffer, now: number): PlayingPiece {
+    const ctx = this.ctx as AudioContext;
+    const cfg = POND_CONFIG.sound.bell;
+    if (!this.bellBus) {
+      this.bellBus = ctx.createGain();
+      const delay = ctx.createDelay(1);
+      delay.delayTime.value = cfg.echo.delay;
+      const tone = ctx.createBiquadFilter();
+      tone.type = 'lowpass';
+      tone.frequency.value = cfg.echo.tone;
+      tone.Q.value = 0.5;
+      const feedback = ctx.createGain();
+      feedback.gain.value = cfg.echo.feedback;
+      const wet = ctx.createGain();
+      wet.gain.value = cfg.echo.wet;
+      this.connectWithPan(this.bellBus, ctx.createGain(), cfg.pan);
+      this.bellBus.connect(delay);
+      delay.connect(tone);
+      tone.connect(feedback);
+      feedback.connect(delay);
+      this.connectWithPan(tone, wet, -cfg.pan);
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const gain = ctx.createGain();
+    gain.gain.value = cfg.level;
+    source.connect(gain);
+    gain.connect(this.bellBus);
+    source.start(now);
+    return { source, gain, ends: now + buffer.duration };
+  }
+
+  /** A piece of the bird recording, somewhere in the trees around the pond. */
+  private singBirds(buffer: AudioBuffer, now: number, chorus: number): PlayingPiece {
+    const ctx = this.ctx as AudioContext;
+    const cfg = POND_CONFIG.sound.birds;
+    const length = Math.min(between(cfg.piece), buffer.duration);
+    const room = buffer.duration - length;
+    // Never nearly the same piece twice in a row.
+    let offset = Math.random() * room;
+    if (Math.abs(offset - this.birdsOffset) < length * 0.6) offset = (offset + room / 2) % room;
+    this.birdsOffset = offset;
+    const level = cfg.level * (0.6 + 0.4 * chorus) * (0.75 + Math.random() * 0.25);
+    const fade = Math.min(cfg.fade, length / 2);
+
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0, now);
+    gain.gain.linearRampToValueAtTime(level, now + fade);
+    gain.gain.setValueAtTime(level, now + length - fade);
+    gain.gain.linearRampToValueAtTime(0, now + length);
+    this.connectWithPan(source, gain, (Math.random() * 2 - 1) * cfg.panMax);
+    source.start(now, offset, length);
+    return { source, gain, ends: now + length };
+  }
+
+  /** Lets a playing piece fade out from wherever it is (once). */
+  private fadeAway(piece: PlayingPiece, now: number): void {
+    const fade = POND_CONFIG.sound.leaveFade;
+    if (piece.ends <= now + fade) return;
+    piece.ends = now + fade;
+    const { gain } = piece.gain;
+    const level = gain.value;
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(level, now);
+    gain.linearRampToValueAtTime(0, now + fade);
+    piece.source.stop(now + fade + 0.05);
+  }
+
+  /** Fetches the recordings that are still missing, without anything waiting for them. */
+  private fetchRecordings(): void {
+    const { ctx } = this;
+    if (!ctx || performance.now() < this.recordingsRetryAt) return;
+    for (const name of Object.keys(RECORDINGS) as RecordingName[]) {
+      if (this.recordings[name] || this.fetching.has(name)) continue;
+      this.fetching.add(name);
+      void fetch(RECORDINGS[name])
+        .then((response) => {
+          if (!response.ok) throw new Error(`${response.status}`);
+          return response.arrayBuffer();
+        })
+        .then((data) => ctx.decodeAudioData(data))
+        .then((buffer) => {
+          if (this.ctx !== ctx) return;
+          this.recordings[name] = buffer;
+          if (name === 'fountain') this.startFountain(buffer);
+        })
+        .catch(() => {
+          this.recordingsRetryAt = performance.now() + RECORDING_RETRY_SECONDS * 1000;
+        })
+        .finally(() => this.fetching.delete(name));
+    }
+  }
+
+  private fountainLevel(): number {
+    const { level, nightShare } = POND_CONFIG.sound.fountain;
+    return level * (1 + (nightShare - 1) * this.night);
+  }
+
+  /** The recorded bamboo fountain takes over from the synthesized trickle, on its spot. */
+  private startFountain(recording: AudioBuffer): void {
+    if (!this.ctx || this.fountainGain) return;
+    const { ctx } = this;
+    const now = ctx.currentTime;
+    const { fadeIn } = POND_CONFIG.sound.fountain;
+
+    const source = ctx.createBufferSource();
+    source.buffer = this.seamlessLoop(recording);
+    source.loop = true;
+    this.fountainNight = this.night;
+    this.fountainGain = ctx.createGain();
+    this.fountainGain.gain.setValueAtTime(0, now);
+    this.fountainGain.gain.setTargetAtTime(this.fountainLevel(), now, fadeIn / 3);
+    this.connectWithPan(source, this.fountainGain, 0.56);
+    source.start(now, Math.random() * source.buffer.duration);
+
+    this.trickleOut?.gain.setTargetAtTime(0, now, fadeIn / 3);
+    for (const trickle of this.trickleSources) trickle.stop(now + fadeIn * 3);
+    this.trickleSources = [];
+    this.trickleOut = null;
+  }
+
+  /**
+   * A copy of a steady recording that loops without a seam: its end is laid over its start with
+   * equal power (two stretches of water are unrelated noise), and the MP3's padding is cut off.
+   */
+  private seamlessLoop(recording: AudioBuffer): AudioBuffer {
+    const ctx = this.ctx as AudioContext;
+    const { sampleRate, numberOfChannels } = recording;
+    const trim = Math.floor(sampleRate * 0.06);
+    const fade = Math.floor(sampleRate * 2);
+    const length = recording.length - trim * 2 - fade;
+    const loop = ctx.createBuffer(numberOfChannels, length, sampleRate);
+    for (let c = 0; c < numberOfChannels; c++) {
+      const from = recording.getChannelData(c).subarray(trim, recording.length - trim);
+      const to = loop.getChannelData(c);
+      to.set(from.subarray(0, length));
+      for (let i = 0; i < fade; i++) {
+        const angle = (i / fade) * Math.PI * 0.5;
+        to[i] = from[i] * Math.sin(angle) + from[length + i] * Math.cos(angle);
+      }
+    }
+    return loop;
   }
 
   /** Cancels any queued delayed thunder rumbles when switching away from a thunderstorm. */
@@ -565,9 +819,14 @@ export class PondAudio {
     const sparkleGain = this.ctx.createGain();
     sparkleGain.gain.value = 0.018;
 
-    this.connectWithPan(trickleBand, trickleGain, 0.56);
-    this.connectWithPan(trickleHigh, sparkleGain, 0.56);
+    this.trickleOut = this.ctx.createGain();
+    trickleBand.connect(trickleGain);
+    trickleGain.connect(this.trickleOut);
+    trickleHigh.connect(sparkleGain);
+    sparkleGain.connect(this.trickleOut);
+    this.connectWithPan(this.trickleOut, this.ctx.createGain(), 0.56);
     trickleSrc.start(0, 1.3);
+    this.trickleSources = [trickleSrc, lfo, lfoAmp];
 
     // Rain-on-pond procedural bed (warm mid-band rain patter + crisp droplet surface shimmer).
     const rainSrc = this.ctx.createBufferSource();

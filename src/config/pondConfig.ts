@@ -1249,6 +1249,57 @@ export const POND_CONFIG = {
     cricketVolume: 0.0065,
   },
 
+  /**
+   * Recorded garden sounds (`PondAudio`, files in `src/audio/samples`). Hours are solar hours
+   * (`AtmosphereState.solarHour`: 6 = sunrise, 12 = midday, 18 = sunset, wherever the user is), so
+   * what is heard always fits the light on the pond.
+   */
+  sound: {
+    /** The bamboo spout pours day and night, so it is always heard; softer once it is dark. */
+    fountain: { level: 0.25, nightShare: 0.6, fadeIn: 2.5 },
+    /** A temple bell far off: single strokes around sunrise and around sunset, silent otherwise. */
+    bell: {
+      hours: [
+        [4.7, 7.0],
+        [16.6, 19.1],
+      ],
+      level: 0.11,
+      /** Seconds from the start of its time to the first stroke, and between two strokes. */
+      firstAfter: [8, 20],
+      every: [150, 300],
+      pan: -0.35,
+      /** Its echo off the hills: delay (s), share kept by each repeat, loudness, top (Hz). */
+      echo: { delay: 0.52, feedback: 0.5, wet: 0.4, tone: 520 },
+    },
+    /** Small birds from first light until shortly before sunset, never in rain or a strong wind. */
+    birds: {
+      /** How much they sing over the day: [solar hour, 0..1]. */
+      chorus: [
+        [5.4, 0],
+        [6.1, 1],
+        [8.5, 1],
+        [12, 0.35],
+        [15, 0.4],
+        [16.4, 0.6],
+        [17.4, 0],
+      ],
+      level: 0.29,
+      rainMax: 0.06,
+      windMax: 0.62,
+      firstAfter: [2, 6],
+      /** Seconds one piece of the recording lasts, and the pause after it at chorus 1 and 0. */
+      piece: [6, 10],
+      pauseBusy: 7,
+      pauseQuiet: 50,
+      fade: 1.5,
+      panMax: 0.6,
+    },
+    /** Seconds between the end of a bell stroke and the next birds. */
+    pauseAfterBell: 4,
+    /** Seconds a sound takes to fade when its time is suddenly over (time or weather changed). */
+    leaveFade: 1.5,
+  },
+
   /** Corner Japanese bamboo fountain (kakehi) water stream, splash disturbance & koi reaction settings. */
   fountain: {
     /** Mean interval (seconds) between primary stream-plunge ripple pulses. */

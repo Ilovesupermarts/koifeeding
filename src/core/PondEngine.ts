@@ -1024,6 +1024,8 @@ export class PondEngine {
       this.lastTimestamp = now;
       this.lastRafTime = now;
       this.resetFrameStats(now);
+      // Read the clock at once: hours may have passed, and light and sounds must fit the new time.
+      this.lastLiveClockCheck = -Infinity;
     }
   };
 
@@ -1311,6 +1313,10 @@ export class PondEngine {
 
     // Bell crickets sing in the garden on dry, still autumn nights.
     this.audio.setNight(atm.nightFactor, atm.rainStrength, atm.windStrength);
+    // The temple bell around sunrise and sunset, birds on dry days. They follow the time and weather
+    // that hold now, not the glide of the light toward them, which can sweep through other hours.
+    const { solarHour, rainStrength, windStrength } = this.targetAtmosphere;
+    this.audio.updateGarden(solarHour, rainStrength, windStrength);
 
     // Keep rain & breeze Web Audio layers smoothly synchronized with the visual transition.
     if (
