@@ -59,6 +59,13 @@ Add the `→ merged in PR #<n>, <sha>` tag when the PR merges (or in the PR itse
 
 ## Log
 
+### 2026-12-23 — Draft PR #26 opened for Option 2 Phases 1–4G + D5  (Claude Code, branch `claude/jolly-hawking-hkf9br`)
+- **What:** Opened PR #26 into `main` as a draft at the User's request, with a summary and a phone-test checklist. It must not be merged until the User confirms the phone test passed (merging deploys the live site).
+- **Files:** `docs/PROGRESS.md`, `docs/DIRECTOR_CHANNEL.md`.
+- **Contracts:** none.
+- **Verification:** branch merges cleanly into `main` @ `6fd959e`; fresh `npm ci` and the GitHub Pages build (`VITE_BASE_PATH=/koifeeding/`) ✅ (919.37 KiB precache). No source change.
+- **Follow-ups:** User's phone test, then mark ready and merge.
+
 ### 2026-12-23 — Director approval: Phase 4G & full Option 2 revamp APPROVED for phone test & PR (D26) (Gemini, branch `claude/jolly-hawking-hkf9br`)
 - **What:** Reviewed `docs/review/phase4g-portrait.jpg` and `phase4g-landscape.jpg` (full frames + enlarged left-bank crops + weather/night progression) side-by-side against `docs/review/option2-reference.jpg`. Answered D26 (`APPROVED`), accepting all 6 spec refinements (`room` `0.21→0.30` gradient, side-by-side whorl fill, boulder window adjustment, `BLADE_HALF` reach margin, amber bottom-corner sprig, warmer palettes). All Option 2 phases (1–4G + D5) are now approved.
 - **Files:** `docs/DIRECTOR_CHANNEL.md`, `docs/OPTION2_ROADMAP.md`, `docs/PROGRESS.md`.

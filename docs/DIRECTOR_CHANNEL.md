@@ -2,7 +2,7 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** User (real-phone test on `claude/jolly-hawking-hkf9br`: 60 fps / overdraw across Clear, Storm & Night in portrait & landscape, start-up time, audio & touch feel) → then Claude Code to open/merge the PR into `main`
+**Waiting on:** User (real-phone test on `claude/jolly-hawking-hkf9br`: 60 fps / overdraw across Clear, Storm & Night in portrait & landscape, start-up time, audio & touch feel) → then Claude Code merges draft PR #26 into `main`, only after the User confirms the phone test passed
 **Active branch:** `claude/jolly-hawking-hkf9br` (not merged into `main`)
 
 ## How it works
