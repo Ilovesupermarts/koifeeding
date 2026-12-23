@@ -13,7 +13,7 @@ import type {
   PondBounds,
   ShelterSpot,
 } from '../types/pond';
-import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
+import { pondHalfWidthAtZ, pondNormFromXZ, pondXZFromNorm } from '../utils/pondFrustum';
 import {
   createKoiGeometry,
   KOI_MOUTH_CENTER,
@@ -34,6 +34,9 @@ const DEPTH_TIER_RANGES: readonly [number, number][] = [
   [-1.25, -0.78], // Mid-water tier
   [-0.68, -0.34], // Shallow sunlit tier
 ];
+
+/** Balanced depth tiers across the school: shallow sunlit (2), mid cruisers (1), deep lurkers (0). */
+const startTier = (id: number): number => 2 - (id % 3);
 
 interface KoiAgent {
   readonly id: number;
@@ -244,6 +247,116 @@ export class KoiSystem {
       this.agents[i].active = visible;
       this.agents[i].mesh.visible = visible;
     }
+  }
+
+  /**
+   * The pond changed its size or shape (phone turned, bars shown or hidden): every koi keeps its
+   * place on the screen, or turning the phone would leave the pond empty until they swam back.
+   * Call after `PondHabitat.resize()`.
+   */
+  public resize(from: PondBounds, to: PondBounds, fountain: Readonly<FountainDisturbance>): void {
+    for (const koi of this.agents) {
+      const middle = koi.baseSpine[4];
+      const { u, v } = pondNormFromXZ(from, middle.x, middle.z);
+      const place = pondXZFromNorm(to, u, v);
+      this.moveBody(koi, place.x - middle.x, place.z - middle.z);
+      if (this.touchesStone(koi, 0, 0, fountain)) this.moveClearOfStones(koi, to, fountain);
+    }
+  }
+
+  /** The stones lie elsewhere after a resize: to the nearest place in view where the whole body fits. */
+  private moveClearOfStones(koi: KoiAgent, bounds: PondBounds, fountain: Readonly<FountainDisturbance>): void {
+    const middle = koi.baseSpine[4];
+    const step = POND_CONFIG.koi.openWater.cell;
+    const directions = 16;
+    for (let ring = 1; ring <= 30; ring++) {
+      for (let d = 0; d < directions; d++) {
+        const angle = (d / directions) * Math.PI * 2;
+        const dx = Math.cos(angle) * ring * step;
+        const dz = Math.sin(angle) * ring * step;
+        const { u, v } = pondNormFromXZ(bounds, middle.x + dx, middle.z + dz);
+        if (Math.abs(u) > 0.9 || Math.abs(v) > 0.9 || this.touchesStone(koi, dx, dz, fountain)) continue;
+        this.moveBody(koi, dx, dz);
+        return;
+      }
+    }
+  }
+
+  /** Shifts a koi with everything that remembers where its body was, so nothing swings after it. */
+  private moveBody(koi: KoiAgent, dx: number, dz: number): void {
+    for (let i = 0; i < SPINE_NODES; i++) {
+      koi.baseSpine[i].x += dx;
+      koi.baseSpine[i].z += dz;
+      koi.renderSpine[i].x += dx;
+      koi.renderSpine[i].z += dz;
+      koi.shown[i * 3] += dx;
+      koi.shown[i * 3 + 2] += dz;
+      koi.aimed[i * 3] += dx;
+      koi.aimed[i * 3 + 2] += dz;
+    }
+  }
+
+  /** Whether any part of the body, moved by `dx, dz`, would lie in a boulder or the fountain's stones. */
+  private touchesStone(koi: KoiAgent, dx: number, dz: number, fountain: Readonly<FountainDisturbance>): boolean {
+    if (!this.habitat) return false;
+    for (const p of koi.baseSpine) {
+      const x = p.x + dx;
+      const z = p.z + dz;
+      if (this.habitat.shorelineGap(x, p.y, z) < 0) return true;
+      if (Math.hypot(x - fountain.stoneCenterX, z - fountain.stoneCenterZ) < fountain.stoneRadius) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Safety net: a koi whose place or motion is no longer a number would be invisible for good, so
+   * it is put back into the pond. Nothing should ever cause this; if it warns, look for the cause.
+   */
+  private reviveIfLost(koi: KoiAgent, bounds: PondBounds): void {
+    const { baseSpine } = koi;
+    let sum =
+      koi.heading + koi.angularVelocity + koi.speed + koi.climb + koi.driftX + koi.driftZ + koi.hold + koi.hurry +
+      koi.neckStrain + koi.swimPhase + koi.finRowPhase + koi.swimEffort + koi.finFold + koi.targetDepth +
+      koi.headPitch + koi.headDip + koi.mouthOpen;
+    for (let i = 0; i < SPINE_NODES; i++) {
+      const drawn = koi.renderSpine[i];
+      sum += baseSpine[i].x + baseSpine[i].y + baseSpine[i].z + drawn.x + drawn.y + drawn.z + koi.lift[i];
+    }
+    if (Number.isFinite(sum)) return;
+    console.warn(`Koi ${koi.id} lost its place (${koi.state}): put back.`);
+    this.leaveHabitatSpot(koi);
+    koi.state = 'cruise';
+    koi.targetPelletId = null;
+    koi.eatPellet = null;
+    koi.heading = this.layOutBody(koi.id, koi.segLength, bounds, baseSpine);
+    for (let i = 0; i < SPINE_NODES; i++) koi.renderSpine[i].copy(baseSpine[i]);
+    koi.shown.fill(NaN);
+    koi.shownVel.fill(0);
+    koi.lift.fill(0);
+    koi.angularVelocity = koi.climb = koi.driftX = koi.driftZ = koi.hold = koi.hurry = koi.neckStrain = 0;
+    koi.swimPhase = koi.finRowPhase = koi.finFold = koi.headPitch = koi.headDip = koi.mouthOpen = 0;
+    koi.speed = koi.baseCruiseSpeed;
+    koi.swimEffort = 0.5;
+    koi.targetDepth = baseSpine[0].y;
+  }
+
+  /** Lays a koi's body out at its starting place, slightly curved; returns its heading. */
+  private layOutBody(id: number, segLength: number, bounds: PondBounds, spine: readonly THREE.Vector3[]): number {
+    const [tierMin, tierMax] = DEPTH_TIER_RANGES[startTier(id)];
+    const y = THREE.MathUtils.lerp(tierMin, tierMax, ((id * 29) % 100) / 100);
+    const angle = (id / POND_CONFIG.koi.maxCount) * Math.PI * 2 + 0.45;
+    const radiusFrac = 0.22 + ((id * 53) % 100) / 100 * 0.48;
+    const place = pondXZFromNorm(bounds, Math.cos(angle) * radiusFrac, Math.sin(angle) * radiusFrac);
+    const heading = angle + Math.PI * 0.55;
+    const curveSign = id % 2 === 0 ? 1 : -1;
+    let bend = heading;
+    for (const joint of spine) {
+      joint.set(place.x, y, place.z);
+      bend += curveSign * 0.055;
+      place.x -= Math.sin(bend) * segLength;
+      place.z -= Math.cos(bend) * segLength;
+    }
+    return heading;
   }
 
   /**
@@ -802,7 +915,7 @@ export class KoiSystem {
         const dist = Math.hypot(dx, dz);
         const dy = shoulder.y - other.y;
         const reach = other.w + POND_CONFIG.koi.companionRoom;
-        if (dist < 1e-3 || dist > reach || Math.abs(dy) > 0.6) continue;
+        if (!(dist > 1e-3 && dist < reach && Math.abs(dy) < 0.6)) continue;
         const near = (1 - dist / reach) * (1 - Math.abs(dy) / 0.6);
         sepX += (dx / dist) * near * 1.4;
         sepZ += (dz / dist) * near * 1.4;
@@ -1190,6 +1303,8 @@ export class KoiSystem {
 
       this.applySwimmingUndulation(koi, dt);
       this.applyBodyInertia(koi, dt);
+      // Before anything else reads this koi: lily pads, fish and terrapins would be lost with it.
+      this.reviveIfLost(koi, bounds);
 
       // Dynamic back-to-front depth renderOrder so shallower koi ALWAYS layer cleanly over deeper koi!
       const avgY = (koi.renderSpine[1].y + koi.renderSpine[4].y + koi.renderSpine[7].y) / 3;
@@ -1734,33 +1849,11 @@ export class KoiSystem {
     const scale = 0.80 + ((id * 37) % 100) / 100 * 0.34;
     const segLength = (KOI_UNIT_LENGTH * scale) / (SPINE_NODES - 1);
 
-    // Assign balanced depth tiers across the school: shallow sunlit (2), mid cruisers (1), deep lurkers (0).
-    const depthTier = id % 3 === 0 ? 2 : id % 3 === 1 ? 1 : 0;
-    const [tierMin, tierMax] = DEPTH_TIER_RANGES[depthTier];
-    const startY = THREE.MathUtils.lerp(tierMin, tierMax, ((id * 29) % 100) / 100);
-
-    const angle = (id / POND_CONFIG.koi.maxCount) * Math.PI * 2 + 0.45;
-    const radiusFrac = 0.22 + ((id * 53) % 100) / 100 * 0.48;
-    const { x: startX, z: startZ } = pondXZFromNorm(
-      bounds,
-      Math.cos(angle) * radiusFrac,
-      Math.sin(angle) * radiusFrac,
-    );
-    const heading = angle + Math.PI * 0.55;
-
-    const baseSpine: THREE.Vector3[] = [];
-    const renderSpine: THREE.Vector3[] = [];
-    const curveSign = id % 2 === 0 ? 1 : -1;
-    let curX = startX;
-    let curZ = startZ;
-    let curHeading = heading;
-    for (let i = 0; i < SPINE_NODES; i++) {
-      baseSpine.push(new THREE.Vector3(curX, startY, curZ));
-      renderSpine.push(new THREE.Vector3(curX, startY, curZ));
-      curHeading += curveSign * 0.055;
-      curX -= Math.sin(curHeading) * segLength;
-      curZ -= Math.cos(curHeading) * segLength;
-    }
+    const depthTier = startTier(id);
+    const baseSpine = Array.from({ length: SPINE_NODES }, () => new THREE.Vector3());
+    const heading = this.layOutBody(id, segLength, bounds, baseSpine);
+    const renderSpine = baseSpine.map((joint) => joint.clone());
+    const startY = baseSpine[0].y;
 
     const texture = generateKoiTexture(variety, id + 1.37);
     const metallic =

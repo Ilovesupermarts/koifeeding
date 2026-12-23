@@ -37,6 +37,18 @@ export function pondXZFromNorm(
   return out;
 }
 
+/** The inverse of `pondXZFromNorm()`: where world `x, z` on `y = 0` lies on the screen's trapezoid. */
+export function pondNormFromXZ(
+  bounds: PondBounds,
+  x: number,
+  z: number,
+  out: { u: number; v: number } = { u: 0, v: 0 },
+): { u: number; v: number } {
+  out.u = x / pondHalfWidthAtZ(bounds, z);
+  out.v = z < 0 ? -z / bounds.topZ : z / bounds.bottomZ;
+  return out;
+}
+
 /** World Z where the camera's centre ray crosses the horizontal plane at height `y`. */
 export function pondFrustumCenterZAtY(bounds: PondBounds, y: number): number {
   return bounds.cameraZ * (y / Math.max(bounds.cameraY, 1e-4));
