@@ -847,6 +847,7 @@ export class PondEngine {
 
     this.pointerRecentSpeedPx = 0;
     this.pointerRecentSpeedWorld = 0;
+    this.fauna.onHand(hit.x, hit.z);
   };
 
   private readonly onPointerMove = (e: PointerEvent): void => {
@@ -873,6 +874,10 @@ export class PondEngine {
     this.pointerLastWorldX = hit.x;
     this.pointerLastWorldZ = hit.z;
     this.pointerLastMoveTime = now;
+
+    if (this.pointerRecentSpeedWorld > POND_CONFIG.fauna.terrapins.fright.handSpeed) {
+      this.fauna.onHand(hit.x, hit.z);
+    }
 
     const cfg = POND_CONFIG.pellets;
     if (!this.isSlowDragging) {
@@ -1443,6 +1448,7 @@ export class PondEngine {
         durationScale: splash.durationScale,
       });
       if (wave > 0) this.pellets.addSurfaceWave(wx, wz, wave, this.waveSpeed);
+      this.fauna.onLeafDown(wx, wz);
     },
     onSilt: (wx, wy, wz, strength) => this.debrisPuffs.spawn('silt', wx, wy, wz, strength),
   };

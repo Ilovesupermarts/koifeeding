@@ -1115,8 +1115,34 @@ export const POND_CONFIG = {
       baskMaxWind: 0.7,
       swimSpeed: 0.3,
       walkSpeed: 0.11,
-      /** Slides off its stone when something splashes this close. */
-      startleReach: 0.7,
+      /** On its stone it looks about, stretches out in the sun or naps with its head drawn in (seconds). */
+      lookTime: [7, 16],
+      stretchTime: [12, 32],
+      napTime: [14, 42],
+      /** How far in the head is during a nap: snout and eyes at the shell's rim .. out of sight. */
+      napDrawn: [0.55, 0.95],
+      /** Taking fright (`ShellReflex`): the head snaps into the shell. */
+      fright: {
+        /** A splash, a dive or your finger beside it frightens it this far off, a falling leaf or a gulp less. */
+        reach: 1.35,
+        smallReach: 0.95,
+        /** A finger sweeping over the water faster than this frightens it too (units/s); a slow one does not. */
+        handSpeed: 3,
+        /** Seconds the head stays in after a light and after a bad fright; then it peeks out this long. */
+        hideTime: [1.2, 8],
+        peekTime: [0.9, 2.8],
+        /** Out again, and in for a nap: share of the way per second (scared: a tenth of a second). */
+        outSpeed: 0.3,
+        napSpeed: 0.2,
+        /** Frights (0..1 each) that add up to this send it into the water, after a frozen moment. */
+        nerve: [0.9, 1.9],
+        freezeTime: 0.55,
+        /** Seconds in which most of its unease wears off. */
+        forgetTime: 18,
+        /** A koi startles it by dashing past its head this fast (units/s); then it is used to them (seconds). */
+        koiDash: 1.1,
+        usedToKoi: [7, 18],
+      },
       splash: { size: 1.0, strength: 0.09, durationScale: 0.9 },
       /** Seconds until a wet shell has dried in the sun. */
       dryTime: 45,

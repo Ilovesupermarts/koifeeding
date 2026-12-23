@@ -16,6 +16,7 @@ import type { FaunaLight } from './faunaShading';
 import type { FaunaWorld, PadHost, PondFaunaEvents } from './faunaWorld';
 
 const CFG = POND_CONFIG.fauna;
+const FRIGHT = CFG.terrapins.fright;
 
 /**
  * The pond's animals besides the koi. They share one picture of their surroundings (`FaunaWorld`),
@@ -55,7 +56,14 @@ export class PondFauna {
       bounds,
       habitat,
       foliage,
-      events,
+      events: {
+        ...events,
+        // Something heavy drops into the water: the terrapins near by draw in their heads.
+        onPlop: (x, z, intensity) => {
+          events.onPlop(x, z, intensity);
+          this.terrapins.jolt(x, z, Math.min(0.75 * intensity, 0.8), FRIGHT.reach, true);
+        },
+      },
       fountain: null,
       koi: koiSpheres,
       koiSpeed: new Float32Array(Math.ceil(koiSpheres.length / 2)),
@@ -121,9 +129,19 @@ export class PondFauna {
   public startle(x: number, z: number, reach: number): void {
     this.shoals.startle(x, 0, z, reach);
     this.frogs.startle(x, z, reach);
-    this.terrapins.startle(x, z, reach);
+    this.terrapins.jolt(x, z, Math.min(1, 0.25 + reach * 0.85), FRIGHT.reach, true);
     this.dragonflies.startle(x, z, reach);
     this.striders.startle(x, z, reach);
+  }
+
+  /** Your hand comes down to the water or sweeps across it: only the terrapins look up that much. */
+  public onHand(x: number, z: number): void {
+    this.terrapins.jolt(x, z, 1, FRIGHT.reach, true);
+  }
+
+  /** A leaf touches down. */
+  public onLeafDown(x: number, z: number): void {
+    this.terrapins.jolt(x, z, 0.35, FRIGHT.smallReach, false);
   }
 
   /** Terrapins in the water (0 radius: none), for the koi to steer round. */
@@ -139,6 +157,7 @@ export class PondFauna {
   /** A koi takes a pellet at the surface. */
   public onKoiGulp(x: number, z: number): void {
     this.shoals.onFed(this.world, x, z);
+    this.terrapins.jolt(x, z, 0.45, FRIGHT.smallReach, false);
   }
 
   /** After koi, foliage and habitat have moved. */

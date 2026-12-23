@@ -150,8 +150,15 @@ export function createTerrapinModel(): CreatureModel {
 
 /** How a terrapin holds itself. All values glide. */
 export interface TerrapinPose {
-  /** Neck: 0 drawn into the shell, 1 stretched out. */
+  /** Neck at ease: 0 short, 1 stretched out. */
   neck: number;
+  /**
+   * Head and neck drawn straight back into the shell, whatever the neck was doing: 0 not at all,
+   * about 0.6 only snout and eyes at the rim, 1 gone from sight.
+   */
+  drawn: number;
+  /** Legs folded away under the shell's rim, the forelegs in front of the snout (0..1). */
+  fold: number;
   /** Turn and lift of the head (radians, + left and up). */
   headYaw: number;
   headPitch: number;
@@ -171,32 +178,46 @@ const HIPS = [
   [-0.225, -0.012, -0.315],
 ] as const;
 
+/** Legs folded away: direction of arm and paddle (degrees from straight ahead), front and hind. */
+const FOLDED = [
+  [24, -42],
+  [52, 178],
+] as const;
+
 /** Sets the bones of a terrapin whose shell frame (scaled to its length) is `frame`. */
 export function poseTerrapin(bones: readonly THREE.Matrix4[], frame: THREE.Matrix4, pose: Readonly<TerrapinPose>): void {
+  const { lerp, degToRad } = THREE.MathUtils;
   bones[SHELL].copy(frame);
-  ORIGIN.set(0, 0.035, THREE.MathUtils.lerp(0.21, 0.42, pose.neck));
-  const bend = (bone: number, share: number, length: number): void => {
-    const yaw = pose.headYaw * share;
-    placeBone(bones[bone], frame, ORIGIN, Math.sin(yaw), Math.tan(pose.headPitch * share), Math.cos(yaw), length);
+  // The neck comes out from below the rim and curves up; drawn in, all of it lies inside the shell.
+  const out = 1 - pose.drawn;
+  ORIGIN.set(0, lerp(-0.012, -0.045, out), lerp(0.005, lerp(0.21, 0.42, pose.neck), out));
+  const bend = (bone: number, share: number, rise: number, length: number): void => {
+    const yaw = pose.headYaw * share * out;
+    placeBone(bones[bone], frame, ORIGIN, Math.sin(yaw), Math.tan((pose.headPitch * share + rise) * out), Math.cos(yaw), length);
   };
   // The neck curves before the head does.
-  bend(NECK, 0.35, NECK_PART);
-  bend(NAPE, 0.75, NECK_PART);
-  bend(HEAD, 1, 0);
+  bend(NECK, 0.35, 0.24, NECK_PART);
+  bend(NAPE, 0.75, 0.16, NECK_PART);
+  bend(HEAD, 1, 0, 0);
   LEGS.forEach((bone, i) => {
     const [x, y, z] = HIPS[i];
     const side = Math.sign(x);
     const hind = i > 1;
-    const inward = 1 - 0.32 * pose.tuck;
+    const inward = 1 - 0.32 * Math.max(pose.tuck, pose.fold);
     ORIGIN.set(x * inward, y, z * inward);
-    const a = THREE.MathUtils.degToRad(pose.swing[i]);
+    const [arm, paddle] = FOLDED[hind ? 1 : 0];
+    const swing = degToRad(pose.swing[i]);
+    const a = lerp(swing, degToRad(arm), pose.fold);
     // The paddle trails the arm: bent forward in front, back behind.
-    const b = a + (hind ? 0.42 : -0.5) * (1 - pose.tuck * 0.3);
-    placeBone(bones[bone], frame, ORIGIN, side * Math.sin(a), pose.lift[i], Math.cos(a), UPPER);
-    placeBone(bones[bone + 1], frame, ORIGIN, side * Math.sin(b), pose.lift[i] * 0.6 - 0.05, Math.cos(b), 0);
+    const b = lerp(swing + (hind ? 0.42 : -0.5) * (1 - pose.tuck * 0.3), degToRad(paddle), pose.fold);
+    const lift = pose.lift[i] * (1 - 0.8 * pose.fold);
+    placeBone(bones[bone], frame, ORIGIN, side * Math.sin(a), lift, Math.cos(a), UPPER);
+    placeBone(bones[bone + 1], frame, ORIGIN, side * Math.sin(b), lift * 0.6 - 0.05, Math.cos(b), 0);
   });
   ORIGIN.set(0, -0.005, -0.46);
-  placeBone(bones[TAIL], frame, ORIGIN, Math.sin(pose.tail), -0.12, -Math.cos(pose.tail), 0);
+  // The tail is laid sideways under the rim.
+  const tail = lerp(pose.tail, 1.25, pose.fold);
+  placeBone(bones[TAIL], frame, ORIGIN, Math.sin(tail), -0.12, -Math.cos(tail), 0);
 }
 
 /** Left half: the shell seen from above. Right half: striped neck and head, scaly legs, eyes. */
