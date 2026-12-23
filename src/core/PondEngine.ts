@@ -349,7 +349,12 @@ export class PondEngine {
     this.noiseTexture = createSeamlessNoiseTexture();
 
     // Subsystems (the fountain first: the floor habitat keeps its stones clear of it).
-    this.fountain = new JapaneseFountain(this.bounds, this.targetAtmosphere, this.noiseTexture);
+    this.fountain = new JapaneseFountain(
+      this.bounds,
+      this.targetAtmosphere,
+      this.noiseTexture,
+      this.underwaterTarget.texture,
+    );
     this.habitat = new PondHabitat(this.bounds, this.fountain.getState());
     this.pondBed = new PondBed(
       this.habitat,
@@ -955,6 +960,7 @@ export class PondEngine {
     this.ripples.resize(this.renderer, this.waterSpanX, this.waterSpanZ);
     this.waterSurface.resize(this.waterSpanX, this.waterSpanZ);
     this.waterSurface.setUnderwaterTexture(this.underwaterTarget.texture);
+    this.fountain.setUnderwaterTexture(this.underwaterTarget.texture);
     this.fountain.resize(this.bounds);
     this.habitat.resize(this.bounds, this.fountain.getState());
     this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight, this.waterSpanX, this.waterSpanZ);

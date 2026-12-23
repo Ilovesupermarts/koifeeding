@@ -844,8 +844,8 @@ export const POND_CONFIG = {
      * water shows (1 = all of it), and how many times per second its streaks run the length of
      * the stream (2.1 = true falling speed).
      */
-    streamRadius: 0.064,
-    streamThinning: 0.6,
+    streamRadius: 0.092,
+    streamThinning: 0.45,
     streamRunsPerSecond: 2.1,
     /** Density of the foam where the jet strikes. */
     foamStrength: 1.25,
@@ -854,7 +854,7 @@ export const POND_CONFIG = {
     /** Splash source size & amplitude for the primary pouring stream impact (net-zero chirped rings). */
     splashSizeMin: 0.5,
     splashSizeMax: 0.8,
-    splashStrengthMin: 0.03,
+    splashStrengthMin: 0.034,
     splashStrengthMax: 0.062,
     /** How far from the jet's centre the pulses strike: scattered, their rings never add up to bold bands. */
     pulseScatter: 0.17,
@@ -891,14 +891,19 @@ export const POND_CONFIG = {
     insetPortrait: [0.5, 1.36] as readonly [number, number],
     insetLandscape: [1.95, 1.62] as readonly [number, number],
     /**
-     * Water thrown up where the jet strikes: drops and tongues of white water in the air at once,
-     * and the speeds they leave the surface with (units/s; 3.1 rises about 0.49).
+     * Water thrown up where the jet strikes: sheets round the jet at once, then drops, scraps of
+     * torn water and wisps of mist in the air, and the speeds they are thrown up with (units/s;
+     * 3.1 rises about 0.49).
      */
-    dropletCount: 90,
-    tongueCount: 34,
+    gushCount: 11,
+    gushUpMin: 1.5,
+    gushUpMax: 2.9,
+    dropletCount: 130,
+    tongueCount: 22,
+    mistCount: 12,
     splashUpMin: 0.8,
     splashUpMax: 3.1,
-    tongueUpMax: 2.4,
+    tongueUpMax: 2.2,
     /** Ripple from a falling spray droplet: a tiny, short single ring. */
     dropletSplashSize: 0.44,
     dropletSplashStrength: 0.012,
