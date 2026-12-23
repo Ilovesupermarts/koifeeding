@@ -17,6 +17,8 @@ import {
   LEAF_UNDERSIDE_GLSL,
   type CanopyLightUniforms,
 } from './leafTexture';
+import { FLOATING_SHADOW, type LeafShadows } from './LeafShadows';
+import { WET_LEAF_GLSL, type WetLeafUniforms } from './leafWetness';
 import type { BranchLeafDetachment } from './OverhangingBranches';
 
 export type LeafKind = 'ginkgo' | 'momiji';
@@ -62,8 +64,6 @@ interface FallingLeaf {
   readonly mesh: THREE.Mesh;
   readonly material: THREE.MeshStandardMaterial;
   readonly uniforms: LeafUniforms;
-  readonly shadow: THREE.Mesh;
-  readonly shadowMaterial: THREE.MeshBasicMaterial;
   readonly flight: LeafFlight;
   active: boolean;
   kind: LeafKind;
@@ -97,6 +97,8 @@ interface LeafUniforms {
   /** How much of the canopy's light (backlight, underglow, shade) is still on the leaf, and its shade. */
   uCanopyShare: { value: number };
   uCanopyShade: { value: number };
+  /** The leaf's layer in the drop map. */
+  uWetLayer: { value: number };
 }
 
 const BLUR_TAPS = 24;
@@ -123,10 +125,12 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform float uBlur;
   uniform float uCanopyShare;
   uniform float uCanopyShade;
+  uniform float uWetLayer;
   varying vec3 vCanopyRim;
   ${NIGHT_LIGHTING_GLSL}
   ${CANOPY_LIGHT_GLSL}
   ${LEAF_UNDERSIDE_GLSL}
+  ${WET_LEAF_GLSL}
 
   // Leaf-space point (x across, z along the stem) seen at a horizontal offset from the leaf's
   // centre: invert the projected axes, then correct once for the curled-up rim.
@@ -192,7 +196,7 @@ const NORMAL_FRAGMENT = /* glsl */ `
   vec3 nonPerturbedNormal = normal;
 `;
 
-/** A leaf fresh off its branch keeps the canopy's light, fading as it drops out of it. */
+/** A leaf fresh off its branch keeps the canopy's light, fading as it drops out of it; then rain. */
 const CANOPY_LIGHT_FRAGMENT = /* glsl */ `
   if (uCanopyShare > 0.0) {
     vec3 canopyN = normalize(leafNormal * uFace);
@@ -200,6 +204,11 @@ const CANOPY_LIGHT_FRAGMENT = /* glsl */ `
       * canopyBacklight(diffuseColor.rgb, leafQ / uLeafSize, canopyN, uCanopyShade);
     outgoingLight += diffuseColor.rgb * vCanopyRim;
     outgoingLight *= mix(1.0, uCanopyShade, uCanopyShare);
+  }
+  if (uWetness > 0.0) {
+    vec2 wetUv = vec2(leafQ.x, -leafQ.y) / uLeafSize + 0.5;
+    outgoingLight = wetLeaf(outgoingLight, wetUv, uWetLayer, uWorldX, uWorldZ,
+      uBlur / uLeafSize, mix(1.0, uCanopyShade, uCanopyShare));
   }
   #include <opaque_fragment>
 `;
@@ -211,12 +220,11 @@ const CANOPY_LIGHT_FRAGMENT = /* glsl */ `
  * focus, and touch the water sharp, where `FallingLeafHost.onLeafLanded` takes them over.
  *
  * Each airborne leaf is drawn on a horizontal quad large enough for its blur disc; the fragment
- * shader projects the tilted, curled leaf onto it. `surfaceGroup` belongs in the surface scene,
- * `shadowGroup` (pond-bed shadows) in the underwater scene.
+ * shader projects the tilted, curled leaf onto it. `surfaceGroup` belongs in the surface scene;
+ * the shadows on the pond floor go into the foliage's `LeafShadows`.
  */
 export class FallingLeaves {
   public readonly surfaceGroup = new THREE.Group();
-  public readonly shadowGroup = new THREE.Group();
 
   private readonly slots: FallingLeaf[] = [];
   private readonly quadGeometry: THREE.PlaneGeometry;
@@ -246,9 +254,11 @@ export class FallingLeaves {
   constructor(
     private readonly host: FallingLeafHost,
     private readonly textures: Readonly<Record<LeafKind, readonly THREE.Texture[]>>,
-    shadowGeometry: THREE.BufferGeometry,
-    shadowMaterial: THREE.MeshBasicMaterial,
+    private readonly shadows: LeafShadows,
     private readonly canopyLight: CanopyLightUniforms,
+    private readonly wet: WetLeafUniforms,
+    /** First drop-map layer of each kind of leaf. */
+    private readonly wetLayers: Readonly<Record<LeafKind, number>>,
   ) {
     this.quadGeometry = new THREE.PlaneGeometry(2, 2);
     this.quadGeometry.rotateX(-Math.PI / 2);
@@ -267,6 +277,7 @@ export class FallingLeaves {
         uBlur: { value: 0 },
         uCanopyShare: { value: 0 },
         uCanopyShade: { value: 1 },
+        uWetLayer: { value: 0 },
       };
       const material = this.createMaterial(uniforms);
       // Drawn fully transparent in the first frame, so the shader compiles at startup and the
@@ -276,19 +287,11 @@ export class FallingLeaves {
       mesh.scale.setScalar(0.01);
       mesh.frustumCulled = false;
 
-      const leafShadowMaterial = shadowMaterial.clone();
-      const shadow = new THREE.Mesh(shadowGeometry, leafShadowMaterial);
-      shadow.renderOrder = 2;
-      shadow.visible = false;
-
       this.surfaceGroup.add(mesh);
-      this.shadowGroup.add(shadow);
       this.slots.push({
         mesh,
         material,
         uniforms,
-        shadow,
-        shadowMaterial: leafShadowMaterial,
         flight: new LeafFlight(),
         active: false,
         kind: 'ginkgo',
@@ -340,6 +343,7 @@ export class FallingLeaves {
         continue;
       }
       this.syncLeaf(leaf, elapsedTime);
+      this.addShadow(leaf);
     }
     this.warmedUp = true;
   }
@@ -375,10 +379,7 @@ export class FallingLeaves {
 
   public dispose(): void {
     this.quadGeometry.dispose();
-    for (const leaf of this.slots) {
-      leaf.material.dispose();
-      leaf.shadowMaterial.dispose();
-    }
+    for (const leaf of this.slots) leaf.material.dispose();
   }
 
   private scheduleFall(elapsedTime: number): void {
@@ -410,7 +411,7 @@ export class FallingLeaves {
 
   private spawn(elapsedTime: number): void {
     const cfg = POND_CONFIG.foliage.falling;
-    // Hold back while older leaves are still sinking to make room.
+    // Hold back while older leaves are still going under to make room.
     if (this.host.floatingLeafCount >= cfg.maxFloating + cfg.maxAirborne) return;
     const leaf = this.slots.find((l) => !l.active);
     if (!leaf) return;
@@ -434,7 +435,7 @@ export class FallingLeaves {
       leaf.kind === 'ginkgo' ? 0.78 + Math.random() * 0.34 : 0.85 + Math.random() * 0.38;
     leaf.curl = LEAF_CURL * (1 + Math.random() * 2.2);
     leaf.curlPhase = Math.random() * Math.PI * 2;
-    leaf.material.map = this.textures[leaf.kind][leaf.variant];
+    this.dress(leaf);
 
     // Aim for a patch of open water. On wide screens the branches already strew the left side.
     const radius = 0.24 * leaf.scale;
@@ -492,7 +493,12 @@ export class FallingLeaves {
     leaf.flight.launch(x, y, z, targetX, targetZ);
     leaf.active = true;
     leaf.mesh.visible = true;
-    leaf.shadow.visible = true;
+  }
+
+  /** Puts on the painting (and its water beads) of the leaf's kind and variant. */
+  private dress(leaf: FallingLeaf): void {
+    leaf.material.map = this.textures[leaf.kind][leaf.variant];
+    leaf.uniforms.uWetLayer.value = this.wetLayers[leaf.kind] + leaf.variant;
   }
 
   /** Carries on from a branch leaf's exact pose, momentum, blur and light, in the same frame. */
@@ -507,7 +513,7 @@ export class FallingLeaves {
     leaf.scale = shed.scale;
     leaf.curl = LEAF_CURL * (1 + Math.random() * 0.8);
     leaf.curlPhase = Math.random() * Math.PI * 2;
-    leaf.material.map = this.textures[leaf.kind][leaf.variant];
+    this.dress(leaf);
     leaf.shade = shed.shade;
     leaf.shedY = shed.position.y;
     leaf.blurCarry =
@@ -534,7 +540,6 @@ export class FallingLeaves {
     leaf.flight.launch(p.x, p.y, p.z, target.x, target.z, shed.velocity, shed.quaternion);
     leaf.active = true;
     leaf.mesh.visible = true;
-    leaf.shadow.visible = true;
     this.syncLeaf(leaf, elapsedTime);
   }
 
@@ -548,7 +553,6 @@ export class FallingLeaves {
   private land(leaf: FallingLeaf): void {
     leaf.active = false;
     leaf.mesh.visible = false;
-    leaf.shadow.visible = false;
     const { flight } = leaf;
     const out = this.landing;
     out.kind = leaf.kind;
@@ -561,11 +565,11 @@ export class FallingLeaves {
     this.host.onLeafLanded(out);
   }
 
-  /** Projects the leaf's pose toward the camera and sizes its quad, blur, fade and shadow. */
+  /** Projects the leaf's pose toward the camera and sizes its quad, blur and fade. */
   private syncLeaf(leaf: FallingLeaf, elapsedTime: number): void {
     const cfg = POND_CONFIG.foliage.falling;
     const { cameraY, cameraZ } = this.host.bounds;
-    const { flight, uniforms, mesh, shadow } = leaf;
+    const { flight, uniforms, mesh } = leaf;
     const p = flight.position;
 
     const ax = this.tmpX.set(1, 0, 0).applyQuaternion(flight.quaternion);
@@ -639,18 +643,22 @@ export class FallingLeaves {
       cfg.nearFadeStart,
       cfg.nearFadeEnd,
     );
+  }
 
-    // Shadow on the pond floor: far, wide and faint while high, joining the floating leaf's.
-    const bedDepth = this.host.bounds.bedDepth;
+  /** Shadow on the pond floor: far, wide and faint while high, joining the floating leaf's. */
+  private addShadow(leaf: FallingLeaf): void {
+    const { position: p, quaternion } = leaf.flight;
+    const { bedDepth } = this.host.bounds;
+    const stem = this.tmpZ.set(0, 0, 1).applyQuaternion(quaternion);
     const reach = (bedDepth + p.y) * 0.36;
-    shadow.position.set(
+    this.shadows.add(
       p.x + this.host.sunOffsetX * reach,
       -bedDepth + 0.1,
       p.z + this.host.sunOffsetZ * reach,
+      Math.atan2(stem.x, stem.z),
+      leaf.scale * (1.05 + 0.3 * p.y),
+      FLOATING_SHADOW * Math.pow(Math.max(0, 1 - p.y / 4), 2),
     );
-    shadow.rotation.y = Math.atan2(az.x, az.z);
-    shadow.scale.setScalar(leaf.scale * (1.05 + 0.3 * p.y));
-    leaf.shadowMaterial.opacity = 0.32 * Math.pow(Math.max(0, 1 - p.y / 4), 2);
   }
 
   private createMaterial(uniforms: LeafUniforms): THREE.MeshStandardMaterial {
@@ -662,7 +670,7 @@ export class FallingLeaves {
       metalness: 0.02,
     });
     material.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, uniforms, this.canopyLight);
+      Object.assign(shader.uniforms, uniforms, this.canopyLight, this.wet);
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', `#include <common>\n${VERTEX_PARS}`)
         .replace(

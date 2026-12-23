@@ -19,6 +19,11 @@ export interface WeatherEffectCallbacks {
     isHeavy: boolean,
     durationScale: number,
   ) => void;
+  /**
+   * Asked first for every drop: the height it strikes at if a lily pad or leaf catches it (no
+   * `onRainImpact` then, the crown appears on the leaf), `null` over open water.
+   */
+  catchRain: (worldX: number, worldZ: number, energy: number) => number | null;
   /** Fired when a thunderstorm lightning flash schedules a delayed distant thunder roll. */
   onThunder?: (intensity: number, delaySeconds: number) => void;
 }
@@ -40,6 +45,7 @@ interface Raindrop {
 interface SplashCrown {
   active: boolean;
   x: number;
+  y: number;
   z: number;
   age: number;
   maxAge: number;
@@ -390,6 +396,7 @@ export class WeatherEffects {
       this.crowns.push({
         active: false,
         x: 0,
+        y: 0,
         z: 0,
         age: 0,
         maxAge: 0.2,
@@ -576,9 +583,14 @@ export class WeatherEffects {
             cfg.rainSplashStrengthMax,
             rs * 0.70 + d.energy * 0.30,
           );
+          const caughtAt = callbacks.catchRain(d.x, d.z, d.energy);
+          if (caughtAt !== null) {
+            this.spawnCrown(d.x, caughtAt, d.z, rs, d.energy * 0.6);
+            continue;
+          }
           const isHeavy = rs > 0.55 && d.energy > 0.72 && Math.random() < heavyFxChance;
 
-          this.spawnCrown(d.x, d.z, rs, d.energy);
+          this.spawnCrown(d.x, 0.015, d.z, rs, d.energy);
           callbacks.onRainImpact(d.x, d.z, splashSize, splashStrength, isHeavy, splashDurationScale);
         }
         continue;
@@ -616,7 +628,7 @@ export class WeatherEffects {
       const progress = c.age / c.maxAge;
       const radius = c.maxRadius * (0.45 + 0.55 * progress);
 
-      this.dummy.position.set(c.x, 0.015, c.z);
+      this.dummy.position.set(c.x, c.y, c.z);
       this.dummy.rotation.set(0, c.rotation, 0);
       this.dummy.scale.set(radius * 2, 1, radius * 2);
       this.dummy.updateMatrix();
@@ -692,12 +704,13 @@ export class WeatherEffects {
     slot.energy = energy;
   }
 
-  private spawnCrown(x: number, z: number, rainStrength: number, energy: number): void {
+  private spawnCrown(x: number, y: number, z: number, rainStrength: number, energy: number): void {
     const c = this.crowns[this.nextCrownSlot];
     this.nextCrownSlot = (this.nextCrownSlot + 1) % this.crowns.length;
 
     c.active = true;
     c.x = x;
+    c.y = y;
     c.z = z;
     c.age = 0;
     const cfg = POND_CONFIG.weather;

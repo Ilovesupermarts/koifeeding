@@ -4,11 +4,13 @@ import { glslFloat as f } from '../utils/nightLightingGlsl';
 import { UNDERWATER_SHADING_GLSL, type UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import { createRng } from './rockGeometry';
 import { PLANT_KIND, type PlantBed, type PondHabitat } from './PondHabitat';
+import type { UnderwaterCurrent } from './UnderwaterCurrent';
 
 const NL = POND_CONFIG.nightLighting;
 /** Two body spheres per koi (front and middle of the body) push leaves aside. */
 export const PLANT_KOI_SPHERES = POND_CONFIG.koi.maxCount * 2;
 const NIBBLE_SLOTS = 4;
+const SURGE = POND_CONFIG.habitat.undercurrent;
 
 /** Part tags stored in `aBlade.z`. */
 const PART = { ribbon: 0, rosetteLeaf: 1, stem: 2, whorl: 3 } as const;
@@ -24,6 +26,7 @@ const PLANT_VERTEX = /* glsl */ `
   uniform vec2 uCurrentDir;
   uniform float uSwayAmp;
   uniform float uPushGain;
+  uniform vec4 uSurge; // undercurrent: direction, way its front has come, strength
   uniform vec4 uKoiSpheres[KOI_SPHERES];
   uniform vec4 uNibbles[NIBBLE_SLOTS];
 
@@ -45,6 +48,13 @@ const PLANT_VERTEX = /* glsl */ `
     vec2 cross = vec2(-uCurrentDir.y, uCurrentDir.x);
     vec2 disp = (uCurrentDir * (0.45 + 0.55 * sin(ph)) + cross * sin(ph * 1.63 + 1.3) * 0.55) * uSwayAmp * bend;
     disp += cross * sin(uTime * 2.3 + aBlade.w * 17.0) * 0.008 * bend;
+
+    // A surge of the undercurrent lays the plant over as its front passes (same build-up as
+    // \`UnderwaterCurrent.strengthAt()\`) and sets it trembling.
+    float surge = uSurge.w * smoothstep(0.0, ${f(SURGE.riseLength)}, uSurge.z - dot(aRoot.xz, uSurge.xy));
+    vec2 surgeCross = vec2(-uSurge.y, uSurge.x);
+    float lean = 0.85 + 0.15 * sin(uTime * 2.9 + aBlade.w * 6.2831 - dot(aRoot.xz, uSurge.xy) * 1.7);
+    disp += (uSurge.xy * lean * ${f(SURGE.plantLean)} + surgeCross * sin(uTime * 5.3 + aBlade.w * 23.0) * 0.03) * surge * bend;
 
     // Koi swimming through the bed push the leaves aside.
     for (int i = 0; i < KOI_SPHERES; i++) {
@@ -214,7 +224,8 @@ class PlantGeometryBuilder {
  * Submerged water plants growing from the pond floor (`PondHabitat.plantBeds`): tall eelgrass
  * ribbons leaning over in the current, low arrowhead rosettes and bushy hornwort stems with
  * feathery needle whorls. One static world-space mesh; the vertex shader sways the leaves in a
- * slow current, parts them around koi swimming through and tugs those a koi nibbles at.
+ * slow current, lays them over when the undercurrent surges (`UnderwaterCurrent`), parts them
+ * around koi swimming through and tugs those a koi nibbles at.
  */
 export class WaterPlants {
   public readonly mesh: THREE.Mesh;
@@ -224,7 +235,11 @@ export class WaterPlants {
   private builtVersion = -1;
   private windStrength = 0;
 
-  constructor(private readonly habitat: PondHabitat, shared: UnderwaterShadingUniforms) {
+  constructor(
+    private readonly habitat: PondHabitat,
+    shared: UnderwaterShadingUniforms,
+    current: UnderwaterCurrent,
+  ) {
     for (let i = 0; i < PLANT_KOI_SPHERES; i++) this.koiSpheres.push(new THREE.Vector4(0, 0, 0, 0));
     for (let i = 0; i < NIBBLE_SLOTS; i++) this.nibbles.push(new THREE.Vector4(0, -10, 0, 0));
     const cfg = POND_CONFIG.habitat;
@@ -233,7 +248,8 @@ export class WaterPlants {
       fragmentShader: PLANT_FRAGMENT,
       uniforms: {
         ...shared,
-        uCurrentDir: { value: new THREE.Vector2(0.55, 0.83).normalize() },
+        ...current.uniforms,
+        uCurrentDir: { value: new THREE.Vector2(...SURGE.direction).normalize() },
         uSwayAmp: { value: cfg.swayAmplitude },
         uPushGain: { value: cfg.koiPushGain },
         uKoiSpheres: { value: this.koiSpheres },

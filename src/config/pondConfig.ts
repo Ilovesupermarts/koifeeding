@@ -532,6 +532,35 @@ export const POND_CONFIG = {
     /** Slow underwater current sway: amplitude (world units at the tip) and the extra in wind. */
     swayAmplitude: 0.1,
     swayWind: 0.08,
+    /**
+     * Undercurrent: now and then a surge of water runs along the floor. Its front crosses the pond,
+     * lays the plants over and sweeps the sunken leaves out of view.
+     */
+    undercurrent: {
+      /** Mean direction (world x, z; the way the plants lean) and random turn of a surge (radians). */
+      direction: [0.55, 0.83] as readonly [number, number],
+      turnMax: 0.4,
+      /** Seconds before the first surge, and between the end of one and the start of the next. */
+      firstDelay: 26,
+      pauseMin: 34,
+      pauseMax: 62,
+      /** A surge waits for this many resting leaves, and comes at once when there are this many. */
+      minLeaves: 3,
+      crowdedLeaves: 11,
+      /** Speed of the advancing front and of the water behind it at its strongest (units/s). */
+      frontSpeed: 1.7,
+      flowSpeed: 1.35,
+      /** Distance over which the current builds up behind the front (world units). */
+      riseLength: 2.2,
+      /** Seconds the current runs at full strength once the front has crossed, then dies down. */
+      holdTime: 6,
+      fallTime: 4.5,
+      /** The floor holds the water back by this share, less and less over this height: the shear. */
+      floorSlowing: 0.55,
+      boundaryHeight: 0.3,
+      /** How far the surge lays the plants over (world units at the tip). */
+      plantLean: 0.34,
+    },
     /** How far koi bodies push leaves aside (world units) and the body radius (× koi scale). */
     koiPushGain: 0.9,
     koiPushRadius: 0.32,
@@ -815,22 +844,133 @@ export const POND_CONFIG = {
       settleTime: 0.45,
       /** Share per second of an overlap worked off when a leaf lands on a pad or another leaf. */
       landingSlideRate: 1.4,
-      /** Landing ring: a dry leaf weighs almost nothing, one faint short ring. */
-      splashSize: 0.46,
-      splashStrength: 0.016,
-      splashDurationScale: 0.5,
+      /**
+       * Landing ripple. The lower edge touches first (one small ring); then the blade flops flat
+       * and pushes the water out all round its outline: `flopPoints` small sources at `flopReach`
+       * of its radius, whose rings join into one soft ring that starts where the leaf ends. A
+       * single source under the middle dies away before it clears the leaf.
+       */
+      contactSplash: { size: 0.5, strength: 0.034, durationScale: 0.5 },
+      flopSplash: { size: 0.62, strength: 0.028, durationScale: 0.6 },
+      flopPoints: 5,
+      flopReach: 0.72,
+      /** Share of the landing pose left when the blade slaps down. */
+      flopAt: 0.42,
+      /** Analytical wave that rocks floating pellets nearby. */
+      landingSurfaceWave: 0.07,
+      /** Rocking of a floating leaf after a landing or a raindrop: kick (rad/s), rate (Hz), decay (1/s). */
+      rockKick: 0.75,
+      rockHz: 1.35,
+      rockDecay: 2.1,
+      /** Kick a raindrop gives a floating leaf (rad/s). */
+      rainKick: 0.42,
 
       /**
-       * Beyond this many floating leaves the longest-floating one gets waterlogged and sinks
-       * (new falls pause at `maxFloating + maxAirborne`).
+       * Beyond this many floating leaves the longest-floating one gets waterlogged, whatever its
+       * size (new falls pause at `maxFloating + maxAirborne`).
        */
       maxFloating: 18,
-      maxSinking: 4,
-      /** Seconds for a waterlogged leaf to slip under, its sinking speed, and fade depths. */
-      submergeTime: 2.2,
-      sinkSpeed: 0.2,
-      sinkFadeStart: 0.7,
-      sinkFadeEnd: 2.0,
+    },
+
+    /**
+     * Waterlogged leaves. After a while some of the smaller floating leaves soak through: one side
+     * dips under (`awash`), the rest follows, and the leaf flutters down and comes to rest on the
+     * pond floor until a surge of the undercurrent (`habitat.undercurrent`) sweeps it out of view.
+     */
+    sunken: {
+      /** Leaves under water at the same time, awash, sinking, resting and swept (one draw call). */
+      maxLeaves: 22,
+      /** Leaves already lying on the floor when the app opens. */
+      restingAtStart: 5,
+      /** Leaves up to this size get waterlogged by themselves, with this chance. */
+      smallScaleMax: 1.0,
+      smallSoakChance: 0.8,
+      /** Seconds afloat before a small leaf starts to go under. */
+      soakMin: 16,
+      soakMax: 60,
+      /** Never fewer than this many left afloat. */
+      minFloating: 7,
+      /** Leaves awash at the same time, and how long one lies half under before it slips away (s). */
+      maxAwash: 4,
+      awashMin: 8,
+      awashMax: 13,
+      /** Lean of an awash leaf (radians): its low side lies under water, its high side stays dry. */
+      awashTilt: 0.34,
+      /** Tiny ring as the last edge slips under. */
+      slipSplash: { size: 0.5, strength: 0.012, durationScale: 0.45 },
+
+      /**
+       * Movement in water, the same plate forces as in the air (`falling.gravity` ...) but slow
+       * and heavily damped: weight in water, falling speed lying flat, drag along the face.
+       */
+      gravity: 0.32,
+      flatFallSpeed: 0.27,
+      edgeDragRatio: 0.07,
+      /** Slow-speed drag (1/s): a leaf left alone comes to a stop. */
+      creepDrag: 0.35,
+      pressureLead: 0.03,
+      gyrationSq: 0.005,
+      /** How quickly turning dies away in still water, and is taken on from a full current (1/s). */
+      stillDamping: 0.8,
+      turnRate: 2.6,
+      /**
+       * Tumbling in the shear over the floor (Jeffery's equations for a thin disc): it glides
+       * lying flat, then flips over quickly. `discRatio` thickness over width, `shearGain` how
+       * much the eddies rolling along the floor add to the mean shear.
+       */
+      discRatio: 0.34,
+      shearGain: 3.6,
+      /** Random turning (rad/s) in still water and in the current's eddies; their up-and-down flow. */
+      stillTurn: 1.3,
+      eddyTurn: 1.5,
+      eddyLift: 0.42,
+      /** Part of the current (0..1) that lifts a leaf off the floor, random per leaf. */
+      liftOffMin: 0.35,
+      liftOffMax: 0.85,
+      /** Height of a resting leaf over the floor. */
+      restHeight: 0.022,
+      /** Pull that tips a leaf standing on its edge over (1/s²), and speed at which stones lift it. */
+      tipOver: 9,
+      floorLift: 1.4,
+      /** Steepest the current climbs over a stone ahead (rise per unit of way). */
+      riseMax: 0.7,
+      /** Fastest a shoreline boulder eases it aside (units/s). */
+      boulderShove: 0.5,
+      /** A koi this close to a resting leaf (world units) stirs it up. */
+      koiStirRadius: 0.34,
+    },
+
+    /**
+     * Rain on leaves and lily pads. Beads appear one by one, swell and run off; on the pads the
+     * water gathers in small pools. Levels are 0..1 and follow the rain with a delay.
+     */
+    wetness: {
+      /** Wetness reached at rain strength r: `r ^ exponent` (drizzle ≈ 0.6, storm 1). */
+      rainExponent: 0.4,
+      /** Seconds (time constant) to get wet in a storm; lighter rain takes `1 / strength` longer. */
+      wetTime: 4.5,
+      dryTime: 26,
+      /** The same for the pools on the pads. */
+      poolFillTime: 11,
+      poolDryTime: 55,
+      /** Beads per painted leaf and pad, and their radius (leaf widths), largest and smallest. */
+      dropsPerLeaf: 20,
+      dropsPerPad: 40,
+      dropRadiusMax: 0.05,
+      dropRadiusMin: 0.014,
+      /** Size of the pads' beads relative to the leaves' (a pad is painted 2.5 times as large). */
+      padDropScale: 0.6,
+      /** Beads swell and run off this often per second in a storm. */
+      runOffRate: 0.03,
+      /** Light lost by a soaked blade, and brightness of the glints. */
+      soakedDim: 0.2,
+      glintGain: 1.0,
+      /** How far a pool runs toward the low side of a tilted pad (world units per radian). */
+      poolSlosh: 1.1,
+      /** Tilt a raindrop gives a pad (rad/s at the rim), the pad's rocking rate (Hz) and decay (1/s). */
+      padKick: 0.22,
+      padHz: 0.9,
+      padDecay: 2.4,
     },
   },
 

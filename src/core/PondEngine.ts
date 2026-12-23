@@ -8,7 +8,7 @@ import { POND_CONFIG } from '../config/pondConfig';
 import { BubbleSystem } from '../effects/BubbleSystem';
 import { DebrisPuffSystem } from '../effects/DebrisPuffSystem';
 import { ShorelineBoulders } from '../pond/ShorelineBoulders';
-import { PondFoliage } from '../foliage/PondFoliage';
+import { PondFoliage, type PondFoliageEvents } from '../foliage/PondFoliage';
 import { PelletSystem } from '../food/PelletSystem';
 import { JapaneseFountain } from '../fountain/JapaneseFountain';
 import { KoiSystem } from '../koi/KoiSystem';
@@ -383,11 +383,11 @@ export class PondEngine {
     this.foliage = new PondFoliage(
       this.bounds,
       this.targetAtmosphere,
-      this.onLeafTouchdown,
-      this.underwaterLightPositions,
-      this.noiseTexture,
+      this.habitat,
       this.fountain.getState(),
-      this.habitat.getShorelineColliders(),
+      this.pondBed.shared,
+      this.pondBed.current,
+      this.foliageEvents,
     );
     this.pellets = new PelletSystem(this.targetAtmosphere);
     this.bubbles = new BubbleSystem();
@@ -1314,10 +1314,11 @@ export class PondEngine {
 
     this.fountain.setLightningFlash(flash);
     this.foliage.setLightningFlash(flash);
+    this.pondBed.current.update(dt, this.bounds, this.foliage.restingLeafCount);
     this.foliage.update(dt, this.elapsedTime, this.bounds, koiPositions, fountainState);
     this.bubbles.update(dt);
     this.ripples.update(this.renderer, dt);
-    this.debrisPuffs.update(dt);
+    this.debrisPuffs.update(dt, this.pondBed.current);
     this.pondBed.update(this.elapsedTime, this.ripples.texture, flash, dt);
     this.waterSurface.update(this.elapsedTime, this.ripples.texture, flash, this.wavePhase);
   }
@@ -1345,6 +1346,8 @@ export class PondEngine {
 
   private readonly weatherCallbacks = {
     onRainImpact: this.onRainImpact,
+    catchRain: (wx: number, wz: number, energy: number): number | null =>
+      this.foliage.catchRain(wx, wz, energy),
     onThunder: (intensity: number, delaySeconds: number): void => {
       this.audio.playThunder(intensity, delaySeconds);
     },
@@ -1374,12 +1377,15 @@ export class PondEngine {
     },
   };
 
-  /** A falling leaf settles on the water: one faint, short ring. */
-  private readonly onLeafTouchdown = (wx: number, wz: number): void => {
-    const cfg = POND_CONFIG.foliage.falling;
-    this.injectWorldSplash(wx, wz, cfg.splashSize, cfg.splashStrength, {
-      durationScale: cfg.splashDurationScale,
-    });
+  private readonly foliageEvents: PondFoliageEvents = {
+    // A leaf weighs next to nothing: faint, short rings.
+    onLeafSplash: (wx, wz, splash, wave) => {
+      this.injectWorldSplash(wx, wz, splash.size, splash.strength, {
+        durationScale: splash.durationScale,
+      });
+      if (wave > 0) this.pellets.addSurfaceWave(wx, wz, wave, this.waveSpeed);
+    },
+    onSilt: (wx, wy, wz, strength) => this.debrisPuffs.spawn('silt', wx, wy, wz, strength),
   };
 
   private readonly onPelletSplash = (splash: {

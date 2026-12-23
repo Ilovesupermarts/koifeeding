@@ -9,6 +9,7 @@ import {
   pondViewScaleAtY,
   pondZFromNorm,
 } from '../utils/pondFrustum';
+import { wander } from '../utils/wander';
 import { LEAF_CURL, LEAF_PLANE_SIZE, type LeafKind } from './FallingLeaves';
 import {
   BOKEH_BLUR_UNIT,
@@ -19,6 +20,7 @@ import {
   createCanopyShadowClusterTexture,
   type CanopyLightUniforms,
 } from './leafTexture';
+import { WET_LEAF_GLSL, type WetLeafUniforms } from './leafWetness';
 
 const CFG = POND_CONFIG.foliage.branches;
 
@@ -300,8 +302,14 @@ const LEAF_VERTEX = /* glsl */ `
   varying float vShade;
   flat varying float vLayer;
   flat varying float vBlurTier;
+  flat varying float vBlur;
   ${NIGHT_LIGHTING_GLSL}
   ${CANOPY_LIGHT_GLSL}
+
+  // Lens blur (leaf widths) baked into each tier.
+  const float TIER_BLUR[${CFG.blurRadiusPx.length}] = float[](${CFG.blurRadiusPx
+    .map((px) => f(px / (BOKEH_BLUR_UNIT * BOKEH_LEAF_INSET)))
+    .join(', ')});
 
   void main() {
     vUv = uv;
@@ -312,6 +320,7 @@ const LEAF_VERTEX = /* glsl */ `
     vLayer = aLeaf.x;
     vShade = aLeaf.y;
     vBlurTier = aLeaf.z;
+    vBlur = mix(TIER_BLUR[int(floor(aLeaf.z))], TIER_BLUR[int(ceil(aLeaf.z))], fract(aLeaf.z));
     vec4 world = instanceMatrix * vec4(position, 1.0);
     vViewDir = cameraPosition - world.xyz;
     vNightRim = canopyNightRim(instanceMatrix[3].xyz);
@@ -338,9 +347,11 @@ const LEAF_FRAGMENT = /* glsl */ `
   varying float vShade;
   flat varying float vLayer;
   flat varying float vBlurTier;
+  flat varying float vBlur;
   ${NIGHT_LIGHTING_GLSL}
   ${CANOPY_LIGHT_GLSL}
   ${LEAF_UNDERSIDE_GLSL}
+  ${WET_LEAF_GLSL}
 
   // Soft sun sheen of the airborne leaves' standard material (roughness 0.62, F0 0.04).
   float leafSheen(vec3 n, vec3 v, vec3 l) {
@@ -378,7 +389,12 @@ const LEAF_FRAGMENT = /* glsl */ `
     light += vec3(0.10, 0.13, 0.19) * uLightningFlash * (1.0 - 0.6 * abs(n.y));
     vec3 sheen = uSun * leafSheen(n, normalize(vViewDir), uSunDir);
     vec3 glow = canopyBacklight(albedo, vLeafPlane, n, vShade);
-    gl_FragColor = vec4((albedo * light + glow + sheen) * vShade, leaf.a);
+    vec3 color = (albedo * light + glow + sheen) * vShade;
+    // Third fetch, only in the rain.
+    if (uWetness > 0.0) {
+      color = wetLeaf(color, vec2(vLeafPlane.x, -vLeafPlane.y) + 0.5, vLayer, vAxisX, vAxisZ, vBlur, vShade);
+    }
+    gl_FragColor = vec4(color, leaf.a);
   }
 `;
 
@@ -535,6 +551,7 @@ export class OverhangingBranches {
     mood: MoodPreset,
     underwaterLightPositions: readonly THREE.Vector3[],
     noiseTexture: THREE.Texture,
+    wet: WetLeafUniforms,
   ) {
     this.bounds = bounds;
     this.lightUniforms = {
@@ -569,6 +586,7 @@ export class OverhangingBranches {
       fragmentShader: LEAF_FRAGMENT,
       uniforms: {
         ...lighting,
+        ...wet,
         uLeaves: { value: this.leafTexture },
         uLeafCount: { value: this.variantCount },
       },
@@ -1513,31 +1531,6 @@ function growth(leaf: CanopyLeaf): number {
  */
 function easeInward(sway: number, room: number): number {
   return sway > 0 ? room * (1 - Math.exp(-sway / room)) : sway;
-}
-
-/** Random values behind `wander()`. */
-const WANDER = ((): Float32Array => {
-  const rng = createRng(9127);
-  return Float32Array.from({ length: 256 }, () => (rng() * 2 - 1) * 1.7);
-})();
-
-/**
- * Aimless smooth motion around 0 (mostly within ±1): it has no beat and no
- * sudden turns, unlike a sine. Each `lane` is an independent stream.
- */
-function wander(x: number, lane: number): number {
-  const i = Math.floor(x);
-  const f = x - i;
-  const at = i + lane * 23;
-  const g = 1 - f;
-  // Uniform cubic B-spline: velocity and acceleration stay continuous.
-  return (
-    (WANDER[at & 255] * g * g * g +
-      WANDER[(at + 1) & 255] * (3 * f * f * f - 6 * f * f + 4) +
-      WANDER[(at + 2) & 255] * (3 * g * g * g - 6 * g * g + 4) +
-      WANDER[(at + 3) & 255] * f * f * f) /
-    6
-  );
 }
 
 /** Bends a limb toward the pose the wind asks for (shares of its length), easing in and out. */
