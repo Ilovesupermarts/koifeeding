@@ -37,7 +37,7 @@ npm run dev
 
 Open the local URL on your phone (same Wi-Fi network) or desktop browser, and tap **"Add to Home Screen"** to install as a full-screen offline PWA (the installed app hides the status bar and navigation buttons; in a browser tab the browser's own bars stay).
 
-The installed Android app draws the time and battery on the water, since the phone's own status bar is hidden, and fades the pond into the dark strip that Chrome keeps beside the camera. No settings needed.
+The installed Android app draws the time and battery on the water, since the phone's own status bar is hidden, and fades the pond into the dark strip that Chrome sometimes keeps beside the camera. When Chrome holds on to that strip after you switch apps, the pond asks for it back. No settings needed.
 
 ## Scripts
 
