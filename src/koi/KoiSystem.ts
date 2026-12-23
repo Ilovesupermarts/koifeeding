@@ -61,6 +61,10 @@ interface KoiAgent {
   driftZ: number;
   /** Current pull toward the spot it holds station over (1/s). */
   hold: number;
+  /** How hurried the koi moves: 0 calm .. 1 after food or frightened. Never switches, only eases. */
+  hurry: number;
+  /** 0 .. 1: how far the head is turned to its limit against a body that cannot follow. */
+  neckStrain: number;
   /** How far each drawn joint is lifted clear of a stone under the swaying body. */
   readonly lift: Float32Array;
   /** Side each joint bends to (±1), so a joint folded right back unfolds one way only. */
@@ -159,6 +163,7 @@ export class KoiSystem {
 
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpFrom = new THREE.Vector3();
+  private readonly tmpWay = new THREE.Vector2();
   private readonly tmpPrevDir = new THREE.Vector3();
   private readonly tmpMouth = new THREE.Vector3();
   private readonly tmpFwd = new THREE.Vector3();
@@ -875,18 +880,21 @@ export class KoiSystem {
         }
 
         // 3) Shallow koi brushing the turbulent plunge core startle, duck deeper, and veer away.
-        if (fDist < fountain.plungeRadius && snout.y > -0.86 && !isEating) {
+        const coreShallow = THREE.MathUtils.smoothstep(snout.y, -1.0, -0.72);
+        if (fDist < fountain.plungeRadius && coreShallow > 0 && !isEating) {
           const coreDepth = 1 - fDist / fountain.plungeRadius;
-          if (!isRushing && koi.fountainStartleTimer <= 0 && coreDepth > 0.12) {
+          if (!isRushing && koi.fountainStartleTimer <= 0 && coreDepth > 0.12 && snout.y > -0.86) {
             koi.fountainStartleTimer = 1.05 + Math.random() * 0.55;
             koi.fountainInspectTimer = 0;
             koi.fountainInspectCooldown = 6.0 + Math.random() * 5.0;
           }
           // Repel smoothly out of the crashing jet and duck beneath the aeration.
-          const avoidGain = (isRushing ? 0.85 : 2.35) * (0.35 + coreDepth) * surfaceWeight;
+          // It grows from nothing at the rim: a koi hovering there must not be pushed on and off.
+          const core = THREE.MathUtils.smoothstep(coreDepth, 0, 0.25) * coreShallow * surfaceWeight;
+          const avoidGain = (isRushing ? 0.85 : 2.35) * (0.35 + coreDepth) * core;
           desiredDirX += (fNx * 0.72 + fountain.flowDirX * 0.28) * avoidGain;
           desiredDirZ += (fNz * 0.72 + fountain.flowDirZ * 0.28) * avoidGain;
-          vertNudge -= (isRushing ? 0.35 : 0.95) * (0.4 + coreDepth) * surfaceWeight;
+          vertNudge -= (isRushing ? 0.35 : 0.95) * (0.4 + coreDepth) * core;
           fountainAgilityBoost = Math.max(fountainAgilityBoost, 1.55);
         }
 
@@ -971,13 +979,42 @@ export class KoiSystem {
         }
       }
 
+      // Back to open water by the way round the stones: straight for the middle of the pond, a koi
+      // behind a boulder would stay wedged there. One that is after something beside a stone may go
+      // as far in as that lies.
+      let wayBack = 0;
+      let backOutX = 0;
+      let backOutZ = 0;
+      if (habitat && !holdsStation && !isEating) {
+        const goal = targetPellet?.position ?? koi.forageSpot?.position ?? koi.shelterSpot?.position;
+        const { openWater } = habitat;
+        const ow = cfg.openWater;
+        const goalAway = goal ? Math.min(openWater.distanceAt(goal.x, goal.z), ow.goalAwayMax) : 0;
+        const away = openWater.distanceAt(snout.x, snout.z) - goalAway;
+        wayBack = THREE.MathUtils.smoothstep(away, ow.pullFrom, ow.pullFull);
+        if (wayBack > 0) {
+          const way = openWater.wayFrom(snout.x, snout.z, this.tmpWay);
+          const pull = wayBack * (ow.pull + away);
+          desiredDirX += way.x * pull;
+          desiredDirZ += way.y * pull;
+          // Swimming the wrong way it brakes to turn, instead of pressing on into the stones.
+          const facing = Math.sin(koi.heading) * way.x + Math.cos(koi.heading) * way.y;
+          const wrongWay = wayBack * THREE.MathUtils.smoothstep(-facing, -0.2, 0.6);
+          desiredSpeed *= THREE.MathUtils.lerp(1, ow.turnBackSpeed, wrongWay);
+          // No room to turn round: it stops and rows itself out backwards.
+          const backOut = wrongWay * koi.neckStrain;
+          desiredSpeed *= 1 - backOut;
+          backOutX = way.x * ow.backOutSpeed * backOut;
+          backOutZ = way.y * ow.backOutSpeed * backOut;
+        }
+      }
       if (!holdsStation && Math.abs(snout.x) > marginX) {
         const overflow = (Math.abs(snout.x) - marginX) * 1.75;
-        desiredDirX -= Math.sign(snout.x) * (1.1 + overflow);
+        desiredDirX -= Math.sign(snout.x) * (1.1 + overflow) * (1 - wayBack);
       }
       if (!holdsStation && (snout.z < minZ || snout.z > maxZ)) {
         const overflow = (snout.z < minZ ? minZ - snout.z : snout.z - maxZ) * 1.75;
-        desiredDirZ -= Math.sign(snout.z) * (1.1 + overflow);
+        desiredDirZ -= Math.sign(snout.z) * (1.1 + overflow) * (1 - wayBack);
       }
 
       if (sheltered) {
@@ -1000,21 +1037,30 @@ export class KoiSystem {
       while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
 
       const mc = cfg.motion;
-      const unhurried = !isRushing && !isEating && koi.fountainStartleTimer <= 0;
+      const hurryGoal = isRushing || isEating ? 1 : Math.min(1, koi.fountainStartleTimer / 1.1);
+      koi.hurry += (hurryGoal - koi.hurry) * Math.min(1, dt * (hurryGoal > koi.hurry ? mc.hurryRise : mc.hurryFall));
+      const { hurry } = koi;
       // Turning takes swimming: a koi hanging still can only swing round slowly.
-      const steerage = unhurried
-        ? THREE.MathUtils.lerp(mc.hoverTurnShare, 1, THREE.MathUtils.smoothstep(koi.speed, 0, mc.hoverTurnFullSpeed))
-        : 1;
-      const maxTurnRate = Math.min(
-        koi.turnAgility * (isRushing ? 1.95 : 1.15) * fountainAgilityBoost * steerage,
-        unhurried ? mc.calmTurnMax : Infinity,
+      const steerage = THREE.MathUtils.lerp(
+        mc.hoverTurnShare,
+        1,
+        THREE.MathUtils.smoothstep(koi.speed, 0, mc.hoverTurnFullSpeed),
       );
+      const fullTurnRate = koi.turnAgility * (isRushing ? 1.95 : 1.15) * fountainAgilityBoost;
+      const maxTurnRate = THREE.MathUtils.lerp(Math.min(fullTurnRate * steerage, mc.calmTurnMax), fullTurnRate, hurry);
       const desiredAngVel = THREE.MathUtils.clamp(angleDiff * 2.7, -maxTurnRate, maxTurnRate);
       koi.angularVelocity = THREE.MathUtils.lerp(
         koi.angularVelocity,
         desiredAngVel,
         Math.min(1, dt * 5.2),
       );
+      // The neck only bends so far: with its body held by a stone, a koi cannot turn its head on.
+      const neck = koi.baseSpine[1];
+      let neckBend = koi.heading - Math.atan2(snout.x - neck.x, snout.z - neck.z);
+      neckBend = Math.atan2(Math.sin(neckBend), Math.cos(neckBend));
+      const strain = THREE.MathUtils.smoothstep(Math.abs(neckBend), mc.neckBendFree, mc.neckBendMax);
+      if (neckBend * koi.angularVelocity > 0) koi.angularVelocity *= 1 - strain;
+      koi.neckStrain += (strain - koi.neckStrain) * Math.min(1, dt * 3);
       koi.heading += koi.angularVelocity * dt;
 
       const turnEffortBoost = Math.min(0.45, Math.abs(koi.angularVelocity) * 0.35);
@@ -1024,7 +1070,11 @@ export class KoiSystem {
         Math.min(1, dt * 3.2),
       );
       // A settling koi coasts gently to a stop instead of braking.
-      const speedRate = isResting ? cfg.rest.settleRate : koi.state === 'cruise' && unhurried ? mc.cruiseSpeedRate : 2.4;
+      const speedRate = isResting
+        ? cfg.rest.settleRate
+        : koi.state === 'cruise'
+          ? THREE.MathUtils.lerp(mc.cruiseSpeedRate, 2.4, hurry)
+          : 2.4;
       koi.speed = THREE.MathUtils.lerp(koi.speed, desiredSpeed, Math.min(1, dt * speedRate));
 
       // Compute effective depth target including 3D vertical passing separation. Koi keep
@@ -1065,14 +1115,18 @@ export class KoiSystem {
       );
       this.tmpFrom.copy(snout);
       const ease = Math.min(1, dt * mc.settleEase);
-      koi.driftX += (fountainDriftX + restShoveX - koi.driftX) * ease;
-      koi.driftZ += (fountainDriftZ + restShoveZ - koi.driftZ) * ease;
+      koi.driftX += (fountainDriftX + restShoveX + backOutX - koi.driftX) * ease;
+      koi.driftZ += (fountainDriftZ + restShoveZ + backOutZ - koi.driftZ) * ease;
       snout.x += (Math.sin(koi.heading) * koi.speed + koi.driftX) * dt;
       snout.z += (Math.cos(koi.heading) * koi.speed + koi.driftZ) * dt;
       // Climbs and dives build up and level off; only food makes a koi hurry.
-      let climb = (effectiveTargetY - snout.y) * depthLerp;
-      if (unhurried) climb = THREE.MathUtils.clamp(climb, -mc.depthSpeedMax, mc.depthSpeedMax);
-      koi.climb += (climb - koi.climb) * Math.min(1, dt * (unhurried ? mc.depthEase : 14));
+      const wantedClimb = (effectiveTargetY - snout.y) * depthLerp;
+      const climb = THREE.MathUtils.lerp(
+        THREE.MathUtils.clamp(wantedClimb, -mc.depthSpeedMax, mc.depthSpeedMax),
+        wantedClimb,
+        hurry,
+      );
+      koi.climb += (climb - koi.climb) * Math.min(1, dt * THREE.MathUtils.lerp(mc.depthEase, 14, hurry));
       snout.y = Math.min(snout.y + koi.climb * dt, Math.max(snoutCeiling, snout.y));
       koi.headDip = THREE.MathUtils.lerp(koi.headDip, dipTarget, Math.min(1, dt * (dipTarget > koi.headDip ? 2.6 : 2.0)));
 
@@ -1092,27 +1146,18 @@ export class KoiSystem {
         }
       }
 
-      // Hard cushion around corner fountain stonework so a snout never penetrates the rocks.
-      if (fountain) {
-        const sdx = snout.x - fountain.stoneCenterX;
-        const sdz = snout.z - fountain.stoneCenterZ;
-        const sDist = Math.hypot(sdx, sdz);
-        const minRockDist = fountain.stoneRadius + 0.14;
-        if (sDist < minRockDist && sDist > 0.001) {
-          snout.x = fountain.stoneCenterX + (sdx / sDist) * minRockDist;
-          snout.z = fountain.stoneCenterZ + (sdz / sDist) * minRockDist;
-        }
-      }
-
       snout.z = THREE.MathUtils.clamp(snout.z, bounds.topZ - 1.5, bounds.bottomZ + 1.5);
       const hardX = pondHalfWidthAtZ(bounds, snout.z) + 1.5;
       snout.x = THREE.MathUtils.clamp(snout.x, -hardX, hardX);
       if (habitat) {
-        habitat.slideAlongShoreline(this.tmpFrom, snout, cfg.boulderClearanceSnout * koi.scale);
+        // It never pokes into a boulder or the fountain's stones: it brakes and slides along them.
+        const cushion = 1 - Math.exp(-dt * mc.stoneCushion);
+        const clearance = cfg.boulderClearanceSnout * koi.scale;
+        habitat.slideAlongShoreline(this.tmpFrom, snout, clearance, cushion, clearance);
         // Pushed aside by a stone, the head gives way at a swimming pace (climbs are not limited).
         const asideX = snout.x - this.tmpFrom.x;
         const asideZ = snout.z - this.tmpFrom.z;
-        const pace = mc.headSpeedSlack + koi.speed * 1.35 + (unhurried ? 0 : 1.8);
+        const pace = mc.headSpeedSlack + koi.speed * 1.35 + hurry * 1.8;
         const haste = Math.hypot(asideX, asideZ) / (pace * dt);
         if (haste > 1) {
           snout.x = this.tmpFrom.x + asideX / haste;
@@ -1144,7 +1189,7 @@ export class KoiSystem {
       koi.finFold = THREE.MathUtils.lerp(koi.finFold, targetFold, Math.min(1, dt * 3.8));
 
       this.applySwimmingUndulation(koi, dt);
-      this.applyBodyInertia(koi, dt, unhurried);
+      this.applyBodyInertia(koi, dt);
 
       // Dynamic back-to-front depth renderOrder so shallower koi ALWAYS layer cleanly over deeper koi!
       const avgY = (koi.renderSpine[1].y + koi.renderSpine[4].y + koi.renderSpine[7].y) / 3;
@@ -1292,7 +1337,8 @@ export class KoiSystem {
     const headBackZ = -Math.cos(koi.heading);
     const motion = POND_CONFIG.koi.motion;
     const maxLift = motion.liftRate * dt;
-    const maxMove = (motion.jointSpeedMin + koi.speed * motion.jointSpeedSwim + (isRushing ? 1.8 : 0)) * dt;
+    const cushion = 1 - Math.exp(-dt * motion.stoneCushion);
+    const maxMove = (motion.jointSpeedMin + koi.speed * motion.jointSpeedSwim + koi.hurry * 1.8) * dt;
 
     for (let i = 1; i < SPINE_NODES; i++) {
       const prev = nodes[i - 1];
@@ -1329,7 +1375,12 @@ export class KoiSystem {
       if (Math.abs(delta) < 2) koi.bendSide[i] = Math.sign(delta) || 1;
 
       if (Math.abs(delta) > maxBendRad) {
-        const clampedAngle = prevAngle + koi.bendSide[i] * maxBendRad;
+        // Bent too far (a tight turn, or the tail held back by a boulder): it straightens like a
+        // muscle, not at once, or a tail let go of by a stone would whip round.
+        const fold = koi.bendSide[i] * delta;
+        const bend = fold < 0 ? fold + Math.PI * 2 : fold;
+        const straighten = Math.exp(-dt * (i <= 2 ? motion.bendRecoverHead : motion.bendRecoverBody));
+        const clampedAngle = prevAngle + koi.bendSide[i] * (maxBendRad + (bend - maxBendRad) * straighten);
         const horizLen = Math.hypot(this.tmpDir.x, this.tmpDir.z) || 1;
         this.tmpDir.x = Math.sin(clampedAngle) * horizLen;
         this.tmpDir.z = Math.cos(clampedAngle) * horizLen;
@@ -1378,7 +1429,7 @@ export class KoiSystem {
         const clear = (i <= 2 ? POND_CONFIG.koi.floorClearanceSnout + 0.03 : POND_CONFIG.koi.floorClearanceBody) * koi.scale;
         const minY = this.habitat.floorHeightAt(curr.x, curr.z) + clear;
         if (curr.y < minY) curr.y = Math.min(minY, Math.max(curr.y, this.tmpFrom.y + maxLift));
-        this.habitat.slideAlongShoreline(this.tmpFrom, curr, POND_CONFIG.koi.boulderClearanceBody * koi.scale);
+        this.habitat.slideAlongShoreline(this.tmpFrom, curr, POND_CONFIG.koi.boulderClearanceBody * koi.scale, cushion);
         // Held back behind a boulder: rather brush past it than stretch.
         this.tmpDir.subVectors(curr, prev);
         const stretch = this.tmpDir.length() / (segLen * motion.spineStretchMax);
@@ -1435,11 +1486,11 @@ export class KoiSystem {
    * change at a natural rate. Ordinary swimming passes through untouched; a sudden correction
    * (a stone let go of, a contact made) becomes a short, soft movement.
    */
-  private applyBodyInertia(koi: KoiAgent, dt: number, unhurried: boolean): void {
+  private applyBodyInertia(koi: KoiAgent, dt: number): void {
     const mc = POND_CONFIG.koi.motion;
     // A beating tail needs more of it the faster the koi swims.
-    const accel = unhurried ? mc.jointAccelCalm + mc.jointAccelSwim * koi.speed : mc.jointAccelRush;
-    const catchUp = unhurried ? mc.jointCatchUpCalm : mc.jointCatchUpRush;
+    const accel = THREE.MathUtils.lerp(mc.jointAccelCalm + mc.jointAccelSwim * koi.speed, mc.jointAccelRush, koi.hurry);
+    const catchUp = THREE.MathUtils.lerp(mc.jointCatchUpCalm, mc.jointCatchUpRush, koi.hurry);
     const { shown, shownVel, aimed } = koi;
     for (let i = 0; i < SPINE_NODES; i++) {
       const joint = koi.renderSpine[i];
@@ -1786,6 +1837,8 @@ export class KoiSystem {
       wakeCooldown: 0,
       tailWakeSign: id % 2 === 0 ? 1 : -1,
       fountainStartleTimer: 0,
+      hurry: 0,
+      neckStrain: 0,
       fountainInspectTimer: 0,
       fountainInspectCooldown: 2.5 + (id % 5) * 1.8,
       fountainInspectSign: id % 2 === 0 ? 1 : -1,

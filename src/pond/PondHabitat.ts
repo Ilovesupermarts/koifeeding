@@ -9,6 +9,7 @@ import type {
   ShorelineCollider,
 } from '../types/pond';
 import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
+import { OpenWater } from './OpenWater';
 import {
   createRng,
   createRockShape,
@@ -57,6 +58,9 @@ const STONE_COLORS = [0x7f7a68, 0x877459, 0x686957, 0x70745d, 0x8a7156, 0x968d77
 /** Longest sideways step (world units) and most steps per call when sliding round a boulder. */
 const SLIDE_STEP = 0.05;
 const SLIDE_STEPS = 5;
+/** Rounds of pushing clear of every stone per step, and the overlap between two stones let through. */
+const SLIDE_PASSES = 6;
+const SLIDE_TOLERANCE = 0.002;
 
 /**
  * The natural pond floor habitat: water-worn stones (feature stones in loose clusters, scattered
@@ -70,12 +74,18 @@ export class PondHabitat {
   public readonly plantBeds: PlantBed[] = [];
   public readonly forageSpots: ForageSpot[] = [];
   public readonly shelterSpots: ShelterSpot[] = [];
+  /** The way back to open water round the stones, for koi. */
+  public readonly openWater = new OpenWater();
   private readonly shoreline: RockInstance[] = [];
   private readonly shorelineColliders: ShorelineCollider[] = [];
   /** Incremented on every rebuild so renderers know to rebuild their geometry. */
   public version = 0;
   private bedY = -POND_CONFIG.bedDepth;
   private readonly tmpPoint = new THREE.Vector3();
+  /** The corner fountain's stones, as one circle. */
+  private readonly fountainStone = { x: 0, z: 0, radius: 0 };
+  /** Scratch of `slideAlongShoreline()`: circles to stay out of this frame. */
+  private readonly limits: { x: number; z: number; min: number }[] = [];
 
   constructor(bounds: PondBounds, fountain: Readonly<FountainDisturbance>) {
     this.rebuild(bounds, fountain);
@@ -100,25 +110,45 @@ export class PondHabitat {
   public static radiusAt(inst: RockInstance, y: number): number {
     const profile = inst.radiusProfile;
     if (!profile) return inst.rock.radius;
-    const t = THREE.MathUtils.clamp(y / Math.min(inst.rock.baseY, -0.1), 0, 1);
-    return profile[Math.ceil(t * (SHORELINE_PROFILE_STEPS - 1))];
+    const t = THREE.MathUtils.clamp(y / Math.min(inst.rock.baseY, -0.1), 0, 1) * (SHORELINE_PROFILE_STEPS - 1);
+    // Between the steps, or a koi sinking beside a boulder would be shoved out at each of them.
+    const step = Math.min(Math.floor(t), SHORELINE_PROFILE_STEPS - 2);
+    return THREE.MathUtils.lerp(profile[step], profile[step + 1], t - step);
   }
 
   /**
    * Moves something at `from` toward `p` round the shoreline boulders and writes where it gets to
    * into `p`. It slides along their outlines in small steps, so unlike a push to the nearest way
    * out it can never jump to a boulder's far side. In a notch too tight to enter it stays outside.
+   *
+   * `cushion` (0..1] is the share of its distance to an outline it may close in this frame: below 1
+   * it comes to rest against a stone softly (and is eased out of one) instead of stopping dead.
+   * `fountainClearance`: also keep this far from the corner fountain's stones.
    */
-  public slideAlongShoreline(from: Readonly<THREE.Vector3>, p: THREE.Vector3, clearance: number): void {
-    let touches = false;
-    for (const inst of this.shoreline) {
-      const reach = inst.rock.radius + clearance + SLIDE_STEP * SLIDE_STEPS;
-      if (Math.abs(from.x - inst.rock.x) < reach && Math.abs(from.z - inst.rock.z) < reach) {
-        touches = true;
-        break;
-      }
+  public slideAlongShoreline(
+    from: Readonly<THREE.Vector3>,
+    p: THREE.Vector3,
+    clearance: number,
+    cushion = 1,
+    fountainClearance = -1,
+  ): void {
+    const { limits } = this;
+    // Only stones this move can close in on too fast matter.
+    const move = Math.hypot(p.x - from.x, p.z - from.z);
+    let count = 0;
+    for (let i = fountainClearance >= 0 ? -1 : 0; i < this.shoreline.length; i++) {
+      const stone = i < 0 ? this.fountainStone : this.shoreline[i].rock;
+      const outline =
+        i < 0 ? this.fountainStone.radius + fountainClearance : PondHabitat.radiusAt(this.shoreline[i], p.y) + clearance;
+      const gap = Math.hypot(from.x - stone.x, from.z - stone.z) - outline;
+      if (gap * cushion > move) continue;
+      if (count === limits.length) limits.push({ x: 0, z: 0, min: 0 });
+      const limit = limits[count++];
+      limit.x = stone.x;
+      limit.z = stone.z;
+      limit.min = outline + gap * (1 - cushion);
     }
-    if (!touches) return;
+    if (count === 0) return;
     let x = from.x;
     let z = from.z;
     for (let step = 0; step < SLIDE_STEPS; step++) {
@@ -129,21 +159,22 @@ export class PondHabitat {
       const startZ = z;
       x += (p.x - x) * share;
       z += (p.z - z) * share;
-      let blocked = true;
-      for (let pass = 0; pass < 4 && blocked; pass++) {
-        blocked = false;
-        for (const inst of this.shoreline) {
-          const dx = x - inst.rock.x;
-          const dz = z - inst.rock.z;
-          const min = PondHabitat.radiusAt(inst, p.y) + clearance;
+      let overlap = Infinity;
+      for (let pass = 0; pass < SLIDE_PASSES && overlap > 1e-4; pass++) {
+        overlap = 0;
+        for (let i = 0; i < count; i++) {
+          const { x: cx, z: cz, min } = limits[i];
+          const dx = x - cx;
+          const dz = z - cz;
           const dist = Math.hypot(dx, dz);
           if (dist >= min - 1e-4 || dist < 1e-4) continue;
-          blocked = true;
-          x = inst.rock.x + (dx / dist) * min;
-          z = inst.rock.z + (dz / dist) * min;
+          overlap = Math.max(overlap, min - dist);
+          x = cx + (dx / dist) * min;
+          z = cz + (dz / dist) * min;
         }
       }
-      if (blocked) {
+      // Wedged between two stones. A hair's breadth is let through, or it would stop and start.
+      if (overlap > SLIDE_TOLERANCE) {
         x = startX;
         z = startZ;
         break;
@@ -281,6 +312,9 @@ export class PondHabitat {
     this.bedY = -bounds.bedDepth;
     const fx = fountain.stoneCenterX;
     const fz = fountain.stoneCenterZ;
+    this.fountainStone.x = fx;
+    this.fountainStone.z = fz;
+    this.fountainStone.radius = fountain.stoneRadius;
     const nearFountain = (x: number, z: number, r: number) =>
       Math.hypot(x - fx, z - fz) < fountain.stoneRadius + cfg.fountainClearance + r;
     let id = 0;
@@ -301,6 +335,14 @@ export class PondHabitat {
       const { x, z } = pondXZFromNorm(bounds, u, v);
       this.addShorelineBoulder(id++, x, z, radius, emergent, moss, seed);
     }
+    this.openWater.rebuild(bounds, [
+      this.fountainStone,
+      ...this.shoreline.map((inst) => ({
+        x: inst.rock.x,
+        z: inst.rock.z,
+        radius: PondHabitat.radiusAt(inst, POND_CONFIG.koi.openWater.depth),
+      })),
+    ]);
 
     // 3. Scattered half-buried cobbles in the open floor.
     const [calmU, calmV, calmRadiusU, calmRadiusV] = cfg.calmFloorPortrait;
