@@ -21,9 +21,11 @@ import {
   patchFloatingLeaf,
 } from './leafTexture';
 import { LeafWetness } from './leafWetness';
+import { LilyPadDrift, type LilyPadBody, type LilyPadHost } from './lilyPadDrift';
 import { LilyPadPools } from './lilyPadPools';
 import { OverhangingBranches, type BranchLeafDetachment } from './OverhangingBranches';
 import { SinkingLeaves, type SunkenLeaf } from './SinkingLeaves';
+import { surfaceFlowAt, type SurfaceFlow } from './surfaceFlow';
 
 interface LocalCircle {
   readonly x: number;
@@ -107,28 +109,12 @@ export interface PondFoliageEvents {
   onSilt(x: number, y: number, z: number, strength: number): void;
 }
 
-interface LilyPadItem {
+interface LilyPadItem extends LilyPadBody {
   readonly mesh: THREE.Mesh;
-  readonly shadowMesh: THREE.Mesh;
   readonly pools: LilyPadPools;
   readonly rocking: Rocking;
-  /** Pocket position, normalized to the visible pond. */
-  readonly u: number;
-  readonly v: number;
-  /** World position its stem holds it at (`layoutLilyPads()`). */
-  anchorX: number;
-  anchorZ: number;
-  readonly baseRotation: number;
+  readonly scale: number;
   readonly phase: number;
-  readonly radius: number;
-  readonly layoutWeight: number;
-  readonly mass: number;
-  offsetX: number;
-  offsetZ: number;
-  velX: number;
-  velZ: number;
-  worldX: number;
-  worldZ: number;
 }
 
 interface DriftingLeafItem {
@@ -184,6 +170,9 @@ const STEM_REACH = 0.21;
 
 /** Overlap (world units) small enough to hand a settled leaf over to solid contact unseen. */
 const SETTLED_OVERLAP = 0.015;
+/** Opacity of a lily pad's shadow, and its size (a pad of scale 1, in `LeafShadows` units). */
+const PAD_SHADOW = 0.44;
+const PAD_SHADOW_SCALE = 2.75;
 /** Height a leaf rests at on top of a lily pad or another leaf. */
 const RESTING_LIFT = 0.07;
 const UP = new THREE.Vector3(0, 1, 0);
@@ -193,7 +182,7 @@ const STEM_FLIP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0
 
 /**
  * Creates botanical Japanese garden pond surface foliage:
- * - Floating lily pads (Suiren) clustered gracefully near the pond edges with occasional delicate lotus buds
+ * - Lily pads (Suiren), some with a delicate lotus bud, drifting across the pond with wind and current (`LilyPadDrift`)
  * - Drifting autumn ginkgo (Ichō) fan leaves in luminous gold
  * - Drifting autumn Japanese maple (Momiji) 7-lobed leaves in crimson, vermilion, and amber
  *
@@ -212,11 +201,13 @@ const STEM_FLIP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0
  * boughs that shed most of those leaves. In the rain `LeafWetness` beads them all with water, and
  * pools gather on the lily pads (`LilyPadPools`).
  */
-export class PondFoliage implements FallingLeafHost {
+export class PondFoliage implements FallingLeafHost, LilyPadHost {
   public readonly surfaceGroup = new THREE.Group();
   public readonly shadowGroup = new THREE.Group();
 
   private readonly lilyPads: LilyPadItem[] = [];
+  private readonly padDrift: LilyPadDrift;
+  private readonly padShadows: LeafShadows;
   /** Pads and lotus buds, dimmed together at night. */
   private readonly lilyPadMaterials: THREE.MeshStandardMaterial[] = [];
   private readonly lilyPadColliders: Array<{ x: number; z: number; radius: number }> = [];
@@ -249,6 +240,9 @@ export class PondFoliage implements FallingLeafHost {
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpSpin = new THREE.Vector3();
   private readonly tmpAnchor = { x: 0, z: 0 };
+  private readonly tmpFlow: SurfaceFlow = { x: 0, z: 0 };
+  /** Clock of the surface current (seconds). */
+  private flowTime = 0;
 
   /** `shading`, `current`: the pond floor's light and undercurrent (owned by `PondBed`). */
   constructor(
@@ -257,7 +251,7 @@ export class PondFoliage implements FallingLeafHost {
     habitat: PondHabitat,
     fountain: Readonly<FountainDisturbance>,
     shading: UnderwaterShadingUniforms,
-    current: UnderwaterCurrent,
+    private readonly current: UnderwaterCurrent,
     private readonly events: PondFoliageEvents,
   ) {
     this.bounds = bounds;
@@ -272,6 +266,10 @@ export class PondFoliage implements FallingLeafHost {
     this.leafLayers = { ginkgo: 0, momiji: leafCanvases.ginkgo.length };
     this.wetness = new LeafWetness(allLeaves, padCanvases);
     this.buildLilyPads(padCanvases, allLeaves.length);
+    const padShadowTexture = this.createSoftCircleShadowTexture(0.55);
+    this.disposableTextures.push(padShadowTexture);
+    this.padShadows = new LeafShadows(padShadowTexture, this.lilyPads.length);
+    this.padDrift = new LilyPadDrift(this, this.lilyPads);
     this.layoutLilyPads();
 
     const leafTextures = this.createLeafTextures(leafCanvases);
@@ -305,7 +303,7 @@ export class PondFoliage implements FallingLeafHost {
     this.sinkingLeaves = new SinkingLeaves(allLeaves, shading, habitat, current, events.onSilt);
     this.sinkingLeaves.strew(bounds, sunken.restingAtStart, allLeaves.length);
     this.surfaceGroup.add(this.fallingLeaves.surfaceGroup, this.branches.surfaceGroup);
-    this.shadowGroup.add(this.shadows.mesh, this.sinkingLeaves.mesh, this.branches.shadowGroup);
+    this.shadowGroup.add(this.padShadows.mesh, this.shadows.mesh, this.sinkingLeaves.mesh, this.branches.shadowGroup);
     this.applyMood(mood);
   }
 
@@ -331,7 +329,7 @@ export class PondFoliage implements FallingLeafHost {
       if (Math.hypot(x - stone.x, z - stone.z) < stone.radius + radius + 0.3) return false;
     }
     for (const pad of this.lilyPads) {
-      if (Math.hypot(x - pad.worldX, z - pad.worldZ) < pad.radius + radius) return false;
+      if (Math.hypot(x - pad.x, z - pad.z) < pad.radius + radius) return false;
     }
     for (const leaf of this.leaves) {
       if (Math.hypot(x - leaf.position.x, z - leaf.position.y) < leaf.boundRadius + radius) {
@@ -376,7 +374,7 @@ export class PondFoliage implements FallingLeafHost {
     }
 
     for (const pad of this.lilyPads) {
-      if (Math.hypot(position.x - pad.worldX, position.z - pad.worldZ) < pad.radius) return;
+      if (Math.hypot(position.x - pad.x, position.z - pad.z) < pad.radius) return;
     }
     // Its low edge touches first, the blade slaps down a moment later (`update()`).
     const cfg = POND_CONFIG.foliage.falling;
@@ -429,12 +427,11 @@ export class PondFoliage implements FallingLeafHost {
       }
     }
     for (const pad of this.lilyPads) {
-      const dx = x - pad.worldX;
-      const dz = z - pad.worldZ;
-      const scale = pad.mesh.scale.x;
+      const dx = x - pad.x;
+      const dz = z - pad.z;
+      const { scale, yaw } = pad;
       if (Math.hypot(dx, dz) > pad.radius * 0.94) continue;
       PondFoliage.strike(pad.rocking, dx, dz, (wetness.padKick * energy) / scale);
-      const yaw = pad.mesh.rotation.y;
       pad.pools.strike(
         (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / scale,
         (dx * Math.sin(yaw) + dz * Math.cos(yaw)) / scale,
@@ -470,7 +467,7 @@ export class PondFoliage implements FallingLeafHost {
     out.premultiply(TILT);
   }
 
-  /** Updates live weather breeze driving autumn leaf surface drift and gentle lily pad sway. */
+  /** Updates the live weather wind that carries floating leaves and lily pads and sways the branches. */
   public setWind(strength: number, dirX: number, dirZ: number): void {
     this.windStrength = strength;
     this.windDirX = dirX;
@@ -478,16 +475,35 @@ export class PondFoliage implements FallingLeafHost {
     this.branches.setWind(strength, dirX, dirZ);
   }
 
-  /** Re-anchors lily pads and overhanging branches after the visible pond changed (rotation, resize). */
+  /** Wind felt at a point, gusts and lulls included: the same that moves the branches. */
+  public windAt(x: number, z: number): number {
+    return this.branches.windAt(x, z);
+  }
+
+  /** Current of the pond's surface at a point. */
+  public flowAt(x: number, z: number, out: SurfaceFlow): void {
+    surfaceFlowAt(x, z, this.flowTime, this.current, out);
+  }
+
+  /** Moves lily pads and branches along when the visible pond changes (rotation, resize). */
   public resize(
     bounds: PondBounds,
     fountain: Readonly<FountainDisturbance>,
     shorelineColliders: readonly ShorelineCollider[],
   ): void {
+    // Pads keep their place on the screen.
+    for (const pad of this.lilyPads) {
+      const u = pad.x / pondHalfWidthAtZ(this.bounds, pad.z);
+      const v = pad.z / (pad.z < 0 ? -this.bounds.topZ : this.bounds.bottomZ);
+      const p = pondXZFromNorm(bounds, u, v, this.tmpAnchor);
+      pad.x = p.x;
+      pad.z = p.z;
+    }
     this.bounds = bounds;
     this.fountain = fountain;
     this.shorelineColliders = shorelineColliders;
-    this.layoutLilyPads();
+    this.padDrift.settle(1, 0);
+    this.syncPadColliders();
     this.branches.resize(bounds);
     this.sinkingLeaves.resize(bounds);
   }
@@ -507,7 +523,7 @@ export class PondFoliage implements FallingLeafHost {
     return this.lilyPadColliders;
   }
 
-  /** Gently nudges nearby drifting leaves and rocks lily pads when water is disturbed. */
+  /** Gently pushes nearby floating leaves and lily pads away when water is disturbed. */
   public applyTapImpulse(worldX: number, worldZ: number, intensity = 1): void {
     const courseBlend = Math.min(0.32, 0.18 * intensity);
     for (const leaf of this.leaves) {
@@ -527,18 +543,7 @@ export class PondFoliage implements FallingLeafHost {
       }
     }
 
-    for (const pad of this.lilyPads) {
-      const px = pad.anchorX + pad.offsetX;
-      const pz = pad.anchorZ + pad.offsetZ;
-      const dx = px - worldX;
-      const dz = pz - worldZ;
-      const dist = Math.hypot(dx, dz);
-      if (dist > 0.05 && dist < 1.6) {
-        const push = (1 - dist / 1.6) * 0.16 * intensity;
-        pad.velX += (dx / dist) * push;
-        pad.velZ += (dz / dist) * push;
-      }
-    }
+    this.padDrift.push(worldX, worldZ, intensity);
   }
 
   /**
@@ -557,6 +562,7 @@ export class PondFoliage implements FallingLeafHost {
     const cfg = POND_CONFIG.foliage;
     this.bounds = bounds;
     this.fountain = fountain ?? null;
+    this.flowTime = elapsedTime;
     this.wetness.update(dt);
     this.shadows.begin();
 
@@ -567,135 +573,8 @@ export class PondFoliage implements FallingLeafHost {
     this.fallingLeaves.update(dt, elapsedTime);
     this.soakLeaves(dt, bounds);
 
-    // 1. Integrate tethered floating lily pads (spring back gently to their submerged stem anchor).
-    for (let idx = 0; idx < this.lilyPads.length; idx++) {
-      const pad = this.lilyPads[idx];
-      for (const koi of koiPositions) {
-        if (koi.y < -0.55) continue;
-        const px = pad.anchorX + pad.offsetX;
-        const pz = pad.anchorZ + pad.offsetZ;
-        const dx = px - koi.x;
-        const dz = pz - koi.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist > 0.05 && dist < 1.0) {
-          const nudge = (1 - dist) * 0.25 * dt;
-          pad.velX += (dx / dist) * nudge;
-          pad.velZ += (dz / dist) * nudge;
-        }
-      }
-
-      if (fountain) {
-        const px = pad.anchorX + pad.offsetX;
-        const pz = pad.anchorZ + pad.offsetZ;
-        const dx = px - fountain.impactX;
-        const dz = pz - fountain.impactZ;
-        const dist = Math.hypot(dx, dz);
-        const reach = fountain.disturbanceRadius * 1.15;
-        if (dist > 0.05 && dist < reach) {
-          const sway =
-            (1 - dist / reach) *
-            0.14 *
-            fountain.flowIntensity *
-            (0.65 + 0.35 * Math.sin(elapsedTime * 3.8 + pad.phase)) *
-            dt;
-          pad.velX += (dx / dist) * sway;
-          pad.velZ += (dz / dist) * sway;
-        }
-      }
-
-      // Soft stem tether spring + gentle weather wind gusts + water drag.
-      const padGust =
-        Math.max(0, this.windStrength - 0.18) *
-        (0.55 + 0.45 * Math.sin(elapsedTime * 1.45 + pad.phase));
-      pad.velX += (this.windDirX * padGust * 0.18 - pad.offsetX * 1.4 - pad.velX * 2.4) * dt;
-      pad.velZ += (this.windDirZ * padGust * 0.18 - pad.offsetZ * 1.4 - pad.velZ * 2.4) * dt;
-      pad.offsetX = THREE.MathUtils.clamp(pad.offsetX + pad.velX * dt, -0.35, 0.35);
-      pad.offsetZ = THREE.MathUtils.clamp(pad.offsetZ + pad.velZ * dt, -0.35, 0.35);
-
-      pad.worldX = pad.anchorX + pad.offsetX + Math.sin(elapsedTime * 0.45 + pad.phase) * 0.025;
-      pad.worldZ = pad.anchorZ + pad.offsetZ + Math.cos(elapsedTime * 0.38 + pad.phase) * 0.025;
-    }
-
-    // 1b. Resolve soft lily-pad-to-lily-pad rim contacts so cluster pads cushion against each other.
-    const padCount = this.lilyPads.length;
-    for (let pass = 0; pass < 2; pass++) {
-      for (let i = 0; i < padCount; i++) {
-        const a = this.lilyPads[i];
-        for (let j = i + 1; j < padCount; j++) {
-          const b = this.lilyPads[j];
-          const dx = b.worldX - a.worldX;
-          const dz = b.worldZ - a.worldZ;
-          const minDist = a.radius + b.radius;
-          const distSq = dx * dx + dz * dz;
-          if (distSq >= minDist * minDist) continue;
-
-          const dist = Math.sqrt(distSq);
-          let nx: number;
-          let nz: number;
-          if (dist > 1e-5) {
-            nx = dx / dist;
-            nz = dz / dist;
-          } else {
-            nx = Math.cos(a.phase);
-            nz = Math.sin(a.phase);
-          }
-
-          const overlap = minDist - dist;
-          const invA = 1 / a.mass;
-          const invB = 1 / b.mass;
-          const invSum = invA + invB;
-          const shareA = invA / invSum;
-          const shareB = invB / invSum;
-
-          const nextOffsetAX = THREE.MathUtils.clamp(a.offsetX - nx * overlap * shareA, -0.35, 0.35);
-          const nextOffsetAZ = THREE.MathUtils.clamp(a.offsetZ - nz * overlap * shareA, -0.35, 0.35);
-          const nextOffsetBX = THREE.MathUtils.clamp(b.offsetX + nx * overlap * shareB, -0.35, 0.35);
-          const nextOffsetBZ = THREE.MathUtils.clamp(b.offsetZ + nz * overlap * shareB, -0.35, 0.35);
-
-          a.worldX += nextOffsetAX - a.offsetX;
-          a.worldZ += nextOffsetAZ - a.offsetZ;
-          b.worldX += nextOffsetBX - b.offsetX;
-          b.worldZ += nextOffsetBZ - b.offsetZ;
-          a.offsetX = nextOffsetAX;
-          a.offsetZ = nextOffsetAZ;
-          b.offsetX = nextOffsetBX;
-          b.offsetZ = nextOffsetBZ;
-
-          if (pass === 0) {
-            const relVn = (b.velX - a.velX) * nx + (b.velZ - a.velZ) * nz;
-            if (relVn < 0) {
-              const jn = (-(1 + 0.12) * relVn) / invSum;
-              a.velX -= nx * jn * invA;
-              a.velZ -= nz * jn * invA;
-              b.velX += nx * jn * invB;
-              b.velZ += nz * jn * invB;
-            }
-          }
-        }
-      }
-    }
-
-    // 1c. Pads swinging on their stems stop at the shoreline boulders.
-    for (const pad of this.lilyPads) {
-      for (const stone of this.shorelineColliders) {
-        const dx = pad.worldX - stone.x;
-        const dz = pad.worldZ - stone.z;
-        const dist = Math.hypot(dx, dz);
-        const overlap = stone.radius + pad.radius - dist;
-        if (overlap <= 0 || dist < 1e-5) continue;
-        const nx = dx / dist;
-        const nz = dz / dist;
-        pad.worldX += nx * overlap;
-        pad.worldZ += nz * overlap;
-        pad.offsetX += nx * overlap;
-        pad.offsetZ += nz * overlap;
-        const vn = pad.velX * nx + pad.velZ * nz;
-        if (vn < 0) {
-          pad.velX -= nx * vn;
-          pad.velZ -= nz * vn;
-        }
-      }
-    }
+    // 1. Lily pads drift with wind and current.
+    this.padDrift.update(dt, koiPositions);
 
     // 2. Integrate drifting autumn ginkgo & momiji leaves riding a coherent pond surface current.
     const wrapMinZ = bounds.topZ - 0.95;
@@ -703,6 +582,7 @@ export class PondFoliage implements FallingLeafHost {
     const dragAlpha = 1 - Math.exp(-cfg.leafWaterDrag * dt);
     const angularDragAlpha = 1 - Math.exp(-cfg.leafAngularDrag * dt);
 
+    const flow = this.tmpFlow;
     const initialLeafCount = cfg.ginkgoLeafCount + cfg.momijiLeafCount;
     const landingFade = Math.exp((-3 * dt) / cfg.falling.settleTime);
 
@@ -716,20 +596,11 @@ export class PondFoliage implements FallingLeafHost {
       leaf.courseAngle += Math.sin(elapsedTime * 0.14 + leaf.phase) * 0.08 * dt;
 
       // Coherent spatially-smooth pond water flow + live weather breeze so nearby leaves share the water skin organically.
-      const lx = leaf.position.x;
-      const lz = leaf.position.y;
       const leafWindBoost = Math.max(0, this.windStrength - 0.16) * 0.24;
       const gustMod = 0.78 + 0.22 * Math.sin(elapsedTime * 0.9 + leaf.phase);
-      const flowX =
-        -lz * 0.015 +
-        Math.sin(lz * 0.55 + elapsedTime * 0.14) * 0.028 +
-        Math.cos(lx * 0.42 - elapsedTime * 0.11) * 0.014 +
-        this.windDirX * leafWindBoost * gustMod;
-      const flowZ =
-        lx * 0.013 +
-        Math.cos(lx * 0.52 - elapsedTime * 0.13) * 0.026 +
-        Math.sin(lz * 0.46 + elapsedTime * 0.10) * 0.014 +
-        this.windDirZ * leafWindBoost * gustMod;
+      this.flowAt(leaf.position.x, leaf.position.y, flow);
+      const flowX = flow.x + this.windDirX * leafWindBoost * gustMod;
+      const flowZ = flow.z + this.windDirZ * leafWindBoost * gustMod;
 
       const targetVx = flowX + Math.cos(leaf.courseAngle) * leaf.courseSpeed;
       const targetVz = flowZ + Math.sin(leaf.courseAngle) * leaf.courseSpeed;
@@ -982,10 +853,10 @@ export class PondFoliage implements FallingLeafHost {
       for (let i = 0; i < leafCount; i++) {
         const leaf = this.leaves[i];
         const circles = leaf.worldCircles;
-        for (let pIdx = 0; pIdx < padCount; pIdx++) {
+        for (let pIdx = 0; pIdx < this.lilyPads.length; pIdx++) {
           const pad = this.lilyPads[pIdx];
-          const bdx = leaf.position.x - pad.worldX;
-          const bdz = leaf.position.y - pad.worldZ;
+          const bdx = leaf.position.x - pad.x;
+          const bdz = leaf.position.y - pad.z;
           const maxBroad = leaf.boundRadius + pad.radius;
           if (bdx * bdx + bdz * bdz >= maxBroad * maxBroad) continue;
 
@@ -997,8 +868,8 @@ export class PondFoliage implements FallingLeafHost {
 
           for (let cIdx = 0; cIdx < circles.length; cIdx++) {
             const c = circles[cIdx];
-            const dx = c.x - pad.worldX;
-            const dz = c.z - pad.worldZ;
+            const dx = c.x - pad.x;
+            const dz = c.z - pad.z;
             const sumR = c.r + pad.radius;
             const distSq = dx * dx + dz * dz;
             if (distSq >= sumR * sumR) continue;
@@ -1015,8 +886,8 @@ export class PondFoliage implements FallingLeafHost {
                 bestNz = Math.sin(leaf.phase);
               }
               const contactOffset = pad.radius - overlap * 0.5;
-              bestCx = pad.worldX + bestNx * contactOffset;
-              bestCz = pad.worldZ + bestNz * contactOffset;
+              bestCx = pad.x + bestNx * contactOffset;
+              bestCz = pad.z + bestNz * contactOffset;
             }
           }
 
@@ -1024,22 +895,11 @@ export class PondFoliage implements FallingLeafHost {
           leaf.overlap = Math.max(leaf.overlap, bestOverlap);
           if (leaf.settling) bestOverlap *= slideShare;
 
-          const nextPadOffsetX = THREE.MathUtils.clamp(
-            pad.offsetX - bestNx * bestOverlap * 0.08,
-            -0.35,
-            0.35,
-          );
-          const nextPadOffsetZ = THREE.MathUtils.clamp(
-            pad.offsetZ - bestNz * bestOverlap * 0.08,
-            -0.35,
-            0.35,
-          );
-          const padShiftX = nextPadOffsetX - pad.offsetX;
-          const padShiftZ = nextPadOffsetZ - pad.offsetZ;
-          pad.worldX += padShiftX;
-          pad.worldZ += padShiftZ;
-          pad.offsetX = nextPadOffsetX;
-          pad.offsetZ = nextPadOffsetZ;
+          // The far heavier pad hardly gives way.
+          const padShiftX = -bestNx * bestOverlap * 0.08;
+          const padShiftZ = -bestNz * bestOverlap * 0.08;
+          pad.x += padShiftX;
+          pad.z += padShiftZ;
 
           const leafShiftX = bestNx * bestOverlap + padShiftX;
           const leafShiftZ = bestNz * bestOverlap + padShiftZ;
@@ -1084,7 +944,7 @@ export class PondFoliage implements FallingLeafHost {
                 1.6,
               );
 
-              // Subtle reciprocal sway on the tethered lily pad.
+              // Subtle reciprocal push on the pad.
               pad.velX -= jx * padInvMass;
               pad.velZ -= jz * padInvMass;
 
@@ -1115,38 +975,8 @@ export class PondFoliage implements FallingLeafHost {
       }
     }
 
-    // 4. Sync post-collision lily pad meshes, colliders, and pond-bed shadows.
-    for (let idx = 0; idx < padCount; idx++) {
-      const pad = this.lilyPads[idx];
-      const bob = Math.sin(elapsedTime * 1.3 + pad.phase) * 0.006;
-
-      pad.mesh.position.set(pad.worldX, 0.026 + bob, pad.worldZ);
-      const { rocking } = pad;
-      PondFoliage.rock(rocking, cfg.wetness.padHz, cfg.wetness.padDecay, dt);
-      const yaw = pad.baseRotation + Math.sin(elapsedTime * 0.32 + pad.phase) * 0.05;
-      const tiltX = Math.sin(elapsedTime * 1.1 + pad.phase) * 0.025 + pad.velZ * 0.14 + rocking.x;
-      const tiltZ = Math.cos(elapsedTime * 0.95 + pad.phase) * 0.025 - pad.velX * 0.14 + rocking.z;
-      pad.mesh.rotation.set(tiltX, yaw, tiltZ);
-      // Water on it runs to the low side (downhill is (-tiltZ, tiltX), turned into pad space).
-      pad.pools.update(
-        dt,
-        this.wetness.poolLevel,
-        -tiltZ * Math.cos(yaw) - tiltX * Math.sin(yaw),
-        -tiltZ * Math.sin(yaw) + tiltX * Math.cos(yaw),
-      );
-
-      if (this.lilyPadColliders[idx]) {
-        this.lilyPadColliders[idx].x = pad.worldX;
-        this.lilyPadColliders[idx].z = pad.worldZ;
-      }
-
-      pad.shadowMesh.position.set(
-        pad.worldX + this.sunOffsetX * bounds.bedDepth * 0.36,
-        bedShadowY,
-        pad.worldZ + this.sunOffsetZ * bounds.bedDepth * 0.36,
-      );
-      pad.shadowMesh.rotation.y = yaw;
-    }
+    // 4. Lily pad meshes, colliders and shadows on the pond bed.
+    this.poseLilyPads(dt, elapsedTime, bedShadowY);
 
     // 5. Sync post-collision drifting autumn leaf meshes and pond-bed shadows.
     const liftEase = 1 - Math.exp(-5 * dt);
@@ -1216,6 +1046,50 @@ export class PondFoliage implements FallingLeafHost {
     this.sinkingLeaves.update(dt, bounds, koiPositions);
     this.sinkingLeaves.addShadows(this.shadows, this.sunOffsetX, this.sunOffsetZ);
     this.shadows.end();
+  }
+
+  /** Pads bob and rock on the water, the more the rougher the weather makes it. */
+  private poseLilyPads(dt: number, time: number, shadowY: number): void {
+    const { lilyPadDrift: drift, wetness } = POND_CONFIG.foliage;
+    const rough = THREE.MathUtils.smoothstep(this.windStrength, 0.16, 0.95);
+    const bobbing = drift.bobCalm + drift.bobStorm * rough;
+    const swaying = drift.rockCalm + drift.rockStorm * rough;
+    const sunReach = this.bounds.bedDepth * 0.36;
+    this.padShadows.begin();
+    for (const pad of this.lilyPads) {
+      const { mesh, rocking, phase, yaw } = pad;
+      mesh.position.set(pad.x, 0.026 + bobbing * Math.sin(time * 1.3 + phase), pad.z);
+      PondFoliage.rock(rocking, wetness.padHz, wetness.padDecay, dt);
+      const tiltX = Math.sin(time * 1.1 + phase) * swaying + pad.velZ * 0.14 + rocking.x;
+      const tiltZ = Math.cos(time * 0.95 + phase) * swaying - pad.velX * 0.14 + rocking.z;
+      PondFoliage.floatPose(mesh.quaternion, yaw, tiltX, tiltZ);
+      // Water on it runs to the low side (downhill is (-tiltZ, tiltX), turned into pad space).
+      pad.pools.update(
+        dt,
+        this.wetness.poolLevel,
+        -tiltZ * Math.cos(yaw) - tiltX * Math.sin(yaw),
+        -tiltZ * Math.sin(yaw) + tiltX * Math.cos(yaw),
+      );
+      // The floor is seen further out than the surface: the shadow fades before its pad is gone.
+      const inView = THREE.MathUtils.smoothstep(this.padDrift.insetOf(pad), -pad.radius, 0.6);
+      this.padShadows.add(
+        pad.x + this.sunOffsetX * sunReach,
+        shadowY,
+        pad.z + this.sunOffsetZ * sunReach,
+        yaw,
+        pad.scale * PAD_SHADOW_SCALE,
+        PAD_SHADOW * inView,
+      );
+    }
+    this.padShadows.end();
+    this.syncPadColliders();
+  }
+
+  private syncPadColliders(): void {
+    for (let i = 0; i < this.lilyPads.length; i++) {
+      this.lilyPadColliders[i].x = this.lilyPads[i].x;
+      this.lilyPadColliders[i].z = this.lilyPads[i].z;
+    }
   }
 
   /**
@@ -1326,6 +1200,7 @@ export class PondFoliage implements FallingLeafHost {
     this.fallingLeaves.dispose();
     this.sinkingLeaves.dispose();
     this.shadows.dispose();
+    this.padShadows.dispose();
     this.wetness.dispose();
     for (const t of this.disposableTextures) t.dispose();
     for (const m of this.disposableMaterials) m.dispose();
@@ -1449,8 +1324,7 @@ export class PondFoliage implements FallingLeafHost {
       tex.anisotropy = 4;
       return tex;
     });
-    const padShadowTex = this.createSoftCircleShadowTexture(0.55);
-    this.disposableTextures.push(...padTextures, padShadowTex);
+    this.disposableTextures.push(...padTextures);
 
     const padGeo = new THREE.PlaneGeometry(1.15, 1.15, 6, 6);
     padGeo.rotateX(-Math.PI / 2);
@@ -1462,17 +1336,7 @@ export class PondFoliage implements FallingLeafHost {
     }
     padGeo.computeVertexNormals();
 
-    const shadowGeo = new THREE.PlaneGeometry(1.22, 1.22);
-    shadowGeo.rotateX(-Math.PI / 2);
-    this.disposableGeometries.push(padGeo, shadowGeo);
-
-    const shadowMat = new THREE.MeshBasicMaterial({
-      map: padShadowTex,
-      transparent: true,
-      opacity: 0.44,
-      depthWrite: false,
-    });
-    this.disposableMaterials.push(shadowMat);
+    this.disposableGeometries.push(padGeo);
 
     const budGeo = PondFoliage.createLotusBudGeometry();
     const budMat = new THREE.MeshStandardMaterial({
@@ -1484,7 +1348,7 @@ export class PondFoliage implements FallingLeafHost {
     this.disposableMaterials.push(budMat);
     this.lilyPadMaterials.push(budMat);
 
-    POND_CONFIG.foliage.lilyPads.forEach(([u, v, scale, rotation, bud], i) => {
+    POND_CONFIG.foliage.lilyPads.forEach(([, , scale, yaw, bud], i) => {
       const painting = i % canvases.length;
       const pools = new LilyPadPools(
         padTextures[painting],
@@ -1499,7 +1363,7 @@ export class PondFoliage implements FallingLeafHost {
       mesh.scale.setScalar(scale);
       mesh.renderOrder = 12;
 
-      // A small closed lotus bud rises beside each cluster's anchor pad.
+      // Some carry a small closed lotus bud.
       if (bud) {
         const flower = new THREE.Mesh(budGeo, budMat);
         // Leaning well over from the pad's rim, so its teardrop shape shows from above.
@@ -1509,115 +1373,41 @@ export class PondFoliage implements FallingLeafHost {
         mesh.add(flower);
       }
 
-      const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
-      shadowMesh.scale.setScalar(scale * 1.08);
-      shadowMesh.renderOrder = 1;
-
       this.surfaceGroup.add(mesh);
-      this.shadowGroup.add(shadowMesh);
-
       this.lilyPads.push({
         mesh,
-        shadowMesh,
         pools,
         rocking: { x: 0, z: 0, velX: 0, velZ: 0 },
-        u,
-        v,
-        anchorX: 0,
-        anchorZ: 0,
-        baseRotation: rotation,
+        scale,
         phase: i * 1.43,
         radius: POND_CONFIG.foliage.lilyPadCollisionRadius * scale,
-        // The pads carrying a blossom hold their place; the others make room.
-        layoutWeight: bud ? 0.25 : 1,
         mass: scale * scale,
-        offsetX: 0,
-        offsetZ: 0,
+        x: 0,
+        z: 0,
         velX: 0,
         velZ: 0,
-        worldX: 0,
-        worldZ: 0,
+        yaw,
+        spin: 0,
       });
       this.lilyPadColliders.push({ x: 0, z: 0, radius: 0.54 * scale });
     });
   }
 
-  /**
-   * Anchors the lily pads in their pockets for the current view, side by side without overlapping
-   * and clear of the fountain and the shoreline boulders. Moves the existing pads (no allocation).
-   */
+  /** Where the pads float when the app opens, clear of each other, the fountain and the boulders. */
   private layoutLilyPads(): void {
-    const { bounds, fountain, lilyPads } = this;
-    const cfg = POND_CONFIG.foliage;
-    // Very narrow screens spread the corner pocket over at least 1.95 x 3.6 half-extents (partly
+    const { bounds } = this;
+    // Very narrow screens spread the corner cluster over at least 1.95 x 3.6 half-extents (partly
     // off-screen); the other pads stay where they are.
     const spreadX = Math.max(1, 1.95 / bounds.halfWidth);
     const spreadZ = Math.max(1, 3.6 / bounds.halfHeight);
-    for (const pad of lilyPads) {
-      const p = pondXZFromNorm(bounds, pad.u, pad.v, this.tmpAnchor);
-      pad.anchorX = p.x * (Math.abs(pad.u) > 0.4 && Math.abs(pad.v) > 0.4 ? spreadX : 1);
-      pad.anchorZ = p.z * spreadZ;
-    }
-
-    for (let pass = 0; pass < 60; pass++) {
-      for (let i = 0; i < lilyPads.length; i++) {
-        const a = lilyPads[i];
-        for (let j = i + 1; j < lilyPads.length; j++) {
-          const b = lilyPads[j];
-          const dx = b.anchorX - a.anchorX;
-          const dz = b.anchorZ - a.anchorZ;
-          const minDist = (a.radius + b.radius) * 1.04;
-          const distSq = dx * dx + dz * dz;
-          if (distSq >= minDist * minDist) continue;
-
-          const dist = Math.sqrt(distSq);
-          const nx = dist > 1e-5 ? dx / dist : 1;
-          const nz = dist > 1e-5 ? dz / dist : 0;
-          const share = (minDist - dist) / (a.layoutWeight + b.layoutWeight);
-          a.anchorX -= nx * share * a.layoutWeight;
-          a.anchorZ -= nz * share * a.layoutWeight;
-          b.anchorX += nx * share * b.layoutWeight;
-          b.anchorZ += nz * share * b.layoutWeight;
-        }
-      }
-      for (const pad of lilyPads) {
-        if (fountain) {
-          PondFoliage.pushPadAnchor(
-            pad,
-            fountain.stoneCenterX,
-            fountain.stoneCenterZ,
-            fountain.stoneRadius + cfg.lilyPadStoneGap,
-          );
-          PondFoliage.pushPadAnchor(
-            pad,
-            fountain.impactX,
-            fountain.impactZ,
-            cfg.lilyPadPlungeGap,
-          );
-        }
-        for (const stone of this.shorelineColliders) {
-          PondFoliage.pushPadAnchor(pad, stone.x, stone.z, stone.radius + cfg.lilyPadBoulderGap);
-        }
-      }
-    }
-
-    lilyPads.forEach((pad, i) => {
-      pad.offsetX = pad.offsetZ = pad.velX = pad.velZ = 0;
-      pad.worldX = pad.anchorX;
-      pad.worldZ = pad.anchorZ;
-      this.lilyPadColliders[i].x = pad.anchorX;
-      this.lilyPadColliders[i].z = pad.anchorZ;
+    POND_CONFIG.foliage.lilyPads.forEach(([u, v], i) => {
+      const p = pondXZFromNorm(bounds, u, v, this.tmpAnchor);
+      const pad = this.lilyPads[i];
+      pad.x = p.x * (Math.abs(u) > 0.4 && Math.abs(v) > 0.4 ? spreadX : 1);
+      pad.z = p.z * spreadZ;
     });
-  }
-
-  private static pushPadAnchor(pad: LilyPadItem, x: number, z: number, clearance: number): void {
-    const dx = pad.anchorX - x;
-    const dz = pad.anchorZ - z;
-    const dist = Math.hypot(dx, dz);
-    const min = clearance + pad.radius;
-    if (dist >= min || dist < 1e-5) return;
-    pad.anchorX = x + (dx / dist) * min;
-    pad.anchorZ = z + (dz / dist) * min;
+    this.padDrift.settle(1.04, POND_CONFIG.foliage.lilyPadDrift.stoneGap);
+    this.syncPadColliders();
   }
 
   /** A slender closed lotus bud on a short stalk: overlapping petals, cream at the foot, blush tips. */
@@ -1822,7 +1612,7 @@ export class PondFoliage implements FallingLeafHost {
         if (Math.hypot(cx - stone.x, cz - stone.z) < stone.radius + boundRadius + margin) return false;
       }
       for (const pad of this.lilyPads) {
-        if (Math.hypot(cx - pad.anchorX, cz - pad.anchorZ) < pad.radius + boundRadius + margin) {
+        if (Math.hypot(cx - pad.x, cz - pad.z) < pad.radius + boundRadius + margin) {
           return false;
         }
       }

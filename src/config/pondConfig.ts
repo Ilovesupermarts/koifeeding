@@ -626,12 +626,12 @@ export const POND_CONFIG = {
 
   /** Botanical surface elements (lily pads, ginkgo, momiji) and realistic water-damped leaf physics. */
   foliage: {
-    /**
-     * Lily pads: [u, v, scale, rotation, lotus bud?]. Two compact clusters beside the open centre:
-     * a cove at the top, just left of the middle, and the bottom-right corner.
-     */
     /** Light the pads lose at full night (they would outshine the koi beside the wall lamps). */
     lilyPadNightDim: 0.5,
+    /**
+     * Lily pads: [u, v, scale, rotation, lotus bud?]. Where they float when the app opens (two
+     * clusters: at the top, just left of the middle, and in the bottom-right corner).
+     */
     lilyPads: [
       [0.04, -0.7, 0.5, 0.6, true],
       [-0.1, -0.62, 0.42, 2.1],
@@ -642,10 +642,59 @@ export const POND_CONFIG = {
       [0.88, 0.62, 0.5, -2.4],
       [0.88, 0.87, 0.46, 0.2],
     ] as readonly (readonly [number, number, number, number, boolean?])[],
-    /** Free water (world units) a pad keeps from boulders, the fountain's stones and its plunge. */
-    lilyPadBoulderGap: 0.12,
-    lilyPadStoneGap: 0.14,
-    lilyPadPlungeGap: 0.62,
+    /** Free drift of the lily pads (`LilyPadDrift`): speeds in world units/s, rates in 1/s. */
+    lilyPadDrift: {
+      /** Speed the wind gives a pad per unit of wind felt (≈ 0.17 on a clear day .. 1.4 storm gust). */
+      leeway: 0.21,
+      /** The wind veers by up to this (radians), this quickly. */
+      veerMax: 0.55,
+      veerRate: 0.035,
+      /** Little eddies of its own that wander every pad about, and how quickly they change. */
+      eddySpeed: 0.042,
+      eddyChange: 0.09,
+      /** How quickly a pad takes on the speed of the water, and its limit. */
+      waterGrip: 0.65,
+      maxSpeed: 0.55,
+      /** Turning: strongest rate (rad/s per unit of wind), how often it changes, how quickly it is taken on. */
+      turnRate: 0.13,
+      turnChange: 0.06,
+      turnGrip: 0.5,
+      /** Current away from where the fountain's water strikes, and the water it keeps clear of pads. */
+      outflowSpeed: 0.42,
+      plungeRadius: 0.62,
+      /** Koi swimming above `koiDepth` push pads aside within this distance. */
+      koiDepth: -0.55,
+      koiReach: 1.0,
+      koiPush: 0.3,
+      /** The same for a landing pellet or a gulp (units/s at intensity 1). */
+      splashReach: 1.6,
+      splashPush: 0.05,
+      /** Distance from a stone's rim at which the water begins to lead a pad round it. */
+      steerReach: 0.6,
+      /** Braking (1/s) by the water squeezed out between a pad and whatever it is about to touch. */
+      cushion: 7,
+      /** A pad that got no further than `heldRadius` in `heldMax` seconds is led out by an eddy. */
+      heldRadius: 0.2,
+      heldMax: 9,
+      detourTime: 8,
+      detourSpeed: 0.07,
+      /** Free water (world units) round a pad at the start and where it floats back in. */
+      stoneGap: 0.12,
+      /** Pads closer than this draw each other in, this strongly (units/s²). */
+      gatherReach: 0.26,
+      gatherPull: 0.035,
+      restitution: 0.08,
+      rimFriction: 0.3,
+      /** Distance beyond the edge (× radius) at which a pad is out of view. */
+      exitMargin: 1.35,
+      /** Bobbing (world units) and rocking (radians) on calm water, and added in a full storm. */
+      bobCalm: 0.006,
+      bobStorm: 0.008,
+      rockCalm: 0.025,
+      rockStorm: 0.04,
+    },
+    /** Share of the undercurrent (`habitat.undercurrent`) felt by leaves and pads at the surface. */
+    undercurrentSurfaceShare: 0.05,
     ginkgoLeafCount: 5,
     momijiLeafCount: 6,
     /** Contact radius (× baseScale) matching the painted rim of a floating lily pad. */

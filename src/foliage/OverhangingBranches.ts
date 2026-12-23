@@ -1227,8 +1227,11 @@ export class OverhangingBranches {
     return (x * this.windDirX + z * this.windDirZ) / speed;
   }
 
-  /** Wind at a point: irregular swells, lulls and gust fronts, all travelling downwind. */
-  private windAt(x: number, z: number): number {
+  /**
+   * Wind at a point: irregular swells, lulls and gust fronts, all travelling downwind. Also drives
+   * the lily pads, so a gust that shakes the boughs pushes them along.
+   */
+  public windAt(x: number, z: number): number {
     const delay = this.windDelay(x, z);
     const t = this.eddyTime - delay;
     const swell = 1 + 0.55 * wander(t * 0.55, 0) + 0.3 * wander(t * 1.3, 1);
