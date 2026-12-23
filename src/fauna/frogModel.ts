@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createRng } from '../pond/rockGeometry';
+import { createPaintedTexture } from '../utils/paintedTexture';
 import { CreatureBuilder, placeBone, type CreatureModel, type PartLook, type Ring } from './creatureMesh';
 
 /** Bones of a frog (body length 1 along +z, the middle of its body at the origin). */
@@ -239,7 +240,7 @@ export function poseFrog(bones: readonly THREE.Matrix4[], frame: THREE.Matrix4, 
 }
 
 /** Atlas: three coats side by side (back above, limbs below) and the eye in the last quarter. */
-export function paintFrogTexture(): THREE.CanvasTexture {
+export function paintFrogTexture(): THREE.Texture {
   const cell = 256;
   const canvas = document.createElement('canvas');
   canvas.width = cell * 4;
@@ -360,7 +361,7 @@ export function paintFrogTexture(): THREE.CanvasTexture {
   ctx.beginPath();
   ctx.ellipse(ex, ey, 52, 37, 0, 0, Math.PI * 2);
   ctx.fill();
-  const texture = new THREE.CanvasTexture(canvas);
+  const texture = createPaintedTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   return texture;

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { AtmosphereState } from '../types/pond';
+import { createPaintedTexture } from '../utils/paintedTexture';
 import type { FaunaWorld } from './faunaWorld';
 
 /** Shapes in the shadow texture. */
@@ -37,7 +38,7 @@ const FRAGMENT = /* glsl */ `
 export class FaunaShadows {
   public readonly floor: THREE.InstancedMesh;
   public readonly contact: THREE.InstancedMesh;
-  private readonly texture: THREE.CanvasTexture;
+  private readonly texture: THREE.Texture;
   private readonly material: THREE.ShaderMaterial;
   private readonly matrix = new THREE.Matrix4();
   private readonly axisX = new THREE.Vector3();
@@ -163,7 +164,7 @@ export class FaunaShadows {
   }
 
   /** Left half: a soft ellipse. Right half: a pond skater's dimpled feet and slim body. */
-  private static paint(): THREE.CanvasTexture {
+  private static paint(): THREE.Texture {
     const size = 128;
     const canvas = document.createElement('canvas');
     canvas.width = size * 2;
@@ -191,7 +192,7 @@ export class FaunaShadows {
       blob(cx + side * 40, size * 0.79, 14, 14, 1, 0.35);
       blob(cx + side * 13, size * 0.15, 9, 9, 0.8, 0.3);
     }
-    const texture = new THREE.CanvasTexture(canvas);
+    const texture = createPaintedTexture(canvas);
     texture.anisotropy = 2;
     return texture;
   }

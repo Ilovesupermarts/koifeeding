@@ -40,7 +40,7 @@ interface KoiAgent {
   readonly variety: KoiVariety;
   readonly mesh: THREE.Mesh;
   readonly material: THREE.ShaderMaterial;
-  readonly texture: THREE.CanvasTexture;
+  readonly texture: THREE.Texture;
   readonly scale: number;
   readonly segLength: number;
   readonly baseCruiseSpeed: number;
@@ -149,7 +149,7 @@ export class KoiSystem {
   public companions: readonly THREE.Vector4[] = [];
   private readonly sharedGeometry: THREE.BufferGeometry;
   private readonly shadows: KoiShadows;
-  private readonly sharedScaleNormalMap: THREE.CanvasTexture;
+  private readonly sharedScaleNormalMap: THREE.Texture;
   private readonly agents: KoiAgent[] = [];
   private readonly activePositions: Array<{ x: number; y: number; z: number; speed: number }> = [];
   private readonly positionPool: Array<{ x: number; y: number; z: number; speed: number }> = [];

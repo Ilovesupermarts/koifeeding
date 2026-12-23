@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { KoiVariety } from '../types/pond';
+import { createPaintedTexture } from '../utils/paintedTexture';
 import { KOI_DETAIL_UV } from './KoiGeometry';
 
 const TEX_SIZE = 1024;
@@ -49,7 +50,7 @@ const FIN_BAND = {
  * Generates a shared 1024x1024 micro-scale & fin-ray tangent-space normal map
  * aligned pixel-for-pixel with the painted scales and dedicated fin UV sub-regions.
  */
-export function createKoiScaleNormalMap(): THREE.CanvasTexture {
+export function createKoiScaleNormalMap(): THREE.Texture {
   const size = TEX_SIZE;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -119,7 +120,7 @@ export function createKoiScaleNormalMap(): THREE.CanvasTexture {
   drawRayNormals(FIN_BAND.pelvic.u0, FIN_BAND.pelvic.u1, 10);
   drawRayNormals(FIN_BAND.dorsal.u0, FIN_BAND.dorsal.u1, 12);
 
-  const tex = new THREE.CanvasTexture(canvas);
+  const tex = createPaintedTexture(canvas);
   tex.flipY = false;
   tex.anisotropy = 4;
   tex.needsUpdate = true;
@@ -144,7 +145,7 @@ interface FinStyle {
  * Kohaku, Showa, Sanke, Tancho, Shiro Utsuri, Shiro Bekko, Yamabuki Ogon,
  * Platinum Ogon, Asagi, and Kuro Goshiki (plus Ki Utsuri).
  */
-export function generateKoiTexture(variety: KoiVariety, seed: number): THREE.CanvasTexture {
+export function generateKoiTexture(variety: KoiVariety, seed: number): THREE.Texture {
   const size = TEX_SIZE;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -1242,7 +1243,7 @@ export function generateKoiTexture(variety: KoiVariety, seed: number): THREE.Can
   ctx.fillRect(dorsalX, finStartY, dorsalW, finHeight);
   ctx.restore();
 
-  const texture = new THREE.CanvasTexture(canvas);
+  const texture = createPaintedTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   texture.flipY = false;

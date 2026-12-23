@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createRng } from '../pond/rockGeometry';
+import { createPaintedTexture } from '../utils/paintedTexture';
 import { CreatureBuilder, placeBone, type CreatureModel, type PartLook } from './creatureMesh';
 
 /** Bones of a terrapin (shell length 1 along +z, the middle of its shell's rim at the origin). */
@@ -199,7 +200,7 @@ export function poseTerrapin(bones: readonly THREE.Matrix4[], frame: THREE.Matri
 }
 
 /** Left half: the shell seen from above. Right half: striped neck and head, scaly legs, eyes. */
-export function paintTerrapinTexture(): THREE.CanvasTexture {
+export function paintTerrapinTexture(): THREE.Texture {
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size * 2;
@@ -388,7 +389,7 @@ export function paintTerrapinTexture(): THREE.CanvasTexture {
   ctx.fillRect(size * 0.93, size * 0.95, size * 0.07, size * 0.05);
   ctx.restore();
 
-  const texture = new THREE.CanvasTexture(canvas);
+  const texture = createPaintedTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
   return texture;

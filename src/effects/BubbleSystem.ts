@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createPaintedTexture } from '../utils/paintedTexture';
 
 interface BubbleParticle {
   x: number;
@@ -18,7 +19,7 @@ interface BubbleParticle {
 export class BubbleSystem {
   public readonly mesh: THREE.InstancedMesh;
   private readonly material: THREE.MeshBasicMaterial;
-  private readonly texture: THREE.CanvasTexture;
+  private readonly texture: THREE.Texture;
   private readonly pool: BubbleParticle[] = [];
   private readonly dummy = new THREE.Object3D();
   private readonly maxCount = 144;
@@ -173,7 +174,7 @@ export class BubbleSystem {
     this.texture.dispose();
   }
 
-  private createBubbleRingTexture(): THREE.CanvasTexture {
+  private createBubbleRingTexture(): THREE.Texture {
     const size = 64;
     const canvas = document.createElement('canvas');
     canvas.width = size;
@@ -199,6 +200,6 @@ export class BubbleSystem {
     ctx.arc(c - size * 0.11, c - size * 0.11, size * 0.065, 0, Math.PI * 2);
     ctx.fill();
 
-    return new THREE.CanvasTexture(canvas);
+    return createPaintedTexture(canvas);
   }
 }

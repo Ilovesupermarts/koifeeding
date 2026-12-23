@@ -4,6 +4,7 @@ import { POND_CONFIG } from '../config/pondConfig';
 import type { FountainDisturbance, MoodPreset, PondBounds } from '../types/pond';
 import { SHORELINE_STONE_COLORS } from '../pond/PondHabitat';
 import { createRockShape, type RockShape } from '../pond/rockGeometry';
+import { createPaintedTexture } from '../utils/paintedTexture';
 import {
   BOIL_FRAGMENT,
   BOIL_VERTEX,
@@ -1140,7 +1141,7 @@ export class JapaneseFountain {
   }
 
   /** Paints aged living Japanese green bamboo (*madake*) with longitudinal fibers and node bands. */
-  private createBambooTexture(): THREE.CanvasTexture {
+  private createBambooTexture(): THREE.Texture {
     const w = 256;
     const h = 512;
     const canvas = document.createElement('canvas');
@@ -1197,7 +1198,7 @@ export class JapaneseFountain {
       ctx.fillRect(0, y + 3, w, 3);
     }
 
-    const tex = new THREE.CanvasTexture(canvas);
+    const tex = createPaintedTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
@@ -1206,7 +1207,7 @@ export class JapaneseFountain {
   }
 
   /** Paints the warm pale creamy-tan inner cavity of cut bamboo (*take* trough). */
-  private createBambooInnerTexture(): THREE.CanvasTexture {
+  private createBambooInnerTexture(): THREE.Texture {
     const size = 256;
     const canvas = document.createElement('canvas');
     canvas.width = size;
@@ -1228,12 +1229,12 @@ export class JapaneseFountain {
       ctx.fillRect(x, 0, 1.5, size);
     }
 
-    const tex = new THREE.CanvasTexture(canvas);
+    const tex = createPaintedTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     return tex;
   }
 
-  private createSoftShadowTexture(): THREE.CanvasTexture {
+  private createSoftShadowTexture(): THREE.Texture {
     const size = 128;
     const canvas = document.createElement('canvas');
     canvas.width = size;
@@ -1247,6 +1248,6 @@ export class JapaneseFountain {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
-    return new THREE.CanvasTexture(canvas);
+    return createPaintedTexture(canvas);
   }
 }

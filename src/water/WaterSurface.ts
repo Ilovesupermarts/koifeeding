@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { MoodPreset } from '../types/pond';
 import { NIGHT_LIGHTING_GLSL, glslFloat as f } from '../utils/nightLightingGlsl';
+import { createPaintedTexture } from '../utils/paintedTexture';
 
 const NL = POND_CONFIG.nightLighting;
 const WG = POND_CONFIG.waterGlare;
@@ -397,7 +398,7 @@ const WATER_FRAGMENT = /* glsl */ `
 export class WaterSurface {
   public readonly mesh: THREE.Mesh;
   private readonly material: THREE.ShaderMaterial;
-  private readonly envReflectTexture: THREE.CanvasTexture;
+  private readonly envReflectTexture: THREE.Texture;
   private readonly tmpColor = new THREE.Color();
   private readonly tmpVec = new THREE.Vector3();
 
@@ -602,7 +603,7 @@ export class WaterSurface {
    * - G: warm sun-dappled translucent leaf canopy accents
    * - B: soft cumulus cloud & sky-zenith luminance variation
    */
-  private createGardenCanopyReflectionMap(): THREE.CanvasTexture {
+  private createGardenCanopyReflectionMap(): THREE.Texture {
     const size = 1024;
     const canvas = document.createElement('canvas');
     canvas.width = size;
@@ -670,7 +671,7 @@ export class WaterSurface {
       ]);
     }
 
-    const tex = new THREE.CanvasTexture(canvas);
+    const tex = createPaintedTexture(canvas);
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.minFilter = THREE.LinearMipmapLinearFilter;

@@ -456,7 +456,7 @@ function bledLeafPixels(canvas: HTMLCanvasElement): Uint8Array {
   g *= inv;
   b *= inv;
 
-  // Flip rows here: v = 0 is the bottom of the canvas, as with CanvasTexture.
+  // Flip rows here: v = 0 is the bottom of the canvas, as with painted textures.
   const out = new Uint8Array(src.length);
   for (let y = 0; y < height; y++) {
     const from = (height - 1 - y) * width * 4;
