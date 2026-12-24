@@ -285,7 +285,9 @@ const KOI_FRAGMENT = /* glsl */ `
       vec3 vivid = max(mix(vec3(skinLuma), skinColor, 1.0 + ${f(OL.koiVibrance)} * uNight), 0.0);
 
       // Only part of the night's amber: whites stay white, reds red.
-      vec3 lampTint = mix(vec3(1.0), uLampColor, mix(1.0, ${f(OL.koiWarmth)}, uLampWarmth)) * uLampLevel;
+      vec3 lampTint = mix(vec3(1.0), uLampColor, mix(1.0, ${f(OL.koiWarmth)}, uLampWarmth));
+      // The water over a koi turns the light to indigo, as it does for the floor below it.
+      lampTint = mix(uLampDeepColor, lampTint, mix(1.0, exp(-depth * ${f(OL.koiIndigo)}), uLampWarmth)) * uLampLevel;
       float facing = clamp(dot(N, LAMP_DIR) * 0.6 + 0.4, 0.0, 1.0);
       vec3 bodyLight = lampTint * mix(facing * volumeShade, 0.82, finFlat * 0.5);
 

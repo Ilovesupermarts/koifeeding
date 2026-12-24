@@ -128,16 +128,16 @@ export const POND_CONFIG = {
     /** Brightness behind the trees (painted) at which the sky begins to show, and shows fully. */
     open: [0.1, 0.32] as readonly [number, number],
     /** Brightness of the sky and of the light in those gaps by day. */
-    sky: 5,
-    lamp: 7,
+    sky: 6.5,
+    lamp: 9,
+    /** How much of what lies below them the dark leaves in front of that sky hide by day. */
+    silhouette: 0.38,
     /** At night: the light behind the trees, how brightly it shines through a leaf, and leaves lit from below. */
     glow: 34,
     backlit: 0.7,
-    leaves: 4.5,
-    /** Share of the mirrored light taken off bright koi at night (half of it by day). */
-    koiClear: 0.78,
-    /** How far round a pixel to look for the koi it belongs to (share of the screen's shorter side). */
-    koiReach: 0.011,
+    leaves: 5.5,
+    /** Mirrored light at which it hides most of what lies below it at night (koi too: they swim under it). */
+    cover: 0.08,
   },
 
   ripple: {
@@ -1466,6 +1466,8 @@ export const POND_CONFIG = {
     nightColorDepth: 0.9,
     /** Share of the amber that tints the koi: their whites stay white, their reds red. */
     koiWarmth: 0.45,
+    /** How fast the water over a koi turns that light to indigo, per unit of depth. */
+    koiIndigo: 0.55,
     /** Glow of the lit-up maples and ginkgo over the bank (sunlight through them by day: ≈ 0.3). */
     leafGlow: 0.55,
     /** Direction toward the light: almost straight up, so shadows fall just beside what casts them. */
@@ -1487,16 +1489,16 @@ export const POND_CONFIG = {
     /** Shade of the banks and of drifting sun patches that the overhead light fills in (0..1). */
     evenness: 0.9,
     /** Koi: light on the body, wet sheen, and glow through the fins. */
-    koiGain: 0.95,
+    koiGain: 0.7,
     koiSheenGain: 0.5,
     koiFinGlow: 0.34,
-    /** Key light absorption with koi depth (surface koi brightest; deep koi still clearly coloured). */
-    koiDepthAbsorb: 0.28,
+    /** Light lost on the way down to a koi, per unit of depth (surface koi brightest, deep koi dim). */
+    koiDepthAbsorb: 0.5,
     /** Koi at night: share of the daylight shading that is left, and extra colour against dim light. */
     koiNightBase: 0.32,
     koiVibrance: 0.28,
-    /** Fraction of the night water veil removed from lit koi (their colours stay clear down to mid-depth). */
-    koiVeilClear: 0.5,
+    /** Share of the night's water veil taken off the koi (more of it, and they seem to lie on the water). */
+    koiVeilClear: 0.1,
     /** Light caught by the crests of rings and wakes. */
     waterCrestGain: 0.05,
   },
