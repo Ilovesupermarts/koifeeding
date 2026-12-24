@@ -30,13 +30,13 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     hour: 0.0,
     label: 'Midnight',
     jpLabel: '深夜',
-    waterDeep: new THREE.Color(0x061521),
-    waterShallow: new THREE.Color(0x0f2d3b),
-    skyReflect: new THREE.Color(0x3a5b7a),
-    canopyReflect: new THREE.Color(0x0e1f27),
-    sunColor: new THREE.Color(0xbfd8f5), // Cool silver moonlight
-    ambientColor: new THREE.Color(0x466b85),
-    background: new THREE.Color(0x05111b),
+    waterDeep: new THREE.Color(0x060a22),
+    waterShallow: new THREE.Color(0x15224c),
+    skyReflect: new THREE.Color(0x3a4a94),
+    canopyReflect: new THREE.Color(0x35110f),
+    sunColor: new THREE.Color(0xb4c4ff),
+    ambientColor: new THREE.Color(0x4a5aa0),
+    background: new THREE.Color(0x070b22),
     causticBase: 0.16,
     reflectionBase: 0.34,
     glitterBase: 0.34,
@@ -50,13 +50,13 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     hour: 4.5,
     label: 'Pre-Dawn',
     jpLabel: '暁',
-    waterDeep: new THREE.Color(0x081a28),
-    waterShallow: new THREE.Color(0x153545),
-    skyReflect: new THREE.Color(0x5b6c8d),
-    canopyReflect: new THREE.Color(0x132630),
+    waterDeep: new THREE.Color(0x09122c),
+    waterShallow: new THREE.Color(0x1a2d5c),
+    skyReflect: new THREE.Color(0x6468a4),
+    canopyReflect: new THREE.Color(0x2c1a20),
     sunColor: new THREE.Color(0xdcc2d8),
-    ambientColor: new THREE.Color(0x667896),
-    background: new THREE.Color(0x071520),
+    ambientColor: new THREE.Color(0x6670a4),
+    background: new THREE.Color(0x0a122c),
     causticBase: 0.18,
     reflectionBase: 0.35,
     glitterBase: 0.36,
@@ -167,17 +167,38 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     nightFactor: 0.22,
   },
   {
+    // The blue hour: the garden's illumination has just been lit.
+    hour: 18.5,
+    label: 'Dusk',
+    jpLabel: '夕闇',
+    waterDeep: new THREE.Color(0x0e1c40),
+    waterShallow: new THREE.Color(0x223a72),
+    skyReflect: new THREE.Color(0x7c74b4),
+    canopyReflect: new THREE.Color(0x4a211a),
+    sunColor: new THREE.Color(0xffa878),
+    ambientColor: new THREE.Color(0x8a86b8),
+    background: new THREE.Color(0x0c1838),
+    causticBase: 0.18,
+    reflectionBase: 0.39,
+    glitterBase: 0.8,
+    exposureBase: 0.97,
+    directLightBase: 0.6,
+    ambientIntensity: 0.6,
+    sunIntensity: 0.76,
+    nightFactor: 0.54,
+  },
+  {
     hour: 19.3,
     label: 'Evening',
     jpLabel: '宵灯り',
-    waterDeep: new THREE.Color(0x0b2230),
-    waterShallow: new THREE.Color(0x18414f),
-    skyReflect: new THREE.Color(0x5a7798),
-    canopyReflect: new THREE.Color(0x182d38),
+    waterDeep: new THREE.Color(0x0a1330),
+    waterShallow: new THREE.Color(0x1b2d64),
+    skyReflect: new THREE.Color(0x6268b0),
+    canopyReflect: new THREE.Color(0x421c18),
     sunColor: new THREE.Color(0xffbe74),
-    ambientColor: new THREE.Color(0x6c86a0),
-    background: new THREE.Color(0x091b27),
-    causticBase: 0.28,
+    ambientColor: new THREE.Color(0x6c74b0),
+    background: new THREE.Color(0x0b1430),
+    causticBase: 0.16,
     reflectionBase: 0.37,
     glitterBase: 0.62,
     exposureBase: 0.95,
@@ -190,13 +211,13 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     hour: 21.2,
     label: 'Night',
     jpLabel: '夜',
-    waterDeep: new THREE.Color(0x061622),
-    waterShallow: new THREE.Color(0x102f3d),
-    skyReflect: new THREE.Color(0x3d5e7e),
-    canopyReflect: new THREE.Color(0x0f2029),
-    sunColor: new THREE.Color(0xc2dbf7),
-    ambientColor: new THREE.Color(0x496d88),
-    background: new THREE.Color(0x05121c),
+    waterDeep: new THREE.Color(0x060a22),
+    waterShallow: new THREE.Color(0x15224c),
+    skyReflect: new THREE.Color(0x3a4a94),
+    canopyReflect: new THREE.Color(0x35110f),
+    sunColor: new THREE.Color(0xb4c4ff),
+    ambientColor: new THREE.Color(0x4a5aa0),
+    background: new THREE.Color(0x070b22),
     causticBase: 0.16,
     reflectionBase: 0.34,
     glitterBase: 0.36,
@@ -210,13 +231,13 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     hour: 24.0,
     label: 'Midnight',
     jpLabel: '深夜',
-    waterDeep: new THREE.Color(0x061521),
-    waterShallow: new THREE.Color(0x0f2d3b),
-    skyReflect: new THREE.Color(0x3a5b7a),
-    canopyReflect: new THREE.Color(0x0e1f27),
-    sunColor: new THREE.Color(0xbfd8f5), // Cool silver moonlight
-    ambientColor: new THREE.Color(0x466b85),
-    background: new THREE.Color(0x05111b),
+    waterDeep: new THREE.Color(0x060a22),
+    waterShallow: new THREE.Color(0x15224c),
+    skyReflect: new THREE.Color(0x3a4a94),
+    canopyReflect: new THREE.Color(0x35110f),
+    sunColor: new THREE.Color(0xb4c4ff),
+    ambientColor: new THREE.Color(0x4a5aa0),
+    background: new THREE.Color(0x070b22),
     causticBase: 0.16,
     reflectionBase: 0.34,
     glitterBase: 0.34,
@@ -231,6 +252,8 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
 interface WeatherModifier {
   readonly cloudCover: number;
   readonly cloudShadow: number;
+  /** Daylight that gets through the clouds (1 clear sky .. 0 none). */
+  readonly daylight: number;
   readonly directMult: number;
   readonly glitterMult: number;
   readonly causticMult: number;
@@ -252,6 +275,7 @@ const WEATHER_MODIFIERS: Record<WeatherCondition, WeatherModifier> = {
   clear: {
     cloudCover: 0.08,
     cloudShadow: 0.06,
+    daylight: 1.0,
     directMult: 1.08,
     glitterMult: 1.12,
     causticMult: 1.08,
@@ -271,6 +295,7 @@ const WEATHER_MODIFIERS: Record<WeatherCondition, WeatherModifier> = {
   partlyCloudy: {
     cloudCover: 0.42,
     cloudShadow: 0.62,
+    daylight: 0.95,
     directMult: 0.88,
     glitterMult: 0.84,
     causticMult: 0.86,
@@ -290,6 +315,7 @@ const WEATHER_MODIFIERS: Record<WeatherCondition, WeatherModifier> = {
   overcast: {
     cloudCover: 0.90,
     cloudShadow: 0.22,
+    daylight: 0.7,
     directMult: 0.34,
     glitterMult: 0.28,
     causticMult: 0.34,
@@ -309,6 +335,7 @@ const WEATHER_MODIFIERS: Record<WeatherCondition, WeatherModifier> = {
   mist: {
     cloudCover: 0.78,
     cloudShadow: 0.14,
+    daylight: 0.78,
     directMult: 0.30,
     glitterMult: 0.22,
     causticMult: 0.26,
@@ -328,6 +355,7 @@ const WEATHER_MODIFIERS: Record<WeatherCondition, WeatherModifier> = {
   windy: {
     cloudCover: 0.34,
     cloudShadow: 0.42,
+    daylight: 0.96,
     directMult: 0.94,
     glitterMult: 1.04,
     causticMult: 0.82,
@@ -347,6 +375,7 @@ const WEATHER_MODIFIERS: Record<WeatherCondition, WeatherModifier> = {
   drizzle: {
     cloudCover: 0.88,
     cloudShadow: 0.20,
+    daylight: 0.6,
     directMult: 0.28,
     glitterMult: 0.26,
     causticMult: 0.28,
@@ -366,6 +395,7 @@ const WEATHER_MODIFIERS: Record<WeatherCondition, WeatherModifier> = {
   rain: {
     cloudCover: 0.95,
     cloudShadow: 0.18,
+    daylight: 0.48,
     directMult: 0.22,
     glitterMult: 0.22,
     causticMult: 0.22,
@@ -385,6 +415,7 @@ const WEATHER_MODIFIERS: Record<WeatherCondition, WeatherModifier> = {
   heavyRain: {
     cloudCover: 1.0,
     cloudShadow: 0.14,
+    daylight: 0.36,
     directMult: 0.16,
     glitterMult: 0.18,
     causticMult: 0.16,
@@ -404,6 +435,7 @@ const WEATHER_MODIFIERS: Record<WeatherCondition, WeatherModifier> = {
   thunderstorm: {
     cloudCover: 1.0,
     cloudShadow: 0.16,
+    daylight: 0.25,
     directMult: 0.14,
     glitterMult: 0.16,
     causticMult: 0.14,
@@ -449,6 +481,7 @@ export type TimeTransitionMode = 'preset' | 'scrub';
 interface ContinuousWeatherState {
   cloudCover: number;
   cloudShadow: number;
+  daylight: number;
   directMult: number;
   glitterMult: number;
   causticMult: number;
@@ -498,7 +531,11 @@ interface MutableAtmosphereState {
   windDirX: number;
   windDirZ: number;
   thunderStrength: number;
+  darkness: number;
+  skyLight: number;
   lampLevel: number;
+  lampShare: number;
+  lampWarmth: number;
   shadowDirection: [number, number, number];
   shadowOffset: [number, number];
   shadowStrength: number;
@@ -527,6 +564,7 @@ function buildWeatherTarget(inputs: AtmosphereInputs, out: ContinuousWeatherStat
   tmpTint.setHex(mod.skyTintHex);
   out.cloudCover = mod.cloudCover;
   out.cloudShadow = mod.cloudShadow;
+  out.daylight = mod.daylight;
   out.directMult = mod.directMult;
   out.glitterMult = mod.glitterMult;
   out.causticMult = mod.causticMult;
@@ -593,6 +631,9 @@ function evaluateInto(
   tmpTint.setRGB(w.skyTintR, w.skyTintG, w.skyTintB);
   if (nightFactor > 0.01) {
     tmpTint.multiplyScalar(THREE.MathUtils.lerp(1.0, 0.42, nightFactor));
+    // Clouds and rain stay indigo at night, not grey.
+    tmpTint.r *= THREE.MathUtils.lerp(1.0, 0.55, nightFactor);
+    tmpTint.g *= THREE.MathUtils.lerp(1.0, 0.68, nightFactor);
   }
   if (w.skyDesat > 0) {
     const luma = tmpSky.r * 0.299 + tmpSky.g * 0.587 + tmpSky.b * 0.114;
@@ -603,6 +644,15 @@ function evaluateInto(
 
   // Under cloudy/rainy skies, direct sun tint softens toward cool sky color.
   tmpSun.lerp(tmpSky, THREE.MathUtils.clamp(w.cloudCover * 0.48, 0, 0.58));
+
+  // Daylight itself fades with the weather, in the sky the water mirrors too. At night the clouds
+  // make no difference to it.
+  const skyLight = THREE.MathUtils.lerp(
+    THREE.MathUtils.lerp(POND_CONFIG.overheadLight.skyLightMin, 1, w.daylight),
+    1,
+    nightFactor,
+  );
+  tmpSky.multiplyScalar(skyLight);
 
   tmpWaterDeep.multiplyScalar(w.waterDarken);
   tmpWaterShallow.multiplyScalar(THREE.MathUtils.lerp(1.0, w.waterDarken, 0.85));
@@ -652,11 +702,19 @@ function evaluateInto(
   const directLightStrength =
     THREE.MathUtils.lerp(a.directLightBase, b.directLightBase, t) * w.directMult;
 
-  // The overhead light comes on as natural daylight fails, whether clouds or dusk take it away.
+  // How dark it is, whether clouds or dusk take the daylight away. The overhead light answers in
+  // step: faint under a pale grey sky, stronger in rain, stronger still in a storm, full at night.
   const lamp = POND_CONFIG.overheadLight;
-  const daylight = (1 - nightFactor) * Math.min(1, w.directMult);
-  const lampShare = 1 - smoothstep(lamp.daylightFull, lamp.daylightOff, daylight);
-  const lampLevel = lampShare * THREE.MathUtils.lerp(lamp.dayOutput, 1, nightFactor);
+  const darkness = 1 - (1 - nightFactor) * w.daylight;
+  const lampLevel =
+    Math.max(0, (darkness - lamp.darknessOff) / (1 - lamp.darknessOff)) ** lamp.darknessCurve;
+  // The colours of the night illumination: all of them after sunset, a trace on dark days.
+  const nightWarmth = smoothstep(lamp.nightColorFrom, lamp.nightColorFull, nightFactor);
+  const dayWarmth = lamp.dayWarmth * smoothstep(lamp.dayWarmthFrom, lamp.dayWarmthFull, darkness);
+  const lampWarmth = THREE.MathUtils.lerp(dayWarmth, 1, nightWarmth);
+  // Without direct sun, shadows and shade are those of the overhead light, however strong it is.
+  const directDaylight = (1 - nightFactor) * Math.min(1, w.directMult);
+  const lampShare = 1 - smoothstep(lamp.daylightFull, lamp.daylightOff, directDaylight);
   // Sun shadows fade with cloud and dusk while the overhead light's own take over from them.
   const sunShadow =
     THREE.MathUtils.clamp(directLightStrength, 0.15, 1) *
@@ -681,7 +739,8 @@ function evaluateInto(
   );
   const ambientLightIntensity =
     THREE.MathUtils.lerp(a.ambientIntensity, b.ambientIntensity, t) *
-    THREE.MathUtils.lerp(1.0, 0.84, w.cloudCover * 0.5 + w.rainStrength * 0.35);
+    THREE.MathUtils.lerp(1.0, 0.84, w.cloudCover * 0.5 + w.rainStrength * 0.35) *
+    skyLight;
   const sunLightIntensity =
     THREE.MathUtils.lerp(a.sunIntensity, b.sunIntensity, t) *
     THREE.MathUtils.lerp(1.0, w.directMult, 0.82);
@@ -748,7 +807,11 @@ function evaluateInto(
   out.windDirX = windDirX;
   out.windDirZ = windDirZ;
   out.thunderStrength = w.thunderStrength;
+  out.darkness = darkness;
+  out.skyLight = skyLight;
   out.lampLevel = lampLevel;
+  out.lampShare = lampShare;
+  out.lampWarmth = lampWarmth;
   out.shadowDirection[0] = castX / castLen;
   out.shadowDirection[1] = castY / castLen;
   out.shadowDirection[2] = castZ / castLen;
@@ -766,6 +829,7 @@ function evaluateInto(
 const tmpInstantWeather: ContinuousWeatherState = {
   cloudCover: 0,
   cloudShadow: 0,
+  daylight: 1,
   directMult: 1,
   glitterMult: 1,
   causticMult: 1,
@@ -816,7 +880,11 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
     windDirX: 0.707,
     windDirZ: 0.707,
     thunderStrength: 0,
+    darkness: 0,
+    skyLight: 1,
     lampLevel: 0,
+    lampShare: 0,
+    lampWarmth: 0,
     shadowDirection: [0.3, 0.9, -0.2],
     shadowOffset: [-0.33, 0.22],
     shadowStrength: 1,
@@ -932,6 +1000,7 @@ export class AtmosphereBlender {
 
   private readonly cloudCover: DampedScalar;
   private readonly cloudShadow: DampedScalar;
+  private readonly daylight: DampedScalar;
   private readonly directMult: DampedScalar;
   private readonly glitterMult: DampedScalar;
   private readonly causticMult: DampedScalar;
@@ -972,6 +1041,7 @@ export class AtmosphereBlender {
     const w = this.currentWeather;
     this.cloudCover = makeDamped(w.cloudCover);
     this.cloudShadow = makeDamped(w.cloudShadow);
+    this.daylight = makeDamped(w.daylight);
     this.directMult = makeDamped(w.directMult);
     this.glitterMult = makeDamped(w.glitterMult);
     this.causticMult = makeDamped(w.causticMult);
@@ -991,7 +1061,7 @@ export class AtmosphereBlender {
     this.koiDepthBias = makeDamped(w.koiDepthBias);
     this.springs = [
       this.timeHours, this.sunriseHour, this.sunsetHour, this.windAngleRad,
-      this.cloudCover, this.cloudShadow, this.directMult, this.glitterMult, this.causticMult,
+      this.cloudCover, this.cloudShadow, this.daylight, this.directMult, this.glitterMult, this.causticMult,
       this.reflectionMult, this.glareRoughness, this.exposureMult, this.skyDesat,
       this.skyTintR, this.skyTintG, this.skyTintB, this.skyTintWeight, this.waterDarken,
       this.rainStrength, this.mistStrength, this.windStrength, this.thunderStrength,
@@ -1054,6 +1124,7 @@ export class AtmosphereBlender {
 
     cur.cloudCover = stepDamped(this.cloudCover, tgt.cloudCover, weatherSmooth, dt);
     cur.cloudShadow = stepDamped(this.cloudShadow, tgt.cloudShadow, weatherSmooth, dt);
+    cur.daylight = stepDamped(this.daylight, tgt.daylight, weatherSmooth, dt);
     cur.directMult = stepDamped(this.directMult, tgt.directMult, weatherSmooth, dt);
     cur.glitterMult = stepDamped(this.glitterMult, tgt.glitterMult, weatherSmooth, dt);
     cur.causticMult = stepDamped(this.causticMult, tgt.causticMult, weatherSmooth, dt);

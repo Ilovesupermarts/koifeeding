@@ -147,7 +147,7 @@ export class DebrisPuffSystem {
     const night = atm ? atm.nightFactor : 0;
     const lamp = atm ? atm.lampLevel * 0.3 : 0;
     const tint = this.tmpColor.setHex(mood.waterShallowColor);
-    const day = (1 - night * 0.85) * 0.75;
+    const day = (1 - night * 0.85) * 0.75 * (atm ? atm.skyLight : 1);
     (this.material.uniforms.uLight.value as THREE.Vector3).set(
       day + tint.r * 1.5 + lamp,
       day + tint.g * 1.5 + lamp,

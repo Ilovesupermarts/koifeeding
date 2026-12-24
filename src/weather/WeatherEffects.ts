@@ -92,7 +92,7 @@ const RAINDROP_FRAGMENT = /* glsl */ `
     dropColor += uSunColor * (0.18 + bead * 0.28);
 
     // At night falling drops catch the overhead light; by day they already mirror a brighter sky.
-    dropColor += LAMP_COLOR * (uLampLevel * uNight * 0.4);
+    dropColor += uLampColor * (uLampLevel * uNight * 0.4);
 
     dropColor += vec3(0.75, 0.86, 1.08) * uLightningFlash * 0.85;
 
@@ -154,7 +154,7 @@ const CROWN_FRAGMENT = /* glsl */ `
     if (alpha < 0.012) discard;
 
     vec3 col = mix(uSkyColor * 0.96, vec3(0.94, 0.98, 1.0), 0.50) + uSunColor * 0.16;
-    col += LAMP_COLOR * (uLampLevel * uNight * 0.4);
+    col += uLampColor * (uLampLevel * uNight * 0.4);
     col += vec3(0.75, 0.86, 1.08) * uLightningFlash * 0.75;
 
     gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.76));
@@ -223,12 +223,14 @@ const MIST_FRAGMENT = /* glsl */ `
     float alpha = mistAlpha + hazeAlpha * (1.0 - mistAlpha);
     if (alpha < 0.002) discard;
 
-    vec3 mistColor = mix(uSkyColor * 0.88, vec3(0.84, 0.90, 0.92), 0.34);
-    mistColor = mix(mistColor, mix(uSkyColor, vec3(0.72, 0.76, 0.80), 0.5), hazeAlpha / max(alpha, 0.001) * 0.6);
+    // White by day, dim indigo while the garden is lit up for the night.
+    vec3 whiteness = mix(vec3(uSkyLight), vec3(0.16, 0.18, 0.34), uNight);
+    vec3 mistColor = mix(uSkyColor * 0.88, vec3(0.84, 0.90, 0.92) * whiteness, 0.34);
+    mistColor = mix(mistColor, mix(uSkyColor, vec3(0.72, 0.76, 0.80) * whiteness, 0.5), hazeAlpha / max(alpha, 0.001) * 0.6);
     mistColor += uSunColor * 0.08;
 
     // The overhead light glows softly in night mist, thin enough to leave the pond clear.
-    mistColor += LAMP_COLOR * (uLampLevel * uNight * 0.12);
+    mistColor += uLampColor * (uLampLevel * uNight * 0.12);
 
     mistColor += vec3(0.68, 0.82, 1.05) * uLightningFlash * 0.55;
 

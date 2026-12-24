@@ -28,7 +28,6 @@ import type {
 import { createSeamlessNoiseTexture } from '../utils/noiseTexture';
 import {
   createOverheadLightUniforms,
-  LAMP_COLOR,
   LAMP_DIRECTION,
   updateOverheadLight,
   type OverheadLightUniforms,
@@ -315,7 +314,7 @@ export class PondEngine {
     this.surfaceScene.add(this.surfaceAmbient, this.surfaceSun);
 
     // One wide source high above the pond: a directional light reaches everything alike.
-    this.surfaceLamp = new THREE.DirectionalLight(LAMP_COLOR);
+    this.surfaceLamp = new THREE.DirectionalLight();
     this.surfaceLamp.position.copy(LAMP_DIRECTION).multiplyScalar(10);
     this.surfaceScene.add(this.surfaceLamp);
 
@@ -1259,7 +1258,10 @@ export class PondEngine {
     this.renderer.toneMappingExposure = atm.exposure;
     this.bloomPass.strength = atm.bloomStrength;
 
-    this.surfaceLamp.intensity = atm.lampLevel * POND_CONFIG.overheadLight.surfaceIntensity;
+    this.surfaceLamp.color.copy(this.overheadLight.uLampColor.value);
+    const { surfaceIntensity, nightSurfaceGain } = POND_CONFIG.overheadLight;
+    this.surfaceLamp.intensity =
+      atm.lampLevel * surfaceIntensity * THREE.MathUtils.lerp(1, nightSurfaceGain, atm.lampWarmth);
 
     // Bell crickets sing in the garden on dry, still autumn nights.
     this.audio.setNight(atm.nightFactor, atm.rainStrength, atm.windStrength);

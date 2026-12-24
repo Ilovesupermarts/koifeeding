@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import { createRng } from '../pond/rockGeometry';
 import type { AtmosphereState, PondBounds } from '../types/pond';
-import { OVERHEAD_LIGHT_GLSL, glslFloat as f, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
+import { OVERHEAD_LIGHT_GLSL, glslFloat as f, lampColorInto, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import {
   pondFrustumCenterZAtY,
   pondHalfWidthAtZ,
@@ -380,11 +380,11 @@ const LEAF_FRAGMENT = /* glsl */ `
       albedo = leafUnderside(albedo);
     }
     vec3 light = (uAmbient + uSun * max(dot(n, uSunDir), 0.0)) * 0.31831;
-    light += LAMP_COLOR * (uLampLevel * LAMP_SURFACE * max(dot(n, LAMP_DIR), 0.0));
+    light += uLampColor * (uLampLevel * LAMP_SURFACE * max(dot(n, LAMP_DIR), 0.0));
     light += vec3(0.10, 0.13, 0.19) * uLightningFlash * (1.0 - 0.6 * abs(n.y));
     vec3 v = normalize(vViewDir);
     vec3 sheen = uSun * leafSheen(n, v, uSunDir)
-      + LAMP_COLOR * (uLampLevel * LAMP_SURFACE * 3.14159) * leafSheen(n, v, LAMP_DIR);
+      + uLampColor * (uLampLevel * LAMP_SURFACE * 3.14159) * leafSheen(n, v, LAMP_DIR);
     vec3 glow = canopyBacklight(albedo, vLeafPlane, n, vShade);
     vec3 color = (albedo * light + glow + sheen) * vShade;
     // Third fetch, only in the rain.
@@ -448,7 +448,7 @@ const WOOD_FRAGMENT = /* glsl */ `
     vec3 bark = mix(vec3(0.030, 0.019, 0.014), vec3(0.112, 0.076, 0.054), grain);
 
     vec3 light = (uAmbient + uSun * max(dot(n, uSunDir), 0.0)) * 0.31831;
-    light += LAMP_COLOR * (uLampLevel * LAMP_SURFACE * max(dot(n, LAMP_DIR), 0.0));
+    light += uLampColor * (uLampLevel * LAMP_SURFACE * max(dot(n, LAMP_DIR), 0.0));
     light += vec3(0.16, 0.20, 0.28) * uLightningFlash * abs(around);
     gl_FragColor = vec4(bark * light, alpha);
   }
@@ -514,6 +514,7 @@ export class OverhangingBranches {
   private shadowOffsetZ = 0;
   private sunIntensity = 1;
   private readonly sunColor = new THREE.Color();
+  private readonly tmpColor = new THREE.Color();
   private flash = 0;
 
   private readonly detachment: BranchLeafDetachment = {
@@ -696,6 +697,11 @@ export class OverhangingBranches {
     this.lightUniforms.uCanopySun.value
       .setHex(atm.sunColor)
       .multiplyScalar(sunny * CFG.backlitTranslucency);
+    // At night the lit-up foliage glows with the overhead light instead.
+    lampColorInto(this.tmpColor, atm);
+    this.lightUniforms.uCanopySun.value.add(
+      this.tmpColor.multiplyScalar(atm.lampLevel * atm.lampWarmth * POND_CONFIG.overheadLight.leafGlow),
+    );
     this.shadowMaterial.opacity = CFG.shadowOpacityMax * atm.shadowStrength;
     this.shadowMesh.visible = this.shadowMaterial.opacity > 0.004;
   }

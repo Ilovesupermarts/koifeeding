@@ -665,7 +665,7 @@ export const POND_CONFIG = {
   /** Botanical surface elements (lily pads, ginkgo, momiji) and realistic water-damped leaf physics. */
   foliage: {
     /** Light the pads lose at full night (under the overhead light they would outshine the koi). */
-    lilyPadNightDim: 0.5,
+    lilyPadNightDim: 0.4,
     /**
      * Lily pads: [u, v, scale, rotation, lotus bud?]. Where they float when the app opens (two
      * clusters: at the top, just left of the middle, and in the bottom-right corner).
@@ -1379,15 +1379,51 @@ export const POND_CONFIG = {
    */
   overheadLight: {
     /**
-     * Natural daylight (0 night .. 1 clear day) below which the light is needed in full, and above
-     * which it stays off. Clouds and dusk both take daylight away (`evaluateAtmosphere()`).
+     * Output follows how dark it is (`AtmosphereState.darkness`: 0 clear day .. 1 night, by clouds
+     * and dusk together): off up to `darknessOff`, then rising to full at night. A curve above 1
+     * lets it start gently.
+     */
+    darknessOff: 0.08,
+    darknessCurve: 1.15,
+    /** Daylight left under the darkest sky (1 = a clear day), so dark days look dark. */
+    skyLightMin: 0.22,
+    /**
+     * Direct sunlight (0 none .. 1 clear day) below which shadows and shade are entirely those of
+     * the overhead light, and above which they are entirely the sun's.
      */
     daylightFull: 0.15,
     daylightOff: 0.85,
-    /** Output on a dark day, when the grey sky still helps (1 = output at night). */
-    dayOutput: 0.5,
-    /** Neutral white (≈ 4300 K): koi reds, golds and whites look as they do by day. */
+    /** By day: neutral white (≈ 4300 K), so colours look as they do in good daylight. */
     color: 0xfff4e8,
+    /**
+     * After dusk the garden is lit up as at an autumn night illumination (momiji raito-appu):
+     * lantern amber on everything near and above the water, indigo by the time it reaches the floor.
+     */
+    nightColor: 0xffc27a,
+    nightDeepColor: 0x6379d2,
+    /** Colour of what is left of the sky's light under water while the garden is lit up. */
+    nightSkyTint: [0.45, 0.54, 0.92] as readonly [number, number, number],
+    /** Night factor over which white turns to amber and indigo (sunset .. half an hour later). */
+    nightColorFrom: 0.12,
+    nightColorFull: 0.42,
+    /** Trace of the night's colours on dark days: at most this much, over this range of darkness. */
+    dayWarmth: 0.5,
+    dayWarmthFrom: 0.22,
+    dayWarmthFull: 0.75,
+    /** Depth at which most of the amber has turned to indigo. */
+    nightColorDepth: 0.9,
+    /** Share of the amber that tints the koi: their whites stay white, their reds red. */
+    koiWarmth: 0.45,
+    /** Glow of the lit-up maples and ginkgo over the bank (sunlight through them by day: ≈ 0.3). */
+    leafGlow: 0.55,
+    /**
+     * The lit-up trees mirrored in the night water: their height over it and the width of one
+     * painted tile (world units), how far they close over the middle of the pond (0 only over the
+     * banks), how much of the breeze's swells and finest wavelets reaches the picture (all of it chops
+     * the leaves to pieces; rings and wakes always break it up), its softness (mip levels) and
+     * brightness.
+     */
+    mirroredFoliage: { height: 3.6, tile: 6.2, cover: 0.42, swell: 0.75, shimmer: 0.07, blur: 1.8, gain: 0.36 },
     /** Direction toward the light: almost straight up, so shadows fall just beside what casts them. */
     direction: [-0.2, 1, -0.16] as readonly [number, number, number],
     /** Darkness of the shadows it casts (1 = those of the midday sun). */
@@ -1398,6 +1434,8 @@ export const POND_CONFIG = {
     waterAbsorb: [0.17, 0.04, 0.055] as readonly [number, number, number],
     /** Strength above the water, on the scale of the sun (≈ 1.4 by day). */
     surfaceIntensity: 1.15,
+    /** More of it above the water at night: leaves, bamboo and stones stand out against the dark. */
+    nightSurfaceGain: 1.35,
     /** Strength on the pond floor, its stones, and its plants and sunken leaves. */
     floorGain: 0.62,
     rockGain: 0.6,

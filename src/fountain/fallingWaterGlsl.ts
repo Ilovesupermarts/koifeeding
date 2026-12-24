@@ -50,6 +50,8 @@ const WATER_OPTICS_GLSL = /* glsl */ `
     float blur = fwidth(open);
     float sky = smoothstep(0.3 - blur, 0.62 + blur, open);
     vec3 above = uSkyReflectColor * (0.72 + 0.5 * leaves);
+    // On the night of the illumination it mirrors lit-up trees, not the sky.
+    above = mix(above, uLampColor * (0.7 * uLampLevel * leaves), 0.75 * uLampWarmth);
     vec3 seen = mix(uGardenColor * 0.45, above, sky);
     return seen * nightDim() + vec3(0.76, 0.86, 1.08) * uLightningFlash * (0.2 + sky);
   }
@@ -63,7 +65,7 @@ const WATER_OPTICS_GLSL = /* glsl */ `
     float sun = pow(max(dot(n, normalize(normalize(uSunDir) + v)), 0.0), sharpness);
     float lamp = pow(max(dot(n, normalize(LAMP_DIR + v)), 0.0), sharpness);
     return uSunColor * sun * (0.9 + 1.3 * uGlitterStrength) * nightDim()
-      + LAMP_COLOR * (lamp * uLampLevel * 0.35);
+      + uLampColor * (lamp * uLampLevel * mix(0.35, 1.2, uLampWarmth));
   }
 
   // Water full of air: lit like snow, with cool shade on the side turned away from the sun.
@@ -72,7 +74,8 @@ const WATER_OPTICS_GLSL = /* glsl */ `
     vec3 lit = uSunColor * sun * 0.62 + uSkyReflectColor * (0.34 + 0.2 * n.y);
     vec3 deep = mix(uWaterShallowColor * 0.9, uSkyReflectColor * 0.55, 0.5);
     vec3 seen = mix(deep, lit, shade) * nightDim();
-    return seen + lampLight(n) * 0.16 * shade
+    // Lit gold for the night illumination.
+    return seen * (1.0 - 0.5 * uLampWarmth) + lampLight(n) * mix(0.16, 0.55, uLampWarmth) * shade
       + vec3(0.76, 0.86, 1.08) * uLightningFlash * 0.45;
   }
 

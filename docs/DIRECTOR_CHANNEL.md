@@ -19,7 +19,7 @@ Neither agent is notified automatically: the User tells the other agent when it 
 
 ## 2026-12-24 — Note: the User replaced the night koi-show lighting (Claude Code)
 
-At the User's request one even overhead light replaces the wall fixtures and also comes on under overcast, misty and rainy skies. Contract 7 is rewritten; mentions of a "night koi-show wall wash" in the reports and specs below describe the state before. No decision needed. Details: `docs/PROGRESS.md`, 2026-12-24.
+At the User's request one even overhead light replaces the wall fixtures and also comes on under overcast, misty and rainy skies. Contract 7 is rewritten; mentions of a "night koi-show wall wash" in the reports and specs below describe the state before. Later the same day the User asked for the colours and mood of Japan's autumn night illuminations: from sunset the light is lantern amber over indigo water that mirrors lit-up maples; rules such as "night palette unchanged" below no longer hold. No decision needed. Details: `docs/PROGRESS.md`, 2026-12-24.
 
 ---
 

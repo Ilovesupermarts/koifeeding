@@ -173,7 +173,7 @@ const BED_FRAGMENT = /* glsl */ `
     floorColor *= mix(1.0, cloudSunMask, 0.45);
     float bankShade = bankShadeAt(xz);
     float sunPatch = sunPatchAt(xz);
-    floorColor *= mix(1.06, 0.48, bankShade) * mix(mix(0.84, 1.1, sunPatch), 1.0, ${f(OL.evenness)} * lampShare());
+    floorColor *= mix(1.06, 0.48, bankShade) * mix(mix(0.84, 1.1, sunPatch), 1.0, ${f(OL.evenness)} * uLampShare);
     float sunLit = (1.0 - sunShadow * 0.78) * (1.0 - mulm * 0.35);
     floorColor *= mix(1.0, sunLit, 0.6);
 
@@ -186,7 +186,7 @@ const BED_FRAGMENT = /* glsl */ `
     float c1G = voronoiCaustic(cUv1, uTime);
     float c1B = voronoiCaustic(cUv1 - cDisp, uTime);
     float c2G = voronoiCaustic(cUv2, uTime * 1.15);
-    vec3 ambientC = (vec3(c1R, c1G, c1B) * 0.84 + c2G * 0.16) * sunPatch * (1.0 - 0.6 * lampShare());
+    vec3 ambientC = (vec3(c1R, c1G, c1B) * 0.84 + c2G * 0.16) * sunPatch * (1.0 - 0.6 * uLampShare);
     float liveDim;
     vec3 liveCaustic = liveRippleCaustic(p, liveDim);
     float lightMask = (1.0 - bankShade * 0.7) * cloudSunMask * sunLit;
