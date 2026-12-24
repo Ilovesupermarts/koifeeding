@@ -3,11 +3,11 @@ import { POND_CONFIG } from '../config/pondConfig';
 import type { MoodPreset } from '../types/pond';
 import { OVERHEAD_LIGHT_GLSL, glslFloat as f, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import { createPaintedTexture } from '../utils/paintedTexture';
-import { createLitFoliageTexture } from './litFoliageTexture';
+import { createGardenAboveTexture } from './gardenAboveTexture';
 
 const OL = POND_CONFIG.overheadLight;
-const LF = OL.mirroredFoliage;
-const GL = OL.glare;
+const WM = POND_CONFIG.waterMirror;
+
 const WG = POND_CONFIG.waterGlare;
 
 const WATER_VERTEX = /* glsl */ `
@@ -34,7 +34,8 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform sampler2D uRippleDeriv;
   #endif
   uniform sampler2D uEnvReflectMap;
-  uniform sampler2D uLitFoliage;
+  uniform sampler2D uGardenAbove;
+  uniform sampler2D uWaves;
   uniform sampler2D uNoiseTex;
   uniform vec2 uRippleTexel;
   uniform float uRippleEncoded;
@@ -52,13 +53,8 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform float uCloudCover;
   uniform float uCloudShadowStrength;
   uniform float uWindStrength;
-  uniform vec2 uWindDir;
   uniform vec2 uEnvOffset;
   uniform vec2 uCloudOffset;
-  uniform vec2 uWaveAdvect;
-  uniform float uWavePhase;
-  // Lookups of the noise texture per world unit for the light's glare: its swells, its patches.
-  uniform vec2 uGlareScale;
   uniform float uLightningFlash;
   ${OVERHEAD_LIGHT_GLSL}
   uniform vec3 uSkyReflectColor;
@@ -92,66 +88,6 @@ const WATER_FRAGMENT = /* glsl */ `
     return mix(1.0, 0.36 + 0.64 * openSky, uCloudShadowStrength);
   }
 
-  // Mesoscale organic Gerstner-like pond breeze swells (scaled & smoothly advected by live wind).
-  vec2 mesoBreezeGrad(vec2 p, float phase) {
-    float windAmp = 0.78 + uWindStrength * 1.45;
-    vec2 adv = p - uWaveAdvect * 0.85;
-    vec2 warp = vec2(
-      sin(adv.y * 0.62 + phase * 0.28),
-      cos(adv.x * 0.56 - phase * 0.24)
-    ) * 0.34;
-    vec2 q = adv + warp;
-
-    vec2 g = vec2(0.0);
-    float w1 = dot(q, vec2(1.55, 1.05)) + phase * 0.72;
-    float w2 = dot(q, vec2(-1.28, 2.05)) - phase * 0.58;
-    float w3 = dot(q, vec2(2.85, -1.75)) + phase * 0.96;
-    float w4 = dot(q, vec2(-2.40, -2.55)) + phase * 0.82;
-    float w5 = dot(q, vec2(4.10, 2.20)) - phase * 1.18;
-    float w6 = dot(q, vec2(-3.75, 3.30)) + phase * 1.05;
-
-    // Subtle trochoidal crest sharpening + directional wind wave train.
-    g += vec2(1.55, 1.05) * (cos(w1) + 0.20 * cos(2.0 * w1)) * 0.0062;
-    g += vec2(-1.28, 2.05) * (cos(w2) + 0.18 * cos(2.0 * w2)) * 0.0052;
-    g += vec2(2.85, -1.75) * cos(w3) * 0.0038;
-    g += vec2(-2.40, -2.55) * cos(w4) * 0.0031;
-    g += vec2(4.10, 2.20) * cos(w5) * 0.0022;
-    g += vec2(-3.75, 3.30) * cos(w6) * 0.0019;
-
-    // Directional wind gusts add coherent cross-pond swells when breezy/stormy.
-    float wWind = dot(p - uWaveAdvect * 1.6, uWindDir * 3.4) - phase * 1.9;
-    g += uWindDir * (cos(wWind) + 0.25 * cos(2.0 * wWind)) * (0.011 * uWindStrength);
-
-    return g * windAmp;
-  }
-
-  // Fine continuous capillary wavelets (multi-directional interference creates organic liquid glints).
-  vec2 capillaryGrad(vec2 p, float phase) {
-    float capAmp = 0.80 + uWindStrength * 1.55;
-    vec2 adv = p - uWaveAdvect * 1.25;
-    vec2 warp = vec2(
-      sin(adv.x * 1.9 - adv.y * 1.4 + phase * 0.55),
-      cos(adv.x * 1.5 + adv.y * 2.1 - phase * 0.48)
-    ) * 0.16;
-    vec2 q = adv + warp;
-
-    vec2 g = vec2(0.0);
-    float c1 = dot(q, vec2(6.8, 4.9)) + phase * 1.65;
-    float c2 = dot(q, vec2(-5.7, 7.8)) - phase * 1.42;
-    float c3 = dot(q, vec2(10.6, -8.1)) + phase * 2.05;
-    float c4 = dot(q, vec2(-9.4, -10.8)) - phase * 1.84;
-    float c5 = dot(q, vec2(15.2, 11.4)) + phase * 2.45;
-    float c6 = dot(q, vec2(-14.1, 13.6)) - phase * 2.22;
-
-    g += vec2(6.8, 4.9) * cos(c1) * 0.0036;
-    g += vec2(-5.7, 7.8) * cos(c2) * 0.0032;
-    g += vec2(10.6, -8.1) * cos(c3) * 0.0023;
-    g += vec2(-9.4, -10.8) * cos(c4) * 0.0020;
-    g += vec2(15.2, 11.4) * cos(c5) * 0.0014;
-    g += vec2(-14.1, 13.6) * cos(c6) * 0.0012;
-    return g * capAmp;
-  }
-
   // Physically-based GGX / Trowbridge-Reitz normal distribution function.
   float ggxDistribution(float ndoth, float roughness) {
     float a = roughness * roughness;
@@ -160,17 +96,26 @@ const WATER_FRAGMENT = /* glsl */ `
     return a2 / max(PI * denom * denom, 0.0001);
   }
 
-  // The lit-up maples round the pond, mirrored in the dark water: each pixel looks up along its
-  // mirrored line of sight to where that meets the foliage, so ripples and swells break the picture
-  // up. Thick over the banks, a few sprays reaching out over the middle.
-  vec3 mirroredFoliage(vec2 screenUv, vec2 slope, vec3 viewDir) {
-    vec3 up = reflect(-viewDir, normalize(vec3(slope.x, 1.0, slope.y)));
-    vec2 at = vWorldPos.xz + up.xz / max(up.y, 0.3) * ${f(LF.height)};
-    vec2 e = 1.0 - pow(abs(screenUv * 2.0 - 1.0), vec2(2.0));
-    float bank = 1.0 - max(e.x, 0.0) * max(e.y, 0.0);
-    float sprays = texture2D(uNoiseTex, at * 0.045 + 0.17).r;
-    float cover = smoothstep(0.42, 0.95, bank * 0.3 + (sprays - 0.5) * 1.3 + ${f(LF.cover)});
-    return texture2D(uLitFoliage, at * ${f(1 / LF.tile)}, ${f(LF.blur)}).rgb * cover;
+  // The light in the garden above at a place among the crowns (crowns = the painting there).
+  vec3 gardenLight(vec2 at, vec4 crowns) {
+    float gap = 1.0 - crowns.a;
+    // Trees stand in groups, with dark, clear water between their images (turned lookups: no grid shows).
+    float grove = texture2D(uNoiseTex, vec2(at.x * 0.83 + at.y * 0.56, at.y * 0.83 - at.x * 0.56) * 0.036 + 0.43).r * 0.66
+                + texture2D(uNoiseTex, vec2(at.x * 0.45 - at.y * 0.89, at.y * 0.45 + at.x * 0.89) * 0.061 + 0.2).r * 0.34;
+    grove = smoothstep(0.34, 0.62, grove);
+    vec3 leaf = vec3(crowns.rg * crowns.rg, crowns.g * crowns.g * 0.2);
+    // By day the sky and the light stand in the gaps, the trees dark against them.
+    float open = smoothstep(${f(WM.open[0])}, ${f(WM.open[1])}, crowns.b) * (0.5 + 0.8 * crowns.b * crowns.b);
+    vec3 light = (uSkyReflectColor * (${f(WM.sky)} * uLampShare) + uLampColor * (${f(WM.lamp)} * uLampLevel))
+      * (gap * open * mix(0.35, 1.0, grove) * (1.0 - uNight));
+    // By night the sky is dark, and the light glows behind the trees: creamy gold where it is
+    // strongest, sinking through orange to deep red, with the leaves in front of it lit through.
+    float glow = crowns.b * mix(0.25, 1.0, grove) * uNight;
+    glow *= glow;
+    vec3 shine = vec3(glow, glow * min(0.4 + glow, 1.3), glow * min(0.05 + glow * 1.2, 1.7));
+    light += uLampColor * (uLampLevel * uLampWarmth) * (shine * (gap * ${f(WM.glow)})
+      + leaf * (glow * ${f(WM.glow * WM.backlit)} + mix(0.12, 1.0, grove) * ${f(WM.leaves)}));
+    return light;
   }
 
   void main() {
@@ -212,16 +157,15 @@ const WATER_FRAGMENT = /* glsl */ `
   #endif
 
     vec2 rippleGrad = clamp(vec2(gx, gy) * uRippleNormalStrength, vec2(-0.6), vec2(0.6));
-    vec2 mesoGrad = mesoBreezeGrad(vWorldPos.xz, uWavePhase);
-    vec2 capGrad = capillaryGrad(vWorldPos.xz, uWavePhase);
+    // The breeze's ripples (WaterWaves), and the finer facets that only the sun's glitter sees.
+    vec4 waves = texture2D(uWaves, vUv);
+    vec2 waveTilt = mix(waves.rg, (waves.rg - 0.5) * 0.5, uRippleEncoded);
+    vec2 facets = mix(waves.ba, waves.ba - 0.5, uRippleEncoded);
 
-    vec2 macroGrad = rippleGrad + mesoGrad;
-    vec2 microGrad = macroGrad + capGrad;
-    // Ultra-fine glint normal amplifies capillary wavelet slope slightly for sharp liquid sparkles.
-    vec2 glintGrad = rippleGrad * 1.15 + mesoGrad * 1.65 + capGrad * 2.15;
+    vec2 macroGrad = rippleGrad + waveTilt;
+    vec2 glintGrad = rippleGrad * 1.15 + waveTilt * 1.65 + facets;
 
     vec3 macroNormal = normalize(vec3(macroGrad.x, 1.0, macroGrad.y));
-    vec3 microNormal = normalize(vec3(microGrad.x, 1.0, microGrad.y));
     vec3 glintNormal = normalize(vec3(glintGrad.x, 1.0, glintGrad.y));
 
     float rippleSlope = length(rippleGrad);
@@ -250,9 +194,9 @@ const WATER_FRAGMENT = /* glsl */ `
     // 3. True 3D perspective Fresnel mirror reflection of sunlit/moonlit/cloudy sky & garden canopy.
     vec3 viewDir = normalize(cameraPosition - vWorldPos);
     vec3 sunDir = normalize(uSunDir);
-    vec3 reflectDir = reflect(-viewDir, microNormal);
+    vec3 reflectDir = reflect(-viewDir, macroNormal);
 
-    float ndotv = clamp(dot(microNormal, viewDir), 0.0, 1.0);
+    float ndotv = clamp(dot(macroNormal, viewDir), 0.0, 1.0);
     // Physical water Schlick Fresnel (IOR = 1.333 -> F0 = 0.0204).
     float fresnel = 0.0204 + 0.9796 * pow(1.0 - ndotv, 5.0);
 
@@ -262,6 +206,12 @@ const WATER_FRAGMENT = /* glsl */ `
       + reflectDir.xz * 0.34
       - uEnvOffset;
     vec4 envSample = texture2D(uEnvReflectMap, envUv);
+
+    // What hangs over the pond, along the mirrored line of sight: each pixel looks up from the water
+    // to where that line meets the crowns, so every ripple bends the picture as real water does.
+    // Wind softens it: ripples too fine to draw ruffle the water.
+    vec2 overhead = vWorldPos.xz + reflectDir.xz / max(reflectDir.y, 0.3) * ${f(WM.height)};
+    vec4 crowns = texture2D(uGardenAbove, overhead * ${f(1 / WM.tile)}, ${f(WM.blur)} + uWindStrength * ${f(WM.ruffledBlur)});
 
     // Soft overhanging garden canopy framing anchored organically around the pond perimeter
     // (swaying gently with the breeze rather than sliding across the center of the water).
@@ -280,8 +230,7 @@ const WATER_FRAGMENT = /* glsl */ `
     // The boughs over the left bank mirrored in the water: broken dark foliage, rocking with the
     // ripples. It hides some of the pond below, as a dark reflection does.
     float leftBank = 1.0 - smoothstep(0.02, 0.34, screenUv.x + (edgeNoise - 0.5) * 0.3);
-    float leaves = texture2D(uNoiseTex, vWorldPos.xz * 0.36 + reflectDir.xz * 0.5).g;
-    float mirroredBough = leftBank * smoothstep(0.34, 0.62, leaves) * uDirectLightStrength * (1.0 - uCloudCover * 0.5);
+    float mirroredBough = leftBank * crowns.a * uDirectLightStrength * (1.0 - uCloudCover * 0.5);
     underwater *= mix(vec3(1.0), vec3(0.55, 0.62, 0.60), mirroredBough);
     envColor = mix(envColor, uCanopyReflectColor * 0.35, mirroredBough);
 
@@ -297,6 +246,8 @@ const WATER_FRAGMENT = /* glsl */ `
     // the koi shadows.
     float highSun = smoothstep(${f(WG.highSunStart)}, ${f(WG.highSunFull)}, sunDir.y);
     float calmSheen = mix(0.055 + fresnel * 1.40, ${f(WG.highSunCalmSheen)}, highSun * uDirectLightStrength * (1.0 - uCloudCover));
+    // Where the garden above is mirrored (4c), no even veil lies on the water as well.
+    calmSheen *= 1.0 - 0.75 * uLampShare;
     float reflFactor = clamp((max(calmSheen, 0.0) + rippleMirrorBoost) * uReflectionStrength, 0.0, 0.48);
 
     // 4. Translucent subsurface water scatter (luminous jade/aqua glow inside backlit ripple crests).
@@ -315,56 +266,34 @@ const WATER_FRAGMENT = /* glsl */ `
     float lampFacing = dot(rippleGrad, normalize(LAMP_DIR.xz)) / max(rippleSlope, 0.02) * 0.5 + 0.5;
     vec3 lampCrest = uLampColor * (uLampLevel * crest * (0.3 + 0.7 * lampFacing) * ${f(OL.waterCrestGain)});
 
-    // 4c. The night of the illumination: glowing maples mirrored all round the pond.
-    vec3 mirrored = vec3(0.0);
-    if (uLampWarmth > 0.0) {
-      // Hardly seen over a bright koi, as with any reflection: it would look painted on its skin.
-      float dark = 1.0 - smoothstep(0.05, 0.24, max(underwater.r, underwater.g));
-      mirrored = mirroredFoliage(screenUv, rippleGrad + mesoGrad * ${f(LF.swell)} + capGrad * ${f(LF.shimmer)}, viewDir)
-        * uLampColor * (uLampLevel * uLampWarmth * mix(0.12, 1.0, dark) * ${f(LF.gain)});
+    // 4c. The garden above, mirrored: the sky or the overhead light through the gaps between the
+    //     trees, and at night the lit-up leaves themselves.
+    vec3 mirrored = fresnel * gardenLight(overhead, crowns);
+    // Fainter over a bright koi, most at night: it must not look painted on its skin. A black patch
+    // among bright ones belongs to the koi too, hence the look around where the light is strong.
+    float koi = max(underwater.r, underwater.g);
+    if (mirrored.r > 0.02) {
+      vec2 around = uRefractAspect * ${f(WM.koiReach)};
+      vec2 e1 = texture2D(uUnderwaterMap, uvG + vec2(around.x, 0.0)).rg;
+      vec2 e2 = texture2D(uUnderwaterMap, uvG - vec2(around.x, 0.0)).rg;
+      vec2 e3 = texture2D(uUnderwaterMap, uvG + vec2(0.0, around.y)).rg;
+      vec2 e4 = texture2D(uUnderwaterMap, uvG - vec2(0.0, around.y)).rg;
+      koi = max(koi, 0.3 * (max(e1.r, e1.g) + max(e2.r, e2.g) + max(e3.r, e3.g) + max(e4.r, e4.g)));
     }
-
-    // 4d. Glare of the overhead light: the slopes leaning toward it mirror it, as thin liquid
-    //     ribbons on the swells and bright arcs on rings and wakes. It is as wide as the pond, so
-    //     only the slope counts, never the place: no mirrored lamp.
-    vec3 lampGlare = vec3(0.0);
-    if (uLampLevel > 0.0) {
-      // Two swells crossing each other, rocked by the breeze and pushed about by ripples.
-      vec2 q = vWorldPos.xz + (mesoGrad * ${f(GL.rock)} + capGrad * ${f(GL.tremble)}) / (0.8 + uWindStrength * 1.5) + rippleGrad * 1.2;
-      q = vec2(q.x, q.y * ${f(GL.stretch)}) * uGlareScale.x;
-      vec4 swellA = texture2D(uNoiseTex, q + uEnvOffset * 2.0);
-      vec4 swellB = texture2D(uNoiseTex, vec2(q.x * 0.83 - q.y * 0.56, q.x * 0.56 + q.y * 0.83) - uEnvOffset * 3.0 + 0.37);
-      vec2 slope = vec2(swellA.a - swellB.a, swellA.r - swellB.g) * ${f(GL.swellSlope)};
-      // It gathers in drifting patches of breeze; rings and wakes always show it.
-      float breeze = smoothstep(0.34, 0.74, texture2D(uNoiseTex, (vWorldPos.xz + mesoGrad * 9.0) * uGlareScale.y - uCloudOffset).r);
-      breeze = max(breeze, smoothstep(0.02, 0.10, rippleSlope) * 0.8);
-      // Toward the light within a narrow band, sideways within a wide one: streaks with thin ends.
-      float lean = slope.x + dot(rippleGrad, normalize(LAMP_DIR.xz)) - ${f(GL.lean)};
-      // Never thinner than a pixel, or a steep swell breaks the streak into dots.
-      float fine = fwidth(lean);
-      float width2 = ${f(GL.glintWidth ** 2)} + fine * fine * 0.7;
-      lean *= lean;
-      float streak = sqrt(${f(GL.glintWidth ** 2)} / width2) * exp(-lean / width2 - slope.y * slope.y / mix(${f(GL.streakWidth[0] ** 2)}, ${f(GL.streakWidth[1] ** 2)}, breeze));
-      float sheen = exp(-lean * ${f(1 / GL.sheenWidth ** 2)});
-      float glare = streak * ${f(GL.glintGain)} * mix(${f(GL.calm)}, 1.0, breeze) + sheen * ${f(GL.sheenGain)} * breeze;
-      // Faint over a bright koi: it must not look painted on its skin.
-      float bright = smoothstep(0.05, 0.24, max(underwater.r, underwater.g));
-      lampGlare = uLampColor * (uLampLevel * glare * (1.0 - bright * uNight * ${f(GL.koiClear)}));
-    }
+    mirrored *= 1.0 - (0.5 + 0.5 * uNight) * ${f(WM.koiClear)} * smoothstep(0.045, 0.17, koi);
 
     // 5. Time- & weather-responsive water glare (GGX specular ribbon + sun/moon diamond glitter).
     //    Clear sunny midday -> tight blazing glints; sunset -> warm golden grazing glare;
     //    overcast/mist/rain -> soft diffused broad sky glare; night -> cool delicate moonlight glint.
     vec3 halfVec = normalize(sunDir + viewDir);
     float ndothMacro = max(dot(macroNormal, halfVec), 0.0);
-    float ndothMicro = max(dot(microNormal, halfVec), 0.0);
     float ndothGlint = max(dot(glintNormal, halfVec), 0.0);
 
     // Near noon the sun stands almost behind the viewer and every gentle swell mirrors it: hold
     // the broad glare below the bloom threshold so only ripple crests sparkle.
     float specRough = uGlareRoughness;
     float softRough = clamp(uGlareRoughness * 2.6, 0.14, 0.42);
-    float ggxRippleRibbon = ggxDistribution(ndothMicro, specRough) * ${f(WG.ribbonGain)};
+    float ggxRippleRibbon = ggxDistribution(ndothMacro, specRough) * ${f(WG.ribbonGain)};
     float ggxSoftSheen    = ggxDistribution(ndothMacro, softRough) * (${f(WG.sheenGain)} + uCloudCover * 0.014);
     // Calm swells stay transparent; ripple slope (rings, wakes, splashes) drives the glare.
     float rippleSpecGain  = ${f(WG.calmSpecFloor)} + smoothstep(0.010, 0.32, rippleSlope) * 1.60;
@@ -392,17 +321,12 @@ const WATER_FRAGMENT = /* glsl */ `
     float glintRough = clamp(uGlareRoughness * 0.42, 0.018, 0.068);
     float ggxNeedle = ggxDistribution(ndothGlint, glintRough) * ${f(WG.needleGain)};
     float sharpCrestPinpoint = pow(ndothGlint, mix(${f(WG.pinpointExponent)}, 95.0, uCloudCover)) * (${f(WG.pinpointGain)} * (1.0 - uCloudCover * 0.72));
-    float shimmerMod = 0.55 + 0.45 * sin(
-      dot(vWorldPos.xz, vec2(11.3, -9.7)) + uTime * 3.2 + hC * 18.0
-    ) * cos(
-      dot(vWorldPos.xz, vec2(-8.9, -12.1)) - uTime * 2.7
-    );
     float glitterMask = (${f(WG.calmGlitterFloor)} + smoothstep(0.012, 0.28, rippleSlope) * 0.90 + smoothstep(0.03, 0.16, totalSlope) * ${f(WG.swellGlitterGain)})
                       * canopyLightMask
                       * uGlitterStrength
                       * (0.25 + 0.75 * uDirectLightStrength);
     vec3 sparkleTint = mix(uSunColor, vec3(1.0, 0.99, 0.95), 0.42);
-    vec3 diamondGlitter = sparkleTint * min(${f(WG.glitterCap)}, (ggxNeedle + sharpCrestPinpoint * shimmerMod) * glitterMask);
+    vec3 diamondGlitter = sparkleTint * min(${f(WG.glitterCap)}, (ggxNeedle + sharpCrestPinpoint * 0.6) * glitterMask);
 
     // Subtle crisp aerated meniscus highlight on energetic splashes, rain impacts, and feeding gulps.
     float crestMeniscus = smoothstep(0.22, 0.65, rippleSlope) * clamp(-waveCurv * 6.5 + 0.45, 0.0, 1.0);
@@ -421,9 +345,9 @@ const WATER_FRAGMENT = /* glsl */ `
     // 6. Final linear HDR composite (tone-mapped & gamma-encoded in OutputPass).
     vec3 color = mix(underwater + subsurface + lampCrest, envColor, reflFactor);
     color *= 1.0 - glareShade * 0.22 * uRingGlare;
-    // Bright leaves outshine the dark water they are mirrored in: crimson and gold, never pink.
-    color *= 1.0 - vec3(0.35, 0.6, 0.8) * smoothstep(0.0, 0.14, mirrored.r);
-    color += mirrored + lampGlare + liquidSpec + diamondGlitter + meniscusRim + ringGlare;
+    // The lit-up leaves outshine the dark water they are mirrored in: crimson and gold, never pink.
+    color *= 1.0 - vec3(0.4, 0.65, 0.85) * (uLampWarmth * smoothstep(0.0, 0.16, mirrored.r));
+    color += mirrored + liquidSpec + diamondGlitter + meniscusRim + ringGlare;
 
     gl_FragColor = vec4(color, 1.0);
   }
@@ -431,17 +355,17 @@ const WATER_FRAGMENT = /* glsl */ `
 
 /**
  * Photorealistic interactive water surface mesh at y = 0.
- * Combines Scharr-filtered normals from `RippleSimulation`, wind-driven Gerstner breeze swells,
- * high-frequency capillary shimmer, chromatic-dispersion refraction, subsurface jade scatter,
- * the overhead light on ripple crests, Schlick Fresnel reflection of a seamlessly tileable
- * 1024x1024 sky/cloud dome + perimeter garden canopy framing, weather/time-responsive GGX
+ * Combines Scharr-filtered normals from `RippleSimulation` with the breeze's ripples of `WaterWaves`,
+ * chromatic-dispersion refraction, subsurface jade scatter, the overhead light on ripple crests,
+ * the garden above mirrored along each pixel's true line of sight, Schlick Fresnel reflection of a
+ * seamlessly tileable 1024x1024 sky/cloud dome + perimeter canopy framing, weather/time-responsive GGX
  * specular glare, and HDR micro-facet diamond sun/moon glitter.
  */
 export class WaterSurface {
   public readonly mesh: THREE.Mesh;
   private readonly material: THREE.ShaderMaterial;
   private readonly envReflectTexture: THREE.Texture;
-  private readonly litFoliageTexture = createLitFoliageTexture();
+  private readonly gardenAboveTexture = createGardenAboveTexture();
   private readonly tmpColor = new THREE.Color();
   private readonly tmpVec = new THREE.Vector3();
 
@@ -455,9 +379,9 @@ export class WaterSurface {
     mood: MoodPreset,
     overheadLight: OverheadLightUniforms,
     noiseTexture: THREE.Texture,
+    waves: THREE.Texture,
     sharedCloudOffset: THREE.Vector2 = new THREE.Vector2(),
     sharedEnvOffset: THREE.Vector2 = new THREE.Vector2(),
-    sharedWaveAdvect: THREE.Vector2 = new THREE.Vector2(),
   ) {
     const geometry = new THREE.PlaneGeometry(width, height, 1, 1);
     geometry.rotateX(-Math.PI / 2);
@@ -473,7 +397,8 @@ export class WaterSurface {
         uRippleMap: { value: rippleTexture },
         uRippleDeriv: { value: null },
         uEnvReflectMap: { value: this.envReflectTexture },
-        uLitFoliage: { value: this.litFoliageTexture },
+        uGardenAbove: { value: this.gardenAboveTexture },
+        uWaves: { value: waves },
         uNoiseTex: { value: noiseTexture },
         // Shared by reference with RippleSimulation, which updates it in place on resize.
         uRippleTexel: { value: rippleTexel },
@@ -492,14 +417,10 @@ export class WaterSurface {
         uCloudCover: { value: 0.15 },
         uCloudShadowStrength: { value: 0.15 },
         uWindStrength: { value: 0.2 },
-        uWindDir: { value: new THREE.Vector2(0.7, 0.7) },
         // Continuously dt-integrated drift offsets (shared with PondEngine / PondBed) so
         // changing wind/weather never causes UV/phase jumps or seams.
         uEnvOffset: { value: sharedEnvOffset },
         uCloudOffset: { value: sharedCloudOffset },
-        uWaveAdvect: { value: sharedWaveAdvect },
-        uWavePhase: { value: 0 },
-        uGlareScale: { value: WaterSurface.glareScale(width, height, new THREE.Vector2()) },
         uLightningFlash: { value: 0.0 },
         ...overheadLight,
         uSkyReflectColor: { value: new THREE.Color(mood.skyReflectColor) },
@@ -523,13 +444,6 @@ export class WaterSurface {
     nextGeo.rotateX(-Math.PI / 2);
     this.mesh.geometry = nextGeo;
     WaterSurface.refractAspect(width, height, this.material.uniforms.uRefractAspect.value as THREE.Vector2);
-    WaterSurface.glareScale(width, height, this.material.uniforms.uGlareScale.value as THREE.Vector2);
-  }
-
-  /** The noise's A channel holds 12 cells per tile, its R channel 8: cell sizes in world units. */
-  private static glareScale(width: number, height: number, out: THREE.Vector2): THREE.Vector2 {
-    const o = width > height ? 1 : 0;
-    return out.set(1 / (12 * GL.swellSize[o]), 1 / (8 * GL.patch[o]));
   }
 
   /**
@@ -560,12 +474,10 @@ export class WaterSurface {
     elapsedTime: number,
     rippleTexture: THREE.Texture,
     lightningFlash = 0,
-    wavePhase = elapsedTime,
   ): void {
     this.material.uniforms.uTime.value = elapsedTime;
     this.material.uniforms.uRippleMap.value = rippleTexture;
     this.material.uniforms.uLightningFlash.value = lightningFlash;
-    this.material.uniforms.uWavePhase.value = wavePhase;
   }
 
   public applyMood(mood: MoodPreset, lerpFactor = 1): void {
@@ -617,10 +529,6 @@ export class WaterSurface {
         atm.windStrength,
         lerpFactor,
       );
-      const windDir = u.uWindDir.value as THREE.Vector2;
-      windDir.x = THREE.MathUtils.lerp(windDir.x, atm.windDirX, lerpFactor);
-      windDir.y = THREE.MathUtils.lerp(windDir.y, atm.windDirZ, lerpFactor);
-      if (windDir.lengthSq() > 0.0001) windDir.normalize();
     }
   }
 
@@ -628,7 +536,7 @@ export class WaterSurface {
     this.mesh.geometry.dispose();
     this.material.dispose();
     this.envReflectTexture.dispose();
-    this.litFoliageTexture.dispose();
+    this.gardenAboveTexture.dispose();
   }
 
   /**
