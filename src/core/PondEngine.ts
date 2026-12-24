@@ -35,6 +35,7 @@ import {
 import { pondHalfWidthAtZ } from '../utils/pondFrustum';
 import { RippleSimulation } from '../water/RippleSimulation';
 import { WaterSurface } from '../water/WaterSurface';
+import { WaterWaves } from '../water/WaterWaves';
 import {
   AtmosphereBlender,
   evaluateAtmosphere,
@@ -117,6 +118,7 @@ export class PondEngine {
   private readonly debrisPuffs: DebrisPuffSystem;
   private readonly koiSystem: KoiSystem;
   private readonly waterSurface: WaterSurface;
+  private readonly waterWaves: WaterWaves;
   private readonly pellets: PelletSystem;
   private readonly foliage: PondFoliage;
   private readonly fauna: PondFauna;
@@ -136,8 +138,6 @@ export class PondEngine {
   /** Continuously dt-integrated drift offsets shared with WaterSurface & PondBed (zero weather-transition jumps). */
   private readonly cloudDriftOffset = new THREE.Vector2();
   private readonly envDriftOffset = new THREE.Vector2();
-  private readonly waveAdvectOffset = new THREE.Vector2();
-  private wavePhase = 0;
 
   private bounds: PondBounds;
   private waterSpanX: number;
@@ -388,6 +388,7 @@ export class PondEngine {
     this.audio = new PondAudio();
     this.audio.setMuted(this.prefs.muted);
 
+    this.waterWaves = new WaterWaves(this.waterSpanX, this.waterSpanZ, this.ripples.isEncoded, this.noiseTexture);
     this.waterSurface = new WaterSurface(
       this.waterSpanX,
       this.waterSpanZ,
@@ -398,9 +399,9 @@ export class PondEngine {
       this.targetAtmosphere,
       this.overheadLight,
       this.noiseTexture,
+      this.waterWaves.target.texture,
       this.cloudDriftOffset,
       this.envDriftOffset,
-      this.waveAdvectOffset,
     );
     // HalfFloat mode: the water reads grid-resolution ripple slopes (1 fetch instead of 9 per pixel).
     const rippleDeriv = this.ripples.derivativeTexture;
@@ -659,6 +660,7 @@ export class PondEngine {
     this.debrisPuffs.dispose();
     this.koiSystem.dispose();
     this.waterSurface.dispose();
+    this.waterWaves.dispose();
     this.pellets.dispose();
     this.foliage.dispose();
     this.fountain.dispose();
@@ -954,6 +956,7 @@ export class PondEngine {
     [this.waterSpanX, this.waterSpanZ] = PondEngine.waterSpanFor(this.bounds);
     this.ripples.resize(this.renderer, this.waterSpanX, this.waterSpanZ);
     this.waterSurface.resize(this.waterSpanX, this.waterSpanZ);
+    this.waterWaves.resize(this.waterSpanX, this.waterSpanZ);
     this.waterSurface.setUnderwaterTexture(this.underwaterTarget.texture);
     this.fountain.setUnderwaterTexture(this.underwaterTarget.texture);
     this.fountain.resize(this.bounds);
@@ -1335,10 +1338,7 @@ export class PondEngine {
     this.cloudDriftOffset.y =
       (((this.cloudDriftOffset.y + atm.windDirZ * cloudSpeed * dt) % 1) + 1) % 1;
 
-    const waveAdvectSpeed = 0.18 + atm.windStrength * 0.45;
-    this.waveAdvectOffset.x += atm.windDirX * waveAdvectSpeed * dt;
-    this.waveAdvectOffset.y += atm.windDirZ * waveAdvectSpeed * dt;
-    this.wavePhase += (0.85 + atm.windStrength * 0.95) * dt;
+    this.waterWaves.update(dt, atm.windStrength, atm.windDirX, atm.windDirZ);
 
     this.fountain.setLightningFlash(flash);
     this.foliage.setLightningFlash(flash);
@@ -1349,7 +1349,7 @@ export class PondEngine {
     this.ripples.update(this.renderer, dt);
     this.debrisPuffs.update(dt, this.pondBed.current);
     this.pondBed.update(this.elapsedTime, this.ripples.texture, flash, dt);
-    this.waterSurface.update(this.elapsedTime, this.ripples.texture, flash, this.wavePhase);
+    this.waterSurface.update(this.elapsedTime, this.ripples.texture, flash);
   }
 
   // Simulation callbacks, created once (no per-frame closure allocation).
@@ -1509,6 +1509,7 @@ export class PondEngine {
 
   private renderFrame(): void {
     this.fauna.renderPictures(this.renderer, this.camera);
+    this.waterWaves.render(this.renderer);
     // Pass 1: Render linear HDR underwater pond bed, live ripple caustics, submerged lights, shadows, and koi.
     this.renderer.setRenderTarget(this.underwaterTarget);
     this.renderer.render(this.underwaterScene, this.camera);

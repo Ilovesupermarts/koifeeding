@@ -88,6 +88,58 @@ export const POND_CONFIG = {
     glitterCap: 2.2,
   },
 
+  /**
+   * The breeze's ripples (`WaterWaves`): many of them, of every length between `longest` and
+   * `shortest` (world units), each running at its own natural speed.
+   */
+  waterWaves: {
+    count: 36,
+    longest: 3.6,
+    shortest: 0.3,
+    /** Scale of the pond (a koi is about 60 cm long), and how much slower than nature it runs. */
+    metresPerUnit: 0.42,
+    pace: 0.55,
+    /** Steepness of the water (root mean square of its tilt) in still air, and what the wind adds. */
+    calmSlope: 0.013,
+    windSlope: 0.036,
+    /** Short ripples in glassy and in ruffled patches; patches per world unit, and their speed. */
+    glassy: 0.25,
+    ruffled: 1.3,
+    gustScale: 0.045,
+    gustSpeed: [0.12, 0.7] as readonly [number, number],
+    /** The finest facets, drawn only for the sun's sparkle: lengths (world units) and steepness. */
+    facets: { count: 16, length: [0.62, 0.15] as readonly [number, number], calmSlope: 0.085, windSlope: 0.05 },
+    /** Grid of the picture they are drawn into. */
+    texelsPerUnit: 90,
+    maxTexels: 420000,
+  },
+
+  /**
+   * What the water mirrors under a closed sky and at night (`gardenAboveTexture.ts`): the crowns
+   * round the pond with the sky, or the light, shining through the gaps between them.
+   */
+  waterMirror: {
+    /** Height of the crowns over the water, width of one painted tile, and its softness (mips). */
+    height: 4.2,
+    tile: 9,
+    blur: 0.4,
+    /** Extra softness in wind: ripples too fine to draw ruffle the water. */
+    ruffledBlur: 0.9,
+    /** Brightness behind the trees (painted) at which the sky begins to show, and shows fully. */
+    open: [0.1, 0.32] as readonly [number, number],
+    /** Brightness of the sky and of the light in those gaps by day. */
+    sky: 5,
+    lamp: 7,
+    /** At night: the light behind the trees, how brightly it shines through a leaf, and leaves lit from below. */
+    glow: 34,
+    backlit: 0.7,
+    leaves: 4.5,
+    /** Share of the mirrored light taken off bright koi at night (half of it by day). */
+    koiClear: 0.78,
+    /** How far round a pixel to look for the koi it belongs to (share of the screen's shorter side). */
+    koiReach: 0.011,
+  },
+
   ripple: {
     /**
      * Ripple grid density: the grid holds about `resolution²` texels, shaped to the water
@@ -1416,14 +1468,6 @@ export const POND_CONFIG = {
     koiWarmth: 0.45,
     /** Glow of the lit-up maples and ginkgo over the bank (sunlight through them by day: ≈ 0.3). */
     leafGlow: 0.55,
-    /**
-     * The lit-up trees mirrored in the night water: their height over it and the width of one
-     * painted tile (world units), how far they close over the middle of the pond (0 only over the
-     * banks), how much of the breeze's swells and finest wavelets reaches the picture (all of it chops
-     * the leaves to pieces; rings and wakes always break it up), its softness (mip levels) and
-     * brightness.
-     */
-    mirroredFoliage: { height: 3.6, tile: 6.2, cover: 0.42, swell: 0.75, shimmer: 0.07, blur: 1.8, gain: 0.36 },
     /** Direction toward the light: almost straight up, so shadows fall just beside what casts them. */
     direction: [-0.2, 1, -0.16] as readonly [number, number, number],
     /** Darkness of the shadows it casts (1 = those of the midday sun). */
@@ -1455,35 +1499,6 @@ export const POND_CONFIG = {
     koiVeilClear: 0.5,
     /** Light caught by the crests of rings and wakes. */
     waterCrestGain: 0.05,
-    /** Glare on the water, white by day and lantern gold at night, as strong as the light itself. */
-    glare: {
-      /**
-       * Slope toward the light at which the water mirrors it. Only the slope counts, never the
-       * place: the light is as wide as the pond, and a mirrored lamp would be one bright spot.
-       */
-      lean: 0.045,
-      /** Width (in slope) and brightness of the streaks. */
-      glintWidth: 0.022,
-      glintGain: 0.62,
-      /** How far they run on sideways, on calm water and in a patch of breeze. */
-      streakWidth: [0.035, 0.085] as readonly [number, number],
-      /** Width and brightness of the soft glow round them. */
-      sheenWidth: 0.11,
-      sheenGain: 0.075,
-      /** Share of the streaks left on calm water: glare gathers where the breeze ruffles it. */
-      calm: 0.12,
-      /** Size of those patches and of the swells in them (world units, [portrait, landscape]). */
-      patch: [1.0, 1.5] as readonly [number, number],
-      swellSize: [0.55, 0.85] as readonly [number, number],
-      /** Steepness of the swells, and how many times finer they are up the screen than across. */
-      swellSlope: 0.4,
-      stretch: 3.4,
-      /** How far the breeze's swells and the finest wavelets rock the streaks. */
-      rock: 7,
-      tremble: 0.7,
-      /** Share of the glare taken off bright koi at night: it must not look painted on them. */
-      koiClear: 0.6,
-    },
   },
 
   /** Weather effects (3D falling raindrops, splash crowns, mist, wind, lightning). */
