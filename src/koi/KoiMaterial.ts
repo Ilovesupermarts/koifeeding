@@ -380,5 +380,12 @@ export function createKoiMaterial(
     transparent: true,
     depthWrite: true,
     side: THREE.DoubleSide,
+    // Colour blends as usual. Alpha is wiped where a koi is (1 everywhere else): the water reads the
+    // koi's silhouette from it (`WaterSurface`, 4c).
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.SrcAlphaFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
   });
 }

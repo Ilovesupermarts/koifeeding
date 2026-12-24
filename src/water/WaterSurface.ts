@@ -181,11 +181,10 @@ const WATER_FRAGMENT = /* glsl */ `
     vec2 uvG = clamp(screenUv + baseRefract, 0.001, 0.999);
     vec2 uvB = clamp(screenUv + baseRefract * (1.0 - dispersion), 0.001, 0.999);
 
-    vec3 underwater = vec3(
-      texture2D(uUnderwaterMap, uvR).r,
-      texture2D(uUnderwaterMap, uvG).g,
-      texture2D(uUnderwaterMap, uvB).b
-    );
+    vec4 below = texture2D(uUnderwaterMap, uvG);
+    vec3 underwater = vec3(texture2D(uUnderwaterMap, uvR).r, below.g, texture2D(uUnderwaterMap, uvB).b);
+    // Where a koi swims here (KoiMaterial wipes the picture's alpha under it).
+    float koi = clamp(1.0 - below.a, 0.0, 1.0);
 
     // Physical optical wave-crest focusing & lensing modulation.
     float lensing = 1.0 + clamp(waveCurv * 1.6, -0.08, 0.12);
@@ -209,9 +208,10 @@ const WATER_FRAGMENT = /* glsl */ `
 
     // What hangs over the pond, along the mirrored line of sight: each pixel looks up from the water
     // to where that line meets the crowns, so every ripple bends the picture as real water does.
-    // Wind softens it: ripples too fine to draw ruffle the water.
+    // Wind softens it: ripples too fine to draw ruffle the water. Over a koi the eye is on the fish
+    // and the garden far out of focus: soft light glides over it, and no outline looks like a mark.
     vec2 overhead = vWorldPos.xz + reflectDir.xz / max(reflectDir.y, 0.3) * ${f(WM.height)};
-    vec4 crowns = texture2D(uGardenAbove, overhead * ${f(1 / WM.tile)}, ${f(WM.blur)} + uWindStrength * ${f(WM.ruffledBlur)});
+    vec4 crowns = texture2D(uGardenAbove, overhead * ${f(1 / WM.tile)}, ${f(WM.blur)} + uWindStrength * ${f(WM.ruffledBlur)} + koi * ${f(WM.koiSoft)});
 
     // Soft overhanging garden canopy framing anchored organically around the pond perimeter
     // (swaying gently with the breeze rather than sliding across the center of the water).
@@ -268,11 +268,11 @@ const WATER_FRAGMENT = /* glsl */ `
 
     // 4c. The garden above, mirrored: the sky or the overhead light through the gaps between the
     //     trees, and at night the lit-up leaves themselves.
+    //     The picture runs on over the koi. At night the faint light of the leaves is raised there,
+    //     or it would be lost on pale skin and seem to end at the fish's outline (black stays black).
     vec3 mirrored = fresnel * gardenLight(overhead, crowns);
-    // By day the leaves stand dark against the sky and hide some of what lies below them, so the
-    // picture runs on unbroken over floor and koi alike.
-    underwater *= 1.0 - ${f(WM.silhouette)} * uLampShare * (1.0 - uNight) * crowns.a
-      * smoothstep(${f(WM.open[0])}, ${f(WM.open[1])}, crowns.b);
+    mirrored *= 1.0 + koi * uNight * ${f(WM.koiGlint)} * smoothstep(0.05, 0.35, max(underwater.r, underwater.g))
+      * (1.0 - smoothstep(0.05, 0.3, mirrored.r));
 
     // 5. Time- & weather-responsive water glare (GGX specular ribbon + sun/moon diamond glitter).
     //    Clear sunny midday -> tight blazing glints; sunset -> warm golden grazing glare;
@@ -337,9 +337,9 @@ const WATER_FRAGMENT = /* glsl */ `
     // 6. Final linear HDR composite (tone-mapped & gamma-encoded in OutputPass).
     vec3 color = mix(underwater + subsurface + lampCrest, envColor, reflFactor);
     color *= 1.0 - glareShade * 0.22 * uRingGlare;
-    // The lit-up leaves outshine what lies below them, floor and koi alike: crimson and gold, never
-    // pink, and one unbroken picture on the water with the koi under it.
-    color *= 1.0 - vec3(0.4, 0.76, 0.86) * (uLampWarmth * smoothstep(0.0, ${f(WM.cover)}, mirrored.r));
+    // The lit-up leaves outshine the dark floor below them: crimson and gold, never pink. On a koi a
+    // reflection only ever adds its light: anything darker than the skin looks like dirt on it.
+    color *= 1.0 - vec3(0.4, 0.76, 0.86) * (uLampWarmth * smoothstep(0.0, ${f(WM.cover)}, mirrored.r) * (1.0 - koi));
     color += mirrored + liquidSpec + diamondGlitter + meniscusRim + ringGlare;
 
     gl_FragColor = vec4(color, 1.0);
