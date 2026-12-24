@@ -119,6 +119,8 @@ export interface AtmosphereState extends MoodPreset {
   readonly thunderStrength: number;
   /** Output of the overhead light (0 in good daylight .. 1 at night), `POND_CONFIG.overheadLight`. */
   readonly lampLevel: number;
+  /** Its colour: 0 neutral white on dark days .. 1 the lantern amber of the night illumination. */
+  readonly lampWarmth: number;
   /** Unit direction toward the light that casts the shadows: sun or moon, gliding to the overhead light. */
   readonly shadowDirection: readonly [number, number, number];
   /** How far a shadow falls sideways (x, z) per unit of height: `shadowDirection` laid on the floor. */

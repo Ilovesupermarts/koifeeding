@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import { createRng } from '../pond/rockGeometry';
 import type { AtmosphereState } from '../types/pond';
-import { glslFloat as f, LAMP_COLOR } from '../utils/overheadLightGlsl';
+import { glslFloat as f, lampColorInto } from '../utils/overheadLightGlsl';
 
 const CFG = POND_CONFIG.foliage.wetness;
 /** Side of the drop map (texels). */
@@ -235,10 +235,10 @@ export class LeafWetness {
     // Skylight, the sun where it gets through, and the overhead light.
     sky.setHex(atm.ambientLightColor).multiplyScalar(atm.ambientLightIntensity * 0.32);
     sky.add(tmpColor.setHex(atm.sunColor).multiplyScalar(atm.sunLightIntensity * 0.06));
-    sky.add(tmpColor.copy(LAMP_COLOR).multiplyScalar(atm.lampLevel * 0.05));
+    sky.add(lampColorInto(tmpColor, atm).multiplyScalar(atm.lampLevel * 0.05));
     glint.setHex(atm.ambientLightColor).multiplyScalar(atm.ambientLightIntensity * 0.72);
     glint.add(tmpColor.setHex(atm.sunColor).multiplyScalar(atm.sunLightIntensity * 1.1));
-    glint.add(tmpColor.copy(LAMP_COLOR).multiplyScalar(atm.lampLevel * 0.2));
+    glint.add(lampColorInto(tmpColor, atm).multiplyScalar(atm.lampLevel * 0.2));
     glint.multiplyScalar(CFG.glintGain);
     this.uniforms.uDropHalf.value.set(...atm.shadowDirection).add(TO_VIEWER).normalize();
     this.syncLight();

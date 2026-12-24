@@ -97,7 +97,7 @@ const BOULDER_FRAGMENT = /* glsl */ `
 
     // The overhead light, with a soft gleam on wet stone.
     float lampGleam = pow(max(dot(n, normalize(LAMP_DIR + V)), 0.0), 24.0) * gloss * 0.1;
-    col += (albedo * ao * lampLight(n) + LAMP_COLOR * uLampLevel * lampGleam) * LAMP_SURFACE;
+    col += (albedo * ao * lampLight(n) + uLampColor * uLampLevel * lampGleam) * LAMP_SURFACE;
 
     gl_FragColor = vec4(col, 1.0);
   }

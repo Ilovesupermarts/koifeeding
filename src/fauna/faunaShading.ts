@@ -33,7 +33,7 @@ export const FAUNA_LIGHT_GLSL = /* glsl */ `
     float rim = pow(1.0 - max(dot(N, V), 0.0), 4.0);
     col += (sun * (pow(ndh, 70.0) * 0.4 + pow(ndh, 14.0) * 0.035) + uAmbient * (0.02 + 0.16 * rim) * 0.31831) * gloss;
     float lampNdh = max(dot(N, normalize(LAMP_DIR + V)), 0.0);
-    col += (albedo * ao * lampLight(N) + LAMP_COLOR * (uLampLevel * pow(lampNdh, 24.0) * 0.1 * gloss)) * LAMP_SURFACE;
+    col += (albedo * ao * lampLight(N) + uLampColor * (uLampLevel * pow(lampNdh, 24.0) * 0.1 * gloss)) * LAMP_SURFACE;
     return col;
   }
 
@@ -49,7 +49,8 @@ export const FAUNA_LIGHT_GLSL = /* glsl */ `
     lit += uSunColor * ambientCaustic(p) * uCausticStrength * cloud * max(N.y, 0.0)
          * (albedo * 0.5 + 0.12) * smoothstep(0.08, 0.4, depth);
     lit *= uExposure;
-    lit += (albedo + 0.05 * gloss) * ao * lampLight(N) * exp(-depth * ${f(POND_CONFIG.overheadLight.koiDepthAbsorb)}) * ${f(CFG.lampGain)};
+    lit += (albedo + 0.05 * gloss) * ao * lampLight(N) * exp(-depth * ${f(POND_CONFIG.overheadLight.koiDepthAbsorb)}) * ${f(CFG.lampGain)}
+         * mix(1.0, ${f(POND_CONFIG.overheadLight.nightSurfaceGain)}, uLampWarmth);
     lit += albedo * vec3(0.45, 0.62, 0.82) * uLightningFlash * 0.25;
     vec3 veil = mix(uShallowColor * 0.94, uDeepColor * 0.9, clamp(depth * 0.58, 0.0, 1.0));
     float murk = clamp(1.0 - exp(-depth * 0.36), 0.0, 0.44) * (1.0 - uNight * 0.3);

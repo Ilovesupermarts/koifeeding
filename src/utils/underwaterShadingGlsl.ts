@@ -238,6 +238,7 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
     float clarity = mix(0.84, 0.64, smoothstep(0.4, 2.6, depth));
     // Spring water keeps the green of daylight best.
     vec3 filtered = albedo * light * mix(vec3(0.88, 1.0, 0.86), vec3(1.0), uNight);
+    filtered *= mix(vec3(1.0), vec3(${POND_CONFIG.overheadLight.nightSkyTint.map(f).join(', ')}), uLampWarmth);
     return mix(waterTint * (0.62 + 0.2 * ao), filtered, clarity);
   }
 `;

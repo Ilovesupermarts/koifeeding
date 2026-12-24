@@ -284,7 +284,10 @@ const KOI_FRAGMENT = /* glsl */ `
       float skinLuma = dot(skinColor, vec3(0.299, 0.587, 0.114));
       vec3 vivid = max(mix(vec3(skinLuma), skinColor, 1.0 + ${f(OL.koiVibrance)} * uNight), 0.0);
 
-      vec3 bodyLight = mix(lampLight(N) * volumeShade, LAMP_COLOR * uLampLevel * 0.82, finFlat * 0.5);
+      // Only part of the night's amber: whites stay white, reds red.
+      vec3 lampTint = mix(vec3(1.0), uLampColor, mix(1.0, ${f(OL.koiWarmth)}, uLampWarmth)) * uLampLevel;
+      float facing = clamp(dot(N, LAMP_DIR) * 0.6 + 0.4, 0.0, 1.0);
+      vec3 bodyLight = lampTint * mix(facing * volumeShade, 0.82, finFlat * 0.5);
 
       float ndh = max(dot(N, normalize(LAMP_DIR + V)), 0.0);
       float sheen = (pow(ndh, mix(16.0, 28.0, uMetallic)) * 0.32 + pow(ndh, 96.0) * 0.85)
@@ -294,7 +297,7 @@ const KOI_FRAGMENT = /* glsl */ `
 
       lampOnKoi = vivid * bodyLight * ${f(OL.koiGain)}
                 + (sheenTint * sheen * ${f(OL.koiSheenGain)} + vivid * finFlat * ${f(OL.koiFinGlow)})
-                  * LAMP_COLOR * uLampLevel;
+                  * lampTint;
       lampOnKoi *= exp(-depth * ${f(OL.koiDepthAbsorb)});
     }
 

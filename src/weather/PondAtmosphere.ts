@@ -30,13 +30,13 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     hour: 0.0,
     label: 'Midnight',
     jpLabel: '深夜',
-    waterDeep: new THREE.Color(0x061521),
-    waterShallow: new THREE.Color(0x0f2d3b),
-    skyReflect: new THREE.Color(0x3a5b7a),
-    canopyReflect: new THREE.Color(0x0e1f27),
-    sunColor: new THREE.Color(0xbfd8f5), // Cool silver moonlight
-    ambientColor: new THREE.Color(0x466b85),
-    background: new THREE.Color(0x05111b),
+    waterDeep: new THREE.Color(0x060a22),
+    waterShallow: new THREE.Color(0x15224c),
+    skyReflect: new THREE.Color(0x3a4a94),
+    canopyReflect: new THREE.Color(0x35110f),
+    sunColor: new THREE.Color(0xb4c4ff),
+    ambientColor: new THREE.Color(0x4a5aa0),
+    background: new THREE.Color(0x070b22),
     causticBase: 0.16,
     reflectionBase: 0.34,
     glitterBase: 0.34,
@@ -50,13 +50,13 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     hour: 4.5,
     label: 'Pre-Dawn',
     jpLabel: '暁',
-    waterDeep: new THREE.Color(0x081a28),
-    waterShallow: new THREE.Color(0x153545),
-    skyReflect: new THREE.Color(0x5b6c8d),
-    canopyReflect: new THREE.Color(0x132630),
+    waterDeep: new THREE.Color(0x09122c),
+    waterShallow: new THREE.Color(0x1a2d5c),
+    skyReflect: new THREE.Color(0x6468a4),
+    canopyReflect: new THREE.Color(0x2c1a20),
     sunColor: new THREE.Color(0xdcc2d8),
-    ambientColor: new THREE.Color(0x667896),
-    background: new THREE.Color(0x071520),
+    ambientColor: new THREE.Color(0x6670a4),
+    background: new THREE.Color(0x0a122c),
     causticBase: 0.18,
     reflectionBase: 0.35,
     glitterBase: 0.36,
@@ -167,17 +167,38 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     nightFactor: 0.22,
   },
   {
+    // The blue hour: the garden's illumination has just been lit.
+    hour: 18.5,
+    label: 'Dusk',
+    jpLabel: '夕闇',
+    waterDeep: new THREE.Color(0x0e1c40),
+    waterShallow: new THREE.Color(0x223a72),
+    skyReflect: new THREE.Color(0x7c74b4),
+    canopyReflect: new THREE.Color(0x4a211a),
+    sunColor: new THREE.Color(0xffa878),
+    ambientColor: new THREE.Color(0x8a86b8),
+    background: new THREE.Color(0x0c1838),
+    causticBase: 0.18,
+    reflectionBase: 0.39,
+    glitterBase: 0.8,
+    exposureBase: 0.97,
+    directLightBase: 0.6,
+    ambientIntensity: 0.6,
+    sunIntensity: 0.76,
+    nightFactor: 0.54,
+  },
+  {
     hour: 19.3,
     label: 'Evening',
     jpLabel: '宵灯り',
-    waterDeep: new THREE.Color(0x0b2230),
-    waterShallow: new THREE.Color(0x18414f),
-    skyReflect: new THREE.Color(0x5a7798),
-    canopyReflect: new THREE.Color(0x182d38),
+    waterDeep: new THREE.Color(0x0a1330),
+    waterShallow: new THREE.Color(0x1b2d64),
+    skyReflect: new THREE.Color(0x6268b0),
+    canopyReflect: new THREE.Color(0x421c18),
     sunColor: new THREE.Color(0xffbe74),
-    ambientColor: new THREE.Color(0x6c86a0),
-    background: new THREE.Color(0x091b27),
-    causticBase: 0.28,
+    ambientColor: new THREE.Color(0x6c74b0),
+    background: new THREE.Color(0x0b1430),
+    causticBase: 0.16,
     reflectionBase: 0.37,
     glitterBase: 0.62,
     exposureBase: 0.95,
@@ -190,13 +211,13 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     hour: 21.2,
     label: 'Night',
     jpLabel: '夜',
-    waterDeep: new THREE.Color(0x061622),
-    waterShallow: new THREE.Color(0x102f3d),
-    skyReflect: new THREE.Color(0x3d5e7e),
-    canopyReflect: new THREE.Color(0x0f2029),
-    sunColor: new THREE.Color(0xc2dbf7),
-    ambientColor: new THREE.Color(0x496d88),
-    background: new THREE.Color(0x05121c),
+    waterDeep: new THREE.Color(0x060a22),
+    waterShallow: new THREE.Color(0x15224c),
+    skyReflect: new THREE.Color(0x3a4a94),
+    canopyReflect: new THREE.Color(0x35110f),
+    sunColor: new THREE.Color(0xb4c4ff),
+    ambientColor: new THREE.Color(0x4a5aa0),
+    background: new THREE.Color(0x070b22),
     causticBase: 0.16,
     reflectionBase: 0.34,
     glitterBase: 0.36,
@@ -210,13 +231,13 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     hour: 24.0,
     label: 'Midnight',
     jpLabel: '深夜',
-    waterDeep: new THREE.Color(0x061521),
-    waterShallow: new THREE.Color(0x0f2d3b),
-    skyReflect: new THREE.Color(0x3a5b7a),
-    canopyReflect: new THREE.Color(0x0e1f27),
-    sunColor: new THREE.Color(0xbfd8f5), // Cool silver moonlight
-    ambientColor: new THREE.Color(0x466b85),
-    background: new THREE.Color(0x05111b),
+    waterDeep: new THREE.Color(0x060a22),
+    waterShallow: new THREE.Color(0x15224c),
+    skyReflect: new THREE.Color(0x3a4a94),
+    canopyReflect: new THREE.Color(0x35110f),
+    sunColor: new THREE.Color(0xb4c4ff),
+    ambientColor: new THREE.Color(0x4a5aa0),
+    background: new THREE.Color(0x070b22),
     causticBase: 0.16,
     reflectionBase: 0.34,
     glitterBase: 0.34,
@@ -499,6 +520,7 @@ interface MutableAtmosphereState {
   windDirZ: number;
   thunderStrength: number;
   lampLevel: number;
+  lampWarmth: number;
   shadowDirection: [number, number, number];
   shadowOffset: [number, number];
   shadowStrength: number;
@@ -593,6 +615,9 @@ function evaluateInto(
   tmpTint.setRGB(w.skyTintR, w.skyTintG, w.skyTintB);
   if (nightFactor > 0.01) {
     tmpTint.multiplyScalar(THREE.MathUtils.lerp(1.0, 0.42, nightFactor));
+    // Clouds and rain stay indigo at night, not grey.
+    tmpTint.r *= THREE.MathUtils.lerp(1.0, 0.55, nightFactor);
+    tmpTint.g *= THREE.MathUtils.lerp(1.0, 0.68, nightFactor);
   }
   if (w.skyDesat > 0) {
     const luma = tmpSky.r * 0.299 + tmpSky.g * 0.587 + tmpSky.b * 0.114;
@@ -657,6 +682,7 @@ function evaluateInto(
   const daylight = (1 - nightFactor) * Math.min(1, w.directMult);
   const lampShare = 1 - smoothstep(lamp.daylightFull, lamp.daylightOff, daylight);
   const lampLevel = lampShare * THREE.MathUtils.lerp(lamp.dayOutput, 1, nightFactor);
+  const lampWarmth = smoothstep(lamp.nightColorFrom, lamp.nightColorFull, nightFactor);
   // Sun shadows fade with cloud and dusk while the overhead light's own take over from them.
   const sunShadow =
     THREE.MathUtils.clamp(directLightStrength, 0.15, 1) *
@@ -749,6 +775,7 @@ function evaluateInto(
   out.windDirZ = windDirZ;
   out.thunderStrength = w.thunderStrength;
   out.lampLevel = lampLevel;
+  out.lampWarmth = lampWarmth;
   out.shadowDirection[0] = castX / castLen;
   out.shadowDirection[1] = castY / castLen;
   out.shadowDirection[2] = castZ / castLen;
@@ -817,6 +844,7 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
     windDirZ: 0.707,
     thunderStrength: 0,
     lampLevel: 0,
+    lampWarmth: 0,
     shadowDirection: [0.3, 0.9, -0.2],
     shadowOffset: [-0.33, 0.22],
     shadowStrength: 1,

@@ -3,8 +3,10 @@ import { POND_CONFIG } from '../config/pondConfig';
 import type { MoodPreset } from '../types/pond';
 import { OVERHEAD_LIGHT_GLSL, glslFloat as f, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import { createPaintedTexture } from '../utils/paintedTexture';
+import { createLitFoliageTexture } from './litFoliageTexture';
 
 const OL = POND_CONFIG.overheadLight;
+const LF = OL.mirroredFoliage;
 const WG = POND_CONFIG.waterGlare;
 
 const WATER_VERTEX = /* glsl */ `
@@ -31,6 +33,7 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform sampler2D uRippleDeriv;
   #endif
   uniform sampler2D uEnvReflectMap;
+  uniform sampler2D uLitFoliage;
   uniform sampler2D uNoiseTex;
   uniform vec2 uRippleTexel;
   uniform float uRippleEncoded;
@@ -152,6 +155,19 @@ const WATER_FRAGMENT = /* glsl */ `
     float a2 = a * a;
     float denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
     return a2 / max(PI * denom * denom, 0.0001);
+  }
+
+  // The lit-up maples round the pond, mirrored in the dark water: each pixel looks up along its
+  // mirrored line of sight to where that meets the foliage, so ripples and swells break the picture
+  // up. Thick over the banks, a few sprays reaching out over the middle.
+  vec3 mirroredFoliage(vec2 screenUv, vec2 slope, vec3 viewDir) {
+    vec3 up = reflect(-viewDir, normalize(vec3(slope.x, 1.0, slope.y)));
+    vec2 at = vWorldPos.xz + up.xz / max(up.y, 0.3) * ${f(LF.height)};
+    vec2 e = 1.0 - pow(abs(screenUv * 2.0 - 1.0), vec2(2.0));
+    float bank = 1.0 - max(e.x, 0.0) * max(e.y, 0.0);
+    float sprays = texture2D(uNoiseTex, at * 0.045 + 0.17).r;
+    float cover = smoothstep(0.42, 0.95, bank * 0.3 + (sprays - 0.5) * 1.3 + ${f(LF.cover)});
+    return texture2D(uLitFoliage, at * ${f(1 / LF.tile)}, ${f(LF.blur)}).rgb * cover;
   }
 
   void main() {
@@ -294,7 +310,16 @@ const WATER_FRAGMENT = /* glsl */ `
     //     a mirrored lamp would lie on the water as a bright spot.
     float crest = clamp(rippleSlope * 2.6 + max(0.0, hC * 4.5), 0.0, 1.4);
     float lampFacing = dot(rippleGrad, normalize(LAMP_DIR.xz)) / max(rippleSlope, 0.02) * 0.5 + 0.5;
-    vec3 lampCrest = LAMP_COLOR * (uLampLevel * crest * (0.3 + 0.7 * lampFacing) * ${f(OL.waterCrestGain)});
+    vec3 lampCrest = uLampColor * (uLampLevel * crest * (0.3 + 0.7 * lampFacing) * ${f(OL.waterCrestGain)});
+
+    // 4c. The night of the illumination: glowing maples mirrored all round the pond.
+    vec3 mirrored = vec3(0.0);
+    if (uLampWarmth > 0.0) {
+      // Hardly seen over a bright koi, as with any reflection: it would look painted on its skin.
+      float dark = 1.0 - smoothstep(0.05, 0.24, max(underwater.r, underwater.g));
+      mirrored = mirroredFoliage(screenUv, rippleGrad + mesoGrad * ${f(LF.swell)} + capGrad * ${f(LF.shimmer)}, viewDir)
+        * uLampColor * (uLampLevel * uLampWarmth * mix(0.12, 1.0, dark) * ${f(LF.gain)});
+    }
 
     // 5. Time- & weather-responsive water glare (GGX specular ribbon + sun/moon diamond glitter).
     //    Clear sunny midday -> tight blazing glints; sunset -> warm golden grazing glare;
@@ -365,7 +390,9 @@ const WATER_FRAGMENT = /* glsl */ `
     // 6. Final linear HDR composite (tone-mapped & gamma-encoded in OutputPass).
     vec3 color = mix(underwater + subsurface + lampCrest, envColor, reflFactor);
     color *= 1.0 - glareShade * 0.22 * uRingGlare;
-    color += liquidSpec + diamondGlitter + meniscusRim + ringGlare;
+    // Bright leaves outshine the dark water they are mirrored in: crimson and gold, never pink.
+    color *= 1.0 - vec3(0.35, 0.6, 0.8) * smoothstep(0.0, 0.14, mirrored.r);
+    color += mirrored + liquidSpec + diamondGlitter + meniscusRim + ringGlare;
 
     gl_FragColor = vec4(color, 1.0);
   }
@@ -383,6 +410,7 @@ export class WaterSurface {
   public readonly mesh: THREE.Mesh;
   private readonly material: THREE.ShaderMaterial;
   private readonly envReflectTexture: THREE.Texture;
+  private readonly litFoliageTexture = createLitFoliageTexture();
   private readonly tmpColor = new THREE.Color();
   private readonly tmpVec = new THREE.Vector3();
 
@@ -414,6 +442,7 @@ export class WaterSurface {
         uRippleMap: { value: rippleTexture },
         uRippleDeriv: { value: null },
         uEnvReflectMap: { value: this.envReflectTexture },
+        uLitFoliage: { value: this.litFoliageTexture },
         uNoiseTex: { value: noiseTexture },
         // Shared by reference with RippleSimulation, which updates it in place on resize.
         uRippleTexel: { value: rippleTexel },
@@ -560,6 +589,7 @@ export class WaterSurface {
     this.mesh.geometry.dispose();
     this.material.dispose();
     this.envReflectTexture.dispose();
+    this.litFoliageTexture.dispose();
   }
 
   /**

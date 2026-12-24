@@ -9,9 +9,17 @@ export const glslFloat = (v: number): string => v.toFixed(5);
 const f = glslFloat;
 const v3 = (x: number, y: number, z: number): string => `vec3(${f(x)}, ${f(y)}, ${f(z)})`;
 
-/** Unit direction toward the overhead light, and its colour. */
+/** Unit direction toward the overhead light. */
 export const LAMP_DIRECTION: Readonly<THREE.Vector3> = new THREE.Vector3(...OL.direction).normalize();
-export const LAMP_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.color);
+
+const DAY_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.color);
+const NIGHT_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.nightColor);
+const NIGHT_DEEP_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.nightDeepColor);
+
+/** Colour of the overhead light now: neutral white on dark days, lantern amber at night. */
+export function lampColorInto(out: THREE.Color, atm: Readonly<AtmosphereState>): THREE.Color {
+  return out.copy(DAY_COLOR).lerp(NIGHT_COLOR, atm.lampWarmth);
+}
 
 /**
  * Uniforms of `OVERHEAD_LIGHT_GLSL`. One set, owned and updated by `PondEngine` and shared by
@@ -21,6 +29,11 @@ export interface OverheadLightUniforms {
   [name: string]: THREE.IUniform;
   /** Output of the overhead light (0 off .. 1 full). */
   uLampLevel: THREE.IUniform<number>;
+  /** Its colour above and just under the water, and what is left of it down on the floor. */
+  uLampColor: THREE.IUniform<THREE.Color>;
+  uLampDeepColor: THREE.IUniform<THREE.Color>;
+  /** How far the garden is lit up for the night (0 white light .. 1 lantern amber and indigo). */
+  uLampWarmth: THREE.IUniform<number>;
   /** How far daylight is gone (0 day .. 1 night). */
   uNight: THREE.IUniform<number>;
   /** Unit direction toward the light that casts the shadows: the sun, or the overhead light. */
@@ -30,6 +43,9 @@ export interface OverheadLightUniforms {
 export function createOverheadLightUniforms(atm: AtmosphereState): OverheadLightUniforms {
   const uniforms: OverheadLightUniforms = {
     uLampLevel: { value: 0 },
+    uLampColor: { value: new THREE.Color() },
+    uLampDeepColor: { value: new THREE.Color() },
+    uLampWarmth: { value: 0 },
     uNight: { value: 0 },
     uShadowDir: { value: new THREE.Vector3(0, 1, 0) },
   };
@@ -39,6 +55,9 @@ export function createOverheadLightUniforms(atm: AtmosphereState): OverheadLight
 
 export function updateOverheadLight(uniforms: OverheadLightUniforms, atm: AtmosphereState): void {
   uniforms.uLampLevel.value = atm.lampLevel;
+  lampColorInto(uniforms.uLampColor.value, atm);
+  uniforms.uLampDeepColor.value.copy(DAY_COLOR).lerp(NIGHT_DEEP_COLOR, atm.lampWarmth);
+  uniforms.uLampWarmth.value = atm.lampWarmth;
   uniforms.uNight.value = atm.nightFactor;
   uniforms.uShadowDir.value.set(...atm.shadowDirection);
 }
@@ -50,13 +69,15 @@ export function updateOverheadLight(uniforms: OverheadLightUniforms, atm: Atmosp
  */
 export const OVERHEAD_LIGHT_GLSL = /* glsl */ `
   uniform float uLampLevel;
+  uniform vec3 uLampColor;
+  uniform vec3 uLampDeepColor;
+  uniform float uLampWarmth;
   uniform float uNight;
   uniform vec3 uShadowDir;
 
   const vec3 LAMP_DIR = ${v3(LAMP_DIRECTION.x, LAMP_DIRECTION.y, LAMP_DIRECTION.z)};
-  const vec3 LAMP_COLOR = ${v3(LAMP_COLOR.r, LAMP_COLOR.g, LAMP_COLOR.b)};
   // Same strength as the surface scene's directional light, which lights the standard materials.
-  const float LAMP_SURFACE = ${f(OL.surfaceIntensity / Math.PI)};
+  #define LAMP_SURFACE (${f(OL.surfaceIntensity / Math.PI)} * mix(1.0, ${f(OL.nightSurfaceGain)}, uLampWarmth))
 
   // How far it leads over what is left of the daylight (0 off .. 1): its soft light then fills in
   // the shade of the banks and the sun's patches and caustics.
@@ -66,11 +87,15 @@ export const OVERHEAD_LIGHT_GLSL = /* glsl */ `
 
   // Overhead light falling on a surface facing n (soft: it reaches a little round the edges).
   vec3 lampLight(vec3 n) {
-    return LAMP_COLOR * (uLampLevel * clamp(dot(n, LAMP_DIR) * 0.6 + 0.4, 0.0, 1.0));
+    return uLampColor * (uLampLevel * clamp(dot(n, LAMP_DIR) * 0.6 + 0.4, 0.0, 1.0));
   }
 
-  // The same light after it has passed through 'depth' of water, which takes the red first.
+  // The same light after it has passed through 'depth' of water, which takes the red first: at
+  // night amber turns to indigo on the way down.
   vec3 lampLightBelow(vec3 n, float depth) {
-    return lampLight(n) * exp(-max(depth, 0.0) * ${v3(...OL.waterAbsorb)});
+    depth = max(depth, 0.0);
+    vec3 color = mix(uLampDeepColor, uLampColor, exp(-depth * ${f(1 / OL.nightColorDepth)}));
+    return color * (uLampLevel * clamp(dot(n, LAMP_DIR) * 0.6 + 0.4, 0.0, 1.0))
+      * exp(-depth * ${v3(...OL.waterAbsorb)});
   }
 `;
