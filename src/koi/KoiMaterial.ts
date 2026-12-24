@@ -304,7 +304,7 @@ const KOI_FRAGMENT = /* glsl */ `
     vec3 lightningKoi = (skinColor * 0.35 + vec3(0.24, 0.34, 0.46) * specDepthAtten) * uLightningFlash * 0.55;
 
     // At night the daylight base shading fades to a dim moonlit remainder; the overhead light leads.
-    vec3 lit = (diffuse * mix(1.0, ${f(OL.koiNightBase)}, uNight) + spec + causticLight) * uExposure
+    vec3 lit = (diffuse * uSkyLight * mix(1.0, ${f(OL.koiNightBase)}, uNight) + spec + causticLight) * uExposure
              + lampOnKoi + lightningKoi;
 
     // 4. Clear spring-water spectral Beer-Lambert attenuation & depth layering:

@@ -44,7 +44,7 @@ export const FAUNA_LIGHT_GLSL = /* glsl */ `
     float cloud = cloudSunMaskAt(p.xz);
     float volume = pow(clamp(N.y * 0.58 + 0.42, 0.18, 1.0), 0.85);
     vec3 lit = albedo * (0.38 + 0.68 * (dot(N, L) * 0.5 + 0.5)) * volume * ao * mix(1.0, cloud, 0.35)
-             * mix(1.0, ${f(POND_CONFIG.overheadLight.koiNightBase)}, uNight);
+             * uSkyLight * mix(1.0, ${f(POND_CONFIG.overheadLight.koiNightBase)}, uNight);
     lit += uSunColor * pow(max(dot(N, normalize(L + V)), 0.0), 40.0) * gloss * 0.34 * exp(-depth * 1.2) * (1.0 - uNight);
     lit += uSunColor * ambientCaustic(p) * uCausticStrength * cloud * max(N.y, 0.0)
          * (albedo * 0.5 + 0.12) * smoothstep(0.08, 0.4, depth);

@@ -224,7 +224,7 @@ const MIST_FRAGMENT = /* glsl */ `
     if (alpha < 0.002) discard;
 
     // White by day, dim indigo while the garden is lit up for the night.
-    vec3 whiteness = mix(vec3(1.0), vec3(0.16, 0.18, 0.34), uLampWarmth);
+    vec3 whiteness = mix(vec3(uSkyLight), vec3(0.16, 0.18, 0.34), uNight);
     vec3 mistColor = mix(uSkyColor * 0.88, vec3(0.84, 0.90, 0.92) * whiteness, 0.34);
     mistColor = mix(mistColor, mix(uSkyColor, vec3(0.72, 0.76, 0.80) * whiteness, 0.5), hazeAlpha / max(alpha, 0.001) * 0.6);
     mistColor += uSunColor * 0.08;

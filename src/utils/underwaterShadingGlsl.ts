@@ -223,7 +223,7 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
   // Edge-of-pond shade (0 open middle .. 1 deep under the banks), filled in by the overhead light.
   float bankShadeAt(vec2 xz) {
     vec2 normPos = xz / max(uHalfSize, vec2(0.1));
-    return smoothstep(0.55, 1.40, length(normPos)) * (1.0 - ${f(POND_CONFIG.overheadLight.evenness)} * lampShare());
+    return smoothstep(0.55, 1.40, length(normPos)) * (1.0 - ${f(POND_CONFIG.overheadLight.evenness)} * uLampShare);
   }
 
   // Daylight reaching a floor surface through the water: albedo lit by water-filtered sunlight
@@ -239,6 +239,6 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
     // Spring water keeps the green of daylight best.
     vec3 filtered = albedo * light * mix(vec3(0.88, 1.0, 0.86), vec3(1.0), uNight);
     filtered *= mix(vec3(1.0), vec3(${POND_CONFIG.overheadLight.nightSkyTint.map(f).join(', ')}), uLampWarmth);
-    return mix(waterTint * (0.62 + 0.2 * ao), filtered, clarity);
+    return mix(waterTint * (0.62 + 0.2 * ao), filtered, clarity) * uSkyLight;
   }
 `;

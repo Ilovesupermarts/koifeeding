@@ -29,6 +29,10 @@ export interface OverheadLightUniforms {
   [name: string]: THREE.IUniform;
   /** Output of the overhead light (0 off .. 1 full). */
   uLampLevel: THREE.IUniform<number>;
+  /** How far shadows and shade are its own and no longer the sun's (0..1). */
+  uLampShare: THREE.IUniform<number>;
+  /** Strength of the daylight under this weather (1 clear sky). Scales the daylight part of a shader. */
+  uSkyLight: THREE.IUniform<number>;
   /** Its colour above and just under the water, and what is left of it down on the floor. */
   uLampColor: THREE.IUniform<THREE.Color>;
   uLampDeepColor: THREE.IUniform<THREE.Color>;
@@ -43,6 +47,8 @@ export interface OverheadLightUniforms {
 export function createOverheadLightUniforms(atm: AtmosphereState): OverheadLightUniforms {
   const uniforms: OverheadLightUniforms = {
     uLampLevel: { value: 0 },
+    uLampShare: { value: 0 },
+    uSkyLight: { value: 1 },
     uLampColor: { value: new THREE.Color() },
     uLampDeepColor: { value: new THREE.Color() },
     uLampWarmth: { value: 0 },
@@ -55,6 +61,8 @@ export function createOverheadLightUniforms(atm: AtmosphereState): OverheadLight
 
 export function updateOverheadLight(uniforms: OverheadLightUniforms, atm: AtmosphereState): void {
   uniforms.uLampLevel.value = atm.lampLevel;
+  uniforms.uLampShare.value = atm.lampShare;
+  uniforms.uSkyLight.value = atm.skyLight;
   lampColorInto(uniforms.uLampColor.value, atm);
   uniforms.uLampDeepColor.value.copy(DAY_COLOR).lerp(NIGHT_DEEP_COLOR, atm.lampWarmth);
   uniforms.uLampWarmth.value = atm.lampWarmth;
@@ -69,6 +77,8 @@ export function updateOverheadLight(uniforms: OverheadLightUniforms, atm: Atmosp
  */
 export const OVERHEAD_LIGHT_GLSL = /* glsl */ `
   uniform float uLampLevel;
+  uniform float uLampShare;
+  uniform float uSkyLight;
   uniform vec3 uLampColor;
   uniform vec3 uLampDeepColor;
   uniform float uLampWarmth;
@@ -78,12 +88,6 @@ export const OVERHEAD_LIGHT_GLSL = /* glsl */ `
   const vec3 LAMP_DIR = ${v3(LAMP_DIRECTION.x, LAMP_DIRECTION.y, LAMP_DIRECTION.z)};
   // Same strength as the surface scene's directional light, which lights the standard materials.
   #define LAMP_SURFACE (${f(OL.surfaceIntensity / Math.PI)} * mix(1.0, ${f(OL.nightSurfaceGain)}, uLampWarmth))
-
-  // How far it leads over what is left of the daylight (0 off .. 1): its soft light then fills in
-  // the shade of the banks and the sun's patches and caustics.
-  float lampShare() {
-    return min(uLampLevel * ${f(1 / OL.dayOutput)}, 1.0);
-  }
 
   // Overhead light falling on a surface facing n (soft: it reaches a little round the edges).
   vec3 lampLight(vec3 n) {

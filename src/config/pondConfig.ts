@@ -1379,14 +1379,21 @@ export const POND_CONFIG = {
    */
   overheadLight: {
     /**
-     * Natural daylight (0 night .. 1 clear day) below which the light is needed in full, and above
-     * which it stays off. Clouds and dusk both take daylight away (`evaluateAtmosphere()`).
+     * Output follows how dark it is (`AtmosphereState.darkness`: 0 clear day .. 1 night, by clouds
+     * and dusk together): off up to `darknessOff`, then rising to full at night. A curve above 1
+     * lets it start gently.
+     */
+    darknessOff: 0.08,
+    darknessCurve: 1.15,
+    /** Daylight left under the darkest sky (1 = a clear day), so dark days look dark. */
+    skyLightMin: 0.22,
+    /**
+     * Direct sunlight (0 none .. 1 clear day) below which shadows and shade are entirely those of
+     * the overhead light, and above which they are entirely the sun's.
      */
     daylightFull: 0.15,
     daylightOff: 0.85,
-    /** Output on a dark day, when the grey sky still helps (1 = output at night). */
-    dayOutput: 0.5,
-    /** On dark days: neutral white (≈ 4300 K), so colours look as they do in good daylight. */
+    /** By day: neutral white (≈ 4300 K), so colours look as they do in good daylight. */
     color: 0xfff4e8,
     /**
      * After dusk the garden is lit up as at an autumn night illumination (momiji raito-appu):
@@ -1399,6 +1406,10 @@ export const POND_CONFIG = {
     /** Night factor over which white turns to amber and indigo (sunset .. half an hour later). */
     nightColorFrom: 0.12,
     nightColorFull: 0.42,
+    /** Trace of the night's colours on dark days: at most this much, over this range of darkness. */
+    dayWarmth: 0.5,
+    dayWarmthFrom: 0.22,
+    dayWarmthFull: 0.75,
     /** Depth at which most of the amber has turned to indigo. */
     nightColorDepth: 0.9,
     /** Share of the amber that tints the koi: their whites stay white, their reds red. */

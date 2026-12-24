@@ -64,9 +64,8 @@ export class LeafShadows {
 
   /** Pale among the sun's bright patches, clear under the even overhead light. */
   public applyAtmosphere(atm: AtmosphereState): void {
-    const { leafShadowGain, dayOutput } = POND_CONFIG.overheadLight;
-    const lampShare = Math.min(atm.lampLevel / dayOutput, 1);
-    this.strength.value = atm.shadowStrength * (1 + (leafShadowGain - 1) * lampShare);
+    const { leafShadowGain } = POND_CONFIG.overheadLight;
+    this.strength.value = atm.shadowStrength * (1 + (leafShadowGain - 1) * atm.lampShare);
   }
 
   public begin(): void {
