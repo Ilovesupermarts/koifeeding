@@ -269,18 +269,10 @@ const WATER_FRAGMENT = /* glsl */ `
     // 4c. The garden above, mirrored: the sky or the overhead light through the gaps between the
     //     trees, and at night the lit-up leaves themselves.
     vec3 mirrored = fresnel * gardenLight(overhead, crowns);
-    // Fainter over a bright koi, most at night: it must not look painted on its skin. A black patch
-    // among bright ones belongs to the koi too, hence the look around where the light is strong.
-    float koi = max(underwater.r, underwater.g);
-    if (mirrored.r > 0.02) {
-      vec2 around = uRefractAspect * ${f(WM.koiReach)};
-      vec2 e1 = texture2D(uUnderwaterMap, uvG + vec2(around.x, 0.0)).rg;
-      vec2 e2 = texture2D(uUnderwaterMap, uvG - vec2(around.x, 0.0)).rg;
-      vec2 e3 = texture2D(uUnderwaterMap, uvG + vec2(0.0, around.y)).rg;
-      vec2 e4 = texture2D(uUnderwaterMap, uvG - vec2(0.0, around.y)).rg;
-      koi = max(koi, 0.3 * (max(e1.r, e1.g) + max(e2.r, e2.g) + max(e3.r, e3.g) + max(e4.r, e4.g)));
-    }
-    mirrored *= 1.0 - (0.5 + 0.5 * uNight) * ${f(WM.koiClear)} * smoothstep(0.045, 0.17, koi);
+    // By day the leaves stand dark against the sky and hide some of what lies below them, so the
+    // picture runs on unbroken over floor and koi alike.
+    underwater *= 1.0 - ${f(WM.silhouette)} * uLampShare * (1.0 - uNight) * crowns.a
+      * smoothstep(${f(WM.open[0])}, ${f(WM.open[1])}, crowns.b);
 
     // 5. Time- & weather-responsive water glare (GGX specular ribbon + sun/moon diamond glitter).
     //    Clear sunny midday -> tight blazing glints; sunset -> warm golden grazing glare;
@@ -345,8 +337,9 @@ const WATER_FRAGMENT = /* glsl */ `
     // 6. Final linear HDR composite (tone-mapped & gamma-encoded in OutputPass).
     vec3 color = mix(underwater + subsurface + lampCrest, envColor, reflFactor);
     color *= 1.0 - glareShade * 0.22 * uRingGlare;
-    // The lit-up leaves outshine the dark water they are mirrored in: crimson and gold, never pink.
-    color *= 1.0 - vec3(0.4, 0.65, 0.85) * (uLampWarmth * smoothstep(0.0, 0.16, mirrored.r));
+    // The lit-up leaves outshine what lies below them, floor and koi alike: crimson and gold, never
+    // pink, and one unbroken picture on the water with the koi under it.
+    color *= 1.0 - vec3(0.4, 0.76, 0.86) * (uLampWarmth * smoothstep(0.0, ${f(WM.cover)}, mirrored.r));
     color += mirrored + liquidSpec + diamondGlitter + meniscusRim + ringGlare;
 
     gl_FragColor = vec4(color, 1.0);
