@@ -7,6 +7,7 @@ import { createLitFoliageTexture } from './litFoliageTexture';
 
 const OL = POND_CONFIG.overheadLight;
 const LF = OL.mirroredFoliage;
+const GL = OL.glare;
 const WG = POND_CONFIG.waterGlare;
 
 const WATER_VERTEX = /* glsl */ `
@@ -56,6 +57,8 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform vec2 uCloudOffset;
   uniform vec2 uWaveAdvect;
   uniform float uWavePhase;
+  // Lookups of the noise texture per world unit for the light's glare: its swells, its patches.
+  uniform vec2 uGlareScale;
   uniform float uLightningFlash;
   ${OVERHEAD_LIGHT_GLSL}
   uniform vec3 uSkyReflectColor;
@@ -321,6 +324,34 @@ const WATER_FRAGMENT = /* glsl */ `
         * uLampColor * (uLampLevel * uLampWarmth * mix(0.12, 1.0, dark) * ${f(LF.gain)});
     }
 
+    // 4d. Glare of the overhead light: the slopes leaning toward it mirror it, as thin liquid
+    //     ribbons on the swells and bright arcs on rings and wakes. It is as wide as the pond, so
+    //     only the slope counts, never the place: no mirrored lamp.
+    vec3 lampGlare = vec3(0.0);
+    if (uLampLevel > 0.0) {
+      // Two swells crossing each other, rocked by the breeze and pushed about by ripples.
+      vec2 q = vWorldPos.xz + (mesoGrad * ${f(GL.rock)} + capGrad * ${f(GL.tremble)}) / (0.8 + uWindStrength * 1.5) + rippleGrad * 1.2;
+      q = vec2(q.x, q.y * ${f(GL.stretch)}) * uGlareScale.x;
+      vec4 swellA = texture2D(uNoiseTex, q + uEnvOffset * 2.0);
+      vec4 swellB = texture2D(uNoiseTex, vec2(q.x * 0.83 - q.y * 0.56, q.x * 0.56 + q.y * 0.83) - uEnvOffset * 3.0 + 0.37);
+      vec2 slope = vec2(swellA.a - swellB.a, swellA.r - swellB.g) * ${f(GL.swellSlope)};
+      // It gathers in drifting patches of breeze; rings and wakes always show it.
+      float breeze = smoothstep(0.34, 0.74, texture2D(uNoiseTex, (vWorldPos.xz + mesoGrad * 9.0) * uGlareScale.y - uCloudOffset).r);
+      breeze = max(breeze, smoothstep(0.02, 0.10, rippleSlope) * 0.8);
+      // Toward the light within a narrow band, sideways within a wide one: streaks with thin ends.
+      float lean = slope.x + dot(rippleGrad, normalize(LAMP_DIR.xz)) - ${f(GL.lean)};
+      // Never thinner than a pixel, or a steep swell breaks the streak into dots.
+      float fine = fwidth(lean);
+      float width2 = ${f(GL.glintWidth ** 2)} + fine * fine * 0.7;
+      lean *= lean;
+      float streak = sqrt(${f(GL.glintWidth ** 2)} / width2) * exp(-lean / width2 - slope.y * slope.y / mix(${f(GL.streakWidth[0] ** 2)}, ${f(GL.streakWidth[1] ** 2)}, breeze));
+      float sheen = exp(-lean * ${f(1 / GL.sheenWidth ** 2)});
+      float glare = streak * ${f(GL.glintGain)} * mix(${f(GL.calm)}, 1.0, breeze) + sheen * ${f(GL.sheenGain)} * breeze;
+      // Faint over a bright koi: it must not look painted on its skin.
+      float bright = smoothstep(0.05, 0.24, max(underwater.r, underwater.g));
+      lampGlare = uLampColor * (uLampLevel * glare * (1.0 - bright * uNight * ${f(GL.koiClear)}));
+    }
+
     // 5. Time- & weather-responsive water glare (GGX specular ribbon + sun/moon diamond glitter).
     //    Clear sunny midday -> tight blazing glints; sunset -> warm golden grazing glare;
     //    overcast/mist/rain -> soft diffused broad sky glare; night -> cool delicate moonlight glint.
@@ -392,7 +423,7 @@ const WATER_FRAGMENT = /* glsl */ `
     color *= 1.0 - glareShade * 0.22 * uRingGlare;
     // Bright leaves outshine the dark water they are mirrored in: crimson and gold, never pink.
     color *= 1.0 - vec3(0.35, 0.6, 0.8) * smoothstep(0.0, 0.14, mirrored.r);
-    color += mirrored + liquidSpec + diamondGlitter + meniscusRim + ringGlare;
+    color += mirrored + lampGlare + liquidSpec + diamondGlitter + meniscusRim + ringGlare;
 
     gl_FragColor = vec4(color, 1.0);
   }
@@ -468,6 +499,7 @@ export class WaterSurface {
         uCloudOffset: { value: sharedCloudOffset },
         uWaveAdvect: { value: sharedWaveAdvect },
         uWavePhase: { value: 0 },
+        uGlareScale: { value: WaterSurface.glareScale(width, height, new THREE.Vector2()) },
         uLightningFlash: { value: 0.0 },
         ...overheadLight,
         uSkyReflectColor: { value: new THREE.Color(mood.skyReflectColor) },
@@ -491,6 +523,13 @@ export class WaterSurface {
     nextGeo.rotateX(-Math.PI / 2);
     this.mesh.geometry = nextGeo;
     WaterSurface.refractAspect(width, height, this.material.uniforms.uRefractAspect.value as THREE.Vector2);
+    WaterSurface.glareScale(width, height, this.material.uniforms.uGlareScale.value as THREE.Vector2);
+  }
+
+  /** The noise's A channel holds 12 cells per tile, its R channel 8: cell sizes in world units. */
+  private static glareScale(width: number, height: number, out: THREE.Vector2): THREE.Vector2 {
+    const o = width > height ? 1 : 0;
+    return out.set(1 / (12 * GL.swellSize[o]), 1 / (8 * GL.patch[o]));
   }
 
   /**
