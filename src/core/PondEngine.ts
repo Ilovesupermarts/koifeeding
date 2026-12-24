@@ -26,7 +26,14 @@ import type {
   WeatherCondition,
 } from '../types/pond';
 import { createSeamlessNoiseTexture } from '../utils/noiseTexture';
-import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
+import {
+  createOverheadLightUniforms,
+  LAMP_COLOR,
+  LAMP_DIRECTION,
+  updateOverheadLight,
+  type OverheadLightUniforms,
+} from '../utils/overheadLightGlsl';
+import { pondHalfWidthAtZ } from '../utils/pondFrustum';
 import { RippleSimulation } from '../water/RippleSimulation';
 import { WaterSurface } from '../water/WaterSurface';
 import {
@@ -75,13 +82,13 @@ export interface PondEngineCallbacks {
 /**
  * Top-level Three.js orchestrator for the meditative top-down koi pond PWA.
  *
- * Rendering pipeline (Linear HDR 2-pass + selective glitter & night-lighting bloom):
+ * Rendering pipeline (Linear HDR 2-pass + selective glitter bloom):
  * 1. `underwaterScene` -> offscreen HDR `underwaterTarget`
- *    (PondBed + live ripple caustics + perimeter night-lighting wash + submerged boulders +
+ *    (PondBed + live ripple caustics + even overhead light + submerged boulders +
  *     fountain footings/shadows + foliage shadows + koi + koi shadows)
  * 2. `surfaceScene` -> HDR `EffectComposer` (`RenderPass` -> `UnrealBloomPass` -> `OutputPass`)
  *    (WaterSurface refracting `underwaterTarget` with `RippleSimulation` + time/weather glare +
- *     lit-wall water glow + floating Pellets + Lily Pads & Autumn Leaves + Japanese bamboo
+ *     lamplit ripple crests + floating Pellets + Lily Pads & Autumn Leaves + Japanese bamboo
  *     fountain + surface Bubbles + WeatherEffects rain/crowns/mist, tone-mapped via ACES Filmic)
  */
 export class PondEngine {
@@ -96,16 +103,12 @@ export class PondEngine {
   private readonly bloomPass: UnrealBloomPass;
   private readonly outputPass: OutputPass;
 
-  private readonly underwaterAmbient: THREE.AmbientLight;
-  private readonly underwaterSun: THREE.DirectionalLight;
   private readonly surfaceAmbient: THREE.AmbientLight;
   private readonly surfaceSun: THREE.DirectionalLight;
-  /** Shared world positions of the recessed perimeter night-lighting fixtures (`POND_CONFIG.nightLighting`). */
-  private readonly underwaterLightPositions: THREE.Vector3[];
-  /** Point lights at each fixture lighting above-water foliage, stones, and bamboo at night. */
-  private readonly surfaceUpLights: THREE.PointLight[] = [];
-  /** Submerged point lights at each fixture lighting underwater perimeter boulders & stone footings. */
-  private readonly underwaterPointLights: THREE.PointLight[] = [];
+  /** The overhead light (`POND_CONFIG.overheadLight`): uniforms shared with every material … */
+  private readonly overheadLight: OverheadLightUniforms;
+  /** … and the same light for the standard materials above the water. */
+  private readonly surfaceLamp: THREE.DirectionalLight;
 
   private readonly ripples: RippleSimulation;
   private readonly noiseTexture: THREE.DataTexture;
@@ -272,11 +275,7 @@ export class PondEngine {
     this.bounds = this.computePondBounds(width / height);
     [this.waterSpanX, this.waterSpanZ] = PondEngine.waterSpanFor(this.bounds);
 
-    // Shared world positions of the recessed perimeter night-lighting fixtures.
-    this.underwaterLightPositions = POND_CONFIG.nightLighting.fixtureAnchors.map(
-      () => new THREE.Vector3(),
-    );
-    this.syncUnderwaterLightPositions();
+    this.overheadLight = createOverheadLightUniforms(this.targetAtmosphere);
 
     // Initialize ripple solver first so we know whether HalfFloat FBOs are supported on this GPU.
     this.ripples = new RippleSimulation(this.renderer, this.waterSpanX, this.waterSpanZ);
@@ -301,17 +300,7 @@ export class PondEngine {
       samples: msaaSamples,
     });
 
-    // Lighting for underwater boulders & surface botanical props.
-    this.underwaterAmbient = new THREE.AmbientLight(
-      this.targetAtmosphere.ambientLightColor,
-      this.targetAtmosphere.ambientLightIntensity * 0.92,
-    );
-    this.underwaterSun = new THREE.DirectionalLight(
-      this.targetAtmosphere.sunColor,
-      this.targetAtmosphere.sunLightIntensity * 0.84,
-    );
-    this.underwaterSun.position.set(...this.targetAtmosphere.sunDirection).multiplyScalar(10);
-    this.underwaterScene.add(this.underwaterAmbient, this.underwaterSun);
+    // Lights of the surface scene. Under water every material works its light out in its shader.
     this.underwaterScene.background = new THREE.Color(this.targetAtmosphere.backgroundColor);
 
     this.surfaceAmbient = new THREE.AmbientLight(
@@ -325,30 +314,10 @@ export class PondEngine {
     this.surfaceSun.position.set(...this.targetAtmosphere.sunDirection).multiplyScalar(10);
     this.surfaceScene.add(this.surfaceAmbient, this.surfaceSun);
 
-    // Evening/night perimeter fixtures also light the foliage, stones & bamboo above the water
-    // (surface scene) and the submerged boulders and stone footings (underwater scene).
-    for (let i = 0; i < this.underwaterLightPositions.length; i++) {
-      const pos = this.underwaterLightPositions[i];
-      const upLight = new THREE.PointLight(
-        this.targetAtmosphere.underwaterLightColor,
-        this.targetAtmosphere.underwaterLightIntensity * 2.1,
-        8.5,
-        1.4,
-      );
-      upLight.position.set(pos.x, 0.35, pos.z);
-      this.surfaceScene.add(upLight);
-      this.surfaceUpLights.push(upLight);
-
-      const subLight = new THREE.PointLight(
-        this.targetAtmosphere.underwaterLightColor,
-        this.targetAtmosphere.underwaterLightIntensity * 2.8,
-        7.5,
-        1.5,
-      );
-      subLight.position.copy(pos);
-      this.underwaterScene.add(subLight);
-      this.underwaterPointLights.push(subLight);
-    }
+    // One wide source high above the pond: a directional light reaches everything alike.
+    this.surfaceLamp = new THREE.DirectionalLight(LAMP_COLOR);
+    this.surfaceLamp.position.copy(LAMP_DIRECTION).multiplyScalar(10);
+    this.surfaceScene.add(this.surfaceLamp);
 
     // Shared 256x256 seamless periodic noise texture (eliminates mobile GPU GLSL hash FMA cutoff seams).
     this.noiseTexture = createSeamlessNoiseTexture();
@@ -359,6 +328,7 @@ export class PondEngine {
       this.targetAtmosphere,
       this.noiseTexture,
       this.underwaterTarget.texture,
+      this.overheadLight,
     );
     this.habitat = new PondHabitat(this.bounds, this.fountain.getState());
     this.pondBed = new PondBed(
@@ -371,17 +341,17 @@ export class PondEngine {
       this.ripples.texelSize,
       this.ripples.isEncoded,
       this.targetAtmosphere,
-      this.underwaterLightPositions,
+      this.overheadLight,
       this.noiseTexture,
       this.cloudDriftOffset,
     );
     this.shorelineBoulders = new ShorelineBoulders(this.habitat, this.pondBed.shared);
-    this.fountain.attachStoneMaterial(this.shorelineBoulders.material);
+    this.fountain.attachStoneMaterials(this.shorelineBoulders.material, this.pondBed.rocks.material);
     this.koiSystem = new KoiSystem(
       this.bounds,
       this.targetAtmosphere,
       this.prefs.koiCount,
-      this.underwaterLightPositions,
+      this.overheadLight,
       this.habitat,
     );
     this.debrisPuffs = new DebrisPuffSystem(this.noiseTexture);
@@ -391,6 +361,7 @@ export class PondEngine {
       this.habitat,
       this.fountain.getState(),
       this.pondBed.shared,
+      this.overheadLight,
       this.pondBed.current,
       this.foliageEvents,
     );
@@ -412,7 +383,7 @@ export class PondEngine {
       this.waterSpanX,
       this.waterSpanZ,
       this.targetAtmosphere,
-      this.underwaterLightPositions,
+      this.overheadLight,
       this.noiseTexture,
     );
     this.audio = new PondAudio();
@@ -426,7 +397,7 @@ export class PondEngine {
       this.ripples.texelSize,
       this.ripples.isEncoded,
       this.targetAtmosphere,
-      this.underwaterLightPositions,
+      this.overheadLight,
       this.noiseTexture,
       this.cloudDriftOffset,
       this.envDriftOffset,
@@ -441,7 +412,7 @@ export class PondEngine {
     // Apply initial continuous atmosphere immediately (zero startup flash).
     this.pondBed.applyMood(this.targetAtmosphere, 1);
     this.debrisPuffs.applyMood(this.targetAtmosphere);
-    this.koiSystem.applyMood(this.targetAtmosphere, 1);
+    this.koiSystem.applyMood(this.targetAtmosphere);
     this.waterSurface.applyMood(this.targetAtmosphere, 1);
     this.fountain.applyMood(this.targetAtmosphere, 1);
     this.fountain.setWind(
@@ -982,7 +953,6 @@ export class PondEngine {
     const boundsBefore = this.bounds;
     this.bounds = this.computePondBounds(width / height);
     [this.waterSpanX, this.waterSpanZ] = PondEngine.waterSpanFor(this.bounds);
-    this.syncUnderwaterLightPositions();
     this.ripples.resize(this.renderer, this.waterSpanX, this.waterSpanZ);
     this.waterSurface.resize(this.waterSpanX, this.waterSpanZ);
     this.waterSurface.setUnderwaterTexture(this.underwaterTarget.texture);
@@ -1248,9 +1218,10 @@ export class PondEngine {
     // Once a transition has settled the blended atmosphere is constant: skip re-applying it.
     if (this.atmosphereBlender.changed || this.atmosphereDirty) {
       this.atmosphereDirty = false;
+      updateOverheadLight(this.overheadLight, atm);
       this.pondBed.applyMood(atm, 1);
       this.debrisPuffs.applyMood(atm);
-      this.koiSystem.applyMood(atm, 1);
+      this.koiSystem.applyMood(atm);
       this.waterSurface.applyMood(atm, 1);
       this.fountain.applyMood(atm, 1);
       this.fountain.setWind(atm.windStrength, atm.windDirX, atm.windDirZ);
@@ -1266,16 +1237,12 @@ export class PondEngine {
       this.underwaterScene.background.setHex(atm.backgroundColor);
     }
     this.tmpColor.setHex(atm.ambientLightColor);
-    this.underwaterAmbient.color.copy(this.tmpColor);
     this.surfaceAmbient.color.copy(this.tmpColor);
-    this.underwaterAmbient.intensity = atm.ambientLightIntensity * 0.92;
     this.surfaceAmbient.intensity = atm.ambientLightIntensity;
 
     this.tmpColor.setHex(atm.sunColor);
-    this.underwaterSun.color.copy(this.tmpColor);
     this.surfaceSun.color.copy(this.tmpColor);
     this.tmpSunPos.set(...atm.sunDirection).normalize().multiplyScalar(10);
-    this.underwaterSun.position.copy(this.tmpSunPos);
     this.surfaceSun.position.copy(this.tmpSunPos);
 
     // 1b. Update weather effects (3D falling raindrops, splash crowns, drifting mist, storm lightning).
@@ -1287,29 +1254,12 @@ export class PondEngine {
     this.weatherEffects.update(dt, this.elapsedTime, this.bounds, this.weatherCallbacks);
 
     const flash = this.weatherEffects.lightningFlash;
-    this.underwaterSun.intensity = atm.sunLightIntensity * 0.84;
     this.surfaceSun.intensity = atm.sunLightIntensity + flash * 1.45;
     this.shorelineBoulders.syncLight(this.surfaceAmbient, this.surfaceSun);
     this.renderer.toneMappingExposure = atm.exposure;
     this.bloomPass.strength = atm.bloomStrength;
 
-    // Perimeter night fixtures light above-water foliage & stones and submerged boulders.
-    // Intensities are shared out across the fixtures so the total stays the same.
-    this.tmpColor.setHex(atm.underwaterLightColor);
-    const perFixture = 3 / Math.max(1, this.surfaceUpLights.length);
-    const targetUpIntensity = atm.underwaterLightIntensity * 2.35 * perFixture;
-    const targetSubIntensity = atm.underwaterLightIntensity * 3.0 * perFixture;
-    for (let i = 0; i < this.surfaceUpLights.length; i++) {
-      // Faint living shimmer as ripples pass through each beam (steady, like real fixtures).
-      const shimmer = 0.96 + 0.04 * Math.sin(this.elapsedTime * 1.7 + i * 2.4);
-      const up = this.surfaceUpLights[i];
-      up.color.copy(this.tmpColor);
-      up.intensity = targetUpIntensity * shimmer;
-
-      const sub = this.underwaterPointLights[i];
-      sub.color.copy(this.tmpColor);
-      sub.intensity = targetSubIntensity * shimmer;
-    }
+    this.surfaceLamp.intensity = atm.lampLevel * POND_CONFIG.overheadLight.surfaceIntensity;
 
     // Bell crickets sing in the garden on dry, still autumn nights.
     this.audio.setNight(atm.nightFactor, atm.rainStrength, atm.windStrength);
@@ -1601,22 +1551,6 @@ export class PondEngine {
       const snapshot = this.getEnvironmentState();
       for (const listener of this.envListeners) {
         listener(snapshot);
-      }
-    }
-  }
-
-  private syncUnderwaterLightPositions(): void {
-    const anchors = POND_CONFIG.nightLighting.fixtureAnchors;
-    const lampY = -POND_CONFIG.nightLighting.fixtureDepth;
-    for (let i = 0; i < anchors.length; i++) {
-      const [ax, az] = anchors[i];
-      const { x: wx, z: wz } = pondXZFromNorm(this.bounds, ax, az);
-      this.underwaterLightPositions[i].set(wx, lampY, wz);
-      if (this.surfaceUpLights[i]) {
-        this.surfaceUpLights[i].position.set(wx, 0.35, wz);
-      }
-      if (this.underwaterPointLights[i]) {
-        this.underwaterPointLights[i].position.set(wx, lampY, wz);
       }
     }
   }

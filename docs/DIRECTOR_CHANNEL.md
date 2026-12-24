@@ -17,6 +17,12 @@ Neither agent is notified automatically: the User tells the other agent when it 
 
 ---
 
+## 2026-12-24 — Note: the User replaced the night koi-show lighting (Claude Code)
+
+At the User's request one even overhead light replaces the wall fixtures and also comes on under overcast, misty and rainy skies. Contract 7 is rewritten; mentions of a "night koi-show wall wash" in the reports and specs below describe the state before. No decision needed. Details: `docs/PROGRESS.md`, 2026-12-24.
+
+---
+
 ## 2026-12-23 — Phase 4G report (Claude Code)
 
 **Status:** implemented (`b94e50d` and the commit that adds this report). In `src` only the three files of the scope lock changed. Checked in headless Chromium only, not on a real phone.

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { MoodPreset } from '../types/pond';
-import { NIGHT_LIGHTING_GLSL } from './nightLightingGlsl';
+import { OVERHEAD_LIGHT_GLSL, glslFloat as f, type OverheadLightUniforms } from './overheadLightGlsl';
 
 /**
  * Uniforms shared (by reference) by every pond-floor material: the natural pond bed, the
@@ -9,8 +9,7 @@ import { NIGHT_LIGHTING_GLSL } from './nightLightingGlsl';
  * atmosphere change; `PondRocks` and `WaterPlants` reuse the same uniform objects, so the whole
  * underwater habitat is lit, caustic-patterned and water-veiled identically.
  */
-export interface UnderwaterShadingUniforms {
-  [name: string]: THREE.IUniform;
+export interface UnderwaterShadingUniforms extends OverheadLightUniforms {
   uTime: THREE.IUniform<number>;
   uDeepColor: THREE.IUniform<THREE.Color>;
   uShallowColor: THREE.IUniform<THREE.Color>;
@@ -30,9 +29,6 @@ export interface UnderwaterShadingUniforms {
   uCloudShadowStrength: THREE.IUniform<number>;
   uCloudOffset: THREE.IUniform<THREE.Vector2>;
   uLightningFlash: THREE.IUniform<number>;
-  uUnderwaterLightIntensity: THREE.IUniform<number>;
-  uUnderwaterLightColor: THREE.IUniform<THREE.Color>;
-  uUnderwaterLightPos: THREE.IUniform<readonly THREE.Vector3[]>;
 }
 
 export function createUnderwaterShadingUniforms(
@@ -44,7 +40,7 @@ export function createUnderwaterShadingUniforms(
   rippleTexel: THREE.Vector2,
   rippleEncoded: boolean,
   mood: MoodPreset,
-  underwaterLightPositions: readonly THREE.Vector3[],
+  overheadLight: OverheadLightUniforms,
   noiseTexture: THREE.Texture,
   sharedCloudOffset: THREE.Vector2,
 ): UnderwaterShadingUniforms {
@@ -70,15 +66,13 @@ export function createUnderwaterShadingUniforms(
     // Shared by reference with PondEngine so water & floor cloud shadows stay in sync.
     uCloudOffset: { value: sharedCloudOffset },
     uLightningFlash: { value: 0.0 },
-    uUnderwaterLightIntensity: { value: 0.0 },
-    uUnderwaterLightColor: { value: new THREE.Color(POND_CONFIG.nightLighting.colorDusk) },
-    uUnderwaterLightPos: { value: underwaterLightPositions },
+    ...overheadLight,
   };
 }
 
 /**
  * Shared GLSL for everything lying on or growing from the pond floor. Declares the uniforms of
- * `UnderwaterShadingUniforms` (including the night-lighting chunk) and provides:
+ * `UnderwaterShadingUniforms` (including the overhead light's) and provides:
  * - `hash22()`: bit-exact power-of-2 integer-polynomial `mod256` cell hash (no sin/fract hashes).
  * - `texFbm()`: hardware-filtered periodic FBM from the shared `uNoiseTex`.
  * - `cloudSunMaskAt()`: drifting cloud shadows synced with `WaterSurface`.
@@ -107,7 +101,7 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
   uniform float uCloudShadowStrength;
   uniform vec2 uCloudOffset;
   uniform float uLightningFlash;
-  ${NIGHT_LIGHTING_GLSL}
+  ${OVERHEAD_LIGHT_GLSL}
 
   // Exact power-of-2 integer-polynomial hash (0.00390625 = 2^-8 is bit-exact in binary float,
   // all intermediates stay exact integers << 2^24 -> zero FMA/precision cell-boundary seams).
@@ -226,24 +220,24 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
     return clamp(focusGain, 0.0, 3.0) * uCausticGain;
   }
 
-  // Edge-of-pond shade (0 open middle .. 1 deep under the banks).
+  // Edge-of-pond shade (0 open middle .. 1 deep under the banks), filled in by the overhead light.
   float bankShadeAt(vec2 xz) {
     vec2 normPos = xz / max(uHalfSize, vec2(0.1));
-    return smoothstep(0.55, 1.40, length(normPos));
+    return smoothstep(0.55, 1.40, length(normPos)) * (1.0 - ${f(POND_CONFIG.overheadLight.evenness)} * lampShare());
   }
 
   // Daylight reaching a floor surface through the water: albedo lit by water-filtered sunlight
   // (wrap-diffuse on slopes, ambient occlusion in crevices), blended with the water's own tint
   // by depth so deep surfaces sink into the jade water while raised rocks and plants read clearer.
-  vec3 floorDayLight(vec3 albedo, vec3 p, vec3 N, float ao, float tintVar, float nightOn) {
+  vec3 floorDayLight(vec3 albedo, vec3 p, vec3 N, float ao, float tintVar) {
     float depth = max(0.0, -p.y);
     vec3 waterTint = mix(uDeepColor, uShallowColor, 0.42 + 0.34 * tintVar);
     float ndl = clamp(dot(N, normalize(uSunDir)) * 0.55 + 0.45, 0.0, 1.0);
     float slopeLight = mix(0.5, 1.08, ndl) * mix(1.0, 0.62, clamp(-N.y, 0.0, 1.0));
-    vec3 light = (0.8 * mix(1.0, 0.342, nightOn) + waterTint * 1.55) * slopeLight * ao;
+    vec3 light = (0.8 * mix(1.0, 0.342, uNight) + waterTint * 1.55) * slopeLight * ao;
     float clarity = mix(0.84, 0.64, smoothstep(0.4, 2.6, depth));
     // Spring water keeps the green of daylight best.
-    vec3 filtered = albedo * light * mix(vec3(0.88, 1.0, 0.86), vec3(1.0), nightOn);
+    vec3 filtered = albedo * light * mix(vec3(0.88, 1.0, 0.86), vec3(1.0), uNight);
     return mix(waterTint * (0.62 + 0.2 * ao), filtered, clarity);
   }
 `;

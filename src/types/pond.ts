@@ -117,10 +117,14 @@ export interface AtmosphereState extends MoodPreset {
   readonly windDirZ: number;
   /** Thunderstorm lightning & distant thunder factor (0..1). */
   readonly thunderStrength: number;
-  /** Evening & night designed pond lighting level (0 by day .. 1.22), `POND_CONFIG.nightLighting`. */
-  readonly underwaterLightIntensity: number;
-  /** Night lighting colour (warm-white at dusk -> neutral white at night). */
-  readonly underwaterLightColor: number;
+  /** Output of the overhead light (0 in good daylight .. 1 at night), `POND_CONFIG.overheadLight`. */
+  readonly lampLevel: number;
+  /** Unit direction toward the light that casts the shadows: sun or moon, gliding to the overhead light. */
+  readonly shadowDirection: readonly [number, number, number];
+  /** How far a shadow falls sideways (x, z) per unit of height: `shadowDirection` laid on the floor. */
+  readonly shadowOffset: readonly [number, number];
+  /** Darkness of shadows on the pond floor (0 none .. 1 under the midday sun). */
+  readonly shadowStrength: number;
   /** Scene ambient fill color & intensity for surface/underwater Three.js lights. */
   readonly ambientLightColor: number;
   readonly ambientLightIntensity: number;

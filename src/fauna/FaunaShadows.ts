@@ -32,7 +32,7 @@ const FRAGMENT = /* glsl */ `
 
 /**
  * Soft shadows of the small animals, one draw call per layer: `floor` (underwater scene, laid out
- * like the koi's: away from the sun and along the line of sight) and `contact` (under a frog or
+ * like the koi's: away from the light and along the line of sight) and `contact` (under a frog or
  * terrapin on a pad or stone). Refilled every frame: `begin()`, `add…()`, `end()`.
  */
 export class FaunaShadows {
@@ -44,10 +44,10 @@ export class FaunaShadows {
   private readonly axisX = new THREE.Vector3();
   private readonly axisY = new THREE.Vector3();
   private readonly axisZ = new THREE.Vector3();
-  private sunX = -0.35;
-  private sunZ = 0.35;
-  /** Strength of direct sun (0..1): sharp shadows on a clear day, hardly any at night. */
-  private sun = 1;
+  private castX = 0;
+  private castZ = 0;
+  /** Darkness of the shadows in the light that holds now (0..1). */
+  private strength = 1;
 
   constructor(floorCapacity: number, contactCapacity: number) {
     this.texture = FaunaShadows.paint();
@@ -66,12 +66,9 @@ export class FaunaShadows {
 
   public applyAtmosphere(atm: AtmosphereState): void {
     const [slantX, slantZ] = POND_CONFIG.koi.shadowSlant;
-    const [sx, sy, sz] = atm.sunDirection;
-    const invY = 1 / Math.max(Math.abs(sy), 0.25);
-    this.sunX = -sx * invY + slantX;
-    this.sunZ = -sz * invY + slantZ;
-    this.sun =
-      THREE.MathUtils.clamp(atm.directLightStrength, 0.15, 1) * (1 - atm.cloudCover * 0.55) * (1 - atm.nightFactor * 0.65);
+    this.castX = atm.shadowOffset[0] + slantX;
+    this.castZ = atm.shadowOffset[1] + slantZ;
+    this.strength = atm.shadowStrength;
   }
 
   public begin(): void {
@@ -95,14 +92,14 @@ export class FaunaShadows {
     const bedY = -bounds.bedDepth;
     const height = Math.max(0.05, y - bedY);
     const follow = THREE.MathUtils.lerp(1, (bounds.cameraY - bedY) / Math.max(bounds.cameraY - y, 0.1), 0.85);
-    const sx = x * follow + this.sunX * height * 0.46;
-    const sz = bounds.cameraZ + (z - bounds.cameraZ) * follow + this.sunZ * height * 0.46;
+    const sx = x * follow + this.castX * height * 0.46;
+    const sz = bounds.cameraZ + (z - bounds.cameraZ) * follow + this.castZ * height * 0.46;
     // Larger and paler the higher it swims.
     const blur = height * 0.045;
     this.matrix.makeScale((width + blur) * follow, 1, (length + blur) * follow);
     this.matrix.premultiply(ROTATION.makeRotationY(yaw));
     this.matrix.setPosition(sx, habitat.bedHeightAt(sx, sz) + 0.05, sz);
-    this.push(this.floor, opacity * this.sun, shape);
+    this.push(this.floor, opacity * this.strength, shape);
   }
 
   /** Shade where something sits, or right under it while it is `height` above the surface. */
@@ -120,9 +117,9 @@ export class FaunaShadows {
     this.axisX.crossVectors(this.axisY, this.axisZ).normalize();
     this.axisZ.crossVectors(this.axisX, this.axisY);
     this.matrix.makeBasis(this.axisX.multiplyScalar(width), this.axisY, this.axisZ.multiplyScalar(length));
-    const lean = 0.035 * Math.min(1, this.sun) + height * 0.5;
-    this.matrix.setPosition(point.x + this.sunX * lean, point.y + 0.012, point.z + this.sunZ * lean);
-    this.push(this.contact, opacity * (0.55 + 0.45 * this.sun), SHADOW_SHAPE.soft);
+    const lean = 0.035 * Math.min(1, this.strength) + height * 0.5;
+    this.matrix.setPosition(point.x + this.castX * lean, point.y + 0.012, point.z + this.castZ * lean);
+    this.push(this.contact, opacity * (0.55 + 0.45 * this.strength), SHADOW_SHAPE.soft);
   }
 
   public end(): void {

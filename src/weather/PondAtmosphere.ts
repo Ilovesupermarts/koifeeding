@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG, WEATHER_OPTIONS } from '../config/pondConfig';
 import type { AtmosphereState, MoodId, WeatherCondition } from '../types/pond';
+import { LAMP_DIRECTION } from '../utils/overheadLightGlsl';
 
 interface TimePaletteKeyframe {
   /** Normalized phase across the 24h day mapped via local sunrise/sunset. */
@@ -21,7 +22,6 @@ interface TimePaletteKeyframe {
   readonly directLightBase: number;
   readonly ambientIntensity: number;
   readonly sunIntensity: number;
-  readonly underwaterLight: number;
   readonly nightFactor: number;
 }
 
@@ -44,7 +44,6 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     directLightBase: 0.30,
     ambientIntensity: 0.56,
     sunIntensity: 0.48,
-    underwaterLight: 1.0,
     nightFactor: 1.0,
   },
   {
@@ -65,7 +64,6 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     directLightBase: 0.34,
     ambientIntensity: 0.60,
     sunIntensity: 0.56,
-    underwaterLight: 0.85,
     nightFactor: 0.85,
   },
   {
@@ -86,7 +84,6 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     directLightBase: 0.84,
     ambientIntensity: 0.78,
     sunIntensity: 1.08,
-    underwaterLight: 0.30,
     nightFactor: 0.25,
   },
   {
@@ -107,7 +104,6 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     directLightBase: 1.05,
     ambientIntensity: 0.94,
     sunIntensity: 1.38,
-    underwaterLight: 0.0,
     nightFactor: 0.0,
   },
   {
@@ -128,7 +124,6 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     directLightBase: 1.22,
     ambientIntensity: 1.02,
     sunIntensity: 1.54,
-    underwaterLight: 0.0,
     nightFactor: 0.0,
   },
   {
@@ -149,7 +144,6 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     directLightBase: 1.08,
     ambientIntensity: 0.95,
     sunIntensity: 1.40,
-    underwaterLight: 0.0,
     nightFactor: 0.0,
   },
   {
@@ -170,7 +164,6 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     directLightBase: 0.96,
     ambientIntensity: 0.78,
     sunIntensity: 1.22,
-    underwaterLight: 0.34,
     nightFactor: 0.22,
   },
   {
@@ -191,7 +184,6 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     directLightBase: 0.48,
     ambientIntensity: 0.56,
     sunIntensity: 0.70,
-    underwaterLight: 0.92,
     nightFactor: 0.74,
   },
   {
@@ -212,7 +204,6 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     directLightBase: 0.32,
     ambientIntensity: 0.58,
     sunIntensity: 0.50,
-    underwaterLight: 1.02,
     nightFactor: 0.98,
   },
   {
@@ -233,7 +224,6 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
     directLightBase: 0.30,
     ambientIntensity: 0.56,
     sunIntensity: 0.48,
-    underwaterLight: 1.0,
     nightFactor: 1.0,
   },
 ];
@@ -441,9 +431,6 @@ const tmpAmbient = new THREE.Color();
 const tmpBg = new THREE.Color();
 const tmpTint = new THREE.Color();
 const tmpGray = new THREE.Color();
-const tmpUnderwaterCol = new THREE.Color();
-const UNDERWATER_DUSK_COL = new THREE.Color(POND_CONFIG.nightLighting.colorDusk);
-const UNDERWATER_NIGHT_COL = new THREE.Color(POND_CONFIG.nightLighting.colorNight);
 
 export interface AtmosphereInputs {
   /** Local decimal hours in [0, 24). */
@@ -511,8 +498,10 @@ interface MutableAtmosphereState {
   windDirX: number;
   windDirZ: number;
   thunderStrength: number;
-  underwaterLightIntensity: number;
-  underwaterLightColor: number;
+  lampLevel: number;
+  shadowDirection: [number, number, number];
+  shadowOffset: [number, number];
+  shadowStrength: number;
   ambientLightColor: number;
   ambientLightIntensity: number;
   sunLightIntensity: number;
@@ -660,26 +649,24 @@ function evaluateInto(
     1,
   );
 
-  // Designed night lighting turns on automatically through sunset -> evening -> night,
-  // and gains a little extra presence on very dark stormy evenings!
-  const baseUnderwaterLight = THREE.MathUtils.lerp(a.underwaterLight, b.underwaterLight, t);
-  const stormEveningBoost = w.thunderStrength * 0.18 * (0.25 + 0.75 * nightFactor);
-  const underwaterLightIntensity = THREE.MathUtils.clamp(
-    baseUnderwaterLight + stormEveningBoost,
-    0,
-    1.22,
-  );
-
-  // Warm-white at dusk gliding to a colour-true neutral white in deep night, so koi reds,
-  // golds and whites read as they do by day (amber light would muddy whites and blues).
-  const lampWarmShift = smoothstep(0.42, 0.92, nightFactor);
-  const underwaterLightColor = tmpUnderwaterCol
-    .copy(UNDERWATER_DUSK_COL)
-    .lerp(UNDERWATER_NIGHT_COL, lampWarmShift)
-    .getHex();
-
   const directLightStrength =
     THREE.MathUtils.lerp(a.directLightBase, b.directLightBase, t) * w.directMult;
+
+  // The overhead light comes on as natural daylight fails, whether clouds or dusk take it away.
+  const lamp = POND_CONFIG.overheadLight;
+  const daylight = (1 - nightFactor) * Math.min(1, w.directMult);
+  const lampShare = 1 - smoothstep(lamp.daylightFull, lamp.daylightOff, daylight);
+  const lampLevel = lampShare * THREE.MathUtils.lerp(lamp.dayOutput, 1, nightFactor);
+  // Sun shadows fade with cloud and dusk while the overhead light's own take over from them.
+  const sunShadow =
+    THREE.MathUtils.clamp(directLightStrength, 0.15, 1) *
+    (1 - w.cloudCover * 0.55) *
+    (1 - nightFactor * 0.65);
+  const shadowStrength = THREE.MathUtils.lerp(sunShadow, lamp.shadowStrength, lampShare);
+  const castX = THREE.MathUtils.lerp(dirX, LAMP_DIRECTION.x, lampShare);
+  const castY = THREE.MathUtils.lerp(dirY, LAMP_DIRECTION.y, lampShare);
+  const castZ = THREE.MathUtils.lerp(dirZ, LAMP_DIRECTION.z, lampShare);
+  const castLen = Math.hypot(castX, castY, castZ) || 1;
   const causticStrength = THREE.MathUtils.lerp(a.causticBase, b.causticBase, t) * w.causticMult;
   const reflectionStrength = THREE.MathUtils.clamp(
     THREE.MathUtils.lerp(a.reflectionBase, b.reflectionBase, t) * w.reflectionMult,
@@ -699,9 +686,9 @@ function evaluateInto(
     THREE.MathUtils.lerp(a.sunIntensity, b.sunIntensity, t) *
     THREE.MathUtils.lerp(1.0, w.directMult, 0.82);
 
-  // Keep bloom crisp for sun glints by day and soft warm underwater pond glow by night!
+  // Keep bloom crisp for sun glints by day and a soft glow round the lit koi by night.
   const bloomStrength = THREE.MathUtils.clamp(
-    0.34 * glitterStrength + underwaterLightIntensity * 0.24,
+    0.34 * glitterStrength + lampLevel * nightFactor * 0.2,
     0.10,
     0.56,
   );
@@ -761,8 +748,13 @@ function evaluateInto(
   out.windDirX = windDirX;
   out.windDirZ = windDirZ;
   out.thunderStrength = w.thunderStrength;
-  out.underwaterLightIntensity = underwaterLightIntensity;
-  out.underwaterLightColor = underwaterLightColor;
+  out.lampLevel = lampLevel;
+  out.shadowDirection[0] = castX / castLen;
+  out.shadowDirection[1] = castY / castLen;
+  out.shadowDirection[2] = castZ / castLen;
+  out.shadowOffset[0] = -castX / Math.max(castY, 0.25);
+  out.shadowOffset[1] = -castZ / Math.max(castY, 0.25);
+  out.shadowStrength = shadowStrength;
   out.ambientLightColor = tmpAmbient.getHex();
   out.ambientLightIntensity = ambientLightIntensity;
   out.sunLightIntensity = sunLightIntensity;
@@ -824,8 +816,10 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
     windDirX: 0.707,
     windDirZ: 0.707,
     thunderStrength: 0,
-    underwaterLightIntensity: 0,
-    underwaterLightColor: POND_CONFIG.nightLighting.colorDusk,
+    lampLevel: 0,
+    shadowDirection: [0.3, 0.9, -0.2],
+    shadowOffset: [-0.33, 0.22],
+    shadowStrength: 1,
     ambientLightColor: 0xcde6e4,
     ambientLightIntensity: 0.94,
     sunLightIntensity: 1.38,
@@ -842,7 +836,8 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
  *   twilight so glare direction and shadow offsets never jump.
  * - Weather conditions shape glare roughness, cloud shadows, sky tone, rain strength, mist veil,
  *   wind chop, and lightning energy.
- * - Evening and night smoothly switch on the designed koi-show lighting (`POND_CONFIG.nightLighting`).
+ * - The overhead light (`POND_CONFIG.overheadLight`) dims up as daylight fails under heavy cloud, in
+ *   mist and rain, at dusk and at night, and its soft shadows take over from the sun's.
  */
 export function evaluateAtmosphere(inputs: AtmosphereInputs): AtmosphereState {
   buildWeatherTarget(inputs, tmpInstantWeather);
@@ -924,7 +919,7 @@ function stepDampedAngle(
  * Zero-allocation critically damped continuous transition engine for pond time & weather.
  *
  * - Switching time presets glides the solar hour along the shortest 24h arc (e.g. Midday -> Night
- *   breathes naturally through golden Sunset & the Evening night lighting switching on) with zero jerk
+ *   breathes naturally through golden Sunset & the overhead light dimming up) with zero jerk
  *   and seamless mid-flight retargeting when clicking rapidly.
  * - Switching weather stages clouds/glare/sky slightly ahead of rainfall & mist so storms gather
  *   and clear organically across every synchronized subsystem (shaders, lights, shadows, audio).

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
-import { glslFloat as f } from '../utils/nightLightingGlsl';
+import { glslFloat as f } from '../utils/overheadLightGlsl';
 import { UNDERWATER_SHADING_GLSL, type UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import type { PondHabitat } from './PondHabitat';
 import { WEATHERED_STONE_GLSL } from './stoneShadingGlsl';
@@ -95,18 +95,9 @@ const BOULDER_FRAGMENT = /* glsl */ `
     float glint = pow(max(dot(n, normalize(L + V)), 0.0), 60.0);
     col += (sun * glint * 0.32 + uAmbient * (0.025 + 0.2 * pow(1.0 - facing, 4.0)) * 0.31831) * gloss;
 
-    // Night: light spilling up from the wall fixtures onto the faces turned to them.
-    if (uUnderwaterLightIntensity > 0.005) {
-      vec3 low = vec3(p.x, p.y * 0.3, p.z);
-      vec3 wash = vec3(0.0);
-      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
-        vec3 toLamp;
-        vec3 beam = nightFixtureBeam(low, uUnderwaterLightPos[i], toLamp);
-        wash += beam * (dot(n, normalize(vec3(toLamp.x, 0.25, toLamp.z))) * 0.5 + 0.5);
-      }
-      col += (albedo + 0.02 * gloss) * ao * uUnderwaterLightColor * uUnderwaterLightIntensity
-           * (wash * ${f(CFG.nightWashGain)} + ${f(CFG.nightKeyFill)} * (n.y * 0.5 + 0.5));
-    }
+    // The overhead light, with a soft gleam on wet stone.
+    float lampGleam = pow(max(dot(n, normalize(LAMP_DIR + V)), 0.0), 24.0) * gloss * 0.1;
+    col += (albedo * ao * lampLight(n) + LAMP_COLOR * uLampLevel * lampGleam) * LAMP_SURFACE;
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -116,12 +107,12 @@ const BOULDER_FRAGMENT = /* glsl */ `
  * The dry crowns of the shoreline boulders (`PondHabitat` stones of kind 'shoreline'), drawn above
  * the water in the surface pass as one static world-space mesh: weathered granite, a dark wet band
  * at the waterline and velvet moss on top. `PondRocks` draws the same stones' submerged part, cut
- * at the same outline, with the same grain. Shares the pond floor's uniforms (sun, clouds, night
- * fixtures) and takes the surface scene's light strengths from `syncLight()`.
+ * at the same outline, with the same grain. Shares the pond floor's uniforms (sun, clouds,
+ * overhead light) and takes the surface scene's light strengths from `syncLight()`.
  */
 export class ShorelineBoulders {
   public readonly mesh: THREE.Mesh;
-  /** Also worn by the corner fountain's stones (`JapaneseFountain.attachStoneMaterial()`). */
+  /** Also worn by the corner fountain's stones (`JapaneseFountain.attachStoneMaterials()`). */
   public readonly material: THREE.ShaderMaterial;
   private readonly ambient = new THREE.Color();
   private readonly sun = new THREE.Color();

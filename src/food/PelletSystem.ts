@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type {
+  AtmosphereState,
   FountainDisturbance,
-  MoodPreset,
   Pellet,
   PelletSplashEvent,
   PondBounds,
@@ -49,7 +49,7 @@ const MAX_WAVE_RINGS = 24;
 
 /**
  * Manages koi food pellets with real-world 3D airborne and floating water-surface physics:
- * - True 3D ballistic arcs with gravity, aerodynamic drag, tumbling, and sun-offset drop shadows
+ * - True 3D ballistic arcs with gravity, aerodynamic drag, tumbling, and drop shadows offset by the light
  * - Flick throws that scale throw distance, arc height, and scatter fan by flick length
  * - Occasional shallow-angle water skips on brisk flicks, plus lily-pad rim ricochets
  * - Plunge-and-bob damped buoyancy spring on water entry, surface skid with quadratic drag
@@ -74,12 +74,12 @@ export class PelletSystem {
   private readonly shadowDummy = new THREE.Object3D();
   private readonly color = new THREE.Color();
 
-  private sunOffsetX = -0.35;
-  private sunOffsetZ = 0.35;
+  private shadowOffsetX = 0;
+  private shadowOffsetZ = 0;
   private lastElapsedTime = 0;
   private lastWaveSpeed = 1.05;
 
-  constructor(mood: MoodPreset) {
+  constructor(atm: AtmosphereState) {
     const maxActive = POND_CONFIG.pellets.maxActive;
 
     const geometry = new THREE.SphereGeometry(0.044, 10, 8);
@@ -132,7 +132,7 @@ export class PelletSystem {
       });
     }
 
-    this.applyMood(mood);
+    this.applyMood(atm);
   }
 
   /** Read-only view of all active pellets for the Koi AI. */
@@ -140,12 +140,9 @@ export class PelletSystem {
     return this.pellets;
   }
 
-  /** Updates airborne shadow offset from the active lighting mood's sun direction. */
-  public applyMood(mood: MoodPreset, lerpFactor = 1): void {
-    const [sx, sy, sz] = mood.sunDirection;
-    const invY = 1 / Math.max(sy, 0.35);
-    this.sunOffsetX = THREE.MathUtils.lerp(this.sunOffsetX, -sx * invY, lerpFactor);
-    this.sunOffsetZ = THREE.MathUtils.lerp(this.sunOffsetZ, -sz * invY, lerpFactor);
+  /** Airborne pellets' shadows fall away from the light that holds now. */
+  public applyMood(atm: AtmosphereState): void {
+    [this.shadowOffsetX, this.shadowOffsetZ] = atm.shadowOffset;
   }
 
   private windStrength = 0.18;
@@ -805,13 +802,13 @@ export class PelletSystem {
       this.color.setRGB(0.64 * tint, 0.44 * tint, 0.25 * tint);
       this.mesh.setColorAt(i, this.color);
 
-      // Matching surface shadow (offset by sun angle when airborne for crisp 3D height perception).
+      // Matching surface shadow (offset by the light's angle when airborne for crisp 3D height perception).
       const h = p.landed ? Math.max(0, p.position.y - 0.012) : Math.max(0, p.airHeight);
       const shadowScale = s * (p.landed ? 1.12 : 1.0 + h * 0.62);
       this.shadowDummy.position.set(
-        p.position.x + this.sunOffsetX * (p.landed ? 0.018 : h * 0.36),
+        p.position.x + this.shadowOffsetX * (p.landed ? 0.018 : h * 0.36),
         0.006,
-        p.position.z + this.sunOffsetZ * (p.landed ? 0.018 : h * 0.36),
+        p.position.z + this.shadowOffsetZ * (p.landed ? 0.018 : h * 0.36),
       );
       this.shadowDummy.rotation.set(0, 0, 0);
       this.shadowDummy.scale.setScalar(shadowScale);

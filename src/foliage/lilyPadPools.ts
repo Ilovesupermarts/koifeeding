@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import { createRng } from '../pond/rockGeometry';
-import { glslFloat as f } from '../utils/nightLightingGlsl';
+import { glslFloat as f } from '../utils/overheadLightGlsl';
 import { WET_LEAF_GLSL, type WetLeafUniforms } from './leafWetness';
 
 /** Pools per pad: one large beside the stem, smaller ones further out. */

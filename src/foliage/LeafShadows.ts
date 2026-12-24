@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { POND_CONFIG } from '../config/pondConfig';
+import type { AtmosphereState } from '../types/pond';
 
 /** Opacity of the shadow of a leaf floating on the water. */
 export const FLOATING_SHADOW = 0.32;
@@ -16,11 +18,12 @@ const VERTEX = /* glsl */ `
 
 const FRAGMENT = /* glsl */ `
   uniform sampler2D uShadow;
+  uniform float uStrength;
   varying vec2 vUv;
   varying float vOpacity;
   void main() {
     vec4 shadow = texture2D(uShadow, vUv);
-    gl_FragColor = vec4(shadow.rgb, shadow.a * vOpacity);
+    gl_FragColor = vec4(shadow.rgb, min(shadow.a * vOpacity * uStrength, 0.8));
   }
 `;
 
@@ -33,13 +36,14 @@ export class LeafShadows {
   private readonly material: THREE.ShaderMaterial;
   private readonly opacity: THREE.InstancedBufferAttribute;
   private readonly dummy = new THREE.Object3D();
+  private readonly strength = { value: 1 };
   private count = 0;
 
   constructor(texture: THREE.Texture, private readonly capacity: number) {
     this.material = new THREE.ShaderMaterial({
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
-      uniforms: { uShadow: { value: texture } },
+      uniforms: { uShadow: { value: texture }, uStrength: this.strength },
       transparent: true,
       depthWrite: false,
       // The light comes from above: shadows lie on stones and plants as well.
@@ -56,6 +60,13 @@ export class LeafShadows {
     // Before the sunken leaves (1.5): a leaf never lies in its own shadow.
     this.mesh.renderOrder = 1.2;
     this.mesh.count = 0;
+  }
+
+  /** Pale among the sun's bright patches, clear under the even overhead light. */
+  public applyAtmosphere(atm: AtmosphereState): void {
+    const { leafShadowGain, dayOutput } = POND_CONFIG.overheadLight;
+    const lampShare = Math.min(atm.lampLevel / dayOutput, 1);
+    this.strength.value = atm.shadowStrength * (1 + (leafShadowGain - 1) * lampShare);
   }
 
   public begin(): void {

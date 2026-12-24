@@ -33,7 +33,7 @@ const VERTEX = /* glsl */ `
 const FRAGMENT = /* glsl */ `
   precision highp float;
   uniform vec4 uJoints[${NODES * MOST}]; // on the floor (x, z), half width, penumbra
-  uniform float uShadowStrength;         // direct sun left by clouds and dusk (0..1)
+  uniform float uShadowStrength;         // how clear the light casts shadows (0..1)
   varying vec2 vAt;
   flat varying int vFirst;
 
@@ -72,8 +72,8 @@ export class KoiShadows {
   private readonly box: THREE.InstancedBufferAttribute;
   private readonly half: THREE.InstancedBufferAttribute;
 
-  /** `sunOffset`: direction and length of the shadows, read live. */
-  constructor(private readonly sunOffset: THREE.Vector2) {
+  /** `offset`: how far shadows fall sideways (x, z) per unit of height, read live. */
+  constructor(private readonly offset: THREE.Vector2) {
     const geo = new THREE.InstancedBufferGeometry();
     const patch = new THREE.PlaneGeometry(2, 2, 6, 3);
     geo.setIndex(patch.index);
@@ -103,15 +103,14 @@ export class KoiShadows {
     this.mesh.renderOrder = 2;
   }
 
-  /** Direct sun left by clouds and dusk (0..1). */
-  public setStrength(target: number, lerpFactor: number): void {
-    const { uShadowStrength } = this.mesh.material.uniforms;
-    uShadowStrength.value = THREE.MathUtils.lerp(uShadowStrength.value as number, target, lerpFactor);
+  /** `AtmosphereState.shadowStrength`. */
+  public setStrength(strength: number): void {
+    this.mesh.material.uniforms.uShadowStrength.value = strength;
   }
 
   /** After the koi have moved: the first `count` of them cast a shadow. */
   public update(koi: readonly ShadowCaster[], count: number, bounds: PondBounds): void {
-    const { joints, widths, sunOffset } = this;
+    const { joints, widths, offset } = this;
     const bedY = -bounds.bedDepth;
     for (let k = 0; k < count; k++) {
       const { renderSpine, scale } = koi[k];
@@ -121,12 +120,12 @@ export class KoiShadows {
         const height = Math.max(0.08, p.y - bedY);
         // The floor lies further from the viewer than the fish, which would pull shadows toward the
         // middle of the view and hide them behind fish near the edges. Following the line of sight
-        // most of the way keeps every shadow on the side away from the sun.
+        // most of the way keeps every shadow on the side away from the light.
         const sightline = (bounds.cameraY - bedY) / Math.max(bounds.cameraY - p.y, 0.1);
         const follow = 1 + (sightline - 1) * 0.85;
         const at = first + i * 4;
-        joints[at] = p.x * follow + sunOffset.x * height * 0.46;
-        joints[at + 1] = bounds.cameraZ + (p.z - bounds.cameraZ) * follow + sunOffset.y * height * 0.46;
+        joints[at] = p.x * follow + offset.x * height * 0.46;
+        joints[at + 1] = bounds.cameraZ + (p.z - bounds.cameraZ) * follow + offset.y * height * 0.46;
         joints[at + 2] = widths[i] * scale * follow;
         joints[at + 3] = CFG.blur + height * CFG.blurPerHeight;
       }

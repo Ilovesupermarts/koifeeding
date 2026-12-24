@@ -70,7 +70,7 @@ const FRAGMENT = /* glsl */ `
     vec3 V = normalize(cameraPosition - vWorldPos);
     float mirror = pow(max(dot(N, normalize(uSunDir + V)), 0.0), 9.0) * smoothstep(0.35, 0.95, side);
     col += vFlank * uSunColor * mirror * (1.0 - fin) * 0.75 * uExposure * exp(vWorldPos.y * 0.55)
-         * (1.0 - 0.8 * clamp(uUnderwaterLightIntensity, 0.0, 1.0));
+         * (1.0 - 0.8 * uNight);
     float alpha = 1.0 - smoothstep(0.0, 1.0, fin) * 0.72;
     gl_FragColor = vec4(col, alpha);
   }

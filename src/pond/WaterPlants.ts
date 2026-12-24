@@ -1,12 +1,12 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
-import { glslFloat as f } from '../utils/nightLightingGlsl';
+import { glslFloat as f } from '../utils/overheadLightGlsl';
 import { UNDERWATER_SHADING_GLSL, type UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import { createRng } from './rockGeometry';
 import { PLANT_KIND, type PlantBed, type PondHabitat } from './PondHabitat';
 import type { UnderwaterCurrent } from './UnderwaterCurrent';
 
-const NL = POND_CONFIG.nightLighting;
+const OL = POND_CONFIG.overheadLight;
 /** Two body spheres per koi (front and middle of the body) push leaves aside. */
 export const PLANT_KOI_SPHERES = POND_CONFIG.koi.maxCount * 2;
 const NIBBLE_SLOTS = 4;
@@ -140,9 +140,8 @@ const PLANT_FRAGMENT = /* glsl */ `
     // Leaves are lit from either side; mostly by the bright water above.
     vec3 Nlit = normalize(N + vec3(0.0, 0.8, 0.0));
     float ao = mix(0.42, 1.0, smoothstep(0.0, 0.55, t));
-    float nightOn = clamp(uUnderwaterLightIntensity, 0.0, 1.0);
     // Dimmer at night so the lit koi stay the brightest thing in the pond.
-    vec3 col = floorDayLight(albedo, p, Nlit, ao, 0.6, nightOn) * mix(1.0, 0.6, nightOn);
+    vec3 col = floorDayLight(albedo, p, Nlit, ao, 0.6) * mix(1.0, 0.6, uNight);
 
     float cloud = cloudSunMaskAt(p.xz);
     col *= mix(1.0, cloud, 0.45);
@@ -157,16 +156,7 @@ const PLANT_FRAGMENT = /* glsl */ `
     vec3 caustic = (vec3(ambientCaustic(p)) * 0.2 + live * 0.7) * uSunColor * uCausticStrength * (0.3 + 0.7 * t) * cloud * 0.8;
     col = col * mix(1.0, liveDim, 0.5) + glow + caustic * albedo * 3.0;
 
-    if (uUnderwaterLightIntensity > 0.005) {
-      vec3 wash = vec3(0.0);
-      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
-        vec3 toLamp;
-        vec3 beam = nightFixtureBeam(p, uUnderwaterLightPos[i], toLamp);
-        wash += beam * beam.g * (abs(dot(N, toLamp)) * 0.7 + 0.3);
-      }
-      col += albedo * uUnderwaterLightColor * uUnderwaterLightIntensity
-           * (wash * ${f(NL.plantWashGain)} + ${f(NL.plantKeyFill)} * ao);
-    }
+    col += albedo * ao * lampLightBelow(vec3(N.x, abs(N.y), N.z), -p.y) * ${f(OL.plantGain)};
 
     col += vec3(0.45, 0.62, 0.82) * uLightningFlash * 0.1 * t;
     gl_FragColor = vec4(col, 1.0);

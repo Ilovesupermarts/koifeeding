@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { AtmosphereState, MoodPreset } from '../types/pond';
-import { glslFloat as f } from '../utils/nightLightingGlsl';
+import { glslFloat as f, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import {
   createUnderwaterShadingUniforms,
   UNDERWATER_SHADING_GLSL,
@@ -12,7 +12,7 @@ import { PondRocks } from './PondRocks';
 import { UnderwaterCurrent } from './UnderwaterCurrent';
 import { WaterPlants } from './WaterPlants';
 
-const NL = POND_CONFIG.nightLighting;
+const OL = POND_CONFIG.overheadLight;
 /**
  * Stones whose contact shade & sun shadow the bed shader draws, in habitat order: feature stones,
  * shoreline boulders, then as many cobbles as fit.
@@ -120,12 +120,12 @@ const BED_FRAGMENT = /* glsl */ `
     albedo = mix(albedo, vec3(0.085, 0.12, 0.045), algaeMask * 0.55);
     albedo *= 0.9 + 0.2 * grain;
 
-    // 2. Stones: contact shade where silt banks against them, sun shadows cast across the
-    //    floor, and a collar of loose gravel shed around their feet.
+    // 2. Stones: contact shade where silt banks against them, shadows cast across the floor by
+    //    the sun or the overhead light, and a collar of loose gravel shed around their feet.
     float ao = 1.0;
     float sunShadow = 0.0;
     float scree = 0.0;
-    vec2 shadowShift = -sunDir.xz / max(sunDir.y, 0.35);
+    vec2 shadowShift = -uShadowDir.xz / max(uShadowDir.y, 0.35);
     for (int i = 0; i < MAX_BED_ROCKS; i++) {
       vec4 r = uRocks[i];
       if (r.z <= 0.0) continue;
@@ -152,8 +152,8 @@ const BED_FRAGMENT = /* glsl */ `
     gravelMask = max(gravelMask, scree * 0.85) * (1.0 - mulm * 0.7);
     mat2 rotA = mat2(0.8, -0.6, 0.6, 0.8);
     mat2 rotB = mat2(0.28, 0.96, -0.96, 0.28);
-    vec4 big = pebble(rotA * xz * 3.0 + warp * 0.6, mix(0.015, 0.5, gravelMask), sunDir);
-    vec4 fine = pebble(rotB * xz * 10.0 + warp * 1.5, mix(0.012, 0.72, gravelMask), sunDir);
+    vec4 big = pebble(rotA * xz * 3.0 + warp * 0.6, mix(0.015, 0.5, gravelMask), uShadowDir);
+    vec4 fine = pebble(rotB * xz * 10.0 + warp * 1.5, mix(0.012, 0.72, gravelMask), uShadowDir);
     vec3 fineCol = mix(pebbleColor(fine.z), albedo, 0.45) * (0.7 + 0.5 * fine.y);
     albedo = mix(albedo * (1.0 - fine.w * 0.3), fineCol, fine.x * 0.5);
     vec3 bigCol = mix(pebbleColor(big.z), albedo, 0.22) * (0.6 + 0.6 * big.y);
@@ -166,15 +166,14 @@ const BED_FRAGMENT = /* glsl */ `
     albedo = mix(albedo, leafCol * (1.0 - leaf.y * 0.3), leaf.x * 0.7 * (1.0 - big.x));
 
     // 4. Shared underwater daylight and water veil, cloud shadows, bank shade.
-    float nightOn = clamp(uUnderwaterLightIntensity, 0.0, 1.0);
     vec3 N = normalize(vNormal);
     float floorAo = ao * (1.0 - mulm * 0.25);
-    vec3 floorColor = floorDayLight(albedo, p, N, floorAo, siltLarge, nightOn);
+    vec3 floorColor = floorDayLight(albedo, p, N, floorAo, siltLarge);
     float cloudSunMask = cloudSunMaskAt(xz);
     floorColor *= mix(1.0, cloudSunMask, 0.45);
     float bankShade = bankShadeAt(xz);
     float sunPatch = sunPatchAt(xz);
-    floorColor *= mix(1.06, 0.48, bankShade) * mix(0.84, 1.1, sunPatch);
+    floorColor *= mix(1.06, 0.48, bankShade) * mix(mix(0.84, 1.1, sunPatch), 1.0, ${f(OL.evenness)} * lampShare());
     float sunLit = (1.0 - sunShadow * 0.78) * (1.0 - mulm * 0.35);
     floorColor *= mix(1.0, sunLit, 0.6);
 
@@ -187,31 +186,18 @@ const BED_FRAGMENT = /* glsl */ `
     float c1G = voronoiCaustic(cUv1, uTime);
     float c1B = voronoiCaustic(cUv1 - cDisp, uTime);
     float c2G = voronoiCaustic(cUv2, uTime * 1.15);
-    vec3 ambientC = (vec3(c1R, c1G, c1B) * 0.84 + c2G * 0.16) * sunPatch;
+    vec3 ambientC = (vec3(c1R, c1G, c1B) * 0.84 + c2G * 0.16) * sunPatch * (1.0 - 0.6 * lampShare());
     float liveDim;
     vec3 liveCaustic = liveRippleCaustic(p, liveDim);
     float lightMask = (1.0 - bankShade * 0.7) * cloudSunMask * sunLit;
     vec3 totalCaustic = (ambientC * vec3(0.3, 0.29, 0.21) + liveCaustic * 0.6) * uSunColor * uCausticStrength * lightMask;
 
-    // 6. Designed evening/night lighting (POND_CONFIG.nightLighting): the recessed perimeter
-    //    fixtures graze the floor near the walls in soft scallops that fade toward the middle, and
-    //    a faint overhead key keeps it readable but dark, so the lit koi stand out against it.
-    vec3 nightLight = vec3(0.0);
-    if (uUnderwaterLightIntensity > 0.005) {
-      vec3 wash = vec3(0.0);
-      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
-        vec3 toLamp;
-        vec3 beam = nightFixtureBeam(p, uUnderwaterLightPos[i], toLamp);
-        float incidence = max(toLamp.y, 0.0);
-        wash += beam * beam.g * incidence * incidence * 2.0;
-      }
-      float keyFill = ${f(NL.bedKeyFill)} * normalize(NIGHT_KEY_DIR).y * (1.0 + liveCaustic.g * 1.4) * liveDim;
-      nightLight = albedo * floorAo * uUnderwaterLightColor
-                 * (wash * ${f(NL.bedWashGain)} + keyFill) * uUnderwaterLightIntensity;
-    }
+    // 6. The overhead light: the same everywhere on the floor, shaded only by what stands on it.
+    vec3 lampFloor = albedo * floorAo * lampLightBelow(N, -p.y) * mix(1.0, sunLit, 0.8)
+                   * (1.0 + liveCaustic.g * 0.35) * ${f(OL.floorGain)};
 
     vec3 lightningBed = vec3(0.45, 0.62, 0.82) * uLightningFlash * (0.12 + 0.18 * liveCaustic.g);
-    gl_FragColor = vec4(floorColor * liveDim + totalCaustic + nightLight + lightningBed, 1.0);
+    gl_FragColor = vec4((floorColor + lampFloor) * liveDim + totalCaustic + lightningBed, 1.0);
   }
 `;
 
@@ -219,7 +205,7 @@ const BED_FRAGMENT = /* glsl */ `
  * Natural garden-pond floor: soft organic silt with paler sand drifts, algae film, sparse loose
  * pebbles and fine gravel gathered in patches and around stones, a few waterlogged sunken leaves,
  * and dark mulm under the plant beds; contact shade and sun shadows from the stones; dappled and
- * live ripple-focused caustics, drifting cloud shadows and the night wall-fixture wash.
+ * live ripple-focused caustics, drifting cloud shadows and the overhead light.
  * Also owns the habitat renderers (`PondRocks`, `WaterPlants`), which share its uniforms.
  */
 export class PondBed {
@@ -250,7 +236,7 @@ export class PondBed {
     rippleTexel: THREE.Vector2,
     rippleEncoded: boolean,
     mood: MoodPreset,
-    underwaterLightPositions: readonly THREE.Vector3[],
+    overheadLight: OverheadLightUniforms,
     noiseTexture: THREE.Texture,
     sharedCloudOffset: THREE.Vector2 = new THREE.Vector2(),
   ) {
@@ -264,7 +250,7 @@ export class PondBed {
       rippleTexel,
       rippleEncoded,
       mood,
-      underwaterLightPositions,
+      overheadLight,
       noiseTexture,
       sharedCloudOffset,
     );
@@ -358,19 +344,13 @@ export class PondBed {
     u.uSunDir.value.lerp(this.tmpVec.set(...mood.sunDirection).normalize(), lerpFactor).normalize();
     u.uCausticStrength.value = THREE.MathUtils.lerp(u.uCausticStrength.value, mood.causticStrength, lerpFactor);
 
-    if ('underwaterLightIntensity' in mood) {
+    if ('cloudShadowStrength' in mood) {
       const atm = mood as AtmosphereState;
       u.uCloudShadowStrength.value = THREE.MathUtils.lerp(
         u.uCloudShadowStrength.value,
         atm.cloudShadowStrength,
         lerpFactor,
       );
-      u.uUnderwaterLightIntensity.value = THREE.MathUtils.lerp(
-        u.uUnderwaterLightIntensity.value,
-        atm.underwaterLightIntensity,
-        lerpFactor,
-      );
-      u.uUnderwaterLightColor.value.lerp(this.tmpColor.setHex(atm.underwaterLightColor), lerpFactor);
       this.plants.setWind(atm.windStrength);
     }
   }
