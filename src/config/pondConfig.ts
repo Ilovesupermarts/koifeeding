@@ -1455,6 +1455,35 @@ export const POND_CONFIG = {
     koiVeilClear: 0.5,
     /** Light caught by the crests of rings and wakes. */
     waterCrestGain: 0.05,
+    /** Glare on the water, white by day and lantern gold at night, as strong as the light itself. */
+    glare: {
+      /**
+       * Slope toward the light at which the water mirrors it. Only the slope counts, never the
+       * place: the light is as wide as the pond, and a mirrored lamp would be one bright spot.
+       */
+      lean: 0.045,
+      /** Width (in slope) and brightness of the streaks. */
+      glintWidth: 0.022,
+      glintGain: 0.62,
+      /** How far they run on sideways, on calm water and in a patch of breeze. */
+      streakWidth: [0.035, 0.085] as readonly [number, number],
+      /** Width and brightness of the soft glow round them. */
+      sheenWidth: 0.11,
+      sheenGain: 0.075,
+      /** Share of the streaks left on calm water: glare gathers where the breeze ruffles it. */
+      calm: 0.12,
+      /** Size of those patches and of the swells in them (world units, [portrait, landscape]). */
+      patch: [1.0, 1.5] as readonly [number, number],
+      swellSize: [0.55, 0.85] as readonly [number, number],
+      /** Steepness of the swells, and how many times finer they are up the screen than across. */
+      swellSlope: 0.4,
+      stretch: 3.4,
+      /** How far the breeze's swells and the finest wavelets rock the streaks. */
+      rock: 7,
+      tremble: 0.7,
+      /** Share of the glare taken off bright koi at night: it must not look painted on them. */
+      koiClear: 0.6,
+    },
   },
 
   /** Weather effects (3D falling raindrops, splash crowns, mist, wind, lightning). */
