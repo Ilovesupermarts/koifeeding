@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DEFAULT_KOI_ROSTER, POND_CONFIG } from '../config/pondConfig';
 import { PondHabitat } from '../pond/PondHabitat';
 import type {
+  AtmosphereState,
   ForageNibbleEvent,
   ForageSpot,
   FountainDisturbance,
@@ -13,6 +14,7 @@ import type {
   PondBounds,
   ShelterSpot,
 } from '../types/pond';
+import type { OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import { pondHalfWidthAtZ, pondNormFromXZ, pondXZFromNorm } from '../utils/pondFrustum';
 import {
   createKoiGeometry,
@@ -162,7 +164,8 @@ export class KoiSystem {
   private readonly positionPool: Array<{ x: number; y: number; z: number; speed: number }> = [];
   private readonly availablePellets: Pellet[] = [];
   private activeCount: number;
-  private readonly sunOffset = new THREE.Vector2(-0.35, 0.35);
+  /** How far the koi's shadows fall sideways (x, z) per unit of height. */
+  private readonly shadowOffset = new THREE.Vector2();
 
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpFrom = new THREE.Vector3();
@@ -172,7 +175,6 @@ export class KoiSystem {
   private readonly tmpFwd = new THREE.Vector3();
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3();
-  private readonly underwaterLightPositions: readonly THREE.Vector3[];
   private weatherDepthBias = 0;
   /** 0 (day) .. 1 (full night): koi rest more often, longer and deeper at night. */
   private nightFactor = 0;
@@ -190,16 +192,11 @@ export class KoiSystem {
 
   constructor(
     bounds: PondBounds,
-    mood: MoodPreset,
-    initialCount: number = POND_CONFIG.koi.defaultCount,
-    underwaterLightPositions: readonly THREE.Vector3[] = [
-      new THREE.Vector3(),
-      new THREE.Vector3(),
-      new THREE.Vector3(),
-    ],
+    mood: AtmosphereState,
+    initialCount: number,
+    private readonly overheadLight: OverheadLightUniforms,
     habitat: PondHabitat | null = null,
   ) {
-    this.underwaterLightPositions = underwaterLightPositions;
     this.habitat = habitat;
     this.habitatVersion = habitat ? habitat.version : -1;
     this.sharedGeometry = createKoiGeometry();
@@ -211,8 +208,6 @@ export class KoiSystem {
       POND_CONFIG.koi.maxCount,
     );
 
-    this.updateSunShadowOffset(mood);
-
     for (let i = 0; i < POND_CONFIG.koi.maxCount; i++) {
       const variety = DEFAULT_KOI_ROSTER[i % DEFAULT_KOI_ROSTER.length];
       const agent = this.createAgent(i, variety, bounds, mood, i < this.activeCount);
@@ -220,7 +215,7 @@ export class KoiSystem {
       this.group.add(agent.mesh);
     }
 
-    this.shadows = new KoiShadows(this.sunOffset);
+    this.shadows = new KoiShadows(this.shadowOffset);
     this.group.add(this.shadows.mesh);
   }
 
@@ -1366,64 +1361,22 @@ export class KoiSystem {
     }
   }
 
-  private static readonly TMP_SUN_COLOR = new THREE.Color();
-  private static readonly TMP_DEEP_COLOR = new THREE.Color();
-  private static readonly TMP_SHALLOW_COLOR = new THREE.Color();
-  private static readonly TMP_UNDER_COLOR = new THREE.Color();
-  private static readonly TMP_SUN_DIR = new THREE.Vector3();
-
-  public applyMood(mood: MoodPreset, lerpFactor = 1): void {
-    this.updateSunShadowOffset(mood, lerpFactor);
-    const sunColor = KoiSystem.TMP_SUN_COLOR.setHex(mood.sunColor);
-    const sunDir = KoiSystem.TMP_SUN_DIR.set(...mood.sunDirection).normalize();
-    const deepColor = KoiSystem.TMP_DEEP_COLOR.setHex(mood.waterDeepColor);
-    const shallowColor = KoiSystem.TMP_SHALLOW_COLOR.setHex(mood.waterShallowColor);
-    const hasAtm = 'underwaterLightIntensity' in mood;
-    const atm = hasAtm ? (mood as import('../types/pond').AtmosphereState) : null;
-    const underColor = atm ? KoiSystem.TMP_UNDER_COLOR.setHex(atm.underwaterLightColor) : null;
-
-    if (atm) {
-      this.weatherDepthBias = THREE.MathUtils.lerp(
-        this.weatherDepthBias,
-        atm.koiDepthBias,
-        lerpFactor,
-      );
-      this.nightFactor = THREE.MathUtils.lerp(this.nightFactor, atm.nightFactor, lerpFactor);
-    }
-    // Dark shadows under a bright sun, fading with cloud and nightfall.
-    const shadowStrength = atm
-      ? THREE.MathUtils.clamp(atm.directLightStrength, 0.15, 1) *
-        (1 - atm.cloudCover * 0.55) *
-        (1 - atm.nightFactor * 0.65)
-      : 1;
+  public applyMood(atm: AtmosphereState): void {
+    const [slantX, slantZ] = POND_CONFIG.koi.shadowSlant;
+    this.shadowOffset.set(atm.shadowOffset[0] + slantX, atm.shadowOffset[1] + slantZ);
+    this.shadows.setStrength(atm.shadowStrength);
+    this.weatherDepthBias = atm.koiDepthBias;
+    this.nightFactor = atm.nightFactor;
 
     for (const koi of this.agents) {
       const u = koi.material.uniforms;
-      (u.uSunColor.value as THREE.Color).lerp(sunColor, lerpFactor);
-      (u.uSunDir.value as THREE.Vector3).lerp(sunDir, lerpFactor).normalize();
-      (u.uWaterDeepColor.value as THREE.Color).lerp(deepColor, lerpFactor);
-      (u.uWaterShallowColor.value as THREE.Color).lerp(shallowColor, lerpFactor);
-      u.uCausticStrength.value = THREE.MathUtils.lerp(
-        u.uCausticStrength.value as number,
-        mood.causticStrength,
-        lerpFactor,
-      );
-      u.uExposure.value = THREE.MathUtils.lerp(
-        u.uExposure.value as number,
-        mood.exposure,
-        lerpFactor,
-      );
-
-      if (atm && underColor) {
-        u.uUnderwaterLightIntensity.value = THREE.MathUtils.lerp(
-          u.uUnderwaterLightIntensity.value as number,
-          atm.underwaterLightIntensity,
-          lerpFactor,
-        );
-        (u.uUnderwaterLightColor.value as THREE.Color).lerp(underColor, lerpFactor);
-      }
+      (u.uSunColor.value as THREE.Color).setHex(atm.sunColor);
+      (u.uSunDir.value as THREE.Vector3).set(...atm.sunDirection).normalize();
+      (u.uWaterDeepColor.value as THREE.Color).setHex(atm.waterDeepColor);
+      (u.uWaterShallowColor.value as THREE.Color).setHex(atm.waterShallowColor);
+      u.uCausticStrength.value = atm.causticStrength;
+      u.uExposure.value = atm.exposure;
     }
-    this.shadows.setStrength(shadowStrength, lerpFactor);
   }
 
   public dispose(): void {
@@ -1869,7 +1822,7 @@ export class KoiSystem {
       scale,
       mood,
       metallic,
-      this.underwaterLightPositions,
+      this.overheadLight,
     );
     const mesh = new THREE.Mesh(this.sharedGeometry, material);
     mesh.frustumCulled = false;
@@ -1953,13 +1906,5 @@ export class KoiSystem {
       shelterTimer: 0,
       active,
     };
-  }
-
-  private updateSunShadowOffset(mood: MoodPreset, lerpFactor = 1): void {
-    const [slantX, slantZ] = POND_CONFIG.koi.shadowSlant;
-    const [sx, sy, sz] = mood.sunDirection;
-    const invY = 1 / Math.max(Math.abs(sy), 0.25);
-    this.sunOffset.x = THREE.MathUtils.lerp(this.sunOffset.x, -sx * invY + slantX, lerpFactor);
-    this.sunOffset.y = THREE.MathUtils.lerp(this.sunOffset.y, -sz * invY + slantZ, lerpFactor);
   }
 }

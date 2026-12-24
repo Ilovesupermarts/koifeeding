@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { MoodPreset } from '../types/pond';
-import { NIGHT_LIGHTING_GLSL, glslFloat as f } from '../utils/nightLightingGlsl';
+import { OVERHEAD_LIGHT_GLSL, glslFloat as f, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import { createPaintedTexture } from '../utils/paintedTexture';
 
-const NL = POND_CONFIG.nightLighting;
+const OL = POND_CONFIG.overheadLight;
 const WG = POND_CONFIG.waterGlare;
 
 const WATER_VERTEX = /* glsl */ `
@@ -54,7 +54,7 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform vec2 uWaveAdvect;
   uniform float uWavePhase;
   uniform float uLightningFlash;
-  ${NIGHT_LIGHTING_GLSL}
+  ${OVERHEAD_LIGHT_GLSL}
   uniform vec3 uSkyReflectColor;
   uniform vec3 uCanopyReflectColor;
   uniform vec3 uWaterShallowColor;
@@ -289,28 +289,12 @@ const WATER_FRAGMENT = /* glsl */ `
     vec3 sssColor = mix(uWaterDeepColor, uWaterShallowColor, 0.80) * uSunColor;
     vec3 subsurface = sssColor * (0.03 + sssForward * 0.18 + crestEnergy * 0.07) * canopyLightMask * (0.35 + 0.65 * uDirectLightStrength);
 
-    // 4b. Designed evening/night lighting (POND_CONFIG.nightLighting): the perimeter wall beams
-    //     make the water near the walls faintly luminous (in-scatter, turning aqua with distance)
-    //     and ripple crests crossing a beam catch fine glints. No bright pools in open water.
-    vec3 upGlow = vec3(0.0);
-    if (uUnderwaterLightIntensity > 0.005) {
-      vec3 scatterPos = vec3(vWorldPos.x + macroNormal.x * 0.3, -0.55, vWorldPos.z + macroNormal.z * 0.3);
-      vec3 scatter = vec3(0.0);
-      float beamGlint = 0.0;
-      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
-        vec3 toLamp;
-        vec3 beam = nightFixtureBeam(scatterPos, uUnderwaterLightPos[i], toLamp);
-        // Squared falloff keeps the glow hugging the lit walls instead of hazing open water.
-        scatter += beam * beam.g * beam.g * 4.0;
-        vec3 outRay = normalize(vec3(-toLamp.x, 1.2, -toLamp.z));
-        beamGlint += dot(beam, vec3(0.3333)) * pow(max(dot(microNormal, outRay), 0.0), 24.0);
-      }
-      float crest = clamp(rippleSlope * 2.6 + max(0.0, hC * 4.5), 0.0, 1.4);
-      vec3 scatterTint = NIGHT_RIM_TINT * vec3(0.45, 0.9, 0.95);
-      upGlow = uUnderwaterLightColor * uUnderwaterLightIntensity
-             * (scatterTint * scatter * ${f(NL.waterScatterGain)} * (0.8 + 0.6 * crest)
-                + beamGlint * crest * ${f(NL.waterGlintGain)});
-    }
+    // 4b. The overhead light on the water: calm water lets it through to the pond below, and only
+    //     the crests of rings and wakes catch it, most on the walls facing it. Wherever they are:
+    //     a mirrored lamp would lie on the water as a bright spot.
+    float crest = clamp(rippleSlope * 2.6 + max(0.0, hC * 4.5), 0.0, 1.4);
+    float lampFacing = dot(rippleGrad, normalize(LAMP_DIR.xz)) / max(rippleSlope, 0.02) * 0.5 + 0.5;
+    vec3 lampCrest = LAMP_COLOR * (uLampLevel * crest * (0.3 + 0.7 * lampFacing) * ${f(OL.waterCrestGain)});
 
     // 5. Time- & weather-responsive water glare (GGX specular ribbon + sun/moon diamond glitter).
     //    Clear sunny midday -> tight blazing glints; sunset -> warm golden grazing glare;
@@ -379,7 +363,7 @@ const WATER_FRAGMENT = /* glsl */ `
                    * glareLight * uRingGlare * (0.48 + 0.52 * canopyLightMask);
 
     // 6. Final linear HDR composite (tone-mapped & gamma-encoded in OutputPass).
-    vec3 color = mix(underwater + subsurface + upGlow, envColor, reflFactor);
+    vec3 color = mix(underwater + subsurface + lampCrest, envColor, reflFactor);
     color *= 1.0 - glareShade * 0.22 * uRingGlare;
     color += liquidSpec + diamondGlitter + meniscusRim + ringGlare;
 
@@ -391,7 +375,7 @@ const WATER_FRAGMENT = /* glsl */ `
  * Photorealistic interactive water surface mesh at y = 0.
  * Combines Scharr-filtered normals from `RippleSimulation`, wind-driven Gerstner breeze swells,
  * high-frequency capillary shimmer, chromatic-dispersion refraction, subsurface jade scatter,
- * evening/night lit-wall water glow, Schlick Fresnel reflection of a seamlessly tileable
+ * the overhead light on ripple crests, Schlick Fresnel reflection of a seamlessly tileable
  * 1024x1024 sky/cloud dome + perimeter garden canopy framing, weather/time-responsive GGX
  * specular glare, and HDR micro-facet diamond sun/moon glitter.
  */
@@ -410,7 +394,7 @@ export class WaterSurface {
     rippleTexel: THREE.Vector2,
     rippleEncoded: boolean,
     mood: MoodPreset,
-    underwaterLightPositions: readonly THREE.Vector3[],
+    overheadLight: OverheadLightUniforms,
     noiseTexture: THREE.Texture,
     sharedCloudOffset: THREE.Vector2 = new THREE.Vector2(),
     sharedEnvOffset: THREE.Vector2 = new THREE.Vector2(),
@@ -456,9 +440,7 @@ export class WaterSurface {
         uWaveAdvect: { value: sharedWaveAdvect },
         uWavePhase: { value: 0 },
         uLightningFlash: { value: 0.0 },
-        uUnderwaterLightIntensity: { value: 0.0 },
-        uUnderwaterLightColor: { value: new THREE.Color(POND_CONFIG.nightLighting.colorDusk) },
-        uUnderwaterLightPos: { value: underwaterLightPositions },
+        ...overheadLight,
         uSkyReflectColor: { value: new THREE.Color(mood.skyReflectColor) },
         uCanopyReflectColor: { value: new THREE.Color(mood.canopyReflectColor) },
         uWaterShallowColor: { value: new THREE.Color(mood.waterShallowColor) },
@@ -539,7 +521,7 @@ export class WaterSurface {
       lerpFactor,
     );
 
-    // Apply extended time/weather/underwater-light uniforms whenever an AtmosphereState is passed.
+    // Apply extended time/weather uniforms whenever an AtmosphereState is passed.
     if ('glareRoughness' in mood) {
       const atm = mood as import('../types/pond').AtmosphereState;
       u.uDirectLightStrength.value = THREE.MathUtils.lerp(
@@ -571,16 +553,6 @@ export class WaterSurface {
       windDir.x = THREE.MathUtils.lerp(windDir.x, atm.windDirX, lerpFactor);
       windDir.y = THREE.MathUtils.lerp(windDir.y, atm.windDirZ, lerpFactor);
       if (windDir.lengthSq() > 0.0001) windDir.normalize();
-
-      u.uUnderwaterLightIntensity.value = THREE.MathUtils.lerp(
-        u.uUnderwaterLightIntensity.value as number,
-        atm.underwaterLightIntensity,
-        lerpFactor,
-      );
-      (u.uUnderwaterLightColor.value as THREE.Color).lerp(
-        this.tmpColor.setHex(atm.underwaterLightColor),
-        lerpFactor,
-      );
     }
   }
 

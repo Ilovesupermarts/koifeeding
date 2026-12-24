@@ -1,9 +1,10 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { POND_CONFIG } from '../config/pondConfig';
-import type { FountainDisturbance, MoodPreset, PondBounds } from '../types/pond';
+import type { AtmosphereState, FountainDisturbance, PondBounds } from '../types/pond';
 import { SHORELINE_STONE_COLORS } from '../pond/PondHabitat';
 import { createRockShape, type RockShape } from '../pond/rockGeometry';
+import type { OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import { createPaintedTexture } from '../utils/paintedTexture';
 import {
   BOIL_FRAGMENT,
@@ -64,11 +65,12 @@ const SPOUT_SLOPE = 0.33;
 /** Culm nodes along the spout, as shares of its length from the open mouth. */
 const BAMBOO_NODES = [0.24, 0.45, 0.66, 0.87];
 
-/** Merges transformed stones into one mesh with the attributes the granite shader reads. */
+/** Merges transformed stones into one mesh with the attributes the pond's stone shaders read. */
 class StoneMerger {
   private readonly positions: number[] = [];
   private readonly occ: number[] = [];
   private readonly stone: number[] = [];
+  private readonly baseY: number[] = [];
   private readonly indices: number[] = [];
 
   public add(shape: RockShape, matrix: THREE.Matrix4, color: THREE.Color): void {
@@ -76,8 +78,10 @@ class StoneMerger {
     const index = shape.geometry.index!;
     const first = this.occ.length;
     const p = new THREE.Vector3();
+    const foot = matrix.elements[13];
     for (let i = 0; i < pos.count; i++) {
       p.fromBufferAttribute(pos, i).applyMatrix4(matrix);
+      this.baseY.push(foot);
       this.positions.push(p.x, p.y, p.z);
       this.occ.push(shape.occlusion[i]);
       this.stone.push(color.r, color.g, color.b, 0.55);
@@ -90,6 +94,7 @@ class StoneMerger {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
     geo.setAttribute('aOcc', new THREE.Float32BufferAttribute(this.occ, 1));
     geo.setAttribute('aStone', new THREE.Float32BufferAttribute(this.stone, 4));
+    geo.setAttribute('aBaseY', new THREE.Float32BufferAttribute(this.baseY, 1));
     geo.setIndex(this.indices);
     geo.computeVertexNormals();
     return geo;
@@ -104,7 +109,7 @@ class StoneMerger {
  *
  * Rendering split (preserves PondEngine 2-pass HDR pipeline):
  * - `underwaterGroup` -> Pass 1 (`underwaterScene`): submerged wet stone footings and
- *   sun-offset pond-bed shadows (naturally refracted by the fountain's own outgoing ripples).
+ *   pond-bed shadows cast away from the light (naturally refracted by the fountain's own outgoing ripples).
  * - `surfaceGroup` -> Pass 2 (`surfaceScene`): mossy river boulders, a long bamboo
  *   *kakehi* culm with a slant-cut mouth, parabolic Linear HDR pouring
  *   water stream, animated aerated plunge foam crown, and instanced 3D ballistic splash droplets.
@@ -116,6 +121,7 @@ export class JapaneseFountain {
   private readonly surfaceRoot = new THREE.Group();
   private readonly underwaterRoot = new THREE.Group();
   private readonly shadowGroup = new THREE.Group();
+  private readonly shadowMaterial = new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false });
 
   private readonly streamMaterial: THREE.ShaderMaterial;
   private readonly foamMaterial: THREE.ShaderMaterial;
@@ -130,15 +136,13 @@ export class JapaneseFountain {
     uGardenColor: THREE.IUniform<THREE.Color>;
     uWaterShallowColor: THREE.IUniform<THREE.Color>;
     uGlitterStrength: THREE.IUniform<number>;
-    uUnderwaterLightIntensity: THREE.IUniform<number>;
-    uUnderwaterLightColor: THREE.IUniform<THREE.Color>;
     uLightningFlash: THREE.IUniform<number>;
   };
   private readonly gushes: Gush[] = [];
   private gushTurn = 0;
   private readonly gushShape: THREE.InstancedBufferAttribute;
   private readonly gushTime: THREE.InstancedBufferAttribute;
-  private readonly underwaterStoneMaterial: THREE.MeshStandardMaterial;
+  private footingMesh!: THREE.Mesh;
   private readonly splashPlace: THREE.InstancedBufferAttribute;
   private readonly splashFlight: THREE.InstancedBufferAttribute;
   private readonly splashAge: THREE.InstancedBufferAttribute;
@@ -152,11 +156,9 @@ export class JapaneseFountain {
   private readonly tmpSunCol = new THREE.Color();
   private readonly tmpSkyCol = new THREE.Color();
   private readonly tmpShallowCol = new THREE.Color();
-  private readonly tmpDeepCol = new THREE.Color();
   private readonly tmpUnderCol = new THREE.Color();
-  private readonly tmpSubStoneCol = new THREE.Color();
+  private readonly tmpStoneCol = new THREE.Color();
   private readonly tmpSunDir = new THREE.Vector3();
-  private static readonly SUB_STONE_TINT = new THREE.Color(0x7c8072);
 
   /** Local +Z distance from the corner anchor to the exact plunge impact point on y = 0. */
   private readonly localImpactZ = 1.37;
@@ -169,8 +171,8 @@ export class JapaneseFountain {
   private anchorZ = 0;
   private yaw = -0.78;
   private bedDepth: number = POND_CONFIG.bedDepth;
-  private sunOffsetX = -0.35;
-  private sunOffsetZ = 0.35;
+  private shadowOffsetX = 0;
+  private shadowOffsetZ = 0;
 
   private pulseTimer = 0.08;
   private bubbleTimer = 0.14;
@@ -201,22 +203,14 @@ export class JapaneseFountain {
 
   constructor(
     bounds: PondBounds,
-    mood: MoodPreset,
+    mood: AtmosphereState,
     noiseTexture: THREE.Texture,
     underwaterTexture: THREE.Texture,
+    overheadLight: OverheadLightUniforms,
   ) {
     this.surfaceGroup.add(this.surfaceRoot);
     this.underwaterGroup.add(this.underwaterRoot);
     this.underwaterGroup.add(this.shadowGroup);
-
-    this.underwaterStoneMaterial = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(mood.waterDeepColor).lerp(new THREE.Color(0x7c8072), 0.35),
-      roughness: 0.88,
-      metalness: 0.02,
-      transparent: true,
-      opacity: 0.78,
-    });
-    this.disposableMaterials.push(this.underwaterStoneMaterial);
 
     const sunDir = new THREE.Vector3(...mood.sunDirection).normalize();
 
@@ -230,8 +224,7 @@ export class JapaneseFountain {
       uGardenColor: { value: new THREE.Color(mood.canopyReflectColor) },
       uWaterShallowColor: { value: new THREE.Color(mood.waterShallowColor) },
       uGlitterStrength: { value: mood.glitterStrength },
-      uUnderwaterLightIntensity: { value: 0 },
-      uUnderwaterLightColor: { value: new THREE.Color(POND_CONFIG.nightLighting.colorDusk) },
+      ...overheadLight,
       uLightningFlash: { value: 0 },
     };
     const water = (
@@ -277,7 +270,6 @@ export class JapaneseFountain {
     this.buildSplash(pieces);
     this.buildPondBedShadows();
 
-    this.updateSunOffset(mood);
     this.resize(bounds);
   }
 
@@ -447,12 +439,11 @@ export class JapaneseFountain {
   }
 
   /** Smoothly synchronizes stream, foam, droplet, and underwater stone lighting with the active mood. */
-  public applyMood(mood: MoodPreset, lerpFactor = 1): void {
+  public applyMood(mood: AtmosphereState, lerpFactor = 1): void {
     const sunCol = this.tmpSunCol.setHex(mood.sunColor);
     const sunDir = this.tmpSunDir.set(...mood.sunDirection).normalize();
     const skyCol = this.tmpSkyCol.setHex(mood.skyReflectColor);
     const shallowCol = this.tmpShallowCol.setHex(mood.waterShallowColor);
-    const deepCol = this.tmpDeepCol.setHex(mood.waterDeepColor);
 
     const w = this.water;
     w.uSunColor.value.lerp(sunCol, lerpFactor);
@@ -465,22 +456,8 @@ export class JapaneseFountain {
       mood.glitterStrength,
       lerpFactor,
     );
-    if ('underwaterLightIntensity' in mood) {
-      const atm = mood as import('../types/pond').AtmosphereState;
-      w.uUnderwaterLightIntensity.value = THREE.MathUtils.lerp(
-        w.uUnderwaterLightIntensity.value,
-        atm.underwaterLightIntensity,
-        lerpFactor,
-      );
-      w.uUnderwaterLightColor.value.lerp(this.tmpUnderCol.setHex(atm.underwaterLightColor), lerpFactor);
-    }
-
-    const subStoneTint = this.tmpSubStoneCol
-      .copy(deepCol)
-      .lerp(JapaneseFountain.SUB_STONE_TINT, 0.35);
-    this.underwaterStoneMaterial.color.lerp(subStoneTint, lerpFactor);
-
-    this.updateSunOffset(mood, lerpFactor);
+    [this.shadowOffsetX, this.shadowOffsetZ] = mood.shadowOffset;
+    this.shadowMaterial.opacity = 0.42 * mood.shadowStrength;
     this.syncShadowTransform();
   }
 
@@ -513,7 +490,7 @@ export class JapaneseFountain {
     const up = new THREE.Vector3(0, 1, 0);
     boulders.forEach(([x, z, rx, rz, height, yaw, seed], i) => {
       const stone = createRockShape(seed, 1, 1, 8);
-      const color = this.tmpSubStoneCol.setHex(SHORELINE_STONE_COLORS[i % SHORELINE_STONE_COLORS.length]);
+      const color = this.tmpStoneCol.setHex(SHORELINE_STONE_COLORS[i % SHORELINE_STONE_COLORS.length]);
       quat.setFromAxisAngle(up, yaw);
       const lift = -0.03;
       place.compose(
@@ -538,18 +515,24 @@ export class JapaneseFountain {
 
     this.stoneMesh = new THREE.Mesh(crownGeo);
     this.stoneMesh.renderOrder = 14;
-    this.stoneMesh.visible = false; // until it gets its material
+    this.stoneMesh.visible = false; // until they get their materials
     this.surfaceRoot.add(this.stoneMesh);
 
-    const footingMesh = new THREE.Mesh(footingGeo, this.underwaterStoneMaterial);
-    footingMesh.renderOrder = 5;
-    this.underwaterRoot.add(footingMesh);
+    this.footingMesh = new THREE.Mesh(footingGeo);
+    this.footingMesh.renderOrder = 3;
+    this.footingMesh.visible = false;
+    this.underwaterRoot.add(this.footingMesh);
   }
 
-  /** The corner stones wear the shoreline boulders' granite (owned by `ShorelineBoulders`). */
-  public attachStoneMaterial(material: THREE.Material): void {
-    this.stoneMesh.material = material;
+  /**
+   * The corner stones wear the shoreline boulders' granite, their sunken feet that of the stones on
+   * the floor (owned by `ShorelineBoulders` and `PondRocks`).
+   */
+  public attachStoneMaterials(crown: THREE.Material, footing: THREE.Material): void {
+    this.stoneMesh.material = crown;
     this.stoneMesh.visible = true;
+    this.footingMesh.material = footing;
+    this.footingMesh.visible = true;
   }
 
   // =========================================================================
@@ -1012,12 +995,8 @@ export class JapaneseFountain {
     const shadowTex = this.createSoftShadowTexture();
     this.disposableTextures.push(shadowTex);
 
-    const shadowMat = new THREE.MeshBasicMaterial({
-      map: shadowTex,
-      transparent: true,
-      opacity: 0.42,
-      depthWrite: false,
-    });
+    const shadowMat = this.shadowMaterial;
+    shadowMat.map = shadowTex;
     this.disposableMaterials.push(shadowMat);
 
     // Corner boulder cluster shadow
@@ -1041,18 +1020,11 @@ export class JapaneseFountain {
   private syncShadowTransform(): void {
     const bedShadowY = -this.bedDepth + 0.095;
     this.shadowGroup.position.set(
-      this.anchorX + this.sunOffsetX * this.bedDepth * 0.34,
+      this.anchorX + this.shadowOffsetX * this.bedDepth * 0.34,
       bedShadowY,
-      this.anchorZ + this.sunOffsetZ * this.bedDepth * 0.34,
+      this.anchorZ + this.shadowOffsetZ * this.bedDepth * 0.34,
     );
     this.shadowGroup.rotation.y = this.yaw;
-  }
-
-  private updateSunOffset(mood: MoodPreset, lerpFactor = 1): void {
-    const [sx, sy, sz] = mood.sunDirection;
-    const invY = 1 / Math.max(Math.abs(sy), 0.25);
-    this.sunOffsetX = THREE.MathUtils.lerp(this.sunOffsetX, -sx * invY, lerpFactor);
-    this.sunOffsetZ = THREE.MathUtils.lerp(this.sunOffsetZ, -sz * invY, lerpFactor);
   }
 
   // =========================================================================

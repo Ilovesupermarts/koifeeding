@@ -1,7 +1,5 @@
 import * as THREE from 'three';
-import { POND_CONFIG } from '../config/pondConfig';
 import { createRng } from '../pond/rockGeometry';
-import { glslFloat } from '../utils/nightLightingGlsl';
 import { WET_LEAF_GLSL, type WetLeafUniforms } from './leafWetness';
 
 /** Paler, slightly washed-out underside, shared by floating and falling leaves (they must match). */
@@ -393,9 +391,6 @@ export interface CanopyLightUniforms {
   [name: string]: THREE.IUniform;
   /** Sunlight passing through leaves: sun colour × strength (0 under cloud and at night). */
   uCanopySun: { value: THREE.Color };
-  uUnderwaterLightIntensity: { value: number };
-  uUnderwaterLightColor: { value: THREE.Color };
-  uUnderwaterLightPos: { value: readonly THREE.Vector3[] };
 }
 
 /**
@@ -403,8 +398,6 @@ export interface CanopyLightUniforms {
  * nothing changes when one lets go. `canopyBacklight()` is sunlight coming through the blade: it
  * takes on the leaf's own colour, warmed, and is strongest in the thin outer blade and on leaves
  * no others shade (`plane`: position on the painted leaf, ±0.5; `shade`: its share of the light).
- * `canopyNightRim()` is a faint cool underglow from the pond's wall fixtures, to be multiplied
- * by the leaf's colour. Needs `NIGHT_LIGHTING_GLSL` before it.
  */
 export const CANOPY_LIGHT_GLSL = /* glsl */ `
   uniform vec3 uCanopySun;
@@ -413,21 +406,6 @@ export const CANOPY_LIGHT_GLSL = /* glsl */ `
     vec3 through = pow(max(albedo, vec3(0.001)), vec3(0.75)) * vec3(1.22, 0.86, 0.56);
     float thin = 0.65 + 0.55 * min(length(plane), 0.6);
     return uCanopySun * through * (thin * shade * (0.55 + 0.45 * (0.5 + 0.5 * n.y)));
-  }
-
-  vec3 canopyNightRim(vec3 p) {
-    vec3 glow = vec3(0.0);
-    if (uUnderwaterLightIntensity > 0.005) {
-      // The beams spread upward: the lit water below reaches further than a bare lamp would.
-      vec3 low = vec3(p.x, p.y * 0.3, p.z);
-      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
-        vec3 toLamp;
-        glow += nightFixtureBeam(low, uUnderwaterLightPos[i], toLamp);
-      }
-      glow *= NIGHT_RIM_TINT * uUnderwaterLightColor
-            * (uUnderwaterLightIntensity * ${glslFloat(POND_CONFIG.foliage.branches.nightRimGain)});
-    }
-    return glow;
   }
 `;
 

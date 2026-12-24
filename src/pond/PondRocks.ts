@@ -1,11 +1,11 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
-import { glslFloat as f } from '../utils/nightLightingGlsl';
+import { glslFloat as f } from '../utils/overheadLightGlsl';
 import { UNDERWATER_SHADING_GLSL, type UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import type { PondHabitat } from './PondHabitat';
 import { WEATHERED_STONE_GLSL } from './stoneShadingGlsl';
 
-const NL = POND_CONFIG.nightLighting;
+const OL = POND_CONFIG.overheadLight;
 
 const ROCK_VERTEX = /* glsl */ `
   attribute float aOcc;
@@ -81,11 +81,10 @@ const ROCK_FRAGMENT = /* glsl */ `
     albedo = mix(albedo, vec3(0.075, 0.08, 0.048) * (0.7 + 0.6 * mossTone), bankedSilt * 0.8);
 
     float ao = vOcc * mix(0.5, 1.0, smoothstep(0.0, 0.22, above));
-    float nightOn = clamp(uUnderwaterLightIntensity, 0.0, 1.0);
     // Stronger modelling than the flat floor: sunlit faces bright, the far side in shade.
     vec3 sunDir = normalize(uSunDir);
     float form = 0.62 + 0.62 * clamp(dot(N, sunDir), 0.0, 1.0) + 0.16 * N.y;
-    vec3 col = floorDayLight(albedo * form, p, N, ao, 0.55, nightOn);
+    vec3 col = floorDayLight(albedo * form, p, N, ao, 0.55);
 
     float cloud = cloudSunMaskAt(p.xz);
     col *= mix(1.0, cloud, 0.45);
@@ -99,18 +98,7 @@ const ROCK_FRAGMENT = /* glsl */ `
                  * uSunColor * uCausticStrength * facing * (1.0 - bank * 0.45) * cloud * ao;
     col = col * mix(1.0, liveDim, facing) + caustic;
 
-    // Night: the wall fixtures graze the stones' flanks; a faint key fill on the tops.
-    if (uUnderwaterLightIntensity > 0.005) {
-      vec3 wash = vec3(0.0);
-      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
-        vec3 toLamp;
-        vec3 beam = nightFixtureBeam(p, uUnderwaterLightPos[i], toLamp);
-        wash += beam * beam.g * max(dot(N, toLamp), 0.0);
-      }
-      float key = ${f(NL.rockKeyFill)} * clamp(dot(N, normalize(NIGHT_KEY_DIR)) * 0.6 + 0.4, 0.0, 1.0);
-      col += albedo * ao * uUnderwaterLightColor * uUnderwaterLightIntensity
-           * (wash * ${f(NL.rockWashGain)} * (1.0 - 0.55 * shoreline) + key * (0.6 + 0.4 * liveDim));
-    }
+    col += albedo * ao * lampLightBelow(N, -p.y) * (0.6 + 0.4 * liveDim) * ${f(OL.rockGain)};
 
     col += vec3(0.45, 0.62, 0.82) * uLightningFlash * 0.14 * facing;
     gl_FragColor = vec4(col, 1.0);
@@ -121,11 +109,12 @@ const ROCK_FRAGMENT = /* glsl */ `
  * Water-worn natural stones on the pond floor (feature stones, cobbles, bank stones and the
  * submerged part of the shoreline boulders from `PondHabitat`), merged into one static world-space mesh: weathered grain and mineral flecks,
  * patchy moss and algae on the lit upper faces, silt banked round the foot, live ripple caustics,
- * cloud shadows and the night wall fixtures. Rendered in the underwater pass.
+ * cloud shadows and the overhead light. Rendered in the underwater pass.
  */
 export class PondRocks {
   public readonly mesh: THREE.Mesh;
-  private readonly material: THREE.ShaderMaterial;
+  /** Also worn by the sunken feet of the fountain's stones (`JapaneseFountain.attachStoneMaterials()`). */
+  public readonly material: THREE.ShaderMaterial;
   private builtVersion = -1;
 
   constructor(private readonly habitat: PondHabitat, uniforms: UnderwaterShadingUniforms) {

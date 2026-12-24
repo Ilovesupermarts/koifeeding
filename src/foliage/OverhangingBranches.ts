@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import { createRng } from '../pond/rockGeometry';
-import type { AtmosphereState, MoodPreset, PondBounds } from '../types/pond';
-import { NIGHT_LIGHTING_GLSL, glslFloat as f } from '../utils/nightLightingGlsl';
+import type { AtmosphereState, PondBounds } from '../types/pond';
+import { OVERHEAD_LIGHT_GLSL, glslFloat as f, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import {
   pondFrustumCenterZAtY,
   pondHalfWidthAtZ,
@@ -298,13 +298,10 @@ const LEAF_VERTEX = /* glsl */ `
   varying vec3 vAxisY;
   varying vec3 vAxisZ;
   varying vec3 vViewDir;
-  varying vec3 vNightRim;
   varying float vShade;
   flat varying float vLayer;
   flat varying float vBlurTier;
   flat varying float vBlur;
-  ${NIGHT_LIGHTING_GLSL}
-  ${CANOPY_LIGHT_GLSL}
 
   // Lens blur (leaf widths) baked into each tier.
   const float TIER_BLUR[${CFG.blurRadiusPx.length}] = float[](${CFG.blurRadiusPx
@@ -323,7 +320,6 @@ const LEAF_VERTEX = /* glsl */ `
     vBlur = mix(TIER_BLUR[int(floor(aLeaf.z))], TIER_BLUR[int(ceil(aLeaf.z))], fract(aLeaf.z));
     vec4 world = instanceMatrix * vec4(position, 1.0);
     vViewDir = cameraPosition - world.xyz;
-    vNightRim = canopyNightRim(instanceMatrix[3].xyz);
     gl_Position = projectionMatrix * viewMatrix * world;
   }
 `;
@@ -343,17 +339,16 @@ const LEAF_FRAGMENT = /* glsl */ `
   varying vec3 vAxisY;
   varying vec3 vAxisZ;
   varying vec3 vViewDir;
-  varying vec3 vNightRim;
   varying float vShade;
   flat varying float vLayer;
   flat varying float vBlurTier;
   flat varying float vBlur;
-  ${NIGHT_LIGHTING_GLSL}
+  ${OVERHEAD_LIGHT_GLSL}
   ${CANOPY_LIGHT_GLSL}
   ${LEAF_UNDERSIDE_GLSL}
   ${WET_LEAF_GLSL}
 
-  // Soft sun sheen of the airborne leaves' standard material (roughness 0.62, F0 0.04).
+  // Soft sheen, under sun and overhead light, of the airborne leaves' standard material (roughness 0.62, F0 0.04).
   float leafSheen(vec3 n, vec3 v, vec3 l) {
     const float a2 = 0.14776;
     vec3 h = normalize(v + l);
@@ -385,9 +380,11 @@ const LEAF_FRAGMENT = /* glsl */ `
       albedo = leafUnderside(albedo);
     }
     vec3 light = (uAmbient + uSun * max(dot(n, uSunDir), 0.0)) * 0.31831;
-    light += vNightRim;
+    light += LAMP_COLOR * (uLampLevel * LAMP_SURFACE * max(dot(n, LAMP_DIR), 0.0));
     light += vec3(0.10, 0.13, 0.19) * uLightningFlash * (1.0 - 0.6 * abs(n.y));
-    vec3 sheen = uSun * leafSheen(n, normalize(vViewDir), uSunDir);
+    vec3 v = normalize(vViewDir);
+    vec3 sheen = uSun * leafSheen(n, v, uSunDir)
+      + LAMP_COLOR * (uLampLevel * LAMP_SURFACE * 3.14159) * leafSheen(n, v, LAMP_DIR);
     vec3 glow = canopyBacklight(albedo, vLeafPlane, n, vShade);
     vec3 color = (albedo * light + glow + sheen) * vShade;
     // Third fetch, only in the rain.
@@ -406,16 +403,12 @@ const WOOD_VERTEX = /* glsl */ `
   varying vec3 vViewDir;
   varying vec4 vStrand;
   varying float vTipDistance;
-  varying vec3 vNightRim;
-  ${NIGHT_LIGHTING_GLSL}
-  ${CANOPY_LIGHT_GLSL}
 
   void main() {
     vSide = aSide;
     vStrand = aStrand;
     vTipDistance = aTipDistance;
     vViewDir = cameraPosition - position;
-    vNightRim = canopyNightRim(position);
     gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0);
   }
 `;
@@ -431,9 +424,7 @@ const WOOD_FRAGMENT = /* glsl */ `
   varying vec3 vViewDir;
   varying vec4 vStrand;
   varying float vTipDistance;
-  varying vec3 vNightRim;
-  ${NIGHT_LIGHTING_GLSL}
-  ${CANOPY_LIGHT_GLSL}
+  ${OVERHEAD_LIGHT_GLSL}
 
   // Share of a unit disc lying left of x: integrating a hard edge over the lens' blur disc.
   float discShare(float x) {
@@ -456,7 +447,8 @@ const WOOD_FRAGMENT = /* glsl */ `
     float grain = texture2D(uNoiseTex, barkUv).r * 0.6 + texture2D(uNoiseTex, barkUv * 3.0).g * 0.4;
     vec3 bark = mix(vec3(0.030, 0.019, 0.014), vec3(0.112, 0.076, 0.054), grain);
 
-    vec3 light = (uAmbient + uSun * max(dot(n, uSunDir), 0.0)) * 0.31831 + vNightRim;
+    vec3 light = (uAmbient + uSun * max(dot(n, uSunDir), 0.0)) * 0.31831;
+    light += LAMP_COLOR * (uLampLevel * LAMP_SURFACE * max(dot(n, LAMP_DIR), 0.0));
     light += vec3(0.16, 0.20, 0.28) * uLightningFlash * abs(around);
     gl_FragColor = vec4(bark * light, alpha);
   }
@@ -479,7 +471,7 @@ const WOOD_FRAGMENT = /* glsl */ `
 export class OverhangingBranches {
   public readonly surfaceGroup = new THREE.Group();
   public readonly shadowGroup = new THREE.Group();
-  /** Backlight & night underglow, shared with `FallingLeaves` so a shed leaf keeps its light. */
+  /** Backlight through the leaves, shared with `FallingLeaves` so a shed leaf keeps its light. */
   public readonly lightUniforms: CanopyLightUniforms;
 
   private readonly boughs: Bough[] = [];
@@ -518,8 +510,8 @@ export class OverhangingBranches {
   private breeze = 0.21;
   private windDirX = 0.7;
   private windDirZ = 0.7;
-  private sunOffsetX = 0;
-  private sunOffsetZ = 0;
+  private shadowOffsetX = 0;
+  private shadowOffsetZ = 0;
   private sunIntensity = 1;
   private readonly sunColor = new THREE.Color();
   private flash = 0;
@@ -538,7 +530,6 @@ export class OverhangingBranches {
   private readonly tmpA = new THREE.Vector3();
   private readonly tmpB = new THREE.Vector3();
   private readonly tmpC = new THREE.Vector3();
-  private readonly tmpColor = new THREE.Color();
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpTurn = new THREE.Quaternion();
   private readonly tmpEuler = new THREE.Euler();
@@ -548,17 +539,14 @@ export class OverhangingBranches {
   constructor(
     bounds: PondBounds,
     leafCanvases: Readonly<Record<LeafKind, readonly HTMLCanvasElement[]>>,
-    mood: MoodPreset,
-    underwaterLightPositions: readonly THREE.Vector3[],
+    atm: AtmosphereState,
+    overheadLight: OverheadLightUniforms,
     noiseTexture: THREE.Texture,
     wet: WetLeafUniforms,
   ) {
     this.bounds = bounds;
     this.lightUniforms = {
       uCanopySun: { value: new THREE.Color(0, 0, 0) },
-      uUnderwaterLightIntensity: { value: 0 },
-      uUnderwaterLightColor: { value: new THREE.Color(POND_CONFIG.nightLighting.colorDusk) },
-      uUnderwaterLightPos: { value: underwaterLightPositions },
     };
     this.grow();
 
@@ -568,6 +556,7 @@ export class OverhangingBranches {
     this.leafTexture = createBokehLeafTexture(canvases, CFG.blurRadiusPx);
     const lighting = {
       ...this.lightUniforms,
+      ...overheadLight,
       uAmbient: { value: new THREE.Color() },
       uSun: { value: new THREE.Color() },
       uSunDir: { value: new THREE.Vector3(0, 1, 0) },
@@ -665,7 +654,7 @@ export class OverhangingBranches {
     this.shadowMesh.renderOrder = 2;
     this.shadowGroup.add(this.shadowMesh);
 
-    this.applyMood(mood);
+    this.applyMood(atm);
     this.resize(bounds);
   }
 
@@ -687,51 +676,27 @@ export class OverhangingBranches {
     this.windDirZ = dirZ;
   }
 
-  public applyMood(mood: MoodPreset, lerpFactor = 1): void {
-    const atm = mood as Partial<AtmosphereState>;
-    const night = atm.nightFactor ?? 0;
-    const clouds = atm.cloudCover ?? 0.15;
-    const direct = atm.directLightStrength ?? 1;
-    const [sx, sy, sz] = mood.sunDirection;
-    const invY = 1 / Math.max(Math.abs(sy), 0.25);
-    this.sunOffsetX = THREE.MathUtils.lerp(this.sunOffsetX, -sx * invY, lerpFactor);
-    this.sunOffsetZ = THREE.MathUtils.lerp(this.sunOffsetZ, -sz * invY, lerpFactor);
+  public applyMood(atm: AtmosphereState): void {
+    [this.shadowOffsetX, this.shadowOffsetZ] = atm.shadowOffset;
 
     const u = this.leafMaterial.uniforms;
-    const ambient = this.tmpColor
-      .setHex(atm.ambientLightColor ?? 0xcde6e4)
-      .multiplyScalar(atm.ambientLightIntensity ?? 0.94);
-    (u.uAmbient.value as THREE.Color).lerp(ambient, lerpFactor);
-    this.sunColor.lerp(this.tmpColor.setHex(mood.sunColor), lerpFactor);
-    this.sunIntensity = THREE.MathUtils.lerp(
-      this.sunIntensity,
-      atm.sunLightIntensity ?? 1.38,
-      lerpFactor,
-    );
-    (u.uSunDir.value as THREE.Vector3).set(sx, sy, sz).normalize();
+    (u.uAmbient.value as THREE.Color)
+      .setHex(atm.ambientLightColor)
+      .multiplyScalar(atm.ambientLightIntensity);
+    this.sunColor.setHex(atm.sunColor);
+    this.sunIntensity = atm.sunLightIntensity;
+    (u.uSunDir.value as THREE.Vector3).set(...atm.sunDirection).normalize();
     this.syncSun();
 
-    // Direct sun is what glows through leaves and casts dapples: both go with clouds and dusk.
-    const sunny = THREE.MathUtils.clamp(direct, 0, 1) * (1 - clouds * 0.72) * (1 - night);
-    const light = this.lightUniforms;
-    light.uCanopySun.value.lerp(
-      this.tmpColor.setHex(mood.sunColor).multiplyScalar(sunny * CFG.backlitTranslucency),
-      lerpFactor,
-    );
-    light.uUnderwaterLightIntensity.value = THREE.MathUtils.lerp(
-      light.uUnderwaterLightIntensity.value,
-      atm.underwaterLightIntensity ?? 0,
-      lerpFactor,
-    );
-    light.uUnderwaterLightColor.value.lerp(
-      this.tmpColor.setHex(atm.underwaterLightColor ?? POND_CONFIG.nightLighting.colorDusk),
-      lerpFactor,
-    );
-    this.shadowMaterial.opacity = THREE.MathUtils.lerp(
-      this.shadowMaterial.opacity,
-      CFG.shadowOpacityMax * sunny,
-      lerpFactor,
-    );
+    // Direct sun is what glows through leaves: it goes with clouds and dusk.
+    const sunny =
+      THREE.MathUtils.clamp(atm.directLightStrength, 0, 1) *
+      (1 - atm.cloudCover * 0.72) *
+      (1 - atm.nightFactor);
+    this.lightUniforms.uCanopySun.value
+      .setHex(atm.sunColor)
+      .multiplyScalar(sunny * CFG.backlitTranslucency);
+    this.shadowMaterial.opacity = CFG.shadowOpacityMax * atm.shadowStrength;
     this.shadowMesh.visible = this.shadowMaterial.opacity > 0.004;
   }
 
@@ -1378,9 +1343,9 @@ export class OverhangingBranches {
       // that a straight projection would drop their shade in the middle of the pond.
       const follow = (cameraY + bed) / (cameraY - a.y);
       a.set(
-        a.x * follow + (this.sunOffsetX + slantX) * reach,
+        a.x * follow + (this.shadowOffsetX + slantX) * reach,
         -bed + 0.11,
-        cameraZ + (a.z - cameraZ) * follow + (this.sunOffsetZ + slantZ) * reach,
+        cameraZ + (a.z - cameraZ) * follow + (this.shadowOffsetZ + slantZ) * reach,
       );
       size.setScalar(CFG.shadowClusterSize * (0.8 + 0.5 * twig.length));
       m.compose(a, this.tmpQuat, size);

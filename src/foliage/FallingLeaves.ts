@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { FountainDisturbance, PondBounds, ShorelineCollider } from '../types/pond';
-import { NIGHT_LIGHTING_GLSL } from '../utils/nightLightingGlsl';
 import {
   pondFrustumCenterZAtY,
   pondHalfWidthAtZ,
@@ -45,8 +44,9 @@ export interface LeafLanding {
 /** What the falling leaves need to know about the pond (implemented by `PondFoliage`). */
 export interface FallingLeafHost {
   readonly bounds: PondBounds;
-  readonly sunOffsetX: number;
-  readonly sunOffsetZ: number;
+  /** `AtmosphereState.shadowOffset`. */
+  readonly shadowOffsetX: number;
+  readonly shadowOffsetZ: number;
   readonly windStrength: number;
   readonly windDirX: number;
   readonly windDirZ: number;
@@ -95,7 +95,7 @@ interface LeafUniforms {
   uCurl: { value: number };
   /** Lens blur disc radius (world units). */
   uBlur: { value: number };
-  /** How much of the canopy's light (backlight, underglow, shade) is still on the leaf, and its shade. */
+  /** How much of the canopy's light (backlight, shade) is still on the leaf, and its shade. */
   uCanopyShare: { value: number };
   uCanopyShade: { value: number };
   /** The leaf's layer in the drop map. */
@@ -106,10 +106,6 @@ const BLUR_TAPS = 24;
 
 const VERTEX_PARS = /* glsl */ `
   varying vec2 vLeafPlane;
-  varying vec3 vCanopyRim;
-  uniform float uCanopyShare;
-  ${NIGHT_LIGHTING_GLSL}
-  ${CANOPY_LIGHT_GLSL}
 `;
 
 const FRAGMENT_PARS = /* glsl */ `
@@ -127,8 +123,6 @@ const FRAGMENT_PARS = /* glsl */ `
   uniform float uCanopyShare;
   uniform float uCanopyShade;
   uniform float uWetLayer;
-  varying vec3 vCanopyRim;
-  ${NIGHT_LIGHTING_GLSL}
   ${CANOPY_LIGHT_GLSL}
   ${LEAF_UNDERSIDE_GLSL}
   ${WET_LEAF_GLSL}
@@ -203,7 +197,6 @@ const CANOPY_LIGHT_FRAGMENT = /* glsl */ `
     vec3 canopyN = normalize(leafNormal * uFace);
     outgoingLight += uCanopyShare
       * canopyBacklight(diffuseColor.rgb, leafQ / uLeafSize, canopyN, uCanopyShade);
-    outgoingLight += diffuseColor.rgb * vCanopyRim;
     outgoingLight *= mix(1.0, uCanopyShade, uCanopyShare);
   }
   if (uWetness > 0.0) {
@@ -640,9 +633,9 @@ export class FallingLeaves {
     const stem = this.tmpZ.set(0, 0, 1).applyQuaternion(quaternion);
     const reach = (bedDepth + p.y) * 0.36;
     this.shadows.add(
-      p.x + this.host.sunOffsetX * reach,
+      p.x + this.host.shadowOffsetX * reach,
       -bedDepth + 0.1,
-      p.z + this.host.sunOffsetZ * reach,
+      p.z + this.host.shadowOffsetZ * reach,
       Math.atan2(stem.x, stem.z),
       leaf.scale * (1.05 + 0.3 * p.y),
       FLOATING_SHADOW * Math.pow(Math.max(0, 1 - p.y / 4), 2),
@@ -664,10 +657,7 @@ export class FallingLeaves {
         .replace(
           '#include <begin_vertex>',
           /* glsl */ `#include <begin_vertex>
-          vLeafPlane = vec2(modelMatrix[0].x * position.x, modelMatrix[2].z * position.z);
-          vCanopyRim = uCanopyShare > 0.0
-            ? canopyNightRim(modelMatrix[3].xyz) * uCanopyShare
-            : vec3(0.0);`,
+          vLeafPlane = vec2(modelMatrix[0].x * position.x, modelMatrix[2].z * position.z);`,
         );
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <map_pars_fragment>', `#include <map_pars_fragment>\n${FRAGMENT_PARS}`)

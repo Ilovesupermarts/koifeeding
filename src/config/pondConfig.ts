@@ -526,9 +526,6 @@ export const POND_CONFIG = {
       /** Wet band above the water (world units) and how dark soaked stone gets. */
       wetLine: 0.095,
       wetDarken: 0.58,
-      /** Night: spill from the wall fixtures on the crowns, and a faint fill (koi stay brightest). */
-      nightWashGain: 0.2,
-      nightKeyFill: 0.02,
       /** Free water between a boulder's foot and grazing or hiding spots (world units). */
       spotClearance: 0.35,
       /** Distance of a plant bed from a boulder's foot (share of the bed's radius). */
@@ -667,7 +664,7 @@ export const POND_CONFIG = {
 
   /** Botanical surface elements (lily pads, ginkgo, momiji) and realistic water-damped leaf physics. */
   foliage: {
-    /** Light the pads lose at full night (they would outshine the koi beside the wall lamps). */
+    /** Light the pads lose at full night (under the overhead light they would outshine the koi). */
     lilyPadNightDim: 0.5,
     /**
      * Lily pads: [u, v, scale, rotation, lotus bud?]. Where they float when the app opens (two
@@ -849,9 +846,8 @@ export const POND_CONFIG = {
       shadowSunReachScale: 0.1,
       shadowClusterSize: 1.75,
       shadowBlurPx: 3.5,
-      /** Sunlight glowing through the leaves, and the night fixtures' faint underglow. */
+      /** Sunlight glowing through the leaves. */
       backlitTranslucency: 0.3,
-      nightRimGain: 0.55,
       /** Light lost by leaves deep under others (0..1): gives the foliage its depth. */
       canopyShadeMax: 0.52,
     },
@@ -1242,9 +1238,8 @@ export const POND_CONFIG = {
     /** Pond snails (kawanina) grazing over the mossy stones at a snail's pace (`PondSnails`). */
     snails: { count: 9, size: [0.075, 0.11], speed: 0.009 },
 
-    /** Night light on animals under water, as a share of the koi's (they stay the brightest). */
-    nightKeyGain: 0.3,
-    nightWashGain: 0.9,
+    /** Overhead light on animals under water (the koi's is `overheadLight.koiGain`). */
+    lampGain: 0.4,
     /** Bell crickets in the garden on dry autumn nights (0 = off). */
     cricketVolume: 0.0065,
   },
@@ -1377,65 +1372,51 @@ export const POND_CONFIG = {
   },
 
   /**
-   * Designed evening/night koi-show lighting (replaces the old three warm uplight pools).
-   * Like a professionally lit koi pond: a broad neutral-white "moonlight" key from garden
-   * fixtures high above renders the koi's true colours from wherever they swim, and recessed
-   * perimeter fixtures in the pond walls wash inward across the water, grazing the stones near
-   * the walls and catching koi flanks and fins as aqua-white rim light. The pond bed stays a
-   * deep, dark backdrop so the lit koi glow like jewels against it.
+   * Overhead light: one broad, soft source high above the whole pond, like a large diffuser. It
+   * lights every part of the pond alike (no spotlights, no beams, no pools) and gives everything in
+   * and on the water a soft, even shadow on the floor. A daylight sensor dims it up as the natural
+   * light fails: under heavy cloud, in mist and rain, at dusk and through the night.
    */
-  nightLighting: {
+  overheadLight: {
     /**
-     * Recessed wall fixtures: normalized XZ on the visible pond rim (`pondXZFromNorm()`),
-     * each aimed horizontally at the pond centre. Staggered so no two face each other head-on.
-     * The first sits beside the corner fountain and also uplights its stream.
+     * Natural daylight (0 night .. 1 clear day) below which the light is needed in full, and above
+     * which it stays off. Clouds and dusk both take daylight away (`evaluateAtmosphere()`).
      */
-    fixtureAnchors: [
-      [0.80, -0.90],  // Beside the top-right bamboo fountain footing
-      [-0.97, -0.46], // Left wall, upper
-      [-0.97, 0.44],  // Left wall, lower
-      [0.97, 0.06],   // Right wall, middle
-      [0.36, 0.97],   // Bottom wall
-      [-0.30, -0.97], // Top wall
-    ] as readonly (readonly [number, number])[],
-    /** Fixture depth below the surface (world units): mid-water so beams cross the koi's level. */
-    fixtureDepth: 0.95,
-    /** Lamp colour at dusk (≈ 3500 K warm white) gliding to deep night (≈ 4300 K neutral white). */
-    colorDusk: 0xffe6c8,
-    colorNight: 0xfff4e8,
-    /** Cool aqua-white tint the perimeter beams pick up as rim light (warm koi against cool edges). */
-    rimTint: [0.78, 0.94, 1.0] as readonly [number, number, number],
-    /** Beam shape: horizontal flood width (lobe = smoothstep(beamEdge, beamCore, cos angle to aim)). */
-    beamEdge: -0.35,
-    beamCore: 0.6,
-    /** Beam inverse-square falloff (1 / (1 + d² · falloff)) and per-channel water absorption per unit. */
-    beamFalloff: 0.6,
-    beamAbsorb: [0.16, 0.055, 0.045] as readonly [number, number, number],
-    /** Direction toward the overhead garden key light (normalized in the shader). */
-    keyDirection: [-0.32, 1.0, 0.42] as readonly [number, number, number],
-    /** Koi: key light gain, how much of the daylight base shading remains at full night, rim, sheen, fin glow. */
-    koiKeyGain: 0.82,
+    daylightFull: 0.15,
+    daylightOff: 0.85,
+    /** Output on a dark day, when the grey sky still helps (1 = output at night). */
+    dayOutput: 0.5,
+    /** Neutral white (≈ 4300 K): koi reds, golds and whites look as they do by day. */
+    color: 0xfff4e8,
+    /** Direction toward the light: almost straight up, so shadows fall just beside what casts them. */
+    direction: [-0.2, 1, -0.16] as readonly [number, number, number],
+    /** Darkness of the shadows it casts (1 = those of the midday sun). */
+    shadowStrength: 0.95,
+    /** Extra darkness of the shadows of lily pads and leaves at full output. */
+    leafShadowGain: 3,
+    /** What the water takes from it per unit of depth (r, g, b). */
+    waterAbsorb: [0.17, 0.04, 0.055] as readonly [number, number, number],
+    /** Strength above the water, on the scale of the sun (≈ 1.4 by day). */
+    surfaceIntensity: 1.15,
+    /** Strength on the pond floor, its stones, and its plants and sunken leaves. */
+    floorGain: 0.62,
+    rockGain: 0.6,
+    plantGain: 0.6,
+    /** Shade of the banks and of drifting sun patches that the overhead light fills in (0..1). */
+    evenness: 0.9,
+    /** Koi: light on the body, wet sheen, and glow through the fins. */
+    koiGain: 0.95,
+    koiSheenGain: 0.5,
+    koiFinGlow: 0.34,
+    /** Key light absorption with koi depth (surface koi brightest; deep koi still clearly coloured). */
+    koiDepthAbsorb: 0.28,
+    /** Koi at night: share of the daylight shading that is left, and extra colour against dim light. */
     koiNightBase: 0.32,
-    koiRimGain: 1.5,
-    koiSheenGain: 0.55,
-    koiFinGlow: 0.32,
-    /** Night colour vibrance boost (restores the saturation dim light loses: kohaku reds, yamabuki gold). */
     koiVibrance: 0.28,
     /** Fraction of the night water veil removed from lit koi (their colours stay clear down to mid-depth). */
     koiVeilClear: 0.5,
-    /** Key light absorption with koi depth (surface koi brightest; deep koi still clearly coloured). */
-    koiKeyDepthAbsorb: 0.32,
-    /** Pond bed: perimeter wash gain and the faint key fill that keeps stones readable but dark. */
-    bedWashGain: 2.4,
-    bedKeyFill: 0.05,
-    /** Stones & water plants: fixture wash on the faces turned to a fixture and the key fill. */
-    rockWashGain: 1.6,
-    rockKeyFill: 0.08,
-    plantWashGain: 1.3,
-    plantKeyFill: 0.1,
-    /** Water surface: luminous in-scatter haze along the lit walls and beam glints on ripple crests. */
-    waterScatterGain: 0.02,
-    waterGlintGain: 0.12,
+    /** Light caught by the crests of rings and wakes. */
+    waterCrestGain: 0.05,
   },
 
   /** Weather effects (3D falling raindrops, splash crowns, mist, wind, lightning). */

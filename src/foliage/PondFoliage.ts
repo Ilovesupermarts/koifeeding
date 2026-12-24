@@ -3,9 +3,10 @@ import { POND_CONFIG } from '../config/pondConfig';
 import type { FloatingPad, PadHost } from '../fauna/faunaWorld';
 import type { PondHabitat } from '../pond/PondHabitat';
 import type { UnderwaterCurrent } from '../pond/UnderwaterCurrent';
-import type { AtmosphereState, FountainDisturbance, MoodPreset, PondBounds, ShorelineCollider } from '../types/pond';
+import type { AtmosphereState, FountainDisturbance, PondBounds, ShorelineCollider } from '../types/pond';
 import { createPaintedTexture } from '../utils/paintedTexture';
 import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
+import type { OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import type { UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import {
   FallingLeaves,
@@ -221,8 +222,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
   private readonly disposableMaterials: THREE.Material[] = [];
   private readonly disposableGeometries: THREE.BufferGeometry[] = [];
 
-  public sunOffsetX = -0.35;
-  public sunOffsetZ = 0.35;
+  public shadowOffsetX = 0;
+  public shadowOffsetZ = 0;
   public windStrength = 0.16;
   public windDirX = 0.7;
   public windDirZ = 0.7;
@@ -252,17 +253,17 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
   /** `shading`, `current`: the pond floor's light and undercurrent (owned by `PondBed`). */
   constructor(
     bounds: PondBounds,
-    mood: MoodPreset,
+    atm: AtmosphereState,
     habitat: PondHabitat,
     fountain: Readonly<FountainDisturbance>,
     shading: UnderwaterShadingUniforms,
+    overheadLight: OverheadLightUniforms,
     private readonly current: UnderwaterCurrent,
     private readonly events: PondFoliageEvents,
   ) {
     this.bounds = bounds;
     this.fountain = fountain;
     this.shorelineColliders = habitat.getShorelineColliders();
-    this.updateSunOffset(mood);
 
     // Layers of every texture array over all foliage: ginkgo leaves, momiji leaves, lily pads.
     const leafCanvases = PondFoliage.paintLeafCanvases();
@@ -292,8 +293,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
     this.branches = new OverhangingBranches(
       bounds,
       leafCanvases,
-      mood,
-      shading.uUnderwaterLightPos.value,
+      atm,
+      overheadLight,
       shading.uNoiseTex.value,
       this.wetness.uniforms,
     );
@@ -309,7 +310,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
     this.sinkingLeaves.strew(bounds, sunken.restingAtStart, allLeaves.length);
     this.surfaceGroup.add(this.fallingLeaves.surfaceGroup, this.branches.surfaceGroup);
     this.shadowGroup.add(this.padShadows.mesh, this.shadows.mesh, this.sinkingLeaves.mesh, this.branches.shadowGroup);
-    this.applyMood(mood);
+    this.applyMood(atm);
   }
 
   /** Leaves lying on the pond floor. */
@@ -1064,9 +1065,9 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
       }
 
       this.shadows.add(
-        leaf.position.x + this.sunOffsetX * shadowReach,
+        leaf.position.x + this.shadowOffsetX * shadowReach,
         bedShadowY + 0.01,
-        leaf.position.y + this.sunOffsetZ * shadowReach,
+        leaf.position.y + this.shadowOffsetZ * shadowReach,
         leaf.rotation,
         leaf.scale * 1.05,
         FLOATING_SHADOW,
@@ -1075,7 +1076,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
 
     // 6. Leaves under water.
     this.sinkingLeaves.update(dt, bounds, koiPositions);
-    this.sinkingLeaves.addShadows(this.shadows, this.sunOffsetX, this.sunOffsetZ);
+    this.sinkingLeaves.addShadows(this.shadows, this.shadowOffsetX, this.shadowOffsetZ);
     this.shadows.end();
   }
 
@@ -1104,9 +1105,9 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
       // The floor is seen further out than the surface: the shadow fades before its pad is gone.
       const inView = THREE.MathUtils.smoothstep(this.padDrift.insetOf(pad), -pad.radius, 0.6);
       this.padShadows.add(
-        pad.x + this.sunOffsetX * sunReach,
+        pad.x + this.shadowOffsetX * sunReach,
         shadowY,
-        pad.z + this.sunOffsetZ * sunReach,
+        pad.z + this.shadowOffsetZ * sunReach,
         yaw,
         pad.scale * PAD_SHADOW_SCALE,
         PAD_SHADOW * inView,
@@ -1211,19 +1212,15 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
     if (vn < -0.004) this.redirectCourse(leaf, cfg.leafCourseBlend);
   }
 
-  public applyMood(mood: MoodPreset, lerpFactor = 1): void {
-    this.updateSunOffset(mood, lerpFactor);
-    this.branches.applyMood(mood, lerpFactor);
-    if ('nightFactor' in mood) {
-      this.wetness.applyAtmosphere(mood as AtmosphereState);
-      this.sinkingLeaves.applyAtmosphere(mood as AtmosphereState);
-      const night = (mood as AtmosphereState).nightFactor;
-      const light = 1 - POND_CONFIG.foliage.lilyPadNightDim * night;
-      for (const material of this.lilyPadMaterials) {
-        const c = material.color;
-        c.setScalar(THREE.MathUtils.lerp(c.r, light, lerpFactor));
-      }
-    }
+  public applyMood(atm: AtmosphereState): void {
+    [this.shadowOffsetX, this.shadowOffsetZ] = atm.shadowOffset;
+    this.shadows.applyAtmosphere(atm);
+    this.padShadows.applyAtmosphere(atm);
+    this.branches.applyMood(atm);
+    this.wetness.applyAtmosphere(atm);
+    this.sinkingLeaves.applyAtmosphere(atm);
+    const light = 1 - POND_CONFIG.foliage.lilyPadNightDim * atm.nightFactor;
+    for (const material of this.lilyPadMaterials) material.color.setScalar(light);
   }
 
   public dispose(): void {
@@ -1811,12 +1808,5 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
     ctx.fillRect(0, 0, size, size);
 
     return createPaintedTexture(canvas);
-  }
-
-  private updateSunOffset(mood: MoodPreset, lerpFactor = 1): void {
-    const [sx, sy, sz] = mood.sunDirection;
-    const invY = 1 / Math.max(Math.abs(sy), 0.25);
-    this.sunOffsetX = THREE.MathUtils.lerp(this.sunOffsetX, -sx * invY, lerpFactor);
-    this.sunOffsetZ = THREE.MathUtils.lerp(this.sunOffsetZ, -sz * invY, lerpFactor);
   }
 }

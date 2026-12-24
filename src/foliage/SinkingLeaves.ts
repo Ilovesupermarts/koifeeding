@@ -3,7 +3,7 @@ import { POND_CONFIG } from '../config/pondConfig';
 import type { PondHabitat } from '../pond/PondHabitat';
 import type { UnderwaterCurrent } from '../pond/UnderwaterCurrent';
 import type { AtmosphereState, PondBounds } from '../types/pond';
-import { glslFloat as f } from '../utils/nightLightingGlsl';
+import { glslFloat as f } from '../utils/overheadLightGlsl';
 import { pondFrustumCenterZAtY, pondHalfWidthAtZ, pondViewScaleAtY, pondXZFromNorm } from '../utils/pondFrustum';
 import { UNDERWATER_SHADING_GLSL, type UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import { wander } from '../utils/wander';
@@ -13,7 +13,7 @@ import { createLeafArrayTexture, LEAF_UNDERSIDE_GLSL } from './leafTexture';
 import { SunkenLeafMotion } from './sunkenLeafMotion';
 
 const CFG = POND_CONFIG.foliage.sunken;
-const NL = POND_CONFIG.nightLighting;
+const OL = POND_CONFIG.overheadLight;
 /** A leaf this far outside the view (world units) is gone. */
 const OUT_OF_VIEW = 0.35;
 
@@ -67,8 +67,7 @@ const FRAGMENT = /* glsl */ `
     vec3 p = vWorldPos;
     // Right under the surface it is lit like its dry half.
     albedo *= mix(uSurfaceLight, 1.0, smoothstep(0.0, 1.0, -p.y));
-    float nightOn = clamp(uUnderwaterLightIntensity, 0.0, 1.0);
-    vec3 col = floorDayLight(albedo, p, N, 1.0, 0.5, nightOn) * mix(1.0, 0.6, nightOn);
+    vec3 col = floorDayLight(albedo, p, N, 1.0, 0.5) * mix(1.0, 0.6, uNight);
     float cloud = cloudSunMaskAt(p.xz);
     col *= mix(1.0, cloud, 0.45);
     col *= mix(1.04, 0.7, bankShadeAt(p.xz));
@@ -81,16 +80,7 @@ const FRAGMENT = /* glsl */ `
     vec3 caustic = (vec3(ambientCaustic(p)) * 0.2 + live * 0.7) * uSunColor * uCausticStrength * cloud * 0.8;
     col = col * mix(1.0, liveDim, 0.5) + glow + caustic * albedo * 2.2;
 
-    if (uUnderwaterLightIntensity > 0.005) {
-      vec3 wash = vec3(0.0);
-      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
-        vec3 toLamp;
-        vec3 beam = nightFixtureBeam(p, uUnderwaterLightPos[i], toLamp);
-        wash += beam * beam.g * (abs(dot(N, toLamp)) * 0.7 + 0.3);
-      }
-      col += albedo * uUnderwaterLightColor * uUnderwaterLightIntensity
-           * (wash * ${f(NL.plantWashGain)} + ${f(NL.plantKeyFill)});
-    }
+    col += albedo * lampLightBelow(N, -p.y) * ${f(OL.plantGain)};
     col += vec3(0.45, 0.62, 0.82) * uLightningFlash * 0.05;
     gl_FragColor = vec4(col, leaf.a);
   }
@@ -285,7 +275,7 @@ export class SinkingLeaves {
   }
 
   /** Shadows of the leaves under water: right below them on the floor, thrown further the higher. */
-  public addShadows(shadows: LeafShadows, sunOffsetX: number, sunOffsetZ: number): void {
+  public addShadows(shadows: LeafShadows, offsetX: number, offsetZ: number): void {
     for (const leaf of this.slots) {
       // An awash leaf still has its floating shadow.
       if (leaf.state !== 'drifting' && leaf.state !== 'resting') continue;
@@ -297,9 +287,9 @@ export class SinkingLeaves {
       // Seen by the light edge-on, a tumbling leaf casts less.
       const face = 0.45 + 0.55 * Math.abs(normal.y);
       shadows.add(
-        p.x + sunOffsetX * reach,
+        p.x + offsetX * reach,
         floor + 0.02,
-        p.z + sunOffsetZ * reach,
+        p.z + offsetZ * reach,
         Math.atan2(stem.x, stem.z),
         leaf.scale * (0.92 + 0.05 * height),
         (0.9 - 0.2 * Math.min(height, 2.5)) * face * 0.8,

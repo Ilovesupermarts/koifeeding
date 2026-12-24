@@ -1,5 +1,5 @@
 import { POND_CONFIG } from '../config/pondConfig';
-import { glslFloat as f } from '../utils/nightLightingGlsl';
+import { OVERHEAD_LIGHT_GLSL, glslFloat as f } from '../utils/overheadLightGlsl';
 
 /**
  * Shaders of the fountain's water: the pour, the boiling patch it strikes, the sheets it throws
@@ -18,13 +18,12 @@ const WATER_OPTICS_GLSL = /* glsl */ `
   uniform vec3 uGardenColor;
   uniform vec3 uWaterShallowColor;
   uniform float uGlitterStrength;
-  uniform float uUnderwaterLightIntensity;
-  uniform vec3 uUnderwaterLightColor;
+  ${OVERHEAD_LIGHT_GLSL}
   uniform float uLightningFlash;
 
   // The koi stay the brightest thing in the pond at night.
   float nightDim() {
-    return 1.0 - ${f(CFG.nightDim)} * clamp(uUnderwaterLightIntensity, 0.0, 1.0);
+    return 1.0 - ${f(CFG.nightDim)} * uNight;
   }
 
   // The pond behind this pixel, displaced on screen by water that leans by 'lean' from the way it
@@ -59,12 +58,12 @@ const WATER_OPTICS_GLSL = /* glsl */ `
     return 0.0204 + 0.9796 * pow(1.0 - clamp(ndotv, 0.0, 1.0), 5.0);
   }
 
-  // Glint of the sun (or moon), and at night of the koi-show light from above.
+  // Glint of the sun (or moon), and of the overhead light.
   vec3 glint(vec3 n, vec3 v, float sharpness) {
     float sun = pow(max(dot(n, normalize(normalize(uSunDir) + v)), 0.0), sharpness);
-    float lamp = pow(max(dot(n, normalize(vec3(0.0, 1.0, 0.0) + v)), 0.0), sharpness);
+    float lamp = pow(max(dot(n, normalize(LAMP_DIR + v)), 0.0), sharpness);
     return uSunColor * sun * (0.9 + 1.3 * uGlitterStrength) * nightDim()
-      + uUnderwaterLightColor * lamp * uUnderwaterLightIntensity * 0.35;
+      + LAMP_COLOR * (lamp * uLampLevel * 0.35);
   }
 
   // Water full of air: lit like snow, with cool shade on the side turned away from the sun.
@@ -73,7 +72,7 @@ const WATER_OPTICS_GLSL = /* glsl */ `
     vec3 lit = uSunColor * sun * 0.62 + uSkyReflectColor * (0.34 + 0.2 * n.y);
     vec3 deep = mix(uWaterShallowColor * 0.9, uSkyReflectColor * 0.55, 0.5);
     vec3 seen = mix(deep, lit, shade) * nightDim();
-    return seen + uUnderwaterLightColor * uUnderwaterLightIntensity * 0.07 * shade
+    return seen + lampLight(n) * 0.16 * shade
       + vec3(0.76, 0.86, 1.08) * uLightningFlash * 0.45;
   }
 

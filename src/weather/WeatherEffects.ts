@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { AtmosphereState, PondBounds } from '../types/pond';
-import { NIGHT_LIGHTING_GLSL } from '../utils/nightLightingGlsl';
+import { OVERHEAD_LIGHT_GLSL, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import { pondHalfWidthAtZ, pondZFromNorm } from '../utils/pondFrustum';
 
 export interface WeatherEffectCallbacks {
@@ -72,7 +72,7 @@ const RAINDROP_FRAGMENT = /* glsl */ `
   uniform vec3 uSkyColor;
   uniform vec3 uSunColor;
   uniform float uLightningFlash;
-  ${NIGHT_LIGHTING_GLSL}
+  ${OVERHEAD_LIGHT_GLSL}
   uniform float uStreakOpacity;
 
   varying vec2 vUv;
@@ -91,16 +91,8 @@ const RAINDROP_FRAGMENT = /* glsl */ `
     vec3 dropColor = mix(uSkyColor * 0.92, vec3(0.92, 0.97, 1.0), 0.45 + bead * 0.35);
     dropColor += uSunColor * (0.18 + bead * 0.28);
 
-    // Evening & night: falling drops catch the designed pond lighting as they near the lit water.
-    if (uUnderwaterLightIntensity > 0.005) {
-      float nearWater = smoothstep(2.6, 0.0, vWorldPos.y);
-      float lampGlow = 0.0;
-      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
-        vec2 d = vWorldPos.xz - uUnderwaterLightPos[i].xz;
-        lampGlow += 1.0 / (0.85 + dot(d, d) * 0.42);
-      }
-      dropColor += uUnderwaterLightColor * uUnderwaterLightIntensity * nearWater * (0.28 + lampGlow * 0.45 * 3.0 / float(NIGHT_LIGHT_COUNT));
-    }
+    // At night falling drops catch the overhead light; by day they already mirror a brighter sky.
+    dropColor += LAMP_COLOR * (uLampLevel * uNight * 0.4);
 
     dropColor += vec3(0.75, 0.86, 1.08) * uLightningFlash * 0.85;
 
@@ -137,7 +129,7 @@ const CROWN_FRAGMENT = /* glsl */ `
   uniform vec3 uSkyColor;
   uniform vec3 uSunColor;
   uniform float uLightningFlash;
-  ${NIGHT_LIGHTING_GLSL}
+  ${OVERHEAD_LIGHT_GLSL}
 
   varying vec2 vUv;
   varying float vProgress;
@@ -162,14 +154,7 @@ const CROWN_FRAGMENT = /* glsl */ `
     if (alpha < 0.012) discard;
 
     vec3 col = mix(uSkyColor * 0.96, vec3(0.94, 0.98, 1.0), 0.50) + uSunColor * 0.16;
-    if (uUnderwaterLightIntensity > 0.005) {
-      float lamp = 0.0;
-      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
-        vec2 d = vWorldPos.xz - uUnderwaterLightPos[i].xz;
-        lamp += 1.0 / (0.9 + dot(d, d) * 0.45);
-      }
-      col += uUnderwaterLightColor * uUnderwaterLightIntensity * (0.24 + lamp * 0.40 * 3.0 / float(NIGHT_LIGHT_COUNT));
-    }
+    col += LAMP_COLOR * (uLampLevel * uNight * 0.4);
     col += vec3(0.75, 0.86, 1.08) * uLightningFlash * 0.75;
 
     gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.76));
@@ -199,7 +184,7 @@ const MIST_FRAGMENT = /* glsl */ `
   uniform vec3 uSkyColor;
   uniform vec3 uSunColor;
   uniform float uLightningFlash;
-  ${NIGHT_LIGHTING_GLSL}
+  ${OVERHEAD_LIGHT_GLSL}
 
   varying vec2 vUv;
   varying vec3 vWorldPos;
@@ -242,15 +227,8 @@ const MIST_FRAGMENT = /* glsl */ `
     mistColor = mix(mistColor, mix(uSkyColor, vec3(0.72, 0.76, 0.80), 0.5), hazeAlpha / max(alpha, 0.001) * 0.6);
     mistColor += uSunColor * 0.08;
 
-    // The perimeter night lighting softly illuminates low-lying evening/night mist from below.
-    if (uUnderwaterLightIntensity > 0.005) {
-      float lamp = 0.0;
-      for (int i = 0; i < NIGHT_LIGHT_COUNT; i++) {
-        vec2 d = vWorldPos.xz - uUnderwaterLightPos[i].xz;
-        lamp += 1.0 / (1.0 + dot(d, d) * 0.36);
-      }
-      mistColor += uUnderwaterLightColor * uUnderwaterLightIntensity * (0.18 + lamp * 0.34 * 3.0 / float(NIGHT_LIGHT_COUNT));
-    }
+    // The overhead light glows softly in night mist, thin enough to leave the pond clear.
+    mistColor += LAMP_COLOR * (uLampLevel * uNight * 0.12);
 
     mistColor += vec3(0.68, 0.82, 1.05) * uLightningFlash * 0.55;
 
@@ -262,7 +240,7 @@ const MIST_FRAGMENT = /* glsl */ `
  * Surface-layer atmospheric weather effects (Pass 2 `surfaceScene`):
  * - 3D falling raindrop streaks oriented along gravity + wind, hitting y = 0 to trigger exact ripples
  * - Fleeting impact splash crowns on the water meniscus
- * - Drifting low-lying garden mist / fog wisps (lit from underneath at evening & night!)
+ * - Drifting low-lying garden mist / fog wisps (lit softly from above at night)
  * - Thunderstorm sheet-lightning flash envelope & delayed distant thunder trigger
  *
  * Snow is intentionally excluded. All GPU meshes are pooled (`InstancedMesh`, `frustumCulled = false`)
@@ -312,7 +290,7 @@ export class WeatherEffects {
     waterSpanX: number,
     waterSpanZ: number,
     atmosphere: AtmosphereState,
-    underwaterLightPositions: readonly THREE.Vector3[],
+    overheadLight: OverheadLightUniforms,
     noiseTexture: THREE.Texture,
   ) {
     const cfg = POND_CONFIG.weather;
@@ -326,9 +304,7 @@ export class WeatherEffects {
         uSkyColor: { value: new THREE.Color(atmosphere.skyReflectColor) },
         uSunColor: { value: new THREE.Color(atmosphere.sunColor) },
         uLightningFlash: { value: 0.0 },
-        uUnderwaterLightIntensity: { value: atmosphere.underwaterLightIntensity },
-        uUnderwaterLightColor: { value: new THREE.Color(atmosphere.underwaterLightColor) },
-        uUnderwaterLightPos: { value: underwaterLightPositions },
+        ...overheadLight,
         uStreakOpacity: { value: cfg.rainStreakOpacityMin },
       },
       transparent: true,
@@ -377,9 +353,7 @@ export class WeatherEffects {
         uSkyColor: { value: new THREE.Color(atmosphere.skyReflectColor) },
         uSunColor: { value: new THREE.Color(atmosphere.sunColor) },
         uLightningFlash: { value: 0.0 },
-        uUnderwaterLightIntensity: { value: atmosphere.underwaterLightIntensity },
-        uUnderwaterLightColor: { value: new THREE.Color(atmosphere.underwaterLightColor) },
-        uUnderwaterLightPos: { value: underwaterLightPositions },
+        ...overheadLight,
       },
       transparent: true,
       depthWrite: false,
@@ -421,9 +395,7 @@ export class WeatherEffects {
         uSkyColor: { value: new THREE.Color(atmosphere.skyReflectColor) },
         uSunColor: { value: new THREE.Color(atmosphere.sunColor) },
         uLightningFlash: { value: 0.0 },
-        uUnderwaterLightIntensity: { value: atmosphere.underwaterLightIntensity },
-        uUnderwaterLightColor: { value: new THREE.Color(atmosphere.underwaterLightColor) },
-        uUnderwaterLightPos: { value: underwaterLightPositions },
+        ...overheadLight,
       },
       transparent: true,
       depthWrite: false,
@@ -477,16 +449,6 @@ export class WeatherEffects {
     (this.rainMaterial.uniforms.uSunColor.value as THREE.Color).lerp(sunCol, lerpFactor);
     (this.crownMaterial.uniforms.uSunColor.value as THREE.Color).lerp(sunCol, lerpFactor);
     (this.mistMaterial.uniforms.uSunColor.value as THREE.Color).lerp(sunCol, lerpFactor);
-
-    const underCol = this.tmpColor.setHex(atmosphere.underwaterLightColor);
-    for (const mat of [this.rainMaterial, this.crownMaterial, this.mistMaterial]) {
-      mat.uniforms.uUnderwaterLightIntensity.value = THREE.MathUtils.lerp(
-        mat.uniforms.uUnderwaterLightIntensity.value as number,
-        atmosphere.underwaterLightIntensity,
-        lerpFactor,
-      );
-      (mat.uniforms.uUnderwaterLightColor.value as THREE.Color).lerp(underCol, lerpFactor);
-    }
 
     const wcfg = POND_CONFIG.weather;
     this.rainMaterial.uniforms.uStreakOpacity.value = THREE.MathUtils.lerp(
