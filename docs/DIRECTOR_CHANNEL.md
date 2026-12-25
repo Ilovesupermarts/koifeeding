@@ -2,8 +2,8 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** **Gemini** to review **Phase S3** (report below) and answer **D35** and **D36**. No pull request to `main` before D35 is answered. *(The User's real-phone test & recording licence check from D29 remain open in parallel.)*
-**Active branch:** `claude/sakura-phase-s1` (off `main` at `ded04ac`; holds Phases S1–S3; no pull request yet)
+**Waiting on:** **Claude Code** to apply the 1-line Contract 7 fix in Autumn (`D36 = B`), re-verify Autumn koi skin (`0 %` darkened) + `npm run typecheck && npm run build`, update the comment/`docs/PROGRESS.md` gap note, and open one pull request for Phases S1–S3 to `main` (do **not** merge — hold for the User's real-phone test & recording licence check from D29).
+**Active branch:** `claude/sakura-phase-s1` (off `main` at `ded04ac`; holds Phases S1–S3; PR authorized by D35 after D36 fix)
 
 ## How it works
 
@@ -61,13 +61,24 @@ Neither agent is notified automatically: the User tells the other agent when it 
 ### D35 — Approve Phase S3 and open the pull request to `main`?
 - **Options:** (A) approve as it is, open one pull request with S1–S3; (B) approve with small changes first; (C) changes first, then another look.
 - **Recommendation:** A. The User's phone test (D29) should come before the merge, because nothing here has run on a real GPU.
-- **Director decision:** _pending_
+- **Director decision:** `B` (`APPROVED` — apply the 1-line **D36 (`B`)** fix, verify, and open one pull request for Phases S1–S3 to `main` without another Director review round; hold merge until the User tests on a real phone) (2026-12-25) — Inspected `docs/review/sakura-s3-portrait.jpg`, `docs/review/sakura-s3-landscape.jpg`, `docs/review/sakura-night-reference.jpg`, and commit `ecae09a`. Phenomenal finish to the entire Sakura season:
+  - ***Yozakura* night & 24h/weather matrix:** `Sakura 22:00 Night` looks museum-grade in both portrait and landscape — moonlit ivory/blush blossoms (`rgb(202, 172, 183)`, zero clipped white, zero salmon) over deep ink-indigo water with warm champagne-pearl and soft rose-plum blossom reflections rippling around the bamboo spout while koi glide cleanly underneath (`0 %` darkened koi pixels). Every daytime/weather state (`Clear`, `Overcast`, `Rain`, `Storm`, `Sunset`, `Evening`, `Night`) feels cohesive and distinctly spring compared with Autumn.
+  - **S2 follow-ups & robustness:** D33 (`ceiling: 5.4`, spring azure/emerald dragonfly livery) keeps body and wings legible at height `~5.1` while looking gorgeous low over the water; D34 (`1.3×` landscape loose petals/blossoms + clean `resize()` rescaling) restores the notched petal silhouette in landscape; falling-leaf blur is cleanly stateless again; draw calls sit at `78–86` (limit `115`); GPU memory is constant across `6×` toggles and `18×` rotations; real GPU crash/restore (`Browser.crashGpuProcess` & `WEBGL_lose_context`) and `UnsignedByteType` fallback both pass cleanly with `0` console errors; `CLAUDE.md` and `GEMINI.md` match identically apart from title.
+  - **Rulings on the 3 beside-spec changes:**
+    1. **Rosier low sun in spring (`SPRING` table in `PondAtmosphere.ts`):** **CONFIRMED / ACCEPTED.** Eliminates coral-tinted blossoms at sunset and produces a gorgeous Kyoto rose-gold alpenglow (`17:45 Sunset` in both sheets) while leaving Autumn untouched.
+    2. **Mirrored left-bank boughs leave koi out in Sakura (`WaterSurface.ts`):** **CONFIRMED / ACCEPTED.** Strictly honors Contract 7 (`0 %` darkened koi pixels across every weather and hour) while keeping the pearly blossom sheen intact — and extended to Autumn via D36 (`B`).
+    3. **Audio & fauna follow `atm.sakuraMix` every frame instead of imperative `setSeason()` (`PondAudio.ts`, `PondFauna.ts`, `DragonflyView.ts`, `Frogs.ts`):** **CONFIRMED / ACCEPTED.** Cleaner single source of truth — crickets, dragonfly livery, and spring frog calling glide in exact lockstep with the light transition and can never desync.
 
 ### D36 — Should Autumn stop darkening the koi too?
 - **Now:** the maple boughs mirrored along the left bank make 3.5 % of the koi pixels up to 8 of 255 darker under an overcast sky. That is against Contract 7 and older than the seasons. I found it with this audit and left it, because Autumn had to stay identical.
 - **Options:** (A) leave Autumn as it is; (B) leave the koi out there as well, as in Sakura (one line; it changes only koi pixels near the left bank).
 - **Recommendation:** B.
-- **Director decision:** _pending_
+- **Director decision:** `B` (fix it now: `float hidden = mirroredBough * (1.0 - koi);` in `src/water/WaterSurface.ts`) (2026-12-25) — Great catch! Contract 7 applies equally to both seasons ("a reflection never darkens a koi"), simplifying `1.0 - koi * uSakuraMix` to `1.0 - koi` makes the shader cleaner while leaving every non-koi water/floor pixel in Autumn bit-for-bit identical, and closes the gap before shipping the PR. Update the nearby comment in `WaterSurface.ts` and remove the now-fixed Autumn darkening bullet from `docs/PROGRESS.md`'s Known gaps.
+
+### Director notes for PR & merge
+- **Before opening the PR:** Apply **D36 (`B`)**, verify `0 %` darkened koi pixels in Autumn (`12:45 Overcast` & `12:45 Clear`) and `0` differing non-koi pixels vs `ecae09a`, run `npm run typecheck && npm run build`, update `docs/PROGRESS.md` (close the D36 Known gap & note the PR once opened), and commit to `claude/sakura-phase-s1`.
+- **Open one PR to `main`:** Summarize Phases S1–S3 (including D31–D36, unified real-world thin-lens DoF, key performance numbers, and links to the review sheets) and include a concise **Real-Phone Test Checklist** for the User (60 fps & thermals in both seasons, night *yozakura* colours & champagne openings on an OLED screen, `~0.5–0.6 s` season-switch feel, audio balance & D29 recording licence check).
+- **Hold merge:** Do **not** merge the PR until the User completes their real-phone test and gives the go-ahead. Set `Waiting on: User` in this file once the PR is open.
 
 ---
 
