@@ -841,6 +841,27 @@ export const POND_CONFIG = {
       portraitSwayRoom: 0.12,
       landscapeSwayRoom: 0.18,
 
+      /**
+       * How the wood grows. A limb is its bough and the leader that carries it on, one tapering strand.
+       * Side twigs fork off toward its tip (radians) and get thinner with it. Lengths are world units low
+       * over the water; `twigRoom` is what twigs keep between them, as seen on the water. A bough stops
+       * `leaderRoom` of its leader's length before the edge of its reach: there the leader bends along
+       * the bank.
+       */
+      leaderLength: [0.42, 0.58] as readonly [number, number],
+      foregroundLeaderShare: 0.6,
+      leaderRoom: 0.6,
+      leaderShareMax: 0.4,
+      twigLength: [0.26, 0.46] as readonly [number, number],
+      forkAngle: [0.6, 1.05] as readonly [number, number],
+      /** How crooked twigs grow (radians). */
+      twigCrook: 0.32,
+      twigRoom: 0.24,
+      /** Radius of a twig at its foot (share of its limb there, and at most) and at every tip. */
+      twigThickness: 0.42,
+      twigRadiusMax: 0.011,
+      twigTipRadius: 0.0028,
+
       /** Leaves on all boughs together, and their size (× `LEAF_PLANE_SIZE`). */
       leafCountTarget: 214,
       momijiScaleMin: 0.78,
