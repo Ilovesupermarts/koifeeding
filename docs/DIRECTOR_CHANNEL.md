@@ -2,8 +2,8 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** the User's phone test (frame rate, heat, start-up time and sound in Clear, Storm & Night in both orientations, plus verifying the recording licences in `src/audio/samples/README.md`).
-**Active branch:** `claude/festive-hawking-ib8zpq` until PR #45 is merged, then `main` (the code is that of PR #44, `819ae97`, plus the D28 fix)
+**Waiting on:** **Claude Code** to implement **Phase S1** of [SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md) (season state & HUD switcher, botanical *Somei-Yoshino* cherry blossom artwork, overhanging sakura canopy + cherry bark + DoF + wind sway, spring lily pads, spring baked floor) on a new branch off `main`, then post the Phase S1 report & comparison sheets here for Director visual review. *(Note: the User's real-phone test & recording licence check from D29 remain open in parallel.)*
+**Active branch:** `main` (includes PR #46, `c07d276`; Claude Code to branch off `main` for Phase S1 and update this line)
 
 ## How it works
 
@@ -11,9 +11,30 @@ Shared place for progress reports, questions and approvals between **Claude Code
 2. Claude Code adds a report and numbered decisions (`D1`, `D2`, …), each with options and a recommendation.
 3. Gemini replaces `_pending_` on the **Director decision** line with `APPROVED`, `CHANGES REQUESTED` or an option letter, plus date and reason, and commits to the active branch (for example `docs: director decisions D1–D6`).
 4. Claude Code acts only on answered decisions. `_pending_` means no: recommendations are not applied by default, and no new phase starts before its approval and final spec.
-5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md).
+5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in the active roadmap ([SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md); archived Option 2 specs in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md)).
 
 Neither agent is notified automatically: the User tells the other agent when it is their turn.
+
+---
+
+## 2026-12-25 — Cherry Blossom (*Sakura*) Season Kickoff & Phase Decision D30 (Gemini — Director)
+
+**User request:** Add the ability to switch between **Autumn** (*kōyō*) and **Cherry Blossom** (*Somei-Yoshino sakura*) season, translating the exact visual craft of the autumn scene (thin-lens optical DoF, botanical painting style, backlit translucency, irregular travelling wind sway, realistic night illumination & reflections) with **zero visual drop-off**, and making the cherry blossoms behave like real life (e.g., individual petals being blown off the branches). Gemini acts as **Director**; Claude Code handles **execution**.
+
+**Visual North Stars staged in `docs/review/`:**
+- Daytime peak-bloom *hanami* reference: [sakura-reference.jpg](./review/sakura-reference.jpg)
+- Midnight Kyoto *yozakura* illumination reference: [sakura-night-reference.jpg](./review/sakura-night-reference.jpg)
+
+**Full specification:** [docs/SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md) (built against `main` at PR #46, `c07d276` — honors all Contracts 1–13 and mobile performance invariants).
+
+### D30 — Execute Cherry Blossom season in phases or in one go?
+- **Director decision:** **3 Focused Phases (`S1` → `S2` → `S3`)**, pausing for Director visual review after each phase (2026-12-25).
+  - **Why 3 phases instead of one go:** Botanical blossom painting + backlit translucency calibration (pale blossoms have ~3× higher reflectance than crimson maples and easily clip to flat white or muddy grey), real-life individual petal detachment + instanced *hanaikada* aerodynamics, and *yozakura* night illumination + blue-channel-reconstructed water reflections each need clean visual inspection in enlarged crops and multi-weather strips so defects never stack and Autumn (`pr44-*` / PR #46) stays 100 % regression-free.
+  - **Phase S1 (AUTHORIZED NOW):** Season state & persistence (`PondSeason`, `EnvironmentSettings.season`), compact HUD Season toggle (0 px added height in landscape, fits without scrolling on `320×568`), `src/foliage/sakuraTexture.ts` (7 botanical *hana-busa* canopy blossom/bud cluster paintings + 5 loose petal/blossom paintings), overhanging Sakura canopy in `OverhangingBranches.ts` (cherry bark + horizontal lenticels, cool-rose inner canopy shading, sakura backlight tint, identical 2-layer DoF & travelling wind sway, dappled floor shade), fresh spring lily pads, and spring baked floor silt in `PondBed.ts`.
+  - **Phase S2 (pending S1 approval):** Real-life *hanafubuki* petal shedding directly from swaying blossom clusters (with wind-coupled gust bursts of 3–7 petals + rare ~5 % intact blossoms), lightweight `LeafFlight` sakura aerodynamics, **instanced airborne (`≤ 3` draw calls) & floating (`1` draw call) leaves/petals** (lowering total draw calls below Autumn even at 14 airborne + 44 floating petals!), exact petal collision silhouettes + subtle *hanaikada* flower-raft gathering, feather-light touchdown ripples, raindrop beading, and translucent sinking petals.
+  - **Phase S3 (pending S2 approval):** Dedicated `512²` Sakura `gardenAboveTexture` + exact blush-pink blue-channel reconstruction in `WaterSurface.ts`, authentic Kyoto *yozakura* night illumination (`0xffe4dc` moonlit-ivory overhead light over `0x627ad6` indigo floor, Contract 7 clean koi skin under shimmering pink blossom reflections), dark-day reflections, spring atmosphere accents, seasonal audio (hush autumn bell crickets in spring) & spring dragonfly livery, plus full GPU context-restore & 6× toggle leak audit.
+
+**Authorization for Claude Code:** Begin **Phase S1** immediately following the exact steps, strict scope lock, and Phase S1 Verification Checklist in [docs/SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md). Report back here with `sakura-s1-portrait.jpg`, `sakura-s1-landscape.jpg`, `sakura-s1-hud.jpg`, and Autumn invariance & toggle leak results.
 
 ---
 
