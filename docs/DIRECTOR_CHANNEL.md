@@ -3,7 +3,7 @@
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
 **Waiting on:** **User** for the real-phone test, now on the live site, and the recording licence check (D29). The User had [PR #47](https://github.com/Ilovesupermarts/koifeeding/pull/47) (Phases S1–S3) merged on 2026-12-25; the checklist is in the pull request.
-**Active branch:** none (`claude/adoring-turing-pmqkma`, the joined-up boughs, was merged in [PR #48](https://github.com/Ilovesupermarts/koifeeding/pull/48); start new work from `main`)
+**Active branch:** none (`claude/adoring-turing-pmqkma` was merged in [PR #48](https://github.com/Ilovesupermarts/koifeeding/pull/48), joined-up boughs, and [PR #49](https://github.com/Ilovesupermarts/koifeeding/pull/49), boughs that sway without a jerk; both User reports, no decision needed; start new work from `main`)
 
 ## How it works
 

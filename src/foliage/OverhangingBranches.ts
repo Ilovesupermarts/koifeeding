@@ -366,7 +366,10 @@ const SPUR_LENGTH = 0.62;
 const BACKING_HANG = 0.07;
 /** Least a resting leaf faces the viewer (cosine of the angle). */
 const MIN_FACING = 0.62;
-const MAX_GUSTS = 3;
+/** Room for all gusts that can be under way at once: a wide garden takes a slow one 20 s to cross. */
+const MAX_GUSTS = 8;
+/** How far outside the view the wind is still asked for (lily pads floating back in). */
+const GUST_MARGIN = 1.5;
 
 interface Bough {
   readonly spec: BoughSpec;
@@ -664,6 +667,9 @@ export class OverhangingBranches {
     arrived: true,
   }));
   private nextGustIn = 1.5;
+  /** `windDelay()` where the wind enters and leaves the garden. */
+  private windEnters = 0;
+  private windLeaves = 0;
   /** Strength of a gust that has just reached the boughs (`takeGust()`), and the middle of them. */
   private gustArrived = 0;
   private heartX = 0;
@@ -1606,6 +1612,7 @@ export class OverhangingBranches {
   // --------------------------------------------------------------------------------------------
 
   private updateGusts(dt: number): void {
+    this.measureCrossing();
     for (const gust of this.gusts) {
       if (gust.arrived || this.gustAge(gust, this.windDelay(this.heartX, this.heartZ)) < SHEDDING.gustFront) continue;
       gust.arrived = true;
@@ -1613,16 +1620,34 @@ export class OverhangingBranches {
     }
     this.nextGustIn -= dt;
     if (this.nextGustIn > 0) return;
+    // Only a gust that has left the garden may start anew: one still blowing would break off.
+    let free: Gust | null = null;
+    for (const gust of this.gusts) {
+      if (this.gustAge(gust, this.windLeaves) >= 1) {
+        free = gust;
+        break;
+      }
+    }
+    if (!free) return;
     const windy = THREE.MathUtils.clamp((this.windStrength - 0.1) / 0.8, 0, 1);
     this.nextGustIn =
       THREE.MathUtils.lerp(CFG.gustIntervalMin, CFG.gustIntervalMax, Math.random()) *
       (1 - 0.5 * windy);
-    let oldest = this.gusts[0];
-    for (const gust of this.gusts) if (gust.start < oldest.start) oldest = gust;
-    oldest.start = this.time;
-    oldest.arrived = false;
-    oldest.duration = THREE.MathUtils.lerp(CFG.gustDurationMin, CFG.gustDurationMax, Math.random());
-    oldest.strength = this.windStrength * CFG.gustStrengthWindGain * (0.55 + 0.45 * Math.random());
+    free.start = this.time;
+    free.arrived = false;
+    free.duration = THREE.MathUtils.lerp(CFG.gustDurationMin, CFG.gustDurationMax, Math.random());
+    free.strength = this.windStrength * CFG.gustStrengthWindGain * (0.55 + 0.45 * Math.random());
+  }
+
+  /** When the wind enters the garden at its most upwind corner and leaves it at the opposite one. */
+  private measureCrossing(): void {
+    const { topZ, bottomZ, topHalfWidth, bottomHalfWidth } = this.bounds;
+    const side = Math.max(topHalfWidth, bottomHalfWidth) + GUST_MARGIN;
+    const far = topZ - GUST_MARGIN;
+    const near = bottomZ + GUST_MARGIN;
+    const { windDirX: x, windDirZ: z } = this;
+    this.windEnters = this.windDelay(x > 0 ? -side : side, z > 0 ? far : near);
+    this.windLeaves = this.windDelay(x > 0 ? side : -side, z > 0 ? near : far);
   }
 
   /** How long ago the air now at a point crossed the middle of the garden (seconds). */
@@ -1632,11 +1657,12 @@ export class OverhangingBranches {
   }
 
   /**
-   * How far through a gust is (0 its front .. 1 gone) where the air arrives after `delay`. The front
-   * needs a moment: it is measured from the upwind corner of the canopy.
+   * How far through a gust is (0 its front .. 1 gone) where the air arrives after `delay`. A gust
+   * starts where the wind enters the garden, so it is still ahead of every place in it: started
+   * anywhere else, it would be half over at once in the places upwind, and the boughs there jerk.
    */
   private gustAge(gust: Gust, delay: number): number {
-    return (this.time - delay - gust.start - 1) / gust.duration;
+    return (this.time - gust.start - (delay - this.windEnters)) / gust.duration;
   }
 
   /**
