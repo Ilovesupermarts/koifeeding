@@ -40,8 +40,8 @@ Executing in **3 focused, visually gated phases** (instead of one monolithic PR)
 
 | Phase | Scope | Visual Review Gate | Status |
 | :--- | :--- | :--- | :--- |
-| **Phase S1** | **Season State & HUD Switcher, Botanical *Somei-Yoshino* Blossom Paintings, Overhanging Cherry Canopy (DoF, Cherry Bark, Sway, Backlight, Dappled Shade), Spring Lily Pads & Spring Baked Floor** | Enlarged left-bank crops & full Portrait/Landscape Clear Noon against `sakura-reference.jpg` + Autumn pixel-invariance check + HUD fit check (`320×568` & `667×375`) | **Authorized — Ready for Claude Code** |
-| **Phase S2** | **Real-Life Cherry Petal Shedding (*Hanafubuki*), Instanced Airborne & Floating Petals/Leaves, Lightweight Petal Aerodynamics, *Hanaikada* Floating Rafts, Petal Rain Wetness & Translucent Sinking Petals** | Multi-frame gust flurry sequence, bokeh-to-water hand-over, *hanaikada* floating rafts, Rain & sunken petals in Portrait & Landscape + draw-call (`≤ 115`) & zero-leak toggle check | **Pending S1 Approval** |
+| **Phase S1** | **Season State & HUD Switcher, Botanical *Somei-Yoshino* Blossom Paintings, Overhanging Cherry Canopy (DoF, Cherry Bark, Sway, Backlight, Dappled Shade), Spring Lily Pads & Spring Baked Floor** | Enlarged left-bank crops & full Portrait/Landscape Clear Noon against `sakura-reference.jpg` + Autumn pixel-invariance check + HUD fit check (`320×568` & `667×375`) | **Approved (D31; fold `clusterCountTarget: 190` into S2)** |
+| **Phase S2** | **Real-Life Cherry Petal Shedding (*Hanafubuki*), Instanced Airborne & Floating Petals/Leaves, Lightweight Petal Aerodynamics, *Hanaikada* Floating Rafts, Petal Rain Wetness, Translucent Sinking Petals & Unified Real-World Thin-Lens DoF** | Multi-frame gust flurry sequence, unified thin-lens DoF & monotonic hand-over audit, *hanaikada* floating rafts, Rain & sunken petals in Portrait & Landscape + draw-call (`≤ 115`) & zero-leak toggle check | **Authorized — Ready for Claude Code (D31)** |
 | **Phase S3** | ***Yozakura* (夜桜) Night Illumination, Mirrored Sakura Water Reflections (Day, Dark Days & Night), Spring Atmosphere Polish, Seasonal Audio/Fauna (*Suzumushi* & Spring Dragonflies) & Full Live-Switch / GPU-Restore Verification** | Full weather/time matrix (`Clear`, `Overcast`, `Rain`, `Storm`, `Sunset`, `Evening`, `Night`) in Portrait & Landscape against `sakura-night-reference.jpg` + `pr44-*` + GPU crash/restore & 6× toggle memory audit | **Pending S2 Approval** |
 
 ---
@@ -288,36 +288,68 @@ Preserve **100 % of Contract 10** (left margin only, 2 flat depth layers `y 3.85
 
 ---
 
-## Phase S2 Specification — Real-Life Cherry Petal Shedding (*Hanafubuki*), Instanced Petals, *Hanaikada* Rafts & Sinking Petals
+## Phase S2 Specification — Real-Life Cherry Petal Shedding (*Hanafubuki*), Instanced Petals, *Hanaikada* Rafts, Sinking Petals & Unified Real-World Thin-Lens DoF
 
-> **Gate:** Do **NOT** begin Phase S2 until Phase S1 is `APPROVED` by the Director in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md).
+> **Gate:** **UNLOCKED (D31, 2026-12-25)** — Phase S1 is `APPROVED` in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md). Fold `foliage.sakuraBranches.clusterCountTarget: 220 → 190` and the **Unified Real-World Thin-Lens DoF** specification below into Phase S2 (keep baked floor petals at `0.42`, current blossom palettes, and all three approved S1 spec additions). Pause for Director review before Phase S3.
 
 ### Objective
-Deliver authentic, breathtaking real-life cherry blossom behavior — **individual notched petals blown straight off the overhanging cherry blossoms by travelling gusts**, fluttering buoyantly through thin-lens bokeh on true plate aerodynamics, landing with feather-light micro-ripples, gathering into living **flower rafts (*hanaikada*)** that swirl apart around koi and splashes, catching raindrops, and soaking gently to the pond floor — while **reducing draw calls** via instanced rendering so even a full 14-petal *hanafubuki* flurry + 44 floating petals stays well within mobile GPU budgets.
+Deliver authentic, breathtaking real-life cherry blossom behavior — **individual notched petals blown straight off the overhanging cherry blossoms by travelling gusts**, fluttering buoyantly through thin-lens bokeh on true plate aerodynamics, landing with feather-light micro-ripples, gathering into living **flower rafts (*hanaikada*)** that swirl apart around koi and splashes, catching raindrops, and soaking gently to the pond floor — while **unifying all DoF systems onto one physically truthful thin-lens camera** (canopy leaves/clusters, cherry/maple wood, airborne leaves/petals, and dragonflies) and **reducing draw calls** via instanced rendering so even a full 14-petal *hanafubuki* flurry + 44 floating petals stays well within mobile GPU budgets.
 
 ### Strict Scope Lock for Phase S2
 - **DO implement in Phase S2:**
-  - `OverhangingBranches.ts`: realistic **blossom-to-petal detachment** in Sakura mode (wind-weighted cluster selection, petal launch offset onto an outer flower face inside the cluster, live cluster velocity/shade/blur hand-over, gentle cluster thinning & re-blooming instead of punching a giant empty hole on the first petal, live travelling gust trigger callback/signal for *hanafubuki* petal flurries!).
+  - **D31 Phase S1 tweak:** Lower `POND_CONFIG.foliage.sakuraBranches.clusterCountTarget` from `220` → `190`.
+  - **Unified Real-World Thin-Lens DoF (both Autumn & Sakura):**
+    - `src/utils/lens.ts` & `src/config/pondConfig.ts`: single tilted thin-lens CoC `lensBlurAt(bounds, y, z)` (`lensAperture ≈ 0.040`) measured along the camera's true tilted optical axis (`zOpt`), with `sharpDepth = waterNearZ - focusDepth` so every water landing reaches `0` blur monotonically with zero pop and `cameraTiltDeg = 0` reduces identically to the vertical formula.
+    - `src/foliage/OverhangingBranches.ts` & `src/foliage/leafTexture.ts`: scale-compensated per-leaf bokeh tier lookup (`rPx = (worldBlur / (LEAF_PLANE_SIZE * leaf.scale)) * (BOKEH_BLUR_UNIT * BOKEH_LEAF_INSET)`) against non-uniform geometric baked tiers spanning `~1.0–14.8 px` (all within `BOKEH_LEAF_INSET = 0.72`'s `17.92 px` margin); wood reads `lensBlurAt(bounds, y, z)` directly in world units (no `woodBlurMatch` / `foregroundScale` blur distortion).
+    - `src/fauna/DragonflyView.ts` & `src/fauna/Dragonflies.ts`: DoF physics unification only — pass `(bounds, pos.y, pos.z)` to `lensBlurAt`, project circular bokeh onto the horizontal quad (`1 / |view.y|` along view azimuth), raise `fauna.dragonflies.lensShare` to `1.0` (single physical lens parity), and cap max dragonfly hover height near the foreground bokeh layer (`~y ≤ 6.2–6.8`) so thin bodies stay gracefully readable instead of dissolving inches from the lens. *(Do NOT alter dragonfly colour livery or frog audio — those stay in Phase S3.)*
+  - `OverhangingBranches.ts`: realistic **blossom-to-petal detachment** in Sakura mode (wind-weighted cluster selection, petal launch offset onto an outer flower face inside the cluster, live cluster velocity/shade hand-over, gentle cluster thinning & re-blooming instead of punching a giant empty hole on the first petal, live travelling gust trigger callback/signal for *hanafubuki* petal flurries!).
   - `leafFlight.ts`: parameterized `FlightProfile` (pure 3D thin-plate aerodynamics — zero scripted paths!) with dedicated lightweight **Sakura Petal** profile (`flatFallSpeed: 0.62`, `gravity: 1.9`, `windGain: 1.85`, wider landscape glide, livelier flutter/spiral) and rare **Whole Blossom** profile, keeping Autumn's profile 100 % identical!
-  - `FallingLeaves.ts`: upgrade airborne rendering to **depth-bucketed `InstancedMesh`es (`nearWater 13`, `belowCanopy 25`, `aboveCanopy 31`, hidden when empty)** sharing a single `DataArrayTexture` + adaptive `8/16`-tap Vogel-disc bokeh shader! Supports `maxAirborne = 14` in Sakura (and `5` in Autumn) in **≤ 3 draw calls total** (down from 5)!
+  - `FallingLeaves.ts`: upgrade airborne rendering to **depth-bucketed `InstancedMesh`es (`nearWater 13`, `belowCanopy 25`, `aboveCanopy 31`, hidden when empty)** sharing a single `DataArrayTexture` + adaptive `8/16`-tap Vogel-disc bokeh shader with **true circular aperture projection** (`1 / |view.y|` along view azimuth, sized into quad `extent`), exact `lensBlurAt(bounds, y, z)` with `blurCarry` removed (zero detachment jump, strictly monotonic sharpening), whole-blossom ratio lowered to `~5 %`, and upper-air sakura spawns capped below the extreme near-lens greyish-veil zone (`~y ≤ 8.0–8.5`). Supports `maxAirborne = 14` in Sakura (and `5` in Autumn) in **≤ 3 draw calls total** (down from 5)!
   - `PondFoliage.ts`:
     - Upgrade floating leaves/petals to **1 single `InstancedMesh` draw call** using `DataArrayTexture` (saving 10–17 draw calls in Autumn and rendering up to 44 floating sakura petals in 1 draw call!).
-    - Exact multi-circle collision silhouettes `SAKURA_PETAL_SHAPE` (3 tight circles) & `SAKURA_BLOSSOM_SHAPE` (6 tight circles) fitted to `sakuraTexture.ts`'s painted contours.
+    - Exact multi-circle collision silhouettes `SAKURA_PETAL_SHAPE` & `SAKURA_BLOSSOM_SHAPE` fitted tightly to `sakuraTexture.ts`'s painted contours.
     - Subtle **capillary meniscus attraction (*hanaikada* flower rafts)** between nearby floating sakura petals (`petalGatherReach`, `petalGatherPull`, strictly velocity-damped and overridden by koi wakes, fountain outflow, and finger taps!).
     - Feather-light petal touchdown ripples (`contactSplash` strength ~`0.008`, short `durationScale: 0.38`, minimal flop).
     - Raindrop catching/beading (`LeafWetness`) mapped seamlessly across canopy clusters → airborne petals → floating petals!
   - `SinkingLeaves.ts` & `sunkenLeafMotion.ts`: season-aware `uSeason` soak tint (translucent pale blush-ivory instead of dark autumn brown), lighter petal sinking parameters, higher sakura capacity (`maxLeaves: 36`, `restingAtStart: 10`), still **1 draw call**.
 - **Do NOT implement in Phase S2 (saved for Phase S3):**
-  - **Do NOT** change `WaterSurface.ts`, `gardenAboveTexture.ts`, `PondAtmosphere.ts` night lighting, `PondAudio.ts`, or `PondFauna.ts` yet.
+  - **Do NOT** change `WaterSurface.ts`, `gardenAboveTexture.ts`, `PondAtmosphere.ts` night lighting, `overheadLightGlsl.ts`, `PondAudio.ts`, or seasonal fauna livery/behaviour (`PondFauna.setSeason()`, spring dragonfly colours, frog calling).
+
+### Unified Real-World Thin-Lens DoF Math Blueprint
+1. **Single tilted optical-axis CoC (`src/utils/lens.ts`):**
+   ```ts
+   export function lensBlurAt(bounds: PondBounds, y: number, z = pondFrustumCenterZAtY(bounds, y)): number {
+     const { lensAperture, focusDepth } = LENS;
+     const focusDist = Math.hypot(bounds.cameraY, bounds.cameraZ);
+     const zOpt =
+       ((bounds.cameraY - y) * bounds.cameraY + (bounds.cameraZ - z) * bounds.cameraZ) / focusDist;
+     const waterNearZ =
+       (bounds.cameraY * bounds.cameraY + (bounds.cameraZ - bounds.bottomZ) * bounds.cameraZ) /
+       focusDist;
+     const sharpDepth = Math.max(waterNearZ - focusDepth, 0.5);
+     return lensAperture * THREE.MathUtils.clamp((sharpDepth - zOpt) / sharpDepth, 0, 1);
+   }
+   ```
+   - `lensAperture ≈ 0.040` world units ($\approx f/2.8$ standing pond camera): sweeping boughs (`y = 4.10`) render at **`1.11 CSS px`** (top-left, farther) → **`1.86 px`** (mid) → **`2.57 px`** (bottom-left, closer); foreground corner sprigs (`y = 6.75`) render at **`5.3–7.9 CSS px`**; every point on `y = 0` stays `0.00 px` (water-edge real CoC is `< 0.5 px`, well inside depth of field, and `y = -2.65` refracted floor CoC is `< 0.6 px`).
+   - Reduces identically to `(y - focusDepth) / (cameraY - focusDepth)` when `cameraTiltDeg = 0` (Contract 1).
+2. **Scale-compensated canopy tiers (`OverhangingBranches.ts` + `leafTexture.ts`):**
+   - Replace the linear height-only tier lookup in `sortLeaves()` with a world-blur-to-texel-radius lookup:
+     `rPx = (lensBlurAt(bounds, leaf.pos.y, leaf.pos.z) / (LEAF_PLANE_SIZE * leaf.scale)) * (BOKEH_BLUR_UNIT * BOKEH_LEAF_INSET)`.
+   - Bake non-uniform geometric tiers `blurRadiusPx` covering the full span across all leaf/cluster scales in both orientations (e.g. `[1.0, 2.2, 4.4, 8.4, 14.8]` or 4 tiers `[1.1, 2.8, 6.4, 14.5]`, all strictly `< 17.92 px` inset margin of `BOKEH_LEAF_INSET = 0.72`), interpolating linearly in radius between the two bracketing tiers (`i + (rPx - tier[i]) / (tier[i + 1] - tier[i])`).
+   - In `writeStrandAttributes()`, set `blur = lensBlurAt(bounds, yAt(i), zAt(i))` directly per wood vertex (exact optical match with adjacent leaves of any size in both orientations).
+   - Every object at the same `(y, z)` — large cluster, small bud spur, maple, ginkgo, wood limb, foreground sprig, falling petal, or dragonfly — now shares **the exact same physical world-space blur disc**, with zero `blurCarry` and zero reverse-blurring!
+3. **True circular aperture disc under the `20°` tilt (`FallingLeaves.ts` & `DragonflyView.ts`):**
+   - For a horizontal billboard quad at `p` viewed along unit ray `view = normalize(p - cameraPos)` (`view.y < 0`), a circular aperture of radius `R` perpendicular to `view` projects onto the horizontal plane as an ellipse of semi-minor axis `R` perpendicular to `dir = normalize(view.xz)` and semi-major axis `R / |view.y|` along `dir`.
+   - Sample Vogel-disc taps at `cos(a) * (perp * R) + sin(a) * (dir * R / |view.y|)` and include `R / |view.y|` in the quad half-extent so blurred discs stay 100 % circular on screen at every tilt angle (`0°–41°`) with zero quad clipping.
 
 ### Key Phase S2 Design & Config Blueprint (`POND_CONFIG.foliage.sakuraFalling` & `sakuraSunken`)
 - **Wind-coupled *Hanafubuki* scheduling (`FallingLeaves.ts` + `OverhangingBranches.ts`):**
   - Calm air (`windStrength ≈ 0.16`): serene occasional petals (mean pause `~2.4 s`, `1–3` airborne at once, never noisy!).
-  - Breezy / Windy / Storm (`windStrength ≥ 0.45`): travelling gusts crossing the boughs shake loose **staggered flurries of 3–7 petals** (`0.12–0.52 s` stagger, up to `14` airborne simultaneously) — ~`72%` portrait / `~58%` landscape detached directly from live swaying overhanging cherry clusters, ~`5%` rare whole 5-petal blossoms, remainder blowing in from upper canopy / upwind across the wide pond (`landscapeGlide: 3.8`).
+  - Breezy / Windy / Storm (`windStrength ≥ 0.45`): travelling gusts crossing the boughs shake loose **staggered flurries of 3–7 petals** (`0.12–0.52 s` stagger, up to `14` airborne simultaneously) — ~`72%` portrait / `~58%` landscape detached directly from live swaying overhanging cherry clusters, ~`5%` rare whole 5-petal blossoms, remainder blowing in from upper canopy / upwind across the wide pond (`landscapeGlide: 3.8`, upper-air sakura spawn height capped around `y ≤ 8.0–8.5` so pale petals never linger as a near-lens grey veil).
 - **Branch cluster shedding realism (`OverhangingBranches.ts`):**
   - In Sakura mode, each `CanopyLeaf` (cluster) starts with `petalsLeft = 6`.
   - `tryDetachLeaf()` picks an in-view cluster weighted by `bough.force` (so petals visibly tear loose from the exact boughs bending in a passing gust!) and `(1 / (1 + 6 * leaf.covers))`.
-  - It returns a `BranchLeafDetachment` of kind `'sakuraPetal'` (95%) or `'sakuraBlossom'` (5%) positioned at `chosen.pos + small outer-flower offset` (within the cluster's radius, in the cluster's local plane), carrying exact live branch velocity + small downwind puff, exact `chosen.shade`, and exact `canopyBlurPxAt(chosen.blurY)`!
+  - It returns a `BranchLeafDetachment` of kind `'sakuraPetal'` (95%) or `'sakuraBlossom'` (5%) positioned at `chosen.pos + small outer-flower offset` (within the cluster's radius, in the cluster's local plane), carrying exact live branch velocity + small downwind puff and exact `chosen.shade` (blur comes directly from the shared `lensBlurAt(bounds, y, z)` with zero mismatch!).
   - Decrementing `petalsLeft` gently thins the cluster slightly (`scaleFactor = 0.88 + 0.12 * (petalsLeft / 6)`); only once `petalsLeft === 0` does it enter a brief soft re-bloom cycle (`detachCooldownSec` → `regrowDurationSec`) — keeping the cherry canopy lush (`≥ 92%` visual fullness even in storms) while showing authentic petal shedding!
 - **Floating & Sinking Sakura Scales & Physics:**
   - `sakuraPetal` world scale: `0.38–0.52 × LEAF_PLANE_SIZE` (`≈ 0.175–0.24` world units — delicate and true-to-life next to a `1.78`-unit koi and `0.5`-scale lily pads, matching `sakura-reference.jpg`!).
@@ -328,12 +360,18 @@ Deliver authentic, breathtaking real-life cherry blossom behavior — **individu
 
 ### Phase S2 Verification Checklist (Required Before Pausing for Director Review)
 1. **Build & Types:** `npm run typecheck` and `npm run build` pass cleanly.
-2. **Autumn Zero-Regression Check:** Verify instanced floating + instanced airborne leaves in Autumn match `pr44-portrait.jpg` (zero clipping, exact curl, exact underside shading, exact raindrop beads, exact zero-pop touchdown, exact canopy-to-airborne hand-over delta `≤ 1.0`).
-3. **Sakura Flight & *Hanafubuki* Visual Sheet (`docs/review/sakura-s2-portrait.jpg` & `docs/review/sakura-s2-landscape.jpg`):**
-   - Multi-frame strip (`0.0 s`, `+0.6 s`, `+1.2 s`, `+1.8 s`) in `Windy` weather showing petals visibly blowing straight out of swaying cherry boughs, gliding gracefully across the pond from soft lens bokeh into sharp focus, and landing with feather-light micro-ripples.
+2. **Unified Real-World DoF Physics Audit (Both Seasons):**
+   - Verify **strictly monotonic sharpening** from detachment to `y = 0` (0 reverse-blurring frames across 1,000+ simulated branch-shed leaves/petals in both Autumn and Sakura; `0` detachment blur jump even when a `0.45` petal leaves a `1.0` cluster).
+   - Verify **scale-independent canopy blur** at identical `(y, z)` (small ginkgo / sakura spur / large maple / large cluster / adjacent wood limb match in world-space CoC across both portrait and landscape; zero clipping against `BOKEH_LEAF_INSET`).
+   - Verify **circular bokeh discs** near the top and bottom of the `20°` tilted frame (no oval squash) and natural tilted-lens depth gradient (bottom-left slightly softer than top-left, `y = 0` strictly `0.00 px`).
+   - Verify **dragonflies** match the shared lens (`lensShare: 1.0`, circular bokeh, readable hover height cap).
+3. **Autumn Visual Parity Check:** Verify instanced floating + instanced airborne leaves in Autumn preserve `pr44-portrait.jpg`'s non-DoF look (exact curl, underside shading, raindrop beads, zero-pop touchdown, canopy-to-airborne hand-over delta `≤ 1.0`), alongside the improved physical DoF parity on small ginkgos, landscape canopy, and shed leaves.
+4. **Sakura Flight & *Hanafubuki* Visual Sheet (`docs/review/sakura-s2-portrait.jpg` & `docs/review/sakura-s2-landscape.jpg`):**
+   - Multi-frame strip (`0.0 s`, `+0.6 s`, `+1.2 s`, `+1.8 s`) in `Windy` weather showing petals visibly blowing straight out of swaying cherry boughs (`190` clusters), gliding gracefully across the pond from circular lens bokeh into sharp focus (zero greyish veil near lens), and landing with feather-light micro-ripples.
    - Enlarged water-surface crops showing crisp notched floating petals, *hanaikada* loose clusters beside lily pads (zero invisible-gap repulsion, zero boulder penetration), wet raindrop sheen in `Rain`, and soft translucent sunken petals on the pond bed.
+   - Enlarged canopy & Autumn side-by-side strip confirming the `190`-cluster Sakura density and unified physical DoF across small spurs, large clusters, wood, and Autumn ginkgo/maple.
    - Measure: 0 blinks / 0 vanished airborne petals across 1,000+ simulated falls; draw calls reported for Autumn & Sakura in Clear, Windy, and Rain (`≤ 115`); `renderer.info.memory` constant across 6× season toggles & rotations; `0` console errors.
-4. **Docs:** Update `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, and post Phase S2 report + decisions in `docs/DIRECTOR_CHANNEL.md`. **Pause for Director review before starting Phase S3.**
+5. **Docs:** Update `docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `CLAUDE.md`/`GEMINI.md` (Contract 9, Contract 10, Contract 12 DoF notes), and post Phase S2 report + decisions in `docs/DIRECTOR_CHANNEL.md`. **Pause for Director review before starting Phase S3.**
 
 ---
 
