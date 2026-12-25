@@ -41,8 +41,8 @@ Executing in **3 focused, visually gated phases** (instead of one monolithic PR)
 | Phase | Scope | Visual Review Gate | Status |
 | :--- | :--- | :--- | :--- |
 | **Phase S1** | **Season State & HUD Switcher, Botanical *Somei-Yoshino* Blossom Paintings, Overhanging Cherry Canopy (DoF, Cherry Bark, Sway, Backlight, Dappled Shade), Spring Lily Pads & Spring Baked Floor** | Enlarged left-bank crops & full Portrait/Landscape Clear Noon against `sakura-reference.jpg` + Autumn pixel-invariance check + HUD fit check (`320×568` & `667×375`) | **Approved (D31; fold `clusterCountTarget: 190` into S2)** |
-| **Phase S2** | **Real-Life Cherry Petal Shedding (*Hanafubuki*), Instanced Airborne & Floating Petals/Leaves, Lightweight Petal Aerodynamics, *Hanaikada* Floating Rafts, Petal Rain Wetness, Translucent Sinking Petals & Unified Real-World Thin-Lens DoF** | Multi-frame gust flurry sequence, unified thin-lens DoF & monotonic hand-over audit, *hanaikada* floating rafts, Rain & sunken petals in Portrait & Landscape + draw-call (`≤ 115`) & zero-leak toggle check | **Built (2026-12-25), waiting for review (D32)** |
-| **Phase S3** | ***Yozakura* (夜桜) Night Illumination, Mirrored Sakura Water Reflections (Day, Dark Days & Night), Spring Atmosphere Polish, Seasonal Audio/Fauna (*Suzumushi* & Spring Dragonflies) & Full Live-Switch / GPU-Restore Verification** | Full weather/time matrix (`Clear`, `Overcast`, `Rain`, `Storm`, `Sunset`, `Evening`, `Night`) in Portrait & Landscape against `sakura-night-reference.jpg` + `pr44-*` + GPU crash/restore & 6× toggle memory audit | **Pending S2 Approval** |
+| **Phase S2** | **Real-Life Cherry Petal Shedding (*Hanafubuki*), Instanced Airborne & Floating Petals/Leaves, Lightweight Petal Aerodynamics, *Hanaikada* Floating Rafts, Petal Rain Wetness, Translucent Sinking Petals & Unified Real-World Thin-Lens DoF** | Multi-frame gust flurry sequence, unified thin-lens DoF & monotonic hand-over audit, *hanaikada* floating rafts, Rain & sunken petals in Portrait & Landscape + draw-call (`≤ 115`) & zero-leak toggle check | **Approved (D32; fold D33, D34 & stateless blur revert into S3)** |
+| **Phase S3** | ***Yozakura* (夜桜) Night Illumination, Mirrored Sakura Water Reflections (Day, Dark Days & Night), Spring Atmosphere Polish, Seasonal Audio/Fauna (*Suzumushi* & Spring Dragonflies) & Full Live-Switch / GPU-Restore Verification** | Full weather/time matrix (`Clear`, `Overcast`, `Rain`, `Storm`, `Sunset`, `Evening`, `Night`) in Portrait & Landscape against `sakura-night-reference.jpg` + `pr44-*` + GPU crash/restore & 6× toggle memory audit | **Authorized — Ready for Claude Code (D32)** |
 
 ---
 
@@ -377,13 +377,14 @@ Deliver authentic, breathtaking real-life cherry blossom behavior — **individu
 
 ## Phase S3 Specification — *Yozakura* (夜桜) Night Illumination, Mirrored Sakura Reflections, Spring Atmosphere & Seasonal Audio/Fauna
 
-> **Gate:** Do **NOT** begin Phase S3 until Phase S2 is `APPROVED` by the Director in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md).
+> **Gate:** **UNLOCKED (D32, 2026-12-25)** — Phase S2 is `APPROVED` in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md). Fold **D33 (`B`: dragonfly `near [4.4, 5.2]`, `ceiling 5.4`)**, **D34 (`B`: 1.3× loose Sakura petals/blossoms in landscape, rescaled cleanly on resize)**, and the 1-line revert of `FallingLeaves`'s blur latch (`leaf.blur = Math.min(...)` → stateless `lensBlurAt(bounds, p.y, p.z)`) into Phase S3. Pause for final Director review before opening the PR to `main`.
 
 ### Objective
 Complete the Cherry Blossom season across **all 24 hours and all 9 weather conditions** so Overcast, Mist, Rain, Storm, Sunset, Dusk, Evening, and **Night (*Yozakura* 夜桜)** achieve the same awe-inspiring Kyoto realism and atmospheric depth as Autumn (`pr44-portrait.jpg`, `pr44-landscape.jpg`), paired with authentic seasonal audio & fauna and rock-solid GPU context-restore survival.
 
 ### Strict Scope Lock for Phase S3
 - **DO implement in Phase S3:**
+  - **D32–D34 Phase S2 follow-ups:** lower dragonfly height to `near: [4.4, 5.2]`, `ceiling: 5.4` (D33), scale loose Sakura petals & blossoms `1.3×` in landscape across airborne/floating/sunken + collision radii + `petalGatherReach` + `resize()` (D34, Autumn unchanged), and revert `FallingLeaves`'s blur history latch to pure stateless `lensBlurAt(bounds, p.y, p.z)`.
   - `src/water/gardenAboveTexture.ts`: `createGardenAboveTexture(season: PondSeason)` — dedicated seamless `512²` Sakura crown tile (gnarled dark cherry boughs + dense pale-pink/porcelain/rose cherry blossom clusters + sky/lantern gaps + distant out-of-focus cherry crowns), keeping Autumn bit-for-bit identical!
   - `src/water/WaterSurface.ts`:
     - `setSeason(season)` swapping `uGardenAbove` (disposing old texture cleanly!) and smoothly updating `uSakuraMix` (0 → 1 from `AtmosphereState.sakuraMix`).
@@ -407,7 +408,7 @@ Complete the Cherry Blossom season across **all 24 hours and all 9 weather condi
 
 ### Phase S3 Verification Checklist (Final Approval Gate)
 1. **Build & Types:** `npm run typecheck` and `npm run build` pass cleanly; report bundle & precache delta.
-2. **Autumn Zero-Regression Check:** Verify Autumn `12:45 Clear`, `12:45 Storm`, and `22:00 Night` match `pr44-portrait.jpg` / `pr44-landscape.jpg` (diff ≤ 2/255 outside normal animation).
+2. **Autumn Zero-Regression Check:** Verify Autumn `12:45 Clear`, `12:45 Storm`, and `22:00 Night` match Phase S2 (`1283090`, plus D33) (diff ≤ 2/255 outside normal animation).
 3. **Full Sakura Visual Matrix (`docs/review/sakura-s3-portrait.jpg` & `docs/review/sakura-s3-landscape.jpg`):**
    - Side-by-side of `docs/review/sakura-night-reference.jpg` vs live `Sakura 22:00 Night` (plus `Now, 22:00 Night` Autumn beside it!).
    - Full weather & hour progression in both Portrait & Landscape: `12:45 Clear`, `12:45 Overcast`, `12:45 Rain`, `12:45 Storm`, `17:45 Sunset`, `19:45 Evening`, `22:00 Night`.

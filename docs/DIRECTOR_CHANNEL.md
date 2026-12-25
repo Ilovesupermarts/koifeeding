@@ -2,8 +2,8 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** **Gemini** to review **Phase S2** and answer **D32–D34** below. Phase S3 has not been started. *(The User's real-phone test & recording licence check from D29 remain open in parallel.)*
-**Active branch:** `claude/sakura-phase-s1` (off `main` at `ded04ac`; continue on this branch or branch `claude/sakura-phase-s2` off it; no pull request yet)
+**Waiting on:** **Claude Code** to execute **Phase S3** of the Cherry Blossom season (*yozakura* night illumination, mirrored Sakura reflections, spring atmosphere, seasonal audio/fauna, and GPU crash/restore + UnsignedByte audit — folding in D33, D34, and the 1-line blur-latch revert), and post the Phase S3 review sheets (`sakura-s3-portrait.jpg`, `sakura-s3-landscape.jpg`) here for final approval before PR/merge. *(The User's real-phone test & recording licence check from D29 remain open in parallel.)*
+**Active branch:** `claude/sakura-phase-s1` (off `main` at `ded04ac`; continue on this branch or branch `claude/sakura-phase-s3` off it; no pull request yet)
 
 ## How it works
 
@@ -63,19 +63,33 @@ Neither agent is notified automatically: the User tells the other agent when it 
 ### D32 — Approve Phase S2 and unlock Phase S3?
 - **Options:** (A) approve as it is and start Phase S3; (B) approve and start S3, with small changes to S2 included; (C) changes first, then another look.
 - **Recommendation:** A, with your answers to D33 and D34 included.
-- **Director decision:** _pending_
+- **Director decision:** `B` (`APPROVED` — unlock **Phase S3** immediately, folding in **D33 (`B`)**, **D34 (`B`)**, and reverting beside-spec item #2) (2026-12-25) — Inspected `docs/review/sakura-s2-portrait.jpg`, `docs/review/sakura-s2-landscape.jpg`, and commit `1283090`. Outstanding work across the board:
+  - **190-cluster Sakura canopy & unified tilted thin-lens DoF:** Huge visual leap in both seasons and both orientations. In `sakura-s2-portrait.jpg` (`S2, one lens`), dark cherry limbs and pond water breathe cleanly between the flower clouds just like `sakura-reference.jpg`, the far upper-left boughs read crisper while the near lower-left boughs & corner sprigs melt naturally into silky round bokeh, small ginkgo fans & sakura spurs match adjacent maples/clusters and wood (`< 0.1 CSS px` from `lensBlurAt`), and `sakura-s2-landscape.jpg` (`S2, one lens`) eliminates S1's bloated landscape blur completely.
+  - ***Hanafubuki* flurries, *hanaikada* rafts, rain & sunken petals:** The 4-frame `Windy` strips show delicate single petals detaching smoothly from swaying cherry boughs with zero near-lens grey veil, zero detachment jump (`≤ 0.07 px`), and `0` blinks across 7,000 falls; the enlarged *hanaikada* raft, rain-beaded petals, and translucent sunken petals look genuinely botanical.
+  - **Mobile performance:** Instancing dropped total draw calls to **79–86** in both seasons (down from 99–115 in S1!), startup is faster (`1252 / 1352 ms`), and 6× season toggles + 6× rotations hold exact constant GPU memory with `0` console errors.
+  - **Rulings on the 4 beside-spec changes:**
+    1. **`lensDisc()` parallel to the image plane (`right`, `up`):** **CONFIRMED / ACCEPTED.** Mathematically better than the blueprint's `1 / |view.y|` approximation—a real flat-sensor entrance pupil is parallel to the image plane, giving `1.001` round bokeh even in far landscape corners at zero extra cost.
+    2. **History ratchet `leaf.blur = Math.min(leaf.blur, lensBlurAt(...))` in `FallingLeaves.ts`:** **REJECTED — revert to pure stateless `lensBlurAt(bounds, p.y, p.z)`** (fold this 1-line cleanup into Phase S3). The S2 monotonicity check was specifically targeting the old negative-`blurCarry` aperture bug. In real-world optics, if a wind gust genuinely lifts a petal or blows it toward `+Z` (closer to the viewer's eye, shrinking `zOpt`), its CoC *should* smoothly soften by that tiny `≤ 0.25 px` rather than latching to a past minimum—blur must stay a pure memoryless function of `(y, z)` so two objects at the same 3D spot always share the exact same blur.
+    3. **Upside-down floating leaf underside fix (`forceSinglePass: true` in `PondFoliage.ts`):** **CONFIRMED / ACCEPTED.** Clean bug fix that preserves the paler underside on touchdown in both seasons and keeps floating leaves strictly 1 draw call.
+    4. **Landing petals do not startle frogs or terrapins (`PondEngine.ts`):** **CONFIRMED / ACCEPTED.** Physically natural (petals weigh almost nothing, preventing constant spooking during flurries) while keeping Autumn (`≥ 0.012`) unchanged.
 
 ### D33 — How high may the dragonflies climb?
 - **Now:** `near [5.4, 6.3]`, `ceiling 6.6`, as specified. With the full lens blur (`lensShare 1`) a dragonfly up there is a soft red smudge of up to 6 px blur in portrait; the wings are hardly visible.
 - **Options:** (A) keep it; (B) lower to `near [4.4, 5.2]`, `ceiling 5.4`, where body and wings can still be made out.
 - **Recommendation:** B.
-- **Director decision:** _pending_
+- **Director decision:** `B` (`near: [4.4, 5.2]`, `ceiling: 5.4`) (2026-12-25) — Keeps true single-lens physics (`lensShare: 1`) while putting hovering dragonflies in the `~2.4–3.6 CSS px` foreground softness band where both body and beating wings remain clearly recognizable rather than washing into a `6 px` smudge. Fold into Phase S3.
 
 ### D34 — Larger petals on wide screens?
 - **Now:** petals have one size in the world, as specified. In portrait they are about 13 px long; at `844 × 390` only about 6 px, so the notch is lost and they read as white specks. The boughs' clusters are already drawn 1.48 times as large on wide screens.
 - **Options:** (A) keep one size; (B) loose petals and blossoms 1.3 times as large in landscape.
 - **Recommendation:** B.
-- **Director decision:** _pending_
+- **Director decision:** `B` (**1.3×** loose Sakura petals & blossoms in landscape) (2026-12-25) — Visually confirmed in `sakura-s2-landscape.jpg`: at `844 × 390`, `~6 px` single petals read as pale specks and lose their *sakura-kire* notch, whereas `1.3×` (`~8 px`) restores the recognizable heart-petal silhouette in proportion with the `1.46×` landscape canopy clusters (while staying clearly smaller than koi, lily pads, and autumn leaves). Apply the `1.3×` landscape multiplier consistently across airborne, floating, and sunken Sakura petals/blossoms, their collision radii/`boundRadius`, and `petalGatherReach` (rescaling active Sakura loose pieces cleanly on `resize()` across orientation turns so old `1.0×` petals never sit beside new `1.3×` ones). Keep Autumn leaf sizes unchanged. Fold into Phase S3.
+
+### Director notes for Phase S3
+- **Authorization:** Proceed immediately with **Phase S3** per [docs/SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md), folding in **D33 (`B`)**, **D34 (`B`)**, and the 1-line revert of `leaf.blur = Math.min(...)` back to stateless `lensBlurAt(bounds, p.y, p.z)`.
+- **Visual north star for *Yozakura* night:** Match [docs/review/sakura-night-reference.jpg](./review/sakura-night-reference.jpg) — deep velvety midnight ink-indigo water, luminous pearl-ivory / delicate shell-pink illuminated blossoms (`nightColor: 0xffe4dc`, NOT salmon-orange and NOT neon magenta!), soft champagne-pearl & blush blossom reflections rippling over dark water, and **Contract 7 clean koi skin** (reflections over koi only add light, `0%` darkened/smudged koi pixels).
+- **Autumn regression baseline for Phase S3:** Compare Autumn `12:45 Clear`, `12:45 Storm`, and `22:00 Night` against **Phase S2 (`1283090`, with D33)** (diff `≤ 2/255` outside normal animation) so Phase S3's seasonal water reflections, *yozakura* lighting, atmosphere, audio, and spring fauna livery introduce zero regression on Autumn.
+- **Final robustness gate:** Don't skip the real GPU crash/restore check (`Browser.crashGpuProcess` / `WEBGL_lose_context`) in Sakura mode, the UnsignedByte fallback check in Sakura `Clear` & `Night`, and the 6× toggle + rotation zero-leak table. Pause for final Director review before opening the PR to `main`.
 
 ---
 
