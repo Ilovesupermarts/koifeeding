@@ -75,13 +75,18 @@ export interface LiveLocationWeather {
   readonly updatedAt: number;
 }
 
-/** User-customizable timing and weather settings (each axis can be live or custom). */
+/** Active garden season theme: peak-kōyō autumn or Somei-Yoshino cherry blossom spring. */
+export type PondSeason = 'autumn' | 'sakura';
+
+/** User-customizable season, timing and weather settings (time and weather can be live or custom). */
 export interface EnvironmentSettings {
   readonly timeMode: 'live' | 'custom';
   /** Custom local time in decimal hours [0, 24). */
   readonly customTimeHours: number;
   readonly weatherMode: 'live' | 'custom';
   readonly customWeather: WeatherCondition;
+  /** Active seasonal theme (independent of Live Local Time & Weather sync). */
+  readonly season: PondSeason;
 }
 
 /**

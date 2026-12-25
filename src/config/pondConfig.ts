@@ -1,4 +1,4 @@
-import type { KoiVariety, MoodId, MoodPreset, TimePresetId, WeatherCondition } from '../types/pond';
+import type { KoiVariety, MoodId, MoodPreset, PondSeason, TimePresetId, WeatherCondition } from '../types/pond';
 
 /**
  * Central configuration for the koi pond simulation.
@@ -921,6 +921,60 @@ export const POND_CONFIG = {
     },
 
     /**
+     * Overhanging Somei-Yoshino cherry blossom canopy overrides (shares the height range, the
+     * 2-layer bokeh curve `blurRadiusPx`, the reach limits and the wind of `branches`).
+     */
+    sakuraBranches: {
+      /** Blossom clusters on all boughs together. */
+      clusterCountTarget: 220,
+      /** Cluster scale (× `LEAF_PLANE_SIZE`): full flower sprays, and the smaller bud clusters. */
+      clusterScaleMin: 0.84,
+      clusterScaleMax: 1.14,
+      spurScaleMin: 0.62,
+      spurScaleMax: 0.84,
+      foregroundScale: 0.78,
+      landscapeScale: 1.46,
+      /** Meander of the limbs (share of their length; the autumn boughs have 0.018). */
+      gnarl: 0.026,
+      /** Clusters keep this share of the leaves' distance from each other: they bunch into clouds. */
+      clusterRoom: 0.15,
+      /** How much the clusters keep clear of the limbs, so the dark wood shows between them. */
+      limbsShow: 2.4,
+      /** How strongly the shaded clusters keep to the inside of the blossom clouds. */
+      backingInside: 1.2,
+      /**
+       * Lower than the leaves' 0.3: pale petals reflect about three times as much light as crimson
+       * maples, and more would wash them out to flat white.
+       */
+      backlitTranslucency: 0.19,
+      /** Sunlight through a petal: keeps blossoms clear of orange and yellow. */
+      backlightTint: [1.08, 0.94, 0.99] as readonly [number, number, number],
+      /** Depth of the shade inside the blossom clouds, and the rose-lavender it falls into. */
+      canopyShadeMax: 0.44,
+      shadeTint: [0.64, 0.46, 0.56] as readonly [number, number, number],
+      /** Translucent blossoms cast a slightly airier shade than dense maple leaves. */
+      shadowOpacityMax: 0.42,
+      /** Purplish-mahogany cherry bark, and its pale lenticels (short bands across the limb). */
+      barkDark: [0.026, 0.015, 0.018] as readonly [number, number, number],
+      barkLight: [0.098, 0.06, 0.066] as readonly [number, number, number],
+      lenticelTint: [0.19, 0.13, 0.135] as readonly [number, number, number],
+      lenticelStrength: 0.42,
+    },
+
+    /** Loose cherry petals and whole blossoms (scales × `LEAF_PLANE_SIZE`). */
+    sakuraPetals: {
+      /** Afloat when the season begins (`ginkgoLeafCount` + `momijiLeafCount` in autumn). */
+      petalCount: 9,
+      blossomCount: 2,
+      petalScaleMin: 0.38,
+      petalScaleMax: 0.52,
+      blossomScaleMin: 0.48,
+      blossomScaleMax: 0.6,
+      /** Share of falling pieces that are whole blossoms. */
+      blossomFallShare: 0.12,
+    },
+
+    /**
      * Leaves shed by the trees above: they fall past the viewer (blurred by a real lens blur
      * while close to the screen), flutter down, land, float, and finally get waterlogged & sink.
      */
@@ -1603,6 +1657,16 @@ export const POND_CONFIG = {
     },
   },
 } as const;
+
+/** Garden seasons offered in the settings panel. */
+export const SEASON_OPTIONS: ReadonlyArray<{
+  readonly id: PondSeason;
+  readonly label: string;
+  readonly jpLabel: string;
+}> = [
+  { id: 'autumn', label: 'Autumn', jpLabel: '紅葉' },
+  { id: 'sakura', label: 'Sakura', jpLabel: '桜' },
+];
 
 export interface WeatherOptionMeta {
   readonly id: WeatherCondition;

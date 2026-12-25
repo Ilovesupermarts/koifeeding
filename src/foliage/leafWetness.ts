@@ -223,6 +223,13 @@ export class LeafWetness {
     };
   }
 
+  /** Lays the beads out anew for other paintings; how wet everything is stays as it was. */
+  public setCanvases(leaves: readonly HTMLCanvasElement[], pads: readonly HTMLCanvasElement[]): void {
+    const { uDropMap } = this.uniforms;
+    uDropMap.value.dispose();
+    uDropMap.value = createDropMap(leaves, pads);
+  }
+
   public applyAtmosphere(atm: Readonly<AtmosphereState>): void {
     this.rain = atm.rainStrength;
     if (!this.started) {

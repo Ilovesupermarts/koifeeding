@@ -9,6 +9,7 @@
   --text-primary: rgba(252, 251, 248, 0.95);
   --text-muted: rgba(232, 232, 226, 0.74);
   --accent-warm: #ebd08c;
+  --accent-sakura: #f6c4d4;
   /* Height kept clear at the top: the camera cutout, or the pond's own time & battery strip. */
   --safe-top: env(safe-area-inset-top, 0px);
   /* The two stacked corner buttons. */
@@ -406,8 +407,19 @@ body {
     padding-top: 0.5rem;
   }
 
+  .hud-panel .hud-season-row + .hud-koi-row {
+    margin-top: 0.4rem;
+  }
+
   .hud-panel .hud-chip-btn {
     padding: 0.27rem 0.3rem;
+  }
+
+  /* Icons beside their labels: that frees the height the season row takes. */
+  .hud-panel .hud-weather-btn {
+    flex-direction: row;
+    gap: 0.28rem;
+    padding: 0.3rem 0.2rem;
   }
 }
 
@@ -423,7 +435,7 @@ body {
     grid-template-areas:
       'live weather'
       'time weather'
-      'koi koi';
+      'season koi';
     column-gap: 0.88rem;
     align-content: start;
   }
@@ -442,8 +454,16 @@ body {
     padding-top: 0;
   }
 
+  .hud-panel .hud-season-row {
+    grid-area: season;
+  }
+
   .hud-panel .hud-koi-row--count {
     grid-area: koi;
+  }
+
+  .hud-panel .hud-season-row + .hud-koi-row {
+    margin-top: 0;
   }
 
   .hud-panel .hud-section {
@@ -665,6 +685,56 @@ body {
 
 .hud-koi-row .hud-panel__label {
   margin-bottom: 0;
+}
+
+/* Season sits right above the koi count. */
+.hud-season-row + .hud-koi-row {
+  margin-top: 0.6rem;
+}
+
+/* Two choices in one smoked-glass pill. */
+.hud-segmented {
+  display: inline-flex;
+  padding: 1px;
+  gap: 2px;
+  border-radius: 999px;
+  border: 1px solid rgba(235, 242, 232, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.hud-segmented__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.34rem;
+  height: 26px;
+  padding: 0 0.68rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.7rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease;
+}
+
+.hud-segmented__btn:hover {
+  color: var(--text-primary);
+}
+
+.hud-segmented__btn--autumn.hud-segmented__btn--active {
+  background: var(--glass-active);
+  border-color: rgba(226, 192, 122, 0.52);
+  color: var(--accent-warm);
+}
+
+.hud-segmented__btn--sakura.hud-segmented__btn--active {
+  background: rgba(246, 196, 212, 0.2);
+  border-color: rgba(246, 196, 212, 0.48);
+  color: var(--accent-sakura);
 }
 
 .hud-stepper {

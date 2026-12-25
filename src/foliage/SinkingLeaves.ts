@@ -117,7 +117,7 @@ export class SinkingLeaves {
   private readonly slots: SunkenLeaf[] = [];
   /** Slots from the lowest leaf up: the order they are drawn in. */
   private readonly order: SunkenLeaf[];
-  private readonly texture: THREE.DataArrayTexture;
+  private texture: THREE.DataArrayTexture;
   private readonly material: THREE.ShaderMaterial;
   /** Light on a leaf on the water as a share of the light this shader would give it. */
   private readonly surfaceLight = { value: 0.6 };
@@ -196,10 +196,21 @@ export class SinkingLeaves {
     return n;
   }
 
-  /** Strews a few leaves over the floor that sank before anyone was looking. */
-  public strew(bounds: PondBounds, count: number, layers: number): void {
+  /** Clears the water and the floor for the leaves of another season. */
+  public setCanvases(leafCanvases: readonly HTMLCanvasElement[]): void {
+    this.texture.dispose();
+    this.texture = createLeafArrayTexture(leafCanvases);
+    this.material.uniforms.uLeaves.value = this.texture;
+    for (const leaf of this.slots) this.release(leaf);
+  }
+
+  /**
+   * Strews a few leaves over the floor that sank before anyone was looking. `layers`: how many
+   * paintings there are; `scale`: the smallest size and how much larger they may be.
+   */
+  public strew(bounds: PondBounds, count: number, layers: number, scale: readonly [number, number]): void {
     for (let i = 0; i < count; i++) {
-      const leaf = this.take(Math.floor(Math.random() * layers), 0.7 + Math.random() * 0.35);
+      const leaf = this.take(Math.floor(Math.random() * layers), scale[0] + Math.random() * scale[1]);
       if (!leaf) return;
       const p = leaf.motion.position;
       for (let attempt = 0; attempt < 20; attempt++) {

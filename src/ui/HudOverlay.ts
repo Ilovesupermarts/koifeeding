@@ -1,6 +1,6 @@
-import { POND_CONFIG, TIME_PRESETS, WEATHER_OPTIONS } from '../config/pondConfig';
+import { POND_CONFIG, SEASON_OPTIONS, TIME_PRESETS, WEATHER_OPTIONS } from '../config/pondConfig';
 import type { PondEngine, PondEnvironmentSnapshot } from '../core/PondEngine';
-import type { WeatherCondition } from '../types/pond';
+import type { PondSeason, WeatherCondition } from '../types/pond';
 import { getTimePeriodLabel } from '../weather/PondAtmosphere';
 import { formatDecimalHours } from '../weather/WeatherService';
 
@@ -12,7 +12,7 @@ import { formatDecimalHours } from '../weather/WeatherService';
  * - A gentle first-load prompt that dissolves permanently after the first tap on the water
  * - Bottom-right smoked-glass column: sound waveform toggle above the settings popover button
  * - Settings popover: Live Local sync, 24h Time of Day slider & quick presets, 9 Weather conditions
- *   (snow excluded), and Koi School count (6–10)
+ *   (snow excluded), garden Season (Autumn / Sakura), and Koi School count (6–10)
  */
 export class HudOverlay {
   private readonly root: HTMLElement;
@@ -33,6 +33,7 @@ export class HudOverlay {
   private readonly timePresetButtons = new Map<number, HTMLButtonElement>();
   private readonly weatherReadoutEl: HTMLElement;
   private readonly weatherButtons = new Map<WeatherCondition, HTMLButtonElement>();
+  private readonly seasonButtons = new Map<PondSeason, HTMLButtonElement>();
   private readonly countValueEl: HTMLElement;
   private readonly koiMinusBtn: HTMLButtonElement;
   private readonly koiPlusBtn: HTMLButtonElement;
@@ -40,6 +41,7 @@ export class HudOverlay {
   private readonly unsubscribeEnv: () => void;
   private readonly clockTickTimer: number;
   private menuOpen = false;
+  private seasonTimer = 0;
 
   constructor(private readonly engine: PondEngine) {
     this.root = document.createElement('div');
@@ -111,7 +113,7 @@ export class HudOverlay {
 
     controls.append(this.soundBtn, this.menuBtn);
 
-    // 4. Compact settings popover: Live sync, Timing, Weather, Koi School.
+    // 4. Compact settings popover: Live sync, Timing, Weather, Season, Koi School.
     this.panelEl = document.createElement('section');
     this.panelEl.id = 'pond-settings-panel';
     this.panelEl.className = 'hud-panel';
@@ -240,7 +242,32 @@ export class HudOverlay {
 
     weatherSection.append(weatherHeader, weatherGrid);
 
-    // 4d. Koi School count
+    // 4d. Garden season
+    const seasonRow = document.createElement('div');
+    seasonRow.className = 'hud-koi-row hud-season-row';
+
+    const seasonLabel = document.createElement('span');
+    seasonLabel.className = 'hud-panel__label';
+    seasonLabel.textContent = 'Season';
+
+    const seasonGroup = document.createElement('div');
+    seasonGroup.className = 'hud-segmented';
+    seasonGroup.setAttribute('role', 'group');
+    seasonGroup.setAttribute('aria-label', 'Season');
+    for (const { id, label, jpLabel } of SEASON_OPTIONS) {
+      const btn = document.createElement('button');
+      btn.id = `btn-season-${id}`;
+      btn.type = 'button';
+      btn.className = `hud-segmented__btn hud-segmented__btn--${id}`;
+      btn.title = `${label} · ${jpLabel}`;
+      btn.innerHTML = `${SEASON_ICONS[id]}<span>${label}</span>`;
+      btn.addEventListener('click', () => this.chooseSeason(id));
+      this.seasonButtons.set(id, btn);
+      seasonGroup.appendChild(btn);
+    }
+    seasonRow.append(seasonLabel, seasonGroup);
+
+    // 4e. Koi School count
     const koiRow = document.createElement('div');
     koiRow.className = 'hud-koi-row hud-koi-row--count';
 
@@ -288,7 +315,7 @@ export class HudOverlay {
     koiRow.append(koiLabel, stepper);
     this.renderKoiCount();
 
-    this.panelEl.append(liveRow, timeSection, weatherSection, koiRow);
+    this.panelEl.append(liveRow, timeSection, weatherSection, seasonRow, koiRow);
 
     this.root.append(this.locationBadgeBtn, this.hintEl, this.panelEl, controls);
     document.body.appendChild(this.root);
@@ -325,6 +352,7 @@ export class HudOverlay {
     window.removeEventListener('pointerdown', this.onOutsidePointerDown);
     window.removeEventListener('keydown', this.onKeyDown);
     window.clearInterval(this.clockTickTimer);
+    window.clearTimeout(this.seasonTimer);
     this.unsubscribeEnv();
     this.root.remove();
   }
@@ -342,6 +370,20 @@ export class HudOverlay {
     this.setMenuOpen(false);
     if (focusWasInside) this.menuBtn.focus();
   };
+
+  /** Marks the choice at once; the garden is repainted right after that has been drawn. */
+  private chooseSeason(season: PondSeason): void {
+    this.renderSeason(season);
+    window.clearTimeout(this.seasonTimer);
+    this.seasonTimer = window.setTimeout(() => this.engine.setSeason(season), 50);
+  }
+
+  private renderSeason(season: PondSeason): void {
+    for (const [id, btn] of this.seasonButtons) {
+      btn.classList.toggle('hud-segmented__btn--active', id === season);
+      btn.setAttribute('aria-pressed', String(id === season));
+    }
+  }
 
   private renderKoiCount(): void {
     const count = this.engine.koiCount;
@@ -412,6 +454,9 @@ export class HudOverlay {
     for (const [id, btn] of this.weatherButtons) {
       btn.classList.toggle('hud-chip-btn--active', id === atmosphere.weather);
     }
+
+    // 5. Season.
+    this.renderSeason(settings.season);
   }
 
   /** Five-bar sound wave; muted, the bars sink and a slash crosses them. */
@@ -429,6 +474,14 @@ export class HudOverlay {
     `;
   }
 }
+
+/** Maple leaf and notched cherry blossom, in the button's own colour. */
+const SEASON_ICONS: Readonly<Record<PondSeason, string>> = {
+  autumn:
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.3 15.9L6.7 16.6L8.3 14.4L7 14.1L5.8 13.5L2.1 11.6L6.2 10.8L7.5 10.6L6.3 9L4.5 4.7L8.6 6.9L10.2 8.2L10.3 5.8L12 1L13.7 5.8L13.8 8.2L15.4 6.9L19.5 4.7L17.7 9L16.5 10.6L17.8 10.8L21.9 11.6L18.2 13.5L17 14.1L15.7 14.4L17.3 16.6L14.7 15.9L12.8 16.6L12.6 23.4L11.4 23.4L11.2 16.6Z"></path></svg>',
+  sakura:
+    '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 10.3C8 7.9 5.8 3.8 9.8 1.6L12 3.4L14.2 1.6C18.2 3.8 16 7.9 12 10.3ZM14 11.8C15.1 7.2 18.3 3.9 21.6 7L20.6 9.6L22.9 11.1C22.1 15.6 17.5 14.8 14 11.8ZM13.2 14.1C17.9 13.7 22.1 15.8 20.1 19.8L17.3 19.7L16.6 22.4C12.1 23 11.5 18.4 13.2 14.1ZM10.8 14.1C12.5 18.4 11.9 23 7.4 22.4L6.7 19.7L3.9 19.8C1.9 15.8 6.1 13.7 10.8 14.1ZM10 11.8C6.5 14.8 1.9 15.6 1.1 11.1L3.4 9.6L2.4 7C5.7 3.9 8.9 7.2 10 11.8Z"></path></svg>',
+};
 
 /** Crisp minimalist inline SVG icons for each supported pond weather condition (no snow). */
 function renderWeatherSvg(weather: WeatherCondition, isNight: boolean): string {

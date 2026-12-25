@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
-import type { FountainDisturbance, PondBounds, ShorelineCollider } from '../types/pond';
+import type { FountainDisturbance, PondBounds, PondSeason, ShorelineCollider } from '../types/pond';
 import {
   pondFrustumCenterZAtY,
   pondHalfWidthAtZ,
@@ -21,7 +21,55 @@ import { FLOATING_SHADOW, type LeafShadows } from './LeafShadows';
 import { WET_LEAF_GLSL, type WetLeafUniforms } from './leafWetness';
 import type { BranchLeafDetachment } from './OverhangingBranches';
 
-export type LeafKind = 'ginkgo' | 'momiji';
+export type LeafKind = 'ginkgo' | 'momiji' | 'sakuraPetal' | 'sakuraBlossom';
+
+/** Smallest size of each kind (× `LEAF_PLANE_SIZE`), and how much larger it may be. */
+export const LEAF_SCALES: Readonly<Record<LeafKind, readonly [number, number]>> = (() => {
+  const { petalScaleMin, petalScaleMax, blossomScaleMin, blossomScaleMax } = POND_CONFIG.foliage.sakuraPetals;
+  return {
+    ginkgo: [0.78, 0.34],
+    momiji: [0.85, 0.38],
+    sakuraPetal: [petalScaleMin, petalScaleMax - petalScaleMin],
+    sakuraBlossom: [blossomScaleMin, blossomScaleMax - blossomScaleMin],
+  };
+})();
+
+/** What falls and floats in a season. */
+export interface SeasonLeaves {
+  readonly kinds: readonly [LeafKind, LeafKind];
+  /** Share of falling leaves that are of the first kind. */
+  readonly firstShare: number;
+  /** How many of each kind float when the season begins. */
+  readonly afloat: readonly [number, number];
+  /** Sizes of what already lies on the floor then (smallest, and how much larger). */
+  readonly sunkenScale: readonly [number, number];
+}
+
+export const SEASON_LEAVES: Readonly<Record<PondSeason, SeasonLeaves>> = (() => {
+  const { ginkgoLeafCount, momijiLeafCount, sakuraPetals: petals } = POND_CONFIG.foliage;
+  return {
+    autumn: {
+      kinds: ['ginkgo', 'momiji'],
+      firstShare: 0.45,
+      afloat: [ginkgoLeafCount, momijiLeafCount],
+      sunkenScale: [0.7, 0.35],
+    },
+    sakura: {
+      kinds: ['sakuraBlossom', 'sakuraPetal'],
+      firstShare: petals.blossomFallShare,
+      afloat: [petals.blossomCount, petals.petalCount],
+      sunkenScale: LEAF_SCALES.sakuraPetal,
+    },
+  };
+})();
+
+/** The active season's paintings of each kind (none for kinds of the other season). */
+export interface LeafPaintings {
+  readonly season: SeasonLeaves;
+  readonly textures: Readonly<Record<LeafKind, readonly THREE.Texture[]>>;
+  /** First drop-map layer of each kind of leaf. */
+  readonly wetLayers: Readonly<Record<LeafKind, number>>;
+}
 
 /** Side of the square every leaf is painted on (world units at scale 1). */
 export const LEAF_PLANE_SIZE = 0.46;
@@ -208,7 +256,7 @@ const CANOPY_LIGHT_FRAGMENT = /* glsl */ `
 `;
 
 /**
- * Autumn leaves shed from the trees above the viewer: most let go of an overhanging branch
+ * Leaves (in spring, petals) shed from the trees above the viewer: most let go of an overhanging branch
  * (`FallingLeafHost.tryDetachBranchLeaf`), others appear blurred right in front of the
  * screen (or blow in from the side). They flutter down on `LeafFlight` physics while coming into
  * focus, and touch the water sharp, where `FallingLeafHost.onLeafLanded` takes them over.
@@ -247,12 +295,10 @@ export class FallingLeaves {
 
   constructor(
     private readonly host: FallingLeafHost,
-    private readonly textures: Readonly<Record<LeafKind, readonly THREE.Texture[]>>,
+    private paintings: LeafPaintings,
     private readonly shadows: LeafShadows,
     private readonly canopyLight: CanopyLightUniforms,
     private readonly wet: WetLeafUniforms,
-    /** First drop-map layer of each kind of leaf. */
-    private readonly wetLayers: Readonly<Record<LeafKind, number>>,
   ) {
     this.quadGeometry = new THREE.PlaneGeometry(2, 2);
     this.quadGeometry.rotateX(-Math.PI / 2);
@@ -371,6 +417,17 @@ export class FallingLeaves {
     position.z += (dz / dist) * slide;
   }
 
+  /** The season turned: whatever is still in the air is gone, and new paintings fall from now on. */
+  public setPaintings(paintings: LeafPaintings): void {
+    this.paintings = paintings;
+    for (const leaf of this.slots) {
+      leaf.active = false;
+      leaf.material.map = this.firstTexture();
+    }
+    this.gustLeft = 0;
+    this.nextFallIn = POND_CONFIG.foliage.falling.firstDelay;
+  }
+
   public dispose(): void {
     this.quadGeometry.dispose();
     for (const leaf of this.slots) leaf.material.dispose();
@@ -423,10 +480,11 @@ export class FallingLeaves {
     leaf.shedY = 0;
     leaf.blurCarry = 0;
 
-    leaf.kind = Math.random() < 0.45 ? 'ginkgo' : 'momiji';
-    leaf.variant = Math.floor(Math.random() * this.textures[leaf.kind].length);
-    leaf.scale =
-      leaf.kind === 'ginkgo' ? 0.78 + Math.random() * 0.34 : 0.85 + Math.random() * 0.38;
+    const { season, textures } = this.paintings;
+    leaf.kind = season.kinds[Math.random() < season.firstShare ? 0 : 1];
+    leaf.variant = Math.floor(Math.random() * textures[leaf.kind].length);
+    const [smallest, spread] = LEAF_SCALES[leaf.kind];
+    leaf.scale = smallest + Math.random() * spread;
     leaf.curl = LEAF_CURL * (1 + Math.random() * 2.2);
     leaf.curlPhase = Math.random() * Math.PI * 2;
     this.dress(leaf);
@@ -491,8 +549,14 @@ export class FallingLeaves {
 
   /** Puts on the painting (and its water beads) of the leaf's kind and variant. */
   private dress(leaf: FallingLeaf): void {
-    leaf.material.map = this.textures[leaf.kind][leaf.variant];
-    leaf.uniforms.uWetLayer.value = this.wetLayers[leaf.kind] + leaf.variant;
+    const { textures, wetLayers } = this.paintings;
+    leaf.material.map = textures[leaf.kind][leaf.variant];
+    leaf.uniforms.uWetLayer.value = wetLayers[leaf.kind] + leaf.variant;
+  }
+
+  private firstTexture(): THREE.Texture {
+    const { season, textures } = this.paintings;
+    return textures[season.kinds[0]][0];
   }
 
   /** Carries on from a branch leaf's exact pose, momentum, blur and light, in the same frame. */
@@ -644,7 +708,7 @@ export class FallingLeaves {
 
   private createMaterial(uniforms: LeafUniforms): THREE.MeshStandardMaterial {
     const material = new THREE.MeshStandardMaterial({
-      map: this.textures.ginkgo[0],
+      map: this.firstTexture(),
       transparent: true,
       depthWrite: false,
       roughness: 0.62,

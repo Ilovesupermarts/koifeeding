@@ -11,9 +11,9 @@ export const LEAF_UNDERSIDE_GLSL = /* glsl */ `
 `;
 
 /** Side of every painted leaf canvas (pixels). */
-const LEAF_CANVAS_SIZE = 256;
+export const LEAF_CANVAS_SIZE = 256;
 
-type Point = readonly [number, number];
+export type Point = readonly [number, number];
 
 /** Autumn colours of a painted maple leaf, from where the lobes meet out to their tips. */
 export interface MomijiPalette {
@@ -28,7 +28,7 @@ export interface GinkgoPalette {
   readonly deep: string;
 }
 
-function createLeafCanvas(): CanvasRenderingContext2D {
+export function createLeafCanvas(): CanvasRenderingContext2D {
   const canvas = document.createElement('canvas');
   canvas.width = LEAF_CANVAS_SIZE;
   canvas.height = LEAF_CANVAS_SIZE;
@@ -38,14 +38,14 @@ function createLeafCanvas(): CanvasRenderingContext2D {
   return ctx;
 }
 
-function tracePolygon(ctx: CanvasRenderingContext2D, points: readonly Point[]): void {
+export function tracePolygon(ctx: CanvasRenderingContext2D, points: readonly Point[]): void {
   ctx.beginPath();
   points.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
   ctx.closePath();
 }
 
 /** A line along `points` that thins from `from` to `to` pixels: petioles, midribs and veins. */
-function strokeTapered(
+export function strokeTapered(
   ctx: CanvasRenderingContext2D,
   points: readonly Point[],
   from: number,
@@ -61,7 +61,7 @@ function strokeTapered(
 }
 
 /** Points along a quadratic curve. */
-function curvePoints(a: Point, control: Point, b: Point, steps: number): Point[] {
+export function curvePoints(a: Point, control: Point, b: Point, steps: number): Point[] {
   return Array.from({ length: steps + 1 }, (_, i) => {
     const t = i / steps;
     const u = 1 - t;
@@ -391,19 +391,25 @@ export interface CanopyLightUniforms {
   [name: string]: THREE.IUniform;
   /** Sunlight passing through leaves: sun colour × strength (0 under cloud and at night). */
   uCanopySun: { value: THREE.Color };
+  /** What the blade does to light passing through it (`AUTUMN_CANOPY_TINT`, or the blossoms' own). */
+  uCanopyTint: { value: THREE.Vector3 };
 }
+
+/** Light through maple and ginkgo leaves comes out warmer. */
+export const AUTUMN_CANOPY_TINT = [1.22, 0.86, 0.56] as const;
 
 /**
  * Extra light on leaves up in the canopy, shared by the branches and the leaves they shed so
  * nothing changes when one lets go. `canopyBacklight()` is sunlight coming through the blade: it
- * takes on the leaf's own colour, warmed, and is strongest in the thin outer blade and on leaves
+ * takes on the leaf's own colour, tinted (`uCanopyTint`), and is strongest in the thin outer blade and on leaves
  * no others shade (`plane`: position on the painted leaf, ±0.5; `shade`: its share of the light).
  */
 export const CANOPY_LIGHT_GLSL = /* glsl */ `
   uniform vec3 uCanopySun;
+  uniform vec3 uCanopyTint;
 
   vec3 canopyBacklight(vec3 albedo, vec2 plane, vec3 n, float shade) {
-    vec3 through = pow(max(albedo, vec3(0.001)), vec3(0.75)) * vec3(1.22, 0.86, 0.56);
+    vec3 through = pow(max(albedo, vec3(0.001)), vec3(0.75)) * uCanopyTint;
     float thin = 0.65 + 0.55 * min(length(plane), 0.6);
     return uCanopySun * through * (thin * shade * (0.55 + 0.45 * (0.5 + 0.5 * n.y)));
   }
@@ -472,11 +478,11 @@ export function createLeafTextureFromCanvas(canvas: HTMLCanvasElement): THREE.Da
  */
 export function patchFloatingLeaf(
   material: THREE.MeshStandardMaterial,
-  wetLayer: number,
+  wetLayer: THREE.IUniform<number>,
   wet: WetLeafUniforms,
 ): void {
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, wet, { uWetLayer: { value: wetLayer } });
+    Object.assign(shader.uniforms, wet, { uWetLayer: wetLayer });
     const varyings = /* glsl */ `
       varying vec3 vLeafX;
       varying vec3 vLeafZ;

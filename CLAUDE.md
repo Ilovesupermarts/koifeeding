@@ -1,7 +1,7 @@
 # CLAUDE.md — Co-Development Guide
 
 This repository is a meditative **Japanese Koi Feeding PWA**, seen standing over the pond's edge (a 20° tilt from straight down), built with **Three.js + TypeScript + Vite (`vite-plugin-pwa`)**.
-It is designed for **mobile-first portrait & landscape play**: calm sunlit crystal jade-teal Japanese garden pond, 6–10 serene Nishikigoi koi, a corner mossy-stone & bamboo *kakehi* fountain with pouring water and splash disturbances, lily pads drifting with wind and current, autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves fluttering down from above and drifting on the water, a natural pond floor (silt, gravel, sunken leaves, mossy stones and swaying water plants) where koi graze and hide, a living pond of frogs, terrapins, shoals of small fish, dragonflies, pond skaters and snails, GPU water ripples with photorealistic sunlight glitter & live floor caustics, and a Web Audio soundscape by time of day.
+It is designed for **mobile-first portrait & landscape play**: calm sunlit crystal jade-teal Japanese garden pond, 6–10 serene Nishikigoi koi, a corner mossy-stone & bamboo *kakehi* fountain with pouring water and splash disturbances, lily pads drifting with wind and current, autumn *ichō* (ginkgo) and *momiji* (Japanese maple) leaves fluttering down from above and drifting on the water (or, in the Sakura season, *Somei-Yoshino* cherry boughs in full bloom and loose petals), a natural pond floor (silt, gravel, sunken leaves, mossy stones and swaying water plants) where koi graze and hide, a living pond of frogs, terrapins, shoals of small fish, dragonflies, pond skaters and snails, GPU water ripples with photorealistic sunlight glitter & live floor caustics, and a Web Audio soundscape by time of day.
 
 ---
 
@@ -22,9 +22,9 @@ npm run preview    # Preview built PWA locally
 ```text
 src/
 ├── main.ts                      # Entry point: mounts PondEngine + HudOverlay + PondStatusBar + Vite HMR disposal
-├── config/pondConfig.ts         # Single source of truth for all tunable constants, WEATHER_OPTIONS, TIME_PRESETS & MoodPreset palettes
-├── types/pond.ts                # Shared TS interfaces (MoodPreset, AtmosphereState, WeatherCondition, LiveLocationWeather, EnvironmentSettings, KoiVariety, Pellet, RippleImpulse, FountainDisturbance, PondRock, ShorelineCollider, ForageSpot, ShelterSpot, ForageNibbleEvent, PondBounds)
-├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer (MSAA HDR targets), 60 fps frame cap & adaptive resolution, live weather/time orchestration, the overhead light's shared uniforms, raycasting & resize
+├── config/pondConfig.ts         # Single source of truth for all tunable constants, WEATHER_OPTIONS, SEASON_OPTIONS, TIME_PRESETS & MoodPreset palettes
+├── types/pond.ts                # Shared TS interfaces (MoodPreset, AtmosphereState, WeatherCondition, LiveLocationWeather, PondSeason, EnvironmentSettings, KoiVariety, Pellet, RippleImpulse, FountainDisturbance, PondRock, ShorelineCollider, ForageSpot, ShelterSpot, ForageNibbleEvent, PondBounds)
+├── core/PondEngine.ts           # Linear HDR 2-pass + selective bloom renderer (MSAA HDR targets), 60 fps frame cap & adaptive resolution, live weather/time/season orchestration, the overhead light's shared uniforms, raycasting & resize
 ├── utils/noiseTexture.ts        # Shared 256x256 RGBA seamless periodic C² quintic noise DataTexture (eliminates mobile GPU GLSL hash cutoff seams)
 ├── utils/paintedTexture.ts     # `createPaintedTexture(canvas)`: textures from 2D canvas paintings that keep their pixels in memory, so they survive the phone taking the GPU away (Contract 13)
 ├── utils/wander.ts              # `wander(x, lane)`: smooth random motion without a beat (wind, leaf stir, eddies)
@@ -42,7 +42,7 @@ src/
 │   ├── WaterWaves.ts            # The breeze's ripples: 36 waves (+ 16 fine facets) at natural speeds & cat's paws, drawn once per frame into one tilt map that refraction, mirror image & sparkle share
 │   └── gardenAboveTexture.ts    # Seamless painting of the crowns over the pond (lit leaves, cover, brightness behind them): what the water mirrors
 ├── pond/
-│   ├── PondBed.ts               # Natural floor shader (silt, sand drifts, algae film, sparse pebbles & gravel, sunken leaves, stone contact shade & shadows, mulm under plants) + caustics, cloud shadows & the overhead light; owns PondRocks & WaterPlants and their shared uniforms
+│   ├── PondBed.ts               # Natural floor shader (silt, sand drifts, algae film, sparse pebbles & gravel, sunken leaves or cherry petals, stone contact shade & shadows, mulm under plants) + caustics, cloud shadows & the overhead light; owns PondRocks & WaterPlants and their shared uniforms
 │   ├── PondHabitat.ts           # Floor habitat layout & queries: feature stones, shoreline boulders (+ waterline colliders), cobbles, bank stones, plant beds, koi grazing (`ForageSpot`) & hiding (`ShelterSpot`) spots, `floorHeightAt()`; re-laid on resize
 │   ├── OpenWater.ts             # `OpenWater`: the way back to open water round the boulders and the fountain's stones, for koi (grid, rebuilt with the habitat)
 │   ├── PondRocks.ts             # Merged water-worn stones: grain, mineral flecks, patchy moss & algae on lit faces, silted feet, caustics & the overhead light; its material is also worn by the fountain's sunken stones
@@ -69,12 +69,13 @@ src/
 │   ├── leafWetness.ts           # `LeafWetness` (how wet, pool level, drop map) & `WET_LEAF_GLSL`: rain beads on every leaf and pad
 │   ├── lilyPadPools.ts          # Rain pools on each lily pad: gather, run to the low side, ring under drops, dry up
 │   ├── LeafShadows.ts           # Floor shadows of all loose leaves (falling, floating, sunken) in one draw call
-│   ├── OverhangingBranches.ts   # Out-of-focus maple & ginkgo boughs over the left edge: irregular travelling wind that bends boughs & twigs and swings, turns & flutters each leaf on its stem, live leaf shedding & regrowth, dappled floor shade
+│   ├── OverhangingBranches.ts   # Out-of-focus maple & ginkgo (or cherry) boughs over the left edge, one `CanopyLook` per season: irregular travelling wind that bends boughs & twigs and swings, turns & flutters each leaf on its stem, live leaf shedding & regrowth, dappled floor shade
 │   ├── FallingLeaves.ts         # Leaves falling from the branches & from above: random/gust scheduling, lens-blur (depth of field) leaf shader, pond-bed shadow, touchdown hand-over
 │   ├── leafFlight.ts            # 3D light-plate flight physics (flutter, glide, stall, spiral, tumble) for one falling leaf
 │   ├── SinkingLeaves.ts         # Leaves under water (1 InstancedMesh): wet half of an awash leaf, sinking, resting on the floor, stirred by koi, swept out by the undercurrent
 │   ├── sunkenLeafMotion.ts      # Thin-disc physics in water: rocks down, lies flat, is rolled and flipped along by the surge
-│   └── leafTexture.ts           # Leaf painters (4 folded maple & 3 pleated ginkgo variants), colour-bled mipmapped leaf textures, pre-blurred (bokeh) canopy leaves & shade clusters, shared underside & canopy-light shading
+│   ├── leafTexture.ts           # Leaf painters (4 folded maple & 3 pleated ginkgo variants), colour-bled mipmapped leaf textures, pre-blurred (bokeh) canopy leaves & shade clusters, shared underside & canopy-light shading
+│   └── sakuraTexture.ts         # Cherry painters: petal, blossom, bud, young leaf; 7 blossom clusters for the canopy, 4 loose petals & 1 whole blossom
 ├── fauna/
 │   ├── PondFauna.ts             # Owns the pond's animals: shared `FaunaWorld` (bounds, habitat, pads, koi, weather, light), update order, startles, scene groups
 │   ├── faunaWorld.ts            # `FaunaWorld`, `PondFaunaEvents`, `PadHost` & shared helpers (`steerClear()`, `giveWayToKoi()`, `keepOffBoulders()`, `viewInset()`, `layOn()`)
@@ -96,7 +97,7 @@ src/
 ├── audio/
 │   ├── PondAudio.ts             # Web Audio soundscape: synthesized (ambient water hush, rain patter, garden wind, distant thunder, pellet plips, koi gulps, frog calls & plops, bell crickets at night) plus three recordings by time of day (bamboo fountain, temple bell, birds)
 │   └── samples/                 # The three recordings (MP3) & README with sources, licences and how they were made
-├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (top-left location/weather badge, fade-away hint, stacked waveform sound toggle & settings buttons, live/custom timing & weather & count popover)
+├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (top-left location/weather badge, fade-away hint, stacked waveform sound toggle & settings buttons, live/custom timing & weather & season & count popover)
 ├── ui/PondStatusBar.ts          # Time & battery drawn on the water while the installed app hides the system bars; fades the pond's edge into Chrome's black camera strip, and asks Chrome for that strip again after switching apps
 └── styles/main.css              # Mobile-first safe-area CSS, touch-action locks, warm smoked-glass HUD & location badge
 ```
@@ -221,6 +222,15 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - While the app is in the background the phone may end the browser's GPU process. On return the browser restores WebGL and Three.js uploads everything again from memory, but **2D canvases come back blank**. Never give a canvas to the GPU (`THREE.CanvasTexture`): paint it, then call `createPaintedTexture(canvas)`, which copies the pixels into memory and frees the canvas.
    - Anything that exists only on the GPU (a render target filled once, not every frame) must be filled again in `onContextRestored()`, as the ripple grid and `PondBed`'s baked static floor/shadow targets (`markBakedDirty()`) are.
    - Test it with a real crash: the DevTools command `Browser.crashGpuProcess` in Chromium with `--enable-gpu-rasterization`. `WEBGL_lose_context` leaves the canvases intact and hides the problem.
+
+14. **Seasons (`PondSeason`, `PondEngine.setSeason()`, `docs/SAKURA_ROADMAP.md`)**
+   - `EnvironmentSettings.season` is `'autumn'` (default, also for settings saved before there were seasons) or `'sakura'`. It is the user's choice, never derived from date, place or weather; `resetToLive()` and `setMood()` keep it.
+   - **Autumn must not change by a pixel** while the cherry season is built: anything seasonal is a value that equals the old constant in autumn (`LOOKS.autumn`, `AUTUMN_CANOPY_TINT`, `PAD_PAINTINGS.autumn`) or sits behind `uSeason < 0.5`. Compare against `main` with a fixed seed and clock.
+   - Only the active season's paintings exist: they are painted at start-up or in `setSeason()`, and the old ones are disposed. Materials stay, so a switch compiles no shader. After Autumn → Sakura → Autumn, `renderer.info.memory` must be back at the same numbers.
+   - A switch replaces boughs, loose leaves, pad paintings, drop maps and the baked floor. Lily pads keep place, speed and turn; koi and animals notice nothing.
+   - **Blossoms are pale:** they reflect about three times as much light as maple leaves. Their backlight, tint and shade have their own values (`foliage.sakuraBranches`); they must neither clip to flat white nor turn grey or black inside (`shadeTint` is rose-lavender). What keeps them readable through the canopy's blur is the deep crimson floral centre, the notch and the air between the petals: do not soften these.
+   - The cherry boughs keep the autumn boughs' places, layers, reach, blur curve and wind (Contract 10). Clusters bunch into clouds and leave the limbs in view (`clusterRoom`, `limbsShow`, `backingInside`).
+   - Built so far: Phase S1. Not yet (S2, S3): petals shed by the clusters (`tryDetachLeaf()` returns `null` for them), petal aerodynamics and rafts, cherry crowns mirrored in the water, *yozakura* night light, spring sounds.
 
 ---
 
