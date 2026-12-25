@@ -24,61 +24,84 @@ const MAX_BED_PLANTS = 12;
  * than on the surface along the far edge (z ≈ -7.56), plus room for refraction shifts.
  */
 const FLOOR_OVERSCAN = 1.7;
+const STATIC_FLOOR_SIZE = 1024;
+const STATIC_SHADOW_SIZE = 256;
 
-const BED_VERTEX = /* glsl */ `
-  varying vec3 vWorldPos;
-  varying vec3 vNormal;
-
+const BAKE_VERTEX = /* glsl */ `
+  varying vec2 vUv;
   void main() {
-    vec4 worldPos = modelMatrix * vec4(position, 1.0);
-    vWorldPos = worldPos.xyz;
-    vNormal = normalize(mat3(modelMatrix) * normal);
-    gl_Position = projectionMatrix * viewMatrix * worldPos;
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
   }
 `;
 
-const BED_FRAGMENT = /* glsl */ `
+/**
+ * Baked once on init, resize, and WebGL context restore: procedural silt, sand drifts, algae film,
+ * soft riverbed pebbles & gravel collars, sunken silt-leaves, rock contact AO, and plant mulm.
+ * RGB = sqrt(albedo) (for extra dark-tone precision in 8-bit), A = floorAo.
+ */
+const STATIC_FLOOR_FRAGMENT = /* glsl */ `
   precision highp float;
   #define MAX_BED_ROCKS ${MAX_BED_ROCKS}
   #define MAX_BED_PLANTS ${MAX_BED_PLANTS}
-  ${UNDERWATER_SHADING_GLSL}
 
+  uniform sampler2D uNoiseTex;
+  uniform vec2 uFloorSpan;
   uniform vec4 uRocks[MAX_BED_ROCKS];   // x, z, footprint radius, height (radius 0 = unused)
   uniform vec4 uPlants[MAX_BED_PLANTS]; // x, z, radius, kind (radius 0 = unused)
+  varying vec2 vUv;
 
-  varying vec3 vWorldPos;
-  varying vec3 vNormal;
+  float mod256(float x) {
+    return x - floor(x * 0.00390625) * 256.0;
+  }
 
-  // One loose pebble per lattice cell, present with probability 'density'. The pebble stays
-  // inside its own cell, so no neighbour search is needed. Returns
-  // (coverage, sun-facing shade, colour hash, contact shadow).
-  vec4 pebble(vec2 q, float density, vec3 sunDir) {
+  vec2 hash22(vec2 p) {
+    float px = mod256(p.x);
+    float py = mod256(p.y);
+    float u = mod256(2.0 * px * px + 37.0 * px + 17.0);
+    float v = mod256(2.0 * py * py + 53.0 * py + 29.0);
+    float uvSum = u + v;
+    float uvDiff = u - v;
+    float m1 = mod256(2.0 * uvSum * uvSum + 71.0 * u + 113.0 * v + 41.0);
+    float m2 = mod256(2.0 * uvDiff * uvDiff + 97.0 * v + 43.0 * u + 83.0);
+    return vec2(m1, m2) * 0.00390625;
+  }
+
+  float texFbm(vec2 p) {
+    vec4 s1 = texture2D(uNoiseTex, p * 0.075);
+    vec4 s2 = texture2D(uNoiseTex, p * 0.15 + vec2(0.41, 0.27));
+    return s1.r * 0.40 + s1.g * 0.30 + s2.g * 0.20 + s2.b * 0.10;
+  }
+
+  // Soft, partially silt-buried riverbed pebbles (clustered organically around stones & gravel patches).
+  vec4 pebble(vec2 q, float density, vec3 lightDir) {
     vec2 cell = floor(q);
     vec2 fr = q - cell;
     vec2 h = hash22(cell);
     if (h.x > density) return vec4(0.0, 0.5, 0.0, 0.0);
     vec2 h2 = hash22(cell + vec2(37.0, 11.0));
     vec2 c = 0.5 + (h2 - 0.5) * 0.34;
-    float rad = 0.15 + 0.15 * h.y;
+    float rad = 0.14 + 0.14 * h.y;
     float ang = h2.x * 6.2831;
     vec2 d = fr - c;
     vec2 dr = vec2(cos(ang) * d.x - sin(ang) * d.y, sin(ang) * d.x + cos(ang) * d.y);
     dr.x /= 1.0 + 0.55 * h2.y;
     float e = length(dr) / rad;
-    float cover = 1.0 - smoothstep(0.78, 1.0, e);
+    // Softer rim so pebbles sit half-buried in silt rather than reading as crisp dots.
+    float cover = (1.0 - smoothstep(0.55, 1.0, e)) * (0.65 + 0.35 * h.y);
     float dome = sqrt(max(0.0, 1.0 - min(e, 1.0) * min(e, 1.0)));
     vec3 n = normalize(vec3(d.x / rad, dome * 1.3 + 0.2, d.y / rad));
-    float shade = clamp(dot(n, sunDir) * 0.6 + 0.4, 0.0, 1.0);
-    vec2 ds = dr + sunDir.xz * 0.35;
-    float shadow = (1.0 - smoothstep(0.85, 1.35, length(ds) / rad)) * (1.0 - cover);
+    float shade = clamp(dot(n, lightDir) * 0.55 + 0.45, 0.0, 1.0);
+    vec2 ds = dr + lightDir.xz * 0.32;
+    float shadow = (1.0 - smoothstep(0.75, 1.35, length(ds) / rad)) * (1.0 - cover);
     return vec4(cover, shade, fract(h2.x * 7.0 + h.y * 3.0), shadow);
   }
 
   vec3 pebbleColor(float k) {
-    vec3 c = mix(vec3(0.21, 0.2, 0.185), vec3(0.26, 0.215, 0.16), smoothstep(0.15, 0.35, k));
-    c = mix(c, vec3(0.095, 0.095, 0.09), smoothstep(0.35, 0.5, k) * (1.0 - smoothstep(0.55, 0.6, k)));
-    c = mix(c, vec3(0.25, 0.165, 0.11), smoothstep(0.6, 0.7, k) * (1.0 - smoothstep(0.78, 0.82, k)));
-    c = mix(c, vec3(0.33, 0.32, 0.29), smoothstep(0.93, 0.98, k));
+    vec3 c = mix(vec3(0.20, 0.19, 0.175), vec3(0.24, 0.205, 0.155), smoothstep(0.15, 0.35, k));
+    c = mix(c, vec3(0.115, 0.115, 0.105), smoothstep(0.35, 0.5, k) * (1.0 - smoothstep(0.55, 0.6, k)));
+    c = mix(c, vec3(0.23, 0.165, 0.115), smoothstep(0.6, 0.7, k) * (1.0 - smoothstep(0.78, 0.82, k)));
+    c = mix(c, vec3(0.30, 0.29, 0.265), smoothstep(0.93, 0.98, k));
     return c;
   }
 
@@ -100,9 +123,7 @@ const BED_FRAGMENT = /* glsl */ `
   }
 
   void main() {
-    vec3 p = vWorldPos;
-    vec2 xz = p.xz;
-    vec3 sunDir = normalize(uSunDir);
+    vec2 xz = (vUv - 0.5) * uFloorSpan;
     vec2 warp = vec2(texFbm(xz * 0.9) - 0.5, texFbm(xz * 0.9 + vec2(5.2, 1.7)) - 0.5);
 
     // 1. Soft organic silt: broad darker and paler blotches with fine grain.
@@ -120,21 +141,16 @@ const BED_FRAGMENT = /* glsl */ `
     albedo = mix(albedo, vec3(0.085, 0.12, 0.045), algaeMask * 0.55);
     albedo *= 0.9 + 0.2 * grain;
 
-    // 2. Stones: contact shade where silt banks against them, shadows cast across the floor by
-    //    the sun or the overhead light, and a collar of loose gravel shed around their feet.
+    // 2. Stones: contact shade where silt banks against them and loose gravel collars.
     float ao = 1.0;
-    float sunShadow = 0.0;
     float scree = 0.0;
-    vec2 shadowShift = -uShadowDir.xz / max(uShadowDir.y, 0.35);
     for (int i = 0; i < MAX_BED_ROCKS; i++) {
       vec4 r = uRocks[i];
       if (r.z <= 0.0) continue;
       float d = length(xz - r.xy);
       float rim = max(d - r.z * 0.82, 0.0);
       ao *= 1.0 - 0.5 * exp(-rim * 7.0) * min(1.0, r.w * 2.5);
-      float sd = length(xz - (r.xy + shadowShift * r.w * 0.55)) / (r.z * 0.95);
-      sunShadow = max(sunShadow, (1.0 - smoothstep(0.55, 1.15, sd)) * min(1.0, r.w * 2.0));
-      scree = max(scree, 1.0 - smoothstep(r.z, r.z + 0.5 + r.w * 0.3, d));
+      scree = max(scree, 1.0 - smoothstep(r.z, r.z + 0.52 + r.w * 0.32, d));
     }
 
     // Plant beds: dark organic mulm and shade under the leaves.
@@ -148,16 +164,18 @@ const BED_FRAGMENT = /* glsl */ `
     albedo = mix(albedo, vec3(0.06, 0.065, 0.035), mulm * 0.6);
 
     // 3. Sparse loose pebbles and fine gravel, gathered in patches and around the stones.
+    //    Sand drifts partially bury open-floor pebbles for a softer natural bed.
     float gravelMask = smoothstep(0.57, 0.8, texFbm(xz * 0.28 + warp * 0.35 + vec2(2.1, 9.4)));
-    gravelMask = max(gravelMask, scree * 0.85) * (1.0 - mulm * 0.7);
+    gravelMask = max(gravelMask * (1.0 - sandMask * 0.45), scree * 0.88) * (1.0 - mulm * 0.7);
+    vec3 pebLight = normalize(vec3(-0.35, 0.88, -0.32));
     mat2 rotA = mat2(0.8, -0.6, 0.6, 0.8);
     mat2 rotB = mat2(0.28, 0.96, -0.96, 0.28);
-    vec4 big = pebble(rotA * xz * 3.0 + warp * 0.6, mix(0.015, 0.5, gravelMask), uShadowDir);
-    vec4 fine = pebble(rotB * xz * 10.0 + warp * 1.5, mix(0.012, 0.72, gravelMask), uShadowDir);
-    vec3 fineCol = mix(pebbleColor(fine.z), albedo, 0.45) * (0.7 + 0.5 * fine.y);
-    albedo = mix(albedo * (1.0 - fine.w * 0.3), fineCol, fine.x * 0.5);
-    vec3 bigCol = mix(pebbleColor(big.z), albedo, 0.22) * (0.6 + 0.6 * big.y);
-    albedo = mix(albedo * (1.0 - big.w * 0.45), bigCol, big.x);
+    vec4 big = pebble(rotA * xz * 3.0 + warp * 0.6, mix(0.012, 0.48, gravelMask), pebLight);
+    vec4 fine = pebble(rotB * xz * 10.0 + warp * 1.5, mix(0.010, 0.70, gravelMask), pebLight);
+    vec3 fineCol = mix(pebbleColor(fine.z), albedo, 0.52) * (0.76 + 0.42 * fine.y);
+    albedo = mix(albedo * (1.0 - fine.w * 0.22), fineCol, fine.x * 0.45);
+    vec3 bigCol = mix(pebbleColor(big.z), albedo, 0.34) * (0.68 + 0.50 * big.y);
+    albedo = mix(albedo * (1.0 - big.w * 0.28), bigCol, big.x * 0.86);
 
     // Waterlogged sunken leaves (ginkgo gold, maple rust, old brown) half-dusted with silt.
     vec4 leaf = sunkenLeaf(mat2(0.6, 0.8, -0.8, 0.6) * xz * 0.75 + warp * 0.2);
@@ -165,34 +183,114 @@ const BED_FRAGMENT = /* glsl */ `
     leafCol = mix(leafCol, vec3(0.26, 0.08, 0.04), smoothstep(0.75, 0.9, leaf.z));
     albedo = mix(albedo, leafCol * (1.0 - leaf.y * 0.3), leaf.x * 0.7 * (1.0 - big.x));
 
-    // 4. Shared underwater daylight and water veil, cloud shadows, bank shade.
-    vec3 N = normalize(vNormal);
     float floorAo = ao * (1.0 - mulm * 0.25);
+    gl_FragColor = vec4(sqrt(max(albedo, vec3(0.0))), clamp(floorAo, 0.0, 1.0));
+  }
+`;
+
+/**
+ * Baked only when habitat or uShadowDir shifts (> 0.015):
+ * R = sunLit (rock cast shadows + plant mulm shade), G = siltLarge (for floorDayLight tint variation).
+ */
+const STATIC_SHADOW_FRAGMENT = /* glsl */ `
+  precision highp float;
+  #define MAX_BED_ROCKS ${MAX_BED_ROCKS}
+  #define MAX_BED_PLANTS ${MAX_BED_PLANTS}
+
+  uniform sampler2D uNoiseTex;
+  uniform vec2 uFloorSpan;
+  uniform vec3 uShadowDir;
+  uniform vec4 uRocks[MAX_BED_ROCKS];
+  uniform vec4 uPlants[MAX_BED_PLANTS];
+  varying vec2 vUv;
+
+  float texFbm(vec2 p) {
+    vec4 s1 = texture2D(uNoiseTex, p * 0.075);
+    vec4 s2 = texture2D(uNoiseTex, p * 0.15 + vec2(0.41, 0.27));
+    return s1.r * 0.40 + s1.g * 0.30 + s2.g * 0.20 + s2.b * 0.10;
+  }
+
+  void main() {
+    vec2 xz = (vUv - 0.5) * uFloorSpan;
+    float sunShadow = 0.0;
+    vec2 shadowShift = -uShadowDir.xz / max(uShadowDir.y, 0.35);
+    for (int i = 0; i < MAX_BED_ROCKS; i++) {
+      vec4 r = uRocks[i];
+      if (r.z <= 0.0) continue;
+      float sd = length(xz - (r.xy + shadowShift * r.w * 0.55)) / (r.z * 0.95);
+      sunShadow = max(sunShadow, (1.0 - smoothstep(0.55, 1.15, sd)) * min(1.0, r.w * 2.0));
+    }
+    float mulm = 0.0;
+    for (int i = 0; i < MAX_BED_PLANTS; i++) {
+      vec4 pl = uPlants[i];
+      if (pl.z <= 0.0) continue;
+      float d = length(xz - pl.xy);
+      mulm = max(mulm, 1.0 - smoothstep(pl.z * 0.3, pl.z * 1.25, d));
+    }
+    float sunLit = (1.0 - sunShadow * 0.78) * (1.0 - mulm * 0.35);
+    vec2 warp = vec2(texFbm(xz * 0.9) - 0.5, texFbm(xz * 0.9 + vec2(5.2, 1.7)) - 0.5);
+    float siltLarge = texFbm(xz * 0.32 + warp * 0.5);
+    gl_FragColor = vec4(clamp(sunLit, 0.0, 1.0), clamp(siltLarge, 0.0, 1.0), 0.0, 1.0);
+  }
+`;
+
+const BED_VERTEX = /* glsl */ `
+  varying vec3 vWorldPos;
+  varying vec3 vNormal;
+
+  void main() {
+    vec4 worldPos = modelMatrix * vec4(position, 1.0);
+    vWorldPos = worldPos.xyz;
+    vNormal = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * worldPos;
+  }
+`;
+
+const BED_FRAGMENT = /* glsl */ `
+  precision highp float;
+  ${UNDERWATER_SHADING_GLSL}
+
+  uniform sampler2D uStaticFloor;
+  uniform sampler2D uStaticShadow;
+  uniform vec2 uFloorSpan;
+
+  varying vec3 vWorldPos;
+  varying vec3 vNormal;
+
+  void main() {
+    vec3 p = vWorldPos;
+    vec2 xz = p.xz;
+    vec2 floorUv = clamp(xz / max(uFloorSpan, vec2(0.1)) + 0.5, 0.001, 0.999);
+
+    // 1. Sample pre-baked static floor (albedo, AO) and stone cast-shadow map (zero per-frame loops).
+    vec4 baked = texture2D(uStaticFloor, floorUv);
+    vec3 albedo = baked.rgb * baked.rgb;
+    float floorAo = baked.a;
+    vec2 sh = texture2D(uStaticShadow, floorUv).rg;
+    float sunLit = sh.r;
+    float siltLarge = sh.g;
+
+    // 2. Shared underwater daylight and water veil, cloud shadows, bank shade.
+    vec3 N = normalize(vNormal);
     vec3 floorColor = floorDayLight(albedo, p, N, floorAo, siltLarge);
     float cloudSunMask = cloudSunMaskAt(xz);
     floorColor *= mix(1.0, cloudSunMask, 0.45);
     float bankShade = bankShadeAt(xz);
     float sunPatch = sunPatchAt(xz);
     floorColor *= mix(1.06, 0.48, bankShade) * mix(mix(0.84, 1.1, sunPatch), 1.0, ${f(OL.evenness)} * uLampShare);
-    float sunLit = (1.0 - sunShadow * 0.78) * (1.0 - mulm * 0.35);
     floorColor *= mix(1.0, sunLit, 0.6);
 
-    // 5. Dappled ambient sun caustics + live ripple caustics focused by the surface rings.
-    vec2 sunProj = sunDir.xz;
-    vec2 cDisp = sunProj * 0.028;
-    vec2 cUv1 = xz * 0.72 + vec2(uTime * 0.052, uTime * 0.036);
-    vec2 cUv2 = xz * 1.08 - vec2(uTime * 0.042, -uTime * 0.048);
-    float c1R = voronoiCaustic(cUv1 + cDisp, uTime);
-    float c1G = voronoiCaustic(cUv1, uTime);
-    float c1B = voronoiCaustic(cUv1 - cDisp, uTime);
-    float c2G = voronoiCaustic(cUv2, uTime * 1.15);
-    vec3 ambientC = (vec3(c1R, c1G, c1B) * 0.84 + c2G * 0.16) * sunPatch * (1.0 - 0.6 * uLampShare);
+    // 3. Physical wave-driven sun caustics (WaterWaves) + live ripple caustics (3-tap derivative map).
+    vec3 ambientC = vec3(0.0);
+    if (uCausticStrength > 0.01 && uLampShare < 0.99) {
+      ambientC = waveCausticRGB(p) * sunPatch * (1.0 - 0.6 * uLampShare);
+    }
     float liveDim;
     vec3 liveCaustic = liveRippleCaustic(p, liveDim);
     float lightMask = (1.0 - bankShade * 0.7) * cloudSunMask * sunLit;
-    vec3 totalCaustic = (ambientC * vec3(0.3, 0.29, 0.21) + liveCaustic * 0.6) * uSunColor * uCausticStrength * lightMask;
+    vec3 totalCaustic = (ambientC * vec3(0.32, 0.30, 0.22) + liveCaustic * 0.6) * uSunColor * uCausticStrength * lightMask;
 
-    // 6. The overhead light: the same everywhere on the floor, shaded only by what stands on it.
+    // 4. The overhead light: the same everywhere on the floor, shaded only by what stands on it.
     vec3 lampFloor = albedo * floorAo * lampLightBelow(N, -p.y) * mix(1.0, sunLit, 0.8)
                    * (1.0 + liveCaustic.g * 0.35) * ${f(OL.floorGain)};
 
@@ -204,8 +302,9 @@ const BED_FRAGMENT = /* glsl */ `
 /**
  * Natural garden-pond floor: soft organic silt with paler sand drifts, algae film, sparse loose
  * pebbles and fine gravel gathered in patches and around stones, a few waterlogged sunken leaves,
- * and dark mulm under the plant beds; contact shade and sun shadows from the stones; dappled and
- * live ripple-focused caustics, drifting cloud shadows and the overhead light.
+ * and dark mulm under the plant beds; contact shade and sun shadows from the stones (baked into
+ * offscreen targets on init/resize/sun-shift so normal frames pay zero rock/plant loops); wave-driven
+ * optical caustics, live ripple-focused caustics, drifting cloud shadows and the overhead light.
  * Also owns the habitat renderers (`PondRocks`, `WaterPlants`), which share its uniforms.
  */
 export class PondBed {
@@ -220,6 +319,18 @@ export class PondBed {
   public readonly shared: UnderwaterShadingUniforms;
   private readonly rockSlots: THREE.Vector4[] = [];
   private readonly plantSlots: THREE.Vector4[] = [];
+  private readonly floorSpanUniform = new THREE.Vector2();
+  private readonly bakeCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  private readonly bakeGeo = new THREE.PlaneGeometry(2, 2);
+  private readonly staticFloorScene = new THREE.Scene();
+  private readonly staticShadowScene = new THREE.Scene();
+  private readonly staticFloorMaterial: THREE.ShaderMaterial;
+  private readonly staticShadowMaterial: THREE.ShaderMaterial;
+  private readonly staticFloorTarget: THREE.WebGLRenderTarget;
+  private readonly staticShadowTarget: THREE.WebGLRenderTarget;
+  private readonly lastShadowDir = new THREE.Vector3(99, 99, 99);
+  private floorBakeDirty = true;
+  private shadowBakeDirty = true;
   private readonly tmpColor = new THREE.Color();
   private readonly tmpVec = new THREE.Vector3();
   private floorSpanX: number;
@@ -238,6 +349,7 @@ export class PondBed {
     mood: MoodPreset,
     overheadLight: OverheadLightUniforms,
     noiseTexture: THREE.Texture,
+    wavesTexture: THREE.Texture,
     sharedCloudOffset: THREE.Vector2 = new THREE.Vector2(),
   ) {
     const bedY = -POND_CONFIG.bedDepth;
@@ -252,6 +364,7 @@ export class PondBed {
       mood,
       overheadLight,
       noiseTexture,
+      wavesTexture,
       sharedCloudOffset,
     );
     for (let i = 0; i < MAX_BED_ROCKS; i++) this.rockSlots.push(new THREE.Vector4());
@@ -260,13 +373,66 @@ export class PondBed {
     // Gently undulating floor (sized generously for refraction overscan).
     this.floorSpanX = waterSpanX * FLOOR_OVERSCAN;
     this.floorSpanZ = waterSpanZ * FLOOR_OVERSCAN;
+    this.floorSpanUniform.set(this.floorSpanX, this.floorSpanZ);
+
+    this.staticFloorTarget = new THREE.WebGLRenderTarget(STATIC_FLOOR_SIZE, STATIC_FLOOR_SIZE, {
+      type: THREE.UnsignedByteType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+      stencilBuffer: false,
+    });
+    this.staticShadowTarget = new THREE.WebGLRenderTarget(STATIC_SHADOW_SIZE, STATIC_SHADOW_SIZE, {
+      type: THREE.UnsignedByteType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+      stencilBuffer: false,
+    });
+
+    this.staticFloorMaterial = new THREE.ShaderMaterial({
+      vertexShader: BAKE_VERTEX,
+      fragmentShader: STATIC_FLOOR_FRAGMENT,
+      uniforms: {
+        uNoiseTex: { value: noiseTexture },
+        uFloorSpan: { value: this.floorSpanUniform },
+        uRocks: { value: this.rockSlots },
+        uPlants: { value: this.plantSlots },
+      },
+      depthTest: false,
+      depthWrite: false,
+    });
+    const floorQuad = new THREE.Mesh(this.bakeGeo, this.staticFloorMaterial);
+    floorQuad.frustumCulled = false;
+    this.staticFloorScene.add(floorQuad);
+
+    this.staticShadowMaterial = new THREE.ShaderMaterial({
+      vertexShader: BAKE_VERTEX,
+      fragmentShader: STATIC_SHADOW_FRAGMENT,
+      uniforms: {
+        uNoiseTex: { value: noiseTexture },
+        uFloorSpan: { value: this.floorSpanUniform },
+        uShadowDir: overheadLight.uShadowDir,
+        uRocks: { value: this.rockSlots },
+        uPlants: { value: this.plantSlots },
+      },
+      depthTest: false,
+      depthWrite: false,
+    });
+    const shadowQuad = new THREE.Mesh(this.bakeGeo, this.staticShadowMaterial);
+    shadowQuad.frustumCulled = false;
+    this.staticShadowScene.add(shadowQuad);
+
     this.floorMaterial = new THREE.ShaderMaterial({
       vertexShader: BED_VERTEX,
       fragmentShader: BED_FRAGMENT,
       uniforms: {
         ...this.shared,
-        uRocks: { value: this.rockSlots },
-        uPlants: { value: this.plantSlots },
+        uStaticFloor: { value: this.staticFloorTarget.texture },
+        uStaticShadow: { value: this.staticShadowTarget.texture },
+        uFloorSpan: { value: this.floorSpanUniform },
       },
     });
     this.floorMesh = new THREE.Mesh(PondBed.createFloorGeometry(this.floorSpanX, this.floorSpanZ), this.floorMaterial);
@@ -281,9 +447,61 @@ export class PondBed {
     this.syncHabitat();
   }
 
-  public update(elapsedTime: number, rippleTexture: THREE.Texture, lightningFlash = 0, dt = 0): void {
+  /**
+   * HalfFloat mode: floor, stones and plants read grid-resolution ripple curvature from
+   * `RippleSimulation.derivativeTexture` (3 fetches per pixel instead of 27).
+   */
+  public useRippleDerivatives(derivTexture: THREE.Texture): void {
+    this.shared.uRippleDeriv.value = derivTexture;
+    for (const mat of [this.floorMaterial, this.rocks.material, this.plants.material]) {
+      mat.defines = { ...mat.defines, RIPPLE_DERIV: 1 };
+      mat.needsUpdate = true;
+    }
+  }
+
+  /** Marks baked GPU targets dirty (called after WebGL context restore, Contract 13). */
+  public markBakedDirty(): void {
+    this.floorBakeDirty = true;
+    this.shadowBakeDirty = true;
+  }
+
+  /**
+   * Re-bakes the static floor texture (on init/resize/restore) and stone shadow map (when sun/lamp
+   * shadow direction shifts). Costs zero GPU passes during steady play.
+   */
+  public bakeIfNeeded(renderer: THREE.WebGLRenderer): void {
+    const dir = this.shared.uShadowDir.value;
+    if (this.lastShadowDir.distanceToSquared(dir) > 0.000225) {
+      this.shadowBakeDirty = true;
+    }
+    if (!this.floorBakeDirty && !this.shadowBakeDirty) return;
+
+    const prevTarget = renderer.getRenderTarget();
+    if (this.floorBakeDirty) {
+      renderer.setRenderTarget(this.staticFloorTarget);
+      renderer.render(this.staticFloorScene, this.bakeCamera);
+      this.floorBakeDirty = false;
+    }
+    if (this.shadowBakeDirty) {
+      renderer.setRenderTarget(this.staticShadowTarget);
+      renderer.render(this.staticShadowScene, this.bakeCamera);
+      this.lastShadowDir.copy(dir);
+      this.shadowBakeDirty = false;
+    }
+    renderer.setRenderTarget(prevTarget);
+  }
+
+  public update(
+    elapsedTime: number,
+    rippleTexture: THREE.Texture,
+    rippleSlope: number,
+    facetSlope: number,
+    lightningFlash = 0,
+    dt = 0,
+  ): void {
     this.shared.uTime.value = elapsedTime;
     this.shared.uRippleMap.value = rippleTexture;
+    this.shared.uWaveSlope.value.set(rippleSlope, facetSlope);
     this.shared.uLightningFlash.value = lightningFlash;
     this.plants.update(dt);
   }
@@ -299,8 +517,11 @@ export class PondBed {
     if (neededX > this.floorSpanX * 0.96 || neededZ > this.floorSpanZ * 0.96) {
       this.floorSpanX = Math.max(this.floorSpanX, neededX);
       this.floorSpanZ = Math.max(this.floorSpanZ, neededZ);
+      this.floorSpanUniform.set(this.floorSpanX, this.floorSpanZ);
       this.floorMesh.geometry.dispose();
       this.floorMesh.geometry = PondBed.createFloorGeometry(this.floorSpanX, this.floorSpanZ);
+      this.floorBakeDirty = true;
+      this.shadowBakeDirty = true;
     }
     this.syncHabitat();
   }
@@ -323,6 +544,8 @@ export class PondBed {
       this.plantSlots[m++].set(bed.x, bed.z, bed.radius, bed.kind);
     }
     for (; m < MAX_BED_PLANTS; m++) this.plantSlots[m].set(0, 0, 0, 0);
+    this.floorBakeDirty = true;
+    this.shadowBakeDirty = true;
   }
 
   private static createFloorGeometry(spanX: number, spanZ: number): THREE.PlaneGeometry {
@@ -358,6 +581,11 @@ export class PondBed {
   public dispose(): void {
     this.floorMesh.geometry.dispose();
     this.floorMaterial.dispose();
+    this.staticFloorTarget.dispose();
+    this.staticShadowTarget.dispose();
+    this.staticFloorMaterial.dispose();
+    this.staticShadowMaterial.dispose();
+    this.bakeGeo.dispose();
     this.rocks.dispose();
     this.plants.dispose();
   }

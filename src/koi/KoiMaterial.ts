@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { MoodPreset } from '../types/pond';
 import { OVERHEAD_LIGHT_GLSL, glslFloat as f, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
+import type { UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import { KOI_CAUDAL_ROLL, KOI_MOUTH_CENTER } from './KoiGeometry';
 
 const SPINE_NODES = POND_CONFIG.koi.spineSegments;
@@ -71,11 +72,13 @@ const KOI_VERTEX = /* glsl */ `
   varying vec3 vTangent;
   varying vec3 vWorldPos;
   varying float vFinMask;
+  varying float vFinSpan;
   varying float vEye;
 
   void main() {
     vUv = uv;
     vFinMask = aFinMask;
+    vFinSpan = aFinSpan;
     vEye = step(2.5, aFinSide);
 
     float spineSample = aSpine;
@@ -158,6 +161,15 @@ const KOI_FRAGMENT = /* glsl */ `
 
   uniform sampler2D uMap;
   uniform sampler2D uScaleNormalMap;
+  uniform sampler2D uNoiseTex;
+  uniform sampler2D uWaves;
+  uniform vec2 uWaveSlope;
+  uniform vec2 uWaterSpan;
+  uniform vec2 uHalfSize;
+  uniform float uRippleEncoded;
+  uniform float uCausticSunShift;
+  uniform float uCloudShadowStrength;
+  uniform vec2 uCloudOffset;
   uniform float uTime;
   uniform vec3 uSunColor;
   uniform vec3 uSunDir;
@@ -175,48 +187,54 @@ const KOI_FRAGMENT = /* glsl */ `
   varying vec3 vTangent;
   varying vec3 vWorldPos;
   varying float vFinMask;
+  varying float vFinSpan;
   varying float vEye;
 
-  float mod256(float x) {
-    return x - floor(x * 0.00390625) * 256.0;
+  // Synced with PondBed & WaterSurface: drifting overhead cloud shadows.
+  float koiCloudMask(vec2 xz) {
+    vec4 cc1 = texture2D(uNoiseTex, xz * 0.022 - uCloudOffset);
+    vec4 cc2 = texture2D(uNoiseTex, xz * 0.044 - uCloudOffset * 2.0 + vec2(0.31, -0.17));
+    float patchVal = cc1.r * 0.48 + cc1.a * 0.24 + cc2.g * 0.20 + cc2.b * 0.08;
+    return mix(1.0, 0.56 + 0.44 * smoothstep(0.32, 0.74, patchVal), uCloudShadowStrength);
   }
 
-  vec2 hash22(vec2 p) {
-    float px = mod256(p.x);
-    float py = mod256(p.y);
-    float u = mod256(2.0 * px * px + 37.0 * px + 17.0);
-    float v = mod256(2.0 * py * py + 53.0 * py + 29.0);
-    float uvSum = u + v;
-    float uvDiff = u - v;
-    float m1 = mod256(2.0 * uvSum * uvSum + 71.0 * u + 113.0 * v + 41.0);
-    float m2 = mod256(2.0 * uvDiff * uvDiff + 97.0 * v + 43.0 * u + 83.0);
-    return vec2(m1, m2) * 0.00390625;
+  // Soft dappled shade under the overhanging left-bank maple & ginkgo boughs (fades when lamp leads).
+  float koiCanopyMask(vec2 xz) {
+    float leftZone = 1.0 - smoothstep(-0.95, -0.25, xz.x / max(uHalfSize.x, 0.1));
+    vec4 n = texture2D(uNoiseTex, xz * 0.14 + vec2(uTime * 0.004, -uTime * 0.003));
+    float dapple = smoothstep(0.30, 0.72, n.r * 0.65 + n.g * 0.35);
+    float shade = mix(1.0, 0.66 + 0.34 * dapple, leftZone * (1.0 - 0.85 * uLampShare));
+    return shade;
   }
 
-  float voronoiCaustic(vec2 p, float t) {
-    vec2 warp = vec2(sin(p.y * 1.4 + t * 0.6), cos(p.x * 1.3 - t * 0.5)) * 0.20;
-    p += warp;
-    vec2 n = floor(p);
-    vec2 f = fract(p);
-    float d1 = 8.0;
-    float d2 = 8.0;
-    for (int j = -1; j <= 1; j++) {
-      for (int i = -1; i <= 1; i++) {
-        vec2 g = vec2(float(i), float(j));
-        vec2 o = hash22(n + g);
-        o = 0.5 + 0.42 * sin(t * 0.9 + 6.2831 * o);
-        vec2 r = g + o - f;
-        float d = dot(r, r);
-        if (d < d1) {
-          d2 = d1;
-          d1 = d;
-        } else if (d < d2) {
-          d2 = d;
-        }
-      }
-    }
-    float ridge = clamp(sqrt(d2) - sqrt(d1), 0.0, 1.0);
-    return pow(clamp(1.0 - ridge * 2.9, 0.0, 1.0), 4.4);
+  // Synced wave-driven optical caustics from WaterWaves.target (matches the floor below).
+  float koiWaveCaustic(vec3 p) {
+    float depth = max(0.12, -p.y);
+    float viewCross = cameraPosition.y / max(cameraPosition.y - p.y, 0.001);
+    vec2 viewXZ = cameraPosition.xz + (p.xz - cameraPosition.xz) * viewCross;
+    vec2 surfaceXZ = viewXZ + (uSunDir.xz / max(uSunDir.y, 0.35)) * depth * uCausticSunShift;
+    vec2 uv = vec2(
+      surfaceXZ.x / max(uWaterSpan.x, 0.1) + 0.5,
+      0.5 - surfaceXZ.y / max(uWaterSpan.y, 0.1)
+    );
+    vec2 stepUv = vec2(0.08) / max(uWaterSpan, vec2(0.1));
+    vec4 wL = texture2D(uWaves, clamp(uv - vec2(stepUv.x, 0.0), 0.004, 0.996));
+    vec4 wR = texture2D(uWaves, clamp(uv + vec2(stepUv.x, 0.0), 0.004, 0.996));
+    vec4 wD = texture2D(uWaves, clamp(uv - vec2(0.0, stepUv.y), 0.004, 0.996));
+    vec4 wU = texture2D(uWaves, clamp(uv + vec2(0.0, stepUv.y), 0.004, 0.996));
+    vec2 tL = mix(wL.rg, (wL.rg - 0.5) * 0.5, uRippleEncoded);
+    vec2 tR = mix(wR.rg, (wR.rg - 0.5) * 0.5, uRippleEncoded);
+    vec2 tD = mix(wD.rg, (wD.rg - 0.5) * 0.5, uRippleEncoded);
+    vec2 tU = mix(wU.rg, (wU.rg - 0.5) * 0.5, uRippleEncoded);
+    vec2 fL = mix(wL.ba, wL.ba - 0.5, uRippleEncoded);
+    vec2 fR = mix(wR.ba, wR.ba - 0.5, uRippleEncoded);
+    vec2 fD = mix(wD.ba, wD.ba - 0.5, uRippleEncoded);
+    vec2 fU = mix(wU.ba, wU.ba - 0.5, uRippleEncoded);
+    float cMacro = -((tR.x - tL.x) + (tD.y - tU.y)) / max(uWaveSlope.x, 0.008);
+    float cFine  = -((fR.x - fL.x) + (fD.y - fU.y)) / max(uWaveSlope.y, 0.04);
+    float focus = cMacro * 0.40 + cFine * 0.18;
+    float focused = 1.0 / max(1.0 - focus * 0.52, 0.26) - 1.0;
+    return pow(clamp(focused * 0.50, 0.0, 1.4), 1.5);
   }
 
   void main() {
@@ -254,26 +272,35 @@ const KOI_FRAGMENT = /* glsl */ `
     // Shallow & emerging koi retain crisp, jewel-like Nishikigoi saturation!
     vec3 skinColor = mix(mutedAlbedo, tex.rgb * (1.03 + emergence * 0.08), 1.0 - deepMurk * 0.65);
 
-    // Smooth plump 3D cylindrical volume shading.
+    // Real pond daylight modulation: drifting clouds + dappled shade under the left canopy.
+    float pondSunMask = koiCloudMask(vWorldPos.xz) * koiCanopyMask(vWorldPos.xz);
+
+    // Smooth plump 3D cylindrical volume shading + delicate sunlit translucency on outer fin edges.
     float ndotl = dot(N, L) * 0.5 + 0.5;
     float domeWrap = pow(clamp(Nbase.y * 0.58 + 0.42, 0.18, 1.0), 0.85);
     float volumeShade = mix(mix(domeWrap, 0.98, finFlat), 0.92, vEye);
     float lightTerm = mix(0.38 + 0.68 * ndotl, 0.52 + 0.52 * ndotl, finFlat);
-    vec3 diffuse = skinColor * lightTerm * volumeShade;
+    vec3 diffuse = skinColor * lightTerm * volumeShade * mix(1.0, pondSunMask, 0.58);
+    // Subtle gossamer sunlit scatter along outer fin margins (fades at night).
+    float finRim = finFlat * smoothstep(0.25, 0.95, vFinSpan) * (1.0 - uNight * 0.85);
+    diffuse += skinColor * uSunColor * finRim * 0.14 * pondSunMask * (1.0 - deepMurk * 0.5);
 
     // Wet specular highlights fade smoothly with depth and gleam crisply at the surface.
     vec3 H = normalize(L + V);
     float specDepthAtten = exp(-depth * 2.5);
     float shininess = mix(52.0, 92.0, uMetallic);
     float specAmt = mix(0.20, 0.36, uMetallic) * (1.0 - finFlat * 0.75) * specDepthAtten;
-    vec3 spec = uSunColor * pow(max(dot(N, H), 0.0), shininess) * specAmt;
+    vec3 spec = uSunColor * pow(max(dot(N, H), 0.0), shininess) * specAmt * pondSunMask;
     // Wet glassy eye bead: tight bright catchlight + soft sheen.
     spec += uSunColor * vEye * (pow(max(dot(N, H), 0.0), 140.0) * 1.35 + pow(max(dot(N, H), 0.0), 18.0) * 0.12) * exp(-depth * 1.6);
 
-    // 3. Sunlit dancing Voronoi caustics across submerged koi backs (0.08..1.75m).
+    // 3. Sunlit wave-driven caustics across submerged koi backs (0.08..1.75m), skipped at night.
     float causticMask = smoothstep(0.05, 0.24, depth) * (1.0 - smoothstep(1.35, 2.15, depth));
-    float caust = voronoiCaustic(vWorldPos.xz * 1.15 + vec2(uTime * 0.07, uTime * 0.05), uTime);
-    vec3 causticLight = uSunColor * caust * uCausticStrength * causticMask * 0.40 * (1.0 - finFlat * 0.45);
+    vec3 causticLight = vec3(0.0);
+    if (uCausticStrength > 0.01 && causticMask > 0.01) {
+      float caust = koiWaveCaustic(vWorldPos);
+      causticLight = uSunColor * caust * uCausticStrength * causticMask * pondSunMask * 0.36 * (1.0 - finFlat * 0.45);
+    }
 
     // 3b. The overhead light (POND_CONFIG.overheadLight) shows each koi's true colours wherever it
     //     swims, with a wet sheen across the scales (brighter on metallic ogon/platinum skin) and a
@@ -328,13 +355,13 @@ const KOI_FRAGMENT = /* glsl */ `
     );
 
     // 5. Crisp wet surface-break sheen & meniscus rim when rising to gulp pellets.
-    float wetCrownSpec = pow(max(dot(N, H), 0.0), 120.0) * emergence * 0.42 * (1.0 - finFlat);
+    float wetCrownSpec = pow(max(dot(N, H), 0.0), 120.0) * emergence * 0.42 * (1.0 - finFlat) * pondSunMask;
     float meniscusRim = pow(1.0 - clamp(dot(Nbase, V), 0.0, 1.0), 2.8) * emergence * 0.18 * (1.0 - finFlat);
     finalColor += uSunColor * (wetCrownSpec + meniscusRim);
 
     // Subtle soft body opacity blend in deepest water & luminous translucent fin blades.
     float bodyAlpha = mix(1.0, 0.90, smoothstep(1.25, 2.25, depth));
-    float finAlpha = tex.a * mix(0.98, 0.72, turbidity);
+    float finAlpha = tex.a * mix(0.94, 0.68, turbidity);
     float alpha = mix(bodyAlpha, finAlpha, finFlat);
 
     gl_FragColor = vec4(finalColor, alpha);
@@ -343,7 +370,8 @@ const KOI_FRAGMENT = /* glsl */ `
 
 /**
  * Creates a spline-skinned ShaderMaterial for an individual koi with dramatic underwater
- * depth distinction, surface emergence gloss, and micro-scale normal lighting.
+ * depth distinction, surface emergence gloss, micro-scale normal lighting, synced wave caustics,
+ * and pond cloud/canopy dappled shade.
  */
 export function createKoiMaterial(
   texture: THREE.Texture,
@@ -353,6 +381,7 @@ export function createKoiMaterial(
   mood: MoodPreset,
   metallic: number,
   overheadLight: OverheadLightUniforms,
+  floorUniforms: UnderwaterShadingUniforms,
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: KOI_VERTEX,
@@ -366,6 +395,15 @@ export function createKoiMaterial(
       uMouthOpen: { value: 0 },
       uMap: { value: texture },
       uScaleNormalMap: { value: scaleNormalMap },
+      uNoiseTex: floorUniforms.uNoiseTex,
+      uWaves: floorUniforms.uWaves,
+      uWaveSlope: floorUniforms.uWaveSlope,
+      uWaterSpan: floorUniforms.uWaterSpan,
+      uHalfSize: floorUniforms.uHalfSize,
+      uRippleEncoded: floorUniforms.uRippleEncoded,
+      uCausticSunShift: floorUniforms.uCausticSunShift,
+      uCloudShadowStrength: floorUniforms.uCloudShadowStrength,
+      uCloudOffset: floorUniforms.uCloudOffset,
       uTime: { value: 0 },
       uSunColor: { value: new THREE.Color(mood.sunColor) },
       uSunDir: { value: new THREE.Vector3(...mood.sunDirection).normalize() },

@@ -330,6 +330,7 @@ export class PondEngine {
       this.overheadLight,
     );
     this.habitat = new PondHabitat(this.bounds, this.fountain.getState());
+    this.waterWaves = new WaterWaves(this.waterSpanX, this.waterSpanZ, this.ripples.isEncoded, this.noiseTexture);
     this.pondBed = new PondBed(
       this.habitat,
       this.bounds.halfWidth,
@@ -342,6 +343,7 @@ export class PondEngine {
       this.targetAtmosphere,
       this.overheadLight,
       this.noiseTexture,
+      this.waterWaves.target.texture,
       this.cloudDriftOffset,
     );
     this.shorelineBoulders = new ShorelineBoulders(this.habitat, this.pondBed.shared);
@@ -351,6 +353,7 @@ export class PondEngine {
       this.targetAtmosphere,
       this.prefs.koiCount,
       this.overheadLight,
+      this.pondBed.shared,
       this.habitat,
     );
     this.debrisPuffs = new DebrisPuffSystem(this.noiseTexture);
@@ -388,7 +391,6 @@ export class PondEngine {
     this.audio = new PondAudio();
     this.audio.setMuted(this.prefs.muted);
 
-    this.waterWaves = new WaterWaves(this.waterSpanX, this.waterSpanZ, this.ripples.isEncoded, this.noiseTexture);
     this.waterSurface = new WaterSurface(
       this.waterSpanX,
       this.waterSpanZ,
@@ -403,10 +405,11 @@ export class PondEngine {
       this.cloudDriftOffset,
       this.envDriftOffset,
     );
-    // HalfFloat mode: the water reads grid-resolution ripple slopes (1 fetch instead of 9 per pixel).
+    // HalfFloat mode: water & floor read grid-resolution ripple slopes/curvature (1/3 fetches instead of 9/27).
     const rippleDeriv = this.ripples.derivativeTexture;
     if (rippleDeriv) {
       this.waterSurface.useRippleDerivatives(rippleDeriv);
+      this.pondBed.useRippleDerivatives(rippleDeriv);
     }
 
     // Apply initial continuous atmosphere immediately (zero startup flash).
@@ -467,11 +470,12 @@ export class PondEngine {
 
     const renderPass = new RenderPass(this.surfaceScene, this.camera);
     this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(width, height),
+      new THREE.Vector2(Math.max(1, Math.round(width)), Math.max(1, Math.round(height))),
       this.targetAtmosphere.bloomStrength,
       0.52,
       supportsHalfFloat ? 1.04 : 0.88,
     );
+    this.bloomPass.enabled = this.targetAtmosphere.bloomStrength > 0.005;
     this.outputPass = new OutputPass();
     // RenderPass and bloom draw in place (needsSwap = false) and OutputPass draws to the canvas,
     // so a swap after it only alternated the composer's two HDR buffers frame to frame. Without
@@ -985,6 +989,8 @@ export class PondEngine {
     );
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(width, height);
+    // Keep soft bloom halos at CSS resolution (4x fewer blur pixels at DPR 2.0).
+    this.bloomPass.setSize(Math.max(1, Math.round(width)), Math.max(1, Math.round(height)));
   }
 
   private readonly onVisibilityChange = (): void => {
@@ -1013,6 +1019,7 @@ export class PondEngine {
   private readonly onContextRestored = (): void => {
     this.contextLost = false;
     this.ripples.clear(this.renderer);
+    this.pondBed.markBakedDirty();
     const now = performance.now();
     this.lastTimestamp = now;
     this.lastRafTime = now;
@@ -1260,6 +1267,7 @@ export class PondEngine {
     this.shorelineBoulders.syncLight(this.surfaceAmbient, this.surfaceSun);
     this.renderer.toneMappingExposure = atm.exposure;
     this.bloomPass.strength = atm.bloomStrength;
+    this.bloomPass.enabled = atm.bloomStrength > 0.005;
 
     this.surfaceLamp.color.copy(this.overheadLight.uLampColor.value);
     const { surfaceIntensity, nightSurfaceGain } = POND_CONFIG.overheadLight;
@@ -1348,7 +1356,14 @@ export class PondEngine {
     this.bubbles.update(dt);
     this.ripples.update(this.renderer, dt);
     this.debrisPuffs.update(dt, this.pondBed.current);
-    this.pondBed.update(this.elapsedTime, this.ripples.texture, flash, dt);
+    this.pondBed.update(
+      this.elapsedTime,
+      this.ripples.texture,
+      this.waterWaves.rippleSlope,
+      this.waterWaves.facetSlope,
+      flash,
+      dt,
+    );
     this.waterSurface.update(this.elapsedTime, this.ripples.texture, flash);
   }
 
@@ -1510,6 +1525,7 @@ export class PondEngine {
   private renderFrame(): void {
     this.fauna.renderPictures(this.renderer, this.camera);
     this.waterWaves.render(this.renderer);
+    this.pondBed.bakeIfNeeded(this.renderer);
     // Pass 1: Render linear HDR underwater pond bed, live ripple caustics, submerged lights, shadows, and koi.
     this.renderer.setRenderTarget(this.underwaterTarget);
     this.renderer.render(this.underwaterScene, this.camera);

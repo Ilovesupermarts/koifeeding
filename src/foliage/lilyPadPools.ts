@@ -76,6 +76,13 @@ const PAD_MAP_FRAGMENT = /* glsl */ `
 `;
 
 const PAD_LIGHT_FRAGMENT = /* glsl */ `
+  // Subtle natural waxy cuticle sheen on the cupped suiren rim even when dry.
+  {
+    vec3 padN = normalize(cross(vPadZ, vPadX));
+    float rimCurve = smoothstep(0.16, 0.52, length(vPadPos));
+    float waxyGrazing = pow(1.0 - max(dot(padN, normalize(vec3(0.0, 1.0, ${f(VIEWER_Z)}))), 0.0), 2.2);
+    outgoingLight += uDropSky * (0.018 + 0.055 * rimCurve) * (0.35 + 0.65 * waxyGrazing);
+  }
   if (uWetness > 0.0) {
     vec3 onLeaf = wetLeaf(outgoingLight, vMapUv, uWetLayer, vPadX, vPadZ, 0.0, 1.0);
     onLeaf *= 1.0 - 0.3 * exp(min(poolShore, 0.0) * 55.0) * step(0.01, uPools[0].w);

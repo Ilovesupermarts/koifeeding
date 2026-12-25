@@ -23,9 +23,12 @@ export interface UnderwaterShadingUniforms extends OverheadLightUniforms {
   uHalfSize: THREE.IUniform<THREE.Vector2>;
   uNoiseTex: THREE.IUniform<THREE.Texture>;
   uRippleMap: THREE.IUniform<THREE.Texture>;
+  uRippleDeriv: THREE.IUniform<THREE.Texture | null>;
   uRippleTexel: THREE.IUniform<THREE.Vector2>;
   uRippleEncoded: THREE.IUniform<number>;
   uWaterSpan: THREE.IUniform<THREE.Vector2>;
+  uWaves: THREE.IUniform<THREE.Texture>;
+  uWaveSlope: THREE.IUniform<THREE.Vector2>;
   uCloudShadowStrength: THREE.IUniform<number>;
   uCloudOffset: THREE.IUniform<THREE.Vector2>;
   uLightningFlash: THREE.IUniform<number>;
@@ -42,6 +45,7 @@ export function createUnderwaterShadingUniforms(
   mood: MoodPreset,
   overheadLight: OverheadLightUniforms,
   noiseTexture: THREE.Texture,
+  wavesTexture: THREE.Texture,
   sharedCloudOffset: THREE.Vector2,
 ): UnderwaterShadingUniforms {
   return {
@@ -58,10 +62,13 @@ export function createUnderwaterShadingUniforms(
     uHalfSize: { value: new THREE.Vector2(halfWidth, halfHeight) },
     uNoiseTex: { value: noiseTexture },
     uRippleMap: { value: rippleTexture },
+    uRippleDeriv: { value: null },
     // Shared by reference with RippleSimulation, which updates it in place on resize.
     uRippleTexel: { value: rippleTexel },
     uRippleEncoded: { value: rippleEncoded ? 1.0 : 0.0 },
     uWaterSpan: { value: new THREE.Vector2(waterSpanX, waterSpanZ) },
+    uWaves: { value: wavesTexture },
+    uWaveSlope: { value: new THREE.Vector2(POND_CONFIG.waterWaves.calmSlope, POND_CONFIG.waterWaves.facets.calmSlope) },
     uCloudShadowStrength: { value: 0.15 },
     // Shared by reference with PondEngine so water & floor cloud shadows stay in sync.
     uCloudOffset: { value: sharedCloudOffset },
@@ -76,9 +83,9 @@ export function createUnderwaterShadingUniforms(
  * - `hash22()`: bit-exact power-of-2 integer-polynomial `mod256` cell hash (no sin/fract hashes).
  * - `texFbm()`: hardware-filtered periodic FBM from the shared `uNoiseTex`.
  * - `cloudSunMaskAt()`: drifting cloud shadows synced with `WaterSurface`.
- * - `ambientCaustic()`: soft domain-warped Voronoi sun caustics.
- * - `liveRippleCaustic()`: caustics focused by the live GPU ripple field, sampled where the
- *   viewer's line of sight crosses the surface (so floor rings sit under the surface rings).
+ * - `ambientCaustic()`: optical sunlight caustics focused by the live `WaterWaves` surface tilt.
+ * - `liveRippleCaustic()`: caustics focused by the live GPU ripple field (via 1-tap `uRippleDeriv`
+ *   in HalfFloat mode, or 9-tap fallback in UnsignedByte mode).
  * - `floorDayLight()`: the shared sun/water-tint lighting and depth veil for pond-floor albedo.
  */
 export const UNDERWATER_SHADING_GLSL = /* glsl */ `
@@ -95,9 +102,14 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
   uniform vec2 uHalfSize;
   uniform sampler2D uNoiseTex;
   uniform sampler2D uRippleMap;
+  #ifdef RIPPLE_DERIV
+    uniform sampler2D uRippleDeriv;
+  #endif
   uniform vec2 uRippleTexel;
   uniform float uRippleEncoded;
   uniform vec2 uWaterSpan;
+  uniform sampler2D uWaves;
+  uniform vec2 uWaveSlope;
   uniform float uCloudShadowStrength;
   uniform vec2 uCloudOffset;
   uniform float uLightningFlash;
@@ -133,8 +145,12 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
     return mix(raw, (raw - 0.5) * 2.0, uRippleEncoded);
   }
 
-  // Isotropic 9-point curvature (same weights as the solver) so thin rings focus into round lines.
+  // Isotropic 9-point curvature so thin rings focus into round caustic lines.
+  // HalfFloat mode reads precomputed curvature from uRippleDeriv.a (1 fetch instead of 9).
   float rippleCausticSample(vec2 uv) {
+  #ifdef RIPPLE_DERIV
+    return -texture2D(uRippleDeriv, clamp(uv, 0.002, 0.998)).a * 1.08;
+  #else
     vec2 tx = vec2(uRippleTexel.x * 1.2, 0.0);
     vec2 ty = vec2(0.0, uRippleTexel.y * 1.2);
     float c = sampleRipple(uv);
@@ -143,6 +159,7 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
     float diag = sampleRipple(uv - tx - ty) + sampleRipple(uv + tx - ty) +
                  sampleRipple(uv - tx + ty) + sampleRipple(uv + tx + ty);
     return c - (0.20 * axial + 0.05 * diag);
+  #endif
   }
 
   // Drifting overhead cloud shadow (1 = full sun), synced with WaterSurface's uCloudOffset.
@@ -153,63 +170,95 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
     return mix(1.0, 0.42 + 0.58 * smoothstep(0.32, 0.74, cloudPatch), uCloudShadowStrength);
   }
 
-  // Organic fluid Voronoi sunlight caustics with liquid domain warping.
-  float voronoiCaustic(vec2 p, float t) {
-    vec2 warp = vec2(
-      sin(p.y * 1.65 + t * 0.62) + cos((p.x + p.y) * 0.95 - t * 0.44),
-      cos(p.x * 1.55 - t * 0.56) + sin((p.x - p.y) * 0.90 + t * 0.50)
-    ) * 0.34;
-    p += warp;
-    vec2 n = floor(p);
-    vec2 f = fract(p);
-    float d1 = 8.0;
-    float d2 = 8.0;
-    for (int j = -1; j <= 1; j++) {
-      for (int i = -1; i <= 1; i++) {
-        vec2 g = vec2(float(i), float(j));
-        vec2 o = hash22(n + g);
-        o = 0.5 + 0.44 * sin(t * 0.84 + 6.2831 * o);
-        vec2 r = g + o - f;
-        float d = dot(r, r);
-        if (d < d1) {
-          d2 = d1;
-          d1 = d;
-        } else if (d < d2) {
-          d2 = d;
-        }
-      }
-    }
-    float ridge = clamp(sqrt(d2) - sqrt(d1), 0.0, 1.0);
-    return pow(clamp(1.0 - ridge * 3.7, 0.0, 1.0), 2.8);
-  }
-
-  // Soft dappled sun caustics (single sample: cheap enough for rocks & plants).
   // Sun reaching the floor in broad drifting patches between calm shaded pockets (0..1), damped
   // under the boughs along the left edge.
   float sunPatchAt(vec2 xz) {
     float broad = texFbm(xz * 0.21 + vec2(uTime * 0.006, 3.7 - uTime * 0.005));
-    float patches = smoothstep(0.46, 0.66, broad + (texFbm(xz * 0.62 + vec2(4.1, uTime * 0.01)) - 0.5) * 0.3);
+    float patches = smoothstep(0.42, 0.66, broad + (texFbm(xz * 0.62 + vec2(4.1, uTime * 0.01)) - 0.5) * 0.3);
     float open = smoothstep(-0.95, -0.35, xz.x / max(uHalfSize.x, 0.1));
     return patches * mix(0.25, 1.0, open);
   }
 
+  // Projects an underwater point p to the ripple/wave UV where the camera sightline meets y = 0,
+  // shifted gently along the sunlight direction.
+  vec2 surfaceWaveUv(vec3 p) {
+    float depth = max(0.2, -p.y);
+    float viewCross = cameraPosition.y / max(cameraPosition.y - p.y, 0.001);
+    vec2 viewXZ = cameraPosition.xz + (p.xz - cameraPosition.xz) * viewCross;
+    vec2 surfaceXZ = viewXZ + (uSunDir.xz / max(uSunDir.y, 0.35)) * depth * uCausticSunShift;
+    return vec2(
+      surfaceXZ.x / max(uWaterSpan.x, 0.1) + 0.5,
+      0.5 - surfaceXZ.y / max(uWaterSpan.y, 0.1)
+    );
+  }
+
+  // Physical wave-driven optical caustics from WaterWaves.target: negative divergence of the
+  // 36-wave surface tilt + 16 fine facets focuses sunlight into organic, curving bright ribbons
+  // synchronized with the live water surface (no Voronoi polygonal cells).
+  float waveCausticAtUv(vec2 uv) {
+    vec2 stepUv = vec2(0.085) / max(uWaterSpan, vec2(0.1));
+    vec4 wL = texture2D(uWaves, clamp(uv - vec2(stepUv.x, 0.0), 0.004, 0.996));
+    vec4 wR = texture2D(uWaves, clamp(uv + vec2(stepUv.x, 0.0), 0.004, 0.996));
+    vec4 wD = texture2D(uWaves, clamp(uv - vec2(0.0, stepUv.y), 0.004, 0.996));
+    vec4 wU = texture2D(uWaves, clamp(uv + vec2(0.0, stepUv.y), 0.004, 0.996));
+    vec2 tL = mix(wL.rg, (wL.rg - 0.5) * 0.5, uRippleEncoded);
+    vec2 tR = mix(wR.rg, (wR.rg - 0.5) * 0.5, uRippleEncoded);
+    vec2 tD = mix(wD.rg, (wD.rg - 0.5) * 0.5, uRippleEncoded);
+    vec2 tU = mix(wU.rg, (wU.rg - 0.5) * 0.5, uRippleEncoded);
+    vec2 fL = mix(wL.ba, wL.ba - 0.5, uRippleEncoded);
+    vec2 fR = mix(wR.ba, wR.ba - 0.5, uRippleEncoded);
+    vec2 fD = mix(wD.ba, wD.ba - 0.5, uRippleEncoded);
+    vec2 fU = mix(wU.ba, wU.ba - 0.5, uRippleEncoded);
+
+    float cMacro = -((tR.x - tL.x) + (tD.y - tU.y)) / max(uWaveSlope.x, 0.008);
+    float cFine  = -((fR.x - fL.x) + (fD.y - fU.y)) / max(uWaveSlope.y, 0.04);
+    float focus = cMacro * 0.42 + cFine * 0.16;
+    float focused = 1.0 / max(1.0 - focus * 0.54, 0.24) - 1.0;
+    return pow(clamp(focused * 0.54, 0.0, 1.55), 1.45);
+  }
+
+  // Chromatic wave caustics for the pond floor in 4 taps (warm-gold crest cores, cool-aqua flanks).
+  vec3 waveCausticRGB(vec3 p) {
+    vec2 uv = surfaceWaveUv(p);
+    vec2 stepUv = vec2(0.085) / max(uWaterSpan, vec2(0.1));
+    vec4 wL = texture2D(uWaves, clamp(uv - vec2(stepUv.x, 0.0), 0.004, 0.996));
+    vec4 wR = texture2D(uWaves, clamp(uv + vec2(stepUv.x, 0.0), 0.004, 0.996));
+    vec4 wD = texture2D(uWaves, clamp(uv - vec2(0.0, stepUv.y), 0.004, 0.996));
+    vec4 wU = texture2D(uWaves, clamp(uv + vec2(0.0, stepUv.y), 0.004, 0.996));
+    vec2 tL = mix(wL.rg, (wL.rg - 0.5) * 0.5, uRippleEncoded);
+    vec2 tR = mix(wR.rg, (wR.rg - 0.5) * 0.5, uRippleEncoded);
+    vec2 tD = mix(wD.rg, (wD.rg - 0.5) * 0.5, uRippleEncoded);
+    vec2 tU = mix(wU.rg, (wU.rg - 0.5) * 0.5, uRippleEncoded);
+    vec2 fL = mix(wL.ba, wL.ba - 0.5, uRippleEncoded);
+    vec2 fR = mix(wR.ba, wR.ba - 0.5, uRippleEncoded);
+    vec2 fD = mix(wD.ba, wD.ba - 0.5, uRippleEncoded);
+    vec2 fU = mix(wU.ba, wU.ba - 0.5, uRippleEncoded);
+
+    float cMacro = -((tR.x - tL.x) + (tD.y - tU.y)) / max(uWaveSlope.x, 0.008);
+    float cFine  = -((fR.x - fL.x) + (fD.y - fU.y)) / max(uWaveSlope.y, 0.04);
+    float focus = cMacro * 0.42 + cFine * 0.16;
+    // Slight directional prism split between red and blue across refracting slopes.
+    vec2 sunProj = normalize(uSunDir).xz;
+    float slant = dot(tR + tL + tD + tU, sunProj) * 0.25 / max(uWaveSlope.x, 0.008);
+    vec3 fRGB = vec3(focus + slant * 0.055, focus, focus - slant * 0.055);
+    vec3 focused = 1.0 / max(vec3(1.0) - fRGB * 0.54, vec3(0.24)) - 1.0;
+    return pow(clamp(focused * 0.54, vec3(0.0), vec3(1.55)), vec3(1.45));
+  }
+
   float ambientCaustic(vec3 p) {
-    float c = voronoiCaustic(p.xz * 0.9 + vec2(uTime * 0.047, uTime * 0.04), uTime);
-    return c * sunPatchAt(p.xz);
+    if (uCausticStrength < 0.01) return 0.0;
+    return waveCausticAtUv(surfaceWaveUv(p)) * sunPatchAt(p.xz);
   }
 
   // Caustics focused by the live ripple field above point p. liveDim (<= 1) darkens the
   // defocused gaps between bright lines.
   vec3 liveRippleCaustic(vec3 p, out float liveDim) {
+    if (uCausticStrength < 0.005 && uLampLevel < 0.005 && uLightningFlash < 0.005) {
+      liveDim = 1.0;
+      return vec3(0.0);
+    }
     vec2 sunProj = normalize(uSunDir).xz;
-    float depth = max(0.2, -p.y);
-    float viewCross = cameraPosition.y / max(cameraPosition.y - p.y, 0.001);
-    vec2 viewXZ = cameraPosition.xz + (p.xz - cameraPosition.xz) * viewCross;
-    vec2 surfaceXZ = viewXZ + (uSunDir.xz / max(uSunDir.y, 0.35)) * depth * uCausticSunShift;
-    vec2 rUv = vec2(
-      surfaceXZ.x / max(uWaterSpan.x, 0.1) + 0.5,
-      0.5 - surfaceXZ.y / max(uWaterSpan.y, 0.1)
-    );
+    vec2 rUv = surfaceWaveUv(p);
     // Ripple UV v runs toward world -Z, so flip the sun's Z when offsetting in ripple UV.
     vec2 rDisp = vec2(sunProj.x, -sunProj.y) * uRippleTexel * 0.35;
     float lensR = rippleCausticSample(rUv + rDisp);

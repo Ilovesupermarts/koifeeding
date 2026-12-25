@@ -1730,6 +1730,10 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
     ctx.fill();
 
     ctx.clip();
+    // Subtle upturned reddish-bronze suiren outer margin along the pad perimeter.
+    ctx.strokeStyle = autumnBronzeHint ? 'rgba(118, 60, 32, 0.46)' : 'rgba(84, 78, 36, 0.32)';
+    ctx.lineWidth = 5.0;
+    ctx.stroke();
 
     // Natural organic chlorophyll mottling & subtle aged bronze blotches.
     let s = autumnBronzeHint ? 771 : 313;

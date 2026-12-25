@@ -102,7 +102,7 @@ interface LeafUniforms {
   uWetLayer: { value: number };
 }
 
-const BLUR_TAPS = 24;
+const BLUR_TAPS = 16;
 
 const VERTEX_PARS = /* glsl */ `
   varying vec2 vLeafPlane;

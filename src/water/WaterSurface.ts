@@ -270,9 +270,12 @@ const WATER_FRAGMENT = /* glsl */ `
     //     trees, and at night the lit-up leaves themselves.
     //     The picture runs on over the koi. At night the faint light of the leaves is raised there,
     //     or it would be lost on pale skin and seem to end at the fish's outline (black stays black).
-    vec3 mirrored = fresnel * gardenLight(overhead, crowns);
-    mirrored *= 1.0 + koi * uNight * ${f(WM.koiGlint)} * smoothstep(0.05, 0.35, max(underwater.r, underwater.g))
-      * (1.0 - smoothstep(0.05, 0.3, mirrored.r));
+    vec3 mirrored = vec3(0.0);
+    if (uLampShare > 0.001 || uLampLevel > 0.001) {
+      mirrored = fresnel * gardenLight(overhead, crowns);
+      mirrored *= 1.0 + koi * uNight * ${f(WM.koiGlint)} * smoothstep(0.05, 0.35, max(underwater.r, underwater.g))
+        * (1.0 - smoothstep(0.05, 0.3, mirrored.r));
+    }
 
     // 5. Time- & weather-responsive water glare (GGX specular ribbon + sun/moon diamond glitter).
     //    Clear sunny midday -> tight blazing glints; sunset -> warm golden grazing glare;
@@ -546,7 +549,8 @@ export class WaterSurface {
    * - B: soft cumulus cloud & sky-zenith luminance variation
    */
   private createGardenCanopyReflectionMap(): THREE.Texture {
-    const size = 1024;
+    const size = 512;
+    const scale = size / 1024;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
@@ -590,7 +594,7 @@ export class WaterSurface {
     for (let i = 0; i < 42; i++) {
       const cx = rand() * size;
       const cy = rand() * size;
-      const r = 115 + rand() * 195;
+      const r = (115 + rand() * 195) * scale;
       const peak = 0.24 + rand() * 0.16;
       stampRadialPeriodic(cx, cy, r, [
         [0, `rgba(255, 24, 255, ${peak.toFixed(3)})`],
@@ -603,7 +607,7 @@ export class WaterSurface {
     for (let i = 0; i < 28; i++) {
       const cx = rand() * size;
       const cy = rand() * size;
-      const r = 68 + rand() * 115;
+      const r = (68 + rand() * 115) * scale;
       const warmAccent = rand() < 0.48 ? 196 : 44;
       const alpha = 0.14 + rand() * 0.16;
       stampRadialPeriodic(cx, cy, r, [

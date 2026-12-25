@@ -15,6 +15,7 @@ import type {
   ShelterSpot,
 } from '../types/pond';
 import type { OverheadLightUniforms } from '../utils/overheadLightGlsl';
+import type { UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import { pondHalfWidthAtZ, pondNormFromXZ, pondXZFromNorm } from '../utils/pondFrustum';
 import {
   createKoiGeometry,
@@ -195,6 +196,7 @@ export class KoiSystem {
     mood: AtmosphereState,
     initialCount: number,
     private readonly overheadLight: OverheadLightUniforms,
+    private readonly floorUniforms: UnderwaterShadingUniforms,
     habitat: PondHabitat | null = null,
   ) {
     this.habitat = habitat;
@@ -1823,6 +1825,7 @@ export class KoiSystem {
       mood,
       metallic,
       this.overheadLight,
+      this.floorUniforms,
     );
     const mesh = new THREE.Mesh(this.sharedGeometry, material);
     mesh.frustumCulled = false;

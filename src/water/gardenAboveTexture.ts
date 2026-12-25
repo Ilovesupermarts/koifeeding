@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { paintGinkgoLeafCanvas, paintMomijiLeafCanvas } from '../foliage/leafTexture';
 import { createRng } from '../pond/rockGeometry';
 
-const SIZE = 1024;
+const SIZE = 512;
+const S = SIZE / 1024;
 
 /**
  * What the pond looks up at: the crowns of maples and ginkgo, sprays of leaves on dark twigs, and
@@ -25,6 +26,26 @@ export function createGardenAboveTexture(): THREE.Texture {
     paintMomijiLeafCanvas({ centre: '#ffc766', mid: '#f27a26', tip: '#c23a16' }, 2),
     paintGinkgoLeafCanvas({ light: '#ffc958', deep: '#c98526' }, 0),
   ];
+  const shadedLeaves = new Map<HTMLCanvasElement, HTMLCanvasElement[]>();
+  const shaded = (leaf: HTMLCanvasElement, shade: number): HTMLCanvasElement => {
+    let set = shadedLeaves.get(leaf);
+    if (!set) {
+      set = Array.from({ length: SHADES }, (_, i) => {
+        const c = document.createElement('canvas');
+        c.width = leaf.width;
+        c.height = leaf.height;
+        const x = c.getContext('2d')!;
+        x.drawImage(leaf, 0, 0);
+        x.globalCompositeOperation = 'source-atop';
+        x.fillStyle = `rgba(10, 2, 4, ${(i / (SHADES - 1)) * 0.6})`;
+        x.fillRect(0, 0, c.width, c.height);
+        return c;
+      });
+      shadedLeaves.set(leaf, set);
+    }
+    return set[Math.min(SHADES - 1, Math.floor((shade / 0.55) * SHADES))];
+  };
+
   const rng = createRng(2417);
   const between = (a: number, b: number): number => a + (b - a) * rng();
   /** Draws at every place where the tile repeats. */
@@ -47,7 +68,7 @@ export function createGardenAboveTexture(): THREE.Texture {
   ctx.strokeStyle = '#120a07';
   ctx.lineCap = 'round';
   const limb = (x: number, y: number, angle: number, length: number, width: number, kind: number): void => {
-    const steps = Math.max(3, Math.round(length / 16));
+    const steps = Math.max(3, Math.round(length / (16 * S)));
     let a = angle;
     for (let i = 0; i < steps; i++) {
       const step = length / steps;
@@ -57,7 +78,7 @@ export function createGardenAboveTexture(): THREE.Texture {
       const w = width * (1 - (0.75 * i) / steps);
       const dx = nx - x;
       const dy = ny - y;
-      tiled(x, y, 40, () => {
+      tiled(x, y, 40 * S, () => {
         ctx.lineWidth = w;
         ctx.beginPath();
         ctx.moveTo(0, 0);
@@ -66,12 +87,12 @@ export function createGardenAboveTexture(): THREE.Texture {
       });
       x = nx;
       y = ny;
-      if (width > 3.2 && rng() < 0.62) {
+      if (width > 3.2 * S && rng() < 0.62) {
         limb(x, y, a + (rng() < 0.5 ? -1 : 1) * between(0.5, 1.1), length * between(0.3, 0.5), width * 0.45, kind);
       }
-      if (width <= 3.2) {
+      if (width <= 3.2 * S) {
         // Airy: from below, light finds its way between the leaves of every spray.
-        if (rng() < 0.62) leaves.push({ x: x + between(-24, 24), y: y + between(-24, 24), kind });
+        if (rng() < 0.62) leaves.push({ x: x + between(-24 * S, 24 * S), y: y + between(-24 * S, 24 * S), kind });
       }
     }
   };
@@ -80,11 +101,11 @@ export function createGardenAboveTexture(): THREE.Texture {
     // Spread over the tile, or they leave it half empty.
     const x = ((i * 0.618034) % 1) * SIZE;
     const y = ((i + 0.5) / boughs) * SIZE;
-    limb(x, y, rng() * Math.PI * 2, between(280, 440), between(7, 10), [0, 1, 2, 0, 3][i % 5]);
+    limb(x, y, rng() * Math.PI * 2, between(280 * S, 440 * S), between(7 * S, 10 * S), [0, 1, 2, 0, 3][i % 5]);
   }
 
   for (const leaf of leaves) {
-    const side = between(44, 66);
+    const side = between(44 * S, 66 * S);
     const kind = rng() < 0.8 || leaf.kind === 3 ? leaf.kind : Math.floor(rng() * 3);
     const turn = rng() * Math.PI * 2;
     const squash = between(0.55, 1);
@@ -109,7 +130,7 @@ export function createGardenAboveTexture(): THREE.Texture {
     let sum = 0;
     for (let k = 0; k < 48; k++) {
       const a = k * 2.39996;
-      const d = Math.sqrt((k + 0.5) / 48) * 95;
+      const d = Math.sqrt((k + 0.5) / 48) * 95 * S;
       const px = (Math.round(x + Math.cos(a) * d) + SIZE) % SIZE;
       const py = (Math.round(y + Math.sin(a) * d) + SIZE) % SIZE;
       sum += image[(py * SIZE + px) * 4 + 3];
@@ -124,12 +145,12 @@ export function createGardenAboveTexture(): THREE.Texture {
     const cover = coverAround(x, y);
     if (cover < 0.36 || cover > 0.68) continue;
     const apart = (a: number, b: number): number => Math.min(Math.abs(a - b), SIZE - Math.abs(a - b));
-    if (gaps.some((g) => Math.hypot(apart(g.x, x), apart(g.y, y)) < 215)) continue;
+    if (gaps.some((g) => Math.hypot(apart(g.x, x), apart(g.y, y)) < 215 * S)) continue;
     gaps.push({ x, y });
     // Several overlapping bells: an uneven opening, no disc and no rim.
     for (let i = 0; i < 12; i++) {
-      const r = between(115, 215);
-      tiled(x + between(-150, 150), y + between(-150, 150), r, () => {
+      const r = between(115 * S, 215 * S);
+      tiled(x + between(-150 * S, 150 * S), y + between(-150 * S, 150 * S), r, () => {
         const g = glow.createRadialGradient(0, 0, 0, 0, 0, r);
         for (let k = 0; k <= 10; k++) {
           const bell = Math.max(Math.exp(-((k / 10) ** 2) * 4.2) - 0.015, 0);
@@ -152,7 +173,7 @@ export function createGardenAboveTexture(): THREE.Texture {
   glow.globalAlpha = 0.8;
   const half = SIZE / 2;
   // Moved along, so that they stand in the gaps of the near ones; four tiles keep it seamless.
-  for (let x = -1; x < 2; x++) for (let y = -1; y < 2; y++) glow.drawImage(far, x * half + 190, y * half + 330, half, half);
+  for (let x = -1; x < 2; x++) for (let y = -1; y < 2; y++) glow.drawImage(far, x * half + 190 * S, y * half + 330 * S, half, half);
   const light = glow.getImageData(0, 0, SIZE, SIZE).data;
   const pixels = new Uint8Array(SIZE * SIZE * 4);
   for (let i = 0; i < pixels.length; i += 4) {
@@ -165,6 +186,8 @@ export function createGardenAboveTexture(): THREE.Texture {
   canvas.width = canvas.height = 0;
   behind.width = behind.height = 0;
   far.width = far.height = 0;
+  for (const leaf of kinds) leaf.width = leaf.height = 0;
+  for (const set of shadedLeaves.values()) for (const c of set) c.width = c.height = 0;
 
   const tex = new THREE.DataTexture(pixels, SIZE, SIZE, THREE.RGBAFormat, THREE.UnsignedByteType);
   tex.wrapS = THREE.RepeatWrapping;
@@ -178,22 +201,3 @@ export function createGardenAboveTexture(): THREE.Texture {
 
 /** A few darker copies of each leaf, for those that hang in the shade of others. */
 const SHADES = 4;
-const shadedLeaves = new Map<HTMLCanvasElement, HTMLCanvasElement[]>();
-function shaded(leaf: HTMLCanvasElement, shade: number): HTMLCanvasElement {
-  let set = shadedLeaves.get(leaf);
-  if (!set) {
-    set = Array.from({ length: SHADES }, (_, i) => {
-      const c = document.createElement('canvas');
-      c.width = leaf.width;
-      c.height = leaf.height;
-      const x = c.getContext('2d')!;
-      x.drawImage(leaf, 0, 0);
-      x.globalCompositeOperation = 'source-atop';
-      x.fillStyle = `rgba(10, 2, 4, ${(i / (SHADES - 1)) * 0.6})`;
-      x.fillRect(0, 0, c.width, c.height);
-      return c;
-    });
-    shadedLeaves.set(leaf, set);
-  }
-  return set[Math.min(SHADES - 1, Math.floor((shade / 0.55) * SHADES))];
-}
