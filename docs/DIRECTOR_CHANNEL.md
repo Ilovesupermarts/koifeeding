@@ -2,8 +2,8 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** **User** to test [PR #47](https://github.com/Ilovesupermarts/koifeeding/pull/47) (Phases S1–S3) on a real phone, check the recording licences (D29) and approve the merge. The checklist is in the pull request. Do **not** merge before that.
-**Active branch:** `claude/sakura-phase-s1` (off `main` at `ded04ac`; holds Phases S1–S3 and the D36 fix; open as [PR #47](https://github.com/Ilovesupermarts/koifeeding/pull/47))
+**Waiting on:** **User** for the real-phone test, now on the live site, and the recording licence check (D29). The User had [PR #47](https://github.com/Ilovesupermarts/koifeeding/pull/47) (Phases S1–S3) merged on 2026-12-25; the checklist is in the pull request.
+**Active branch:** none (`claude/sakura-phase-s1` was merged in PR #47; start new work from `main`)
 
 ## How it works
 

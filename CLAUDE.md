@@ -239,7 +239,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - **Loose petals and blossoms are `1.3×` larger in landscape** (`sakuraFalling.landscapeSize`, D34), airborne, afloat and under water alike: every new size goes through `looseSize(season, bounds)`, and turning the phone rescales what is there (`PondFoliage.resize()`), outlines and mass included. Autumn's leaves have one size.
    - **In neither season does anything mirrored darken a koi, by day either:** the boughs mirrored at the left bank (`mirroredBough`) leave the fish out. Check with the mirror image on and off, on koi pixels only.
    - Blossoms in a low sun turn orange: spring has a rosier sun at dawn and sunset (`SPRING` in `PondAtmosphere.ts`). The pond's own green stays the same in both seasons.
-   - All three phases are built and approved (D35); the merge to `main` waits for the User's test on a real phone.
+   - All three phases are built, approved (D35) and merged in PR #47; the User's test on a real phone is still open.
 
 ---
 
@@ -270,7 +270,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 
 This app is co-developed by **Claude Code** (reads `CLAUDE.md`) and **Gemini** (reads `GEMINI.md`). Both agents must stay in sync:
 
-1. **Start of session:** read this file, `docs/ARCHITECTURE.md`, `docs/PROGRESS.md` (its "Current State" and the newest Log entries are the latest development), [docs/DIRECTOR_CHANNEL.md](./docs/DIRECTOR_CHANNEL.md) on the active branch it names (progress reports and decisions waiting for an answer), [docs/SAKURA_ROADMAP.md](./docs/SAKURA_ROADMAP.md) (the active 3-phase Cherry Blossom season spec: Gemini directs, Claude Code implements one phase at a time), and [docs/OPTION2_ROADMAP.md](./docs/OPTION2_ROADMAP.md) (the finished Option 2 specs; the table at its top lists what later User requests replaced, so do not restore it from there); run `git status`, `git log -n 10 --oneline`, `git show --stat HEAD`, and `git fetch` to pick up the other agent's work.
+1. **Start of session:** read this file, `docs/ARCHITECTURE.md`, `docs/PROGRESS.md` (its "Current State" and the newest Log entries are the latest development), [docs/DIRECTOR_CHANNEL.md](./docs/DIRECTOR_CHANNEL.md) on the active branch it names (progress reports and decisions waiting for an answer), [docs/SAKURA_ROADMAP.md](./docs/SAKURA_ROADMAP.md) (the finished 3-phase Cherry Blossom season spec), and [docs/OPTION2_ROADMAP.md](./docs/OPTION2_ROADMAP.md) (the finished Option 2 specs; the table at its top lists what later User requests replaced, so do not restore it from there); run `git status`, `git log -n 10 --oneline`, `git show --stat HEAD`, and `git fetch` to pick up the other agent's work.
 2. **Every change updates every affected doc, in the same commit as the code** — the other agent only knows what the docs say:
    - [docs/PROGRESS.md](./docs/PROGRESS.md): a dated entry at the top of the Log (agent, branch, what, files, contract changes, verification, follow-ups) and a refreshed "Current State" snapshot (lasting follow-ups go under "Known gaps").
    - `docs/ARCHITECTURE.md`: any change to a module's behavior, API, constructor, shader uniforms, config values or AI states.
