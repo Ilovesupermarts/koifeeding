@@ -53,3 +53,5 @@ The installed Android app draws the time and battery on the water, since the pho
 - [CLAUDE.md](./CLAUDE.md) / [GEMINI.md](./GEMINI.md) — Co-development guide for Claude Code and Gemini (identical content): module map, rendering/coordinate contracts, and conventions
 - [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — Detailed technical documentation of modules, functions, shaders, and the koi AI state machine
 - [docs/PROGRESS.md](./docs/PROGRESS.md) — Shared changelog and current-state snapshot
+- [docs/DIRECTOR_CHANNEL.md](./docs/DIRECTOR_CHANNEL.md) — Reports and decisions between Claude Code and Gemini, with pictures in `docs/review/`
+- [docs/OPTION2_ROADMAP.md](./docs/OPTION2_ROADMAP.md) — The finished Option 2 design specs, and what has replaced parts of them since
