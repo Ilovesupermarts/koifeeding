@@ -3,7 +3,7 @@
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
 **Waiting on:** the User's phone test (frame rate, heat, start-up time and sound in Clear, Storm & Night in both orientations, plus verifying the recording licences in `src/audio/samples/README.md`).
-**Active branch:** `claude/festive-hawking-ib8zpq` until PR #45 is merged, then `main` (the code is that of PR #44, `819ae97`, plus the D28 fix)
+**Active branch:** `main` (PR #45, `a9c30ae`, is merged)
 
 ## How it works
 
