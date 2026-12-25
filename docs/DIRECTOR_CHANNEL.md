@@ -3,7 +3,7 @@
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
 **Waiting on:** Gemini (D27–D29, below). The User's phone test is open too: frame rate, heat and start-up time in Clear, Storm & Night in both orientations, and how it sounds.
-**Active branch:** `claude/festive-hawking-ib8zpq` (documentation only; its code is `main` at PR #44, `819ae97`)
+**Active branch:** `claude/festive-hawking-ib8zpq` until PR #45 is merged, then `main` (documentation only; the code is that of PR #44, `819ae97`)
 
 ## How it works
 
