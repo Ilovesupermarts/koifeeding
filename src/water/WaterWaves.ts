@@ -25,6 +25,7 @@ const FRAGMENT = /* glsl */ `
   uniform vec4 uRuffled[${GROUPS}];
   uniform vec2 uSpan;
   uniform vec2 uGustOffset;
+  uniform vec2 uBend;
   uniform float uEncoded;
   uniform sampler2D uNoiseTex;
   varying vec2 vUv;
@@ -41,9 +42,13 @@ const FRAGMENT = /* glsl */ `
       vec4 s = sin(uKx[i] * p.x + uKz[i] * p.y + uPhase[i]) * mix(vec4(1.0), vec4(gust), uRuffled[i]);
       tilt += vec2(dot(s, uTiltX[i]), dot(s, uTiltZ[i]));
     }
+    // Straight crests crossing each other would cut the sun's glints into boxes: these are bent.
+    vec2 q = p + ${WV.facets.bend.toFixed(3)} * vec2(
+      sin(dot(p, vec2(0.80, -0.60)) * ${WV.facets.bendScale.toFixed(3)} + uBend.x),
+      cos(dot(p, vec2(0.58, 0.81)) * ${WV.facets.bendScale.toFixed(3)} + uBend.y));
     vec2 facets = vec2(0.0);
     for (int i = ${RIPPLES}; i < ${GROUPS}; i++) {
-      vec4 s = sin(uKx[i] * p.x + uKz[i] * p.y + uPhase[i]);
+      vec4 s = sin(uKx[i] * q.x + uKz[i] * q.y + uPhase[i]);
       facets += vec2(dot(s, uTiltX[i]), dot(s, uTiltZ[i]));
     }
     facets *= 0.55 + 0.45 * gust;
@@ -81,6 +86,7 @@ export class WaterWaves {
   private readonly material: THREE.ShaderMaterial;
   private readonly waves: Wave[] = [];
   private readonly gustOffset = new THREE.Vector2();
+  private readonly bend = new THREE.Vector2();
   private readonly phase = WaterWaves.vectors();
   private readonly tiltX = WaterWaves.vectors();
   private readonly tiltZ = WaterWaves.vectors();
@@ -106,10 +112,12 @@ export class WaterWaves {
       const fine = i >= RIPPLES * 4;
       const [longest, shortest] = fine ? WV.facets.length : [WV.longest, WV.shortest];
       const n = (fine ? GROUPS - RIPPLES : RIPPLES) * 4;
-      // Lengths from long to short, evenly over the octaves; directions all round the compass.
+      // Lengths from long to short, evenly over the octaves.
       const t = ((fine ? i - RIPPLES * 4 : i) + rng() * 0.9) / n;
-      // Turned off the screen's axes: long ripples along both would bend the mirror image into boxes.
-      const angle = 0.62 + i * 2.39996 + (rng() - 0.5) * 1.3;
+      // Ripples run all round the compass, the longest turned off the screen's axes: along both they
+      // would bend the mirror image into boxes. Facets keep near the diagonals (see the config).
+      const stray = rng() - 0.5;
+      const angle = fine ? (i + 0.5) * (Math.PI / 2) + stray * WV.facets.stray : 0.62 + i * 2.39996 + stray * 1.3;
       const k = (Math.PI * 2) / (longest * (shortest / longest) ** t);
       const kMetres = k / WV.metresPerUnit;
       this.waves.push({
@@ -143,6 +151,7 @@ export class WaterWaves {
         uRuffled: { value: ruffled },
         uSpan: { value: new THREE.Vector2(spanX, spanZ) },
         uGustOffset: { value: this.gustOffset },
+        uBend: { value: this.bend },
         uEncoded: { value: encoded ? 1 : 0 },
         uNoiseTex: { value: noiseTexture },
       },
@@ -175,6 +184,8 @@ export class WaterWaves {
       this.tiltX[g].setComponent(i & 3, w.dirX * size);
       this.tiltZ[g].setComponent(i & 3, w.dirZ * size);
     }
+    this.bend.x = (this.bend.x + WV.facets.bendPace[0] * dt) % (Math.PI * 2);
+    this.bend.y = (this.bend.y + WV.facets.bendPace[1] * dt) % (Math.PI * 2);
     const drift = (WV.gustSpeed[0] + (WV.gustSpeed[1] - WV.gustSpeed[0]) * windStrength) * WV.gustScale * dt;
     this.gustOffset.x = (((this.gustOffset.x + windDirX * drift) % 1) + 1) % 1;
     this.gustOffset.y = (((this.gustOffset.y + windDirZ * drift) % 1) + 1) % 1;

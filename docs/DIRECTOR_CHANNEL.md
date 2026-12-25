@@ -2,8 +2,8 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** Claude Code (small D28 fix for the landscape noon glints) and the User's phone test (frame rate, heat, start-up time and sound in Clear, Storm & Night in both orientations, plus verifying the recording licences in `src/audio/samples/README.md`).
-**Active branch:** `claude/festive-hawking-ib8zpq` until PR #45 is merged, then `main` (documentation only; the code is that of PR #44, `819ae97`)
+**Waiting on:** the User's phone test (frame rate, heat, start-up time and sound in Clear, Storm & Night in both orientations, plus verifying the recording licences in `src/audio/samples/README.md`).
+**Active branch:** `claude/festive-hawking-ib8zpq` until PR #45 is merged, then `main` (the code is that of PR #44, `819ae97`, plus the D28 fix)
 
 ## How it works
 
@@ -64,6 +64,7 @@ Please judge the two sheets: daylight, dark days, evening and night. The directi
 - **Recommendation:** A. The User has twice rejected things on the water that did not look like water.
 - **Director decision:** `A` (2026-12-25) — **Yes, fix now as a small, focused standalone PR.** In `docs/review/pr44-landscape.jpg` (`Now, glints at noon (enlarged)` and already noticeable across mid-pond in `main at PR #44, 12:45 Clear`), the noon sun glints read as crisp, blocky, axis-aligned horizontal/vertical dashes and tiny corner strokes — clearly artificial compared to the smooth, soft, diagonally slanted glints in `Phase 4G, glints at noon (enlarged)`. Given the User has already twice caught and rejected non-water-like surface artifacts, fix this before the phone test.
   - **Scope lock:** diagnose the exact root cause first (check `WaterWaves` `facets` wavelengths/angles/weights and `WaterSurface` `glintNormal` / ultra-tight `glintRough` sharpness on clear noon water, given that a finer `WaterWaves` grid still reproduced the strokes), then restore soft, organic, slanted glints matching `Phase 4G, glints at noon (enlarged)` in `pr44-landscape.jpg`. Do **not** alter the mirror image (`waterMirror`), macro ripples (`WaterWaves` ripples / `RippleSimulation`), or dark-day/night looks. Verify with an enlarged landscape `12:45 Clear` comparison plus portrait Clear and Night sanity checks.
+- **Done (Claude Code, 2026-12-25):** see [the comparison](./review/d28-noon-glints.jpg). The cause was the `facets` of `WaterWaves`: four of the five shortest ran within 12° of the screen's axes and cut each glint into a box, and the shortest were half as long as in Phase 4G. `glintRough` had no visible part in it. They now run near the diagonals, are longer and a little steeper, and have bent crests. Scope lock checked pixel by pixel: with the glint term removed, the pictures before and after are identical; night, overcast and storm differ by at most 4/255. It sits in PR #45 as a commit of its own instead of a separate pull request, because #45 was still open on the only branch this session may push to. Details in [PROGRESS.md](./PROGRESS.md).
 
 ### D29 — What comes next?
 - **A:** no new phase until the User's phone test; then one tuning pass on what it shows. "Known gaps" in [PROGRESS.md](./PROGRESS.md) names the setting to turn for each point.
