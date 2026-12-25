@@ -331,7 +331,13 @@ function scaleRange(look: CanopyLook, kind: CanopyKind, variant: number): readon
 }
 
 const BOUGH_NODES = 13;
-const TWIG_NODES = 6;
+const TWIG_NODES = 8;
+/** A limb is drawn in one piece: its bough, then the leader that carries it on (they share a node). */
+const LIMB_NODES = BOUGH_NODES + TWIG_NODES - 1;
+/** Ways a twig may grow, tried when the canopy is laid out: forks and lengths as shares of its own, bends in radians. */
+const FORK_TRIES = [1, 0.75, 1.25] as const;
+const LENGTH_TRIES = [1, 0.8, 0.62] as const;
+const CURL_TRIES = [-0.7, -0.3, 0, 0.4, -1.1, 0.8, 1.2] as const;
 /** Where the stem meets the twig: painted stem end, in leaf planes from the leaf's centre. */
 const STEM_END = 0.44;
 /** From the leaf's centre to its outermost painted tip, in leaf planes. */
@@ -367,9 +373,14 @@ interface Bough {
   /** Resting and live node positions (xyz). */
   readonly rest: Float32Array;
   readonly live: Float32Array;
+  /** Nodes of the whole limb, leader included: resting, and live as it is drawn. */
+  readonly limbRest: Float32Array;
+  readonly limb: Float32Array;
   readonly omega: number;
   readonly phase: number;
   length: number;
+  /** Length of the whole limb, leader included. */
+  limbLength: number;
   swayX: number;
   swayZ: number;
   velX: number;
@@ -380,13 +391,17 @@ interface Bough {
 
 interface Twig {
   readonly bough: Bough;
-  /** Position along the bough (0..1); 1 carries on as the bough's own tip. */
+  /** Position along the bough (0..1). */
   readonly s: number;
+  /** Carries the bough on from its end (`s` = 1), as one limb. */
+  readonly leader: boolean;
   readonly rest: Float32Array;
   readonly live: Float32Array;
   readonly omega: number;
   readonly phase: number;
   readonly radius: number;
+  /** Has its place in the current layout. */
+  grown: boolean;
   length: number;
   swayX: number;
   swayZ: number;
@@ -706,6 +721,7 @@ export class OverhangingBranches {
   private readonly tmpA = new THREE.Vector3();
   private readonly tmpB = new THREE.Vector3();
   private readonly tmpC = new THREE.Vector3();
+  private readonly tmpNodes = new Float32Array(TWIG_NODES * 3);
   private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpTurn = new THREE.Quaternion();
   private readonly tmpEuler = new THREE.Euler();
@@ -819,8 +835,12 @@ export class OverhangingBranches {
     this.leafMesh.frustumCulled = false;
     this.leafMesh.renderOrder = 29;
 
-    // Wood: one camera-facing ribbon per bough and twig, two vertices per node.
-    const nodes = this.boughs.length * BOUGH_NODES + this.twigs.length * TWIG_NODES;
+    // Wood: one camera-facing ribbon per limb and side twig, two vertices per node.
+    const strands = [
+      ...this.boughs.map(() => LIMB_NODES),
+      ...this.twigs.filter((twig) => !twig.leader).map(() => TWIG_NODES),
+    ];
+    const nodes = strands.reduce((sum, count) => sum + count, 0);
     const dynamic = (size: number): THREE.BufferAttribute =>
       new THREE.BufferAttribute(new Float32Array(nodes * 2 * size), size).setUsage(
         THREE.DynamicDrawUsage,
@@ -831,10 +851,7 @@ export class OverhangingBranches {
     this.woodTip = new THREE.BufferAttribute(new Float32Array(nodes * 2), 1);
     const index: number[] = [];
     let node = 0;
-    for (const count of [
-      ...this.boughs.map(() => BOUGH_NODES),
-      ...this.twigs.map(() => TWIG_NODES),
-    ]) {
+    for (const count of strands) {
       for (let i = 0; i < count - 1; i++) {
         const a = (node + i) * 2;
         index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
@@ -1091,9 +1108,12 @@ export class OverhangingBranches {
         spec,
         rest: new Float32Array(BOUGH_NODES * 3),
         live: new Float32Array(BOUGH_NODES * 3),
+        limbRest: new Float32Array(LIMB_NODES * 3),
+        limb: new Float32Array(LIMB_NODES * 3),
         omega: Math.PI * 2 * between(CFG.boughFreqMin, CFG.boughFreqMax),
         phase: between(0, 40),
         length: 1,
+        limbLength: 1,
         swayX: 0,
         swayZ: 0,
         velX: 0,
@@ -1104,14 +1124,22 @@ export class OverhangingBranches {
 
       const first = this.twigs.length;
       for (let i = 0; i <= spec.twigs; i++) {
+        const leader = i === spec.twigs;
+        const omega = Math.PI * 2 * between(CFG.twigFreqMin, CFG.twigFreqMax);
+        const phase = between(0, 40);
+        // Not evenly spaced, or the twigs hang from the limb like the teeth of a comb.
+        const apart = 0.74 / (spec.twigs - 1);
+        const stray = Math.min(0.28 * apart, 0.06) * Math.sin(phase * 5);
         this.twigs.push({
           bough,
-          s: i === spec.twigs ? 1 : THREE.MathUtils.lerp(0.14, 0.88, i / (spec.twigs - 1)),
+          s: leader ? 1 : 0.14 + apart * i + stray,
+          leader,
           rest: new Float32Array(TWIG_NODES * 3),
           live: new Float32Array(TWIG_NODES * 3),
-          omega: Math.PI * 2 * between(CFG.twigFreqMin, CFG.twigFreqMax),
-          phase: between(0, 40),
+          omega,
+          phase,
           radius: between(0.005, 0.0075),
+          grown: false,
           length: 1,
           swayX: 0,
           swayZ: 0,
@@ -1233,6 +1261,7 @@ export class OverhangingBranches {
       if (leaf.twig.bough.spec.foreground) leaf.scale *= foregroundScale;
     }
     const { tmpA: a, tmpB: b, tmpC: c } = this;
+    for (const twig of this.twigs) twig.grown = false;
 
     for (const bough of this.boughs) {
       const { spec, rest } = bough;
@@ -1243,14 +1272,17 @@ export class OverhangingBranches {
       this.toWorld(ROOT_U, spec.rootV * 0.45 + spec.tipV * 0.55 + spec.bow, spec.rootY, c);
       c.x = THREE.MathUtils.lerp(a.x, b.x, 0.55);
       c.y = THREE.MathUtils.lerp(spec.rootY, spec.tipY, 0.55);
+      // The bough stops short of its goal: the rest of the way, and on along the bank, is its leader's.
+      const path = pathLength(a, c, b);
+      const share = 1 - Math.min((CFG.leaderRoom * this.leaderLength(bough)) / path, CFG.leaderShareMax);
       let length = 0;
       for (let i = 0; i < BOUGH_NODES; i++) {
-        const s = i / (BOUGH_NODES - 1);
+        const s = (i / (BOUGH_NODES - 1)) * share;
         const w0 = (1 - s) * (1 - s);
         const w1 = 2 * s * (1 - s);
         const w2 = s * s;
-        // A little gnarl so no limb is a perfect arc.
-        const gnarl = bend * Math.sin(s * 9.5 + bough.phase) * Math.sin(s * Math.PI);
+        // A little gnarl so no limb is a perfect arc; less on a short one, or it turns into a zigzag.
+        const gnarl = bend * Math.min(path, 1) * Math.sin(s * 9.5 + bough.phase) * Math.sin(s * Math.PI);
         rest[i * 3] = a.x * w0 + c.x * w1 + b.x * w2 + gnarl;
         rest[i * 3 + 1] = a.y * w0 + c.y * w1 + b.y * w2;
         rest[i * 3 + 2] = a.z * w0 + c.z * w1 + b.z * w2 - gnarl;
@@ -1269,47 +1301,12 @@ export class OverhangingBranches {
     this.heartZ = this.boughs.reduce((sum, { rest }) => sum + rest[middle + 2], 0) / this.boughs.length;
 
     let side = 1;
+    // Leaders first: they are the ends of the limbs, the side twigs fill the room that is left.
+    for (const twig of this.twigs) if (twig.leader) this.growTwig(twig, 0, lengthOf(twig.bough.spec), between);
     for (const twig of this.twigs) {
-      const leader = twig.s >= 1;
-      this.sampleNodes(twig.bough.rest, BOUGH_NODES, twig.s, a);
-      this.nodeTangent(twig.bough.rest, BOUGH_NODES, twig.s, b);
-      const heading = Math.atan2(b.z, b.x) + (leader ? between(-0.2, 0.2) : side * between(0.7, 1.15));
+      if (twig.leader) continue;
+      this.growTwig(twig, side, lengthOf(twig.bough.spec), between);
       side = -side;
-      // Scaled with the view, so a twig close to the lens looks no longer than one low down.
-      const length =
-        ((leader ? between(0.16, 0.26) : between(0.24, 0.44)) *
-          (twig.bough.spec.spurred ? SPUR_LENGTH : 1) *
-          pondViewScaleAtY(this.bounds, a.y)) /
-        pondViewScaleAtY(this.bounds, CFG.heightMin);
-      // End point, pulled back inside the reach and the canopy's height range.
-      c.set(
-        a.x + Math.cos(heading) * length,
-        THREE.MathUtils.clamp(a.y - between(0.01, 0.09), CFG.heightMin, CFG.heightMax),
-        a.z + Math.sin(heading) * length,
-      );
-      const { spec } = twig.bough;
-      const [bandTop, bandBottom] = spec.band;
-      const top = this.seenZ(bandTop, c.y);
-      const bottom = this.seenZ(bandBottom, c.y);
-      c.z = THREE.MathUtils.clamp(c.z, top, bottom);
-      const edge = this.leftEdge(c.y, c.z);
-      const limit = edge + Math.max(this.boughReach(spec, edge) - lengthOf(spec), 0.06);
-      if (c.x > limit) {
-        // Narrow view: the twig turns along the bank instead of piling up at the limit.
-        c.x = limit - between(0, 0.45) * Math.max(limit - edge, 0.1);
-        const along = Math.sqrt(Math.max(length * length - (c.x - a.x) ** 2, 0.01));
-        c.z = THREE.MathUtils.clamp(a.z + Math.sign(Math.sin(heading)) * along, top, bottom);
-      }
-      const bow = between(-0.05, 0.05);
-      for (let i = 0; i < TWIG_NODES; i++) {
-        const t = i / (TWIG_NODES - 1);
-        const arch = Math.sin(t * Math.PI);
-        // Offsets from the twig's base, so the live bough can carry it.
-        twig.rest[i * 3] = (c.x - a.x) * t + Math.sin(heading) * bow * arch;
-        twig.rest[i * 3 + 1] = (c.y - a.y) * t * t + 0.025 * arch;
-        twig.rest[i * 3 + 2] = (c.z - a.z) * t - Math.cos(heading) * bow * arch;
-      }
-      twig.length = Math.max(Math.hypot(c.x - a.x, c.y - a.y, c.z - a.z), 0.1);
     }
 
     this.spaceLeaves(rng);
@@ -1340,6 +1337,135 @@ export class OverhangingBranches {
       leaf.vaneX = b.x;
       leaf.vaneZ = b.z;
     }
+  }
+
+  /** How long the end of a limb is that its leader makes up. */
+  private leaderLength({ spec, phase }: Bough): number {
+    const [shortest, longest] = CFG.leaderLength;
+    return (
+      (THREE.MathUtils.lerp(shortest, longest, 0.5 + 0.5 * Math.sin(phase * 3)) *
+        (spec.foreground ? CFG.foregroundLeaderShare : 1) *
+        pondViewScaleAtY(this.bounds, spec.tipY)) /
+      pondViewScaleAtY(this.bounds, CFG.heightMin)
+    );
+  }
+
+  /**
+   * Grows a twig out of its resting bough: it forks off toward the bough's tip and bends evenly along
+   * its way, a leader (`side` 0) without any fork. Of all the ways it could grow it takes the one with
+   * the most room: inside the reach (`hang`: how far leaves hang past the wood) and the bough's band,
+   * and clear of the twigs that are there already. Never move its end afterwards: that folds it.
+   */
+  private growTwig(
+    twig: Twig,
+    side: number,
+    hang: number,
+    between: (a: number, b: number) => number,
+  ): void {
+    const { tmpA: a, tmpB: b, bounds } = this;
+    const { bough, leader, rest } = twig;
+    const { spec } = bough;
+    this.sampleNodes(bough.rest, BOUGH_NODES, twig.s, a);
+    this.nodeTangent(bough.rest, BOUGH_NODES, twig.s, b);
+    const heading = Math.atan2(b.z, b.x);
+    const slope = b.y / Math.max(Math.hypot(b.x, b.z), 1e-3);
+    // Scaled with the view, so a twig close to the lens looks no longer than one low down.
+    const length = leader
+      ? this.leaderLength(bough)
+      : (between(...CFG.twigLength) *
+          (spec.spurred ? SPUR_LENGTH : 1) *
+          pondViewScaleAtY(bounds, a.y)) /
+        pondViewScaleAtY(bounds, CFG.heightMin);
+    const fork = between(...CFG.forkAngle);
+    // A side twig sinks a little under its foliage; a leader leaves the bough at the bough's own slope.
+    const drop = between(0.01, 0.09);
+    const lift = leader ? slope * length : 0;
+
+    // Crooked in its own way, no two alike; it leaves the limb without a kink.
+    const crooked = leader ? 0.5 * CFG.twigCrook : CFG.twigCrook;
+    const wiggle = (t: number): number =>
+      crooked * (Math.sin(t * 5.2 + twig.phase) - Math.sin(twig.phase));
+
+    const step = 1 / (TWIG_NODES - 1);
+    let best = -Infinity;
+    const grown = this.tmpNodes;
+    for (const forkShare of leader ? FORK_TRIES.slice(0, 1) : FORK_TRIES) {
+      for (const lengthShare of LENGTH_TRIES) {
+        for (const curl of CURL_TRIES) {
+          for (const way of leader ? [1] : [side, -side]) {
+            const off = leader ? 0 : way * fork * forkShare;
+            const bend = way * curl;
+            const reach = length * lengthShare;
+            let score = -0.3 * (1 - lengthShare) - 0.1 * Math.abs(1 - forkShare) - 0.06 * Math.abs(curl);
+            // Sides alternate unless there is clearly more room on the other one.
+            if (way !== side && !leader) score -= 0.1;
+            let x = 0;
+            let z = 0;
+            // Everything from here on only costs: a way that has fallen behind cannot win any more.
+            for (let i = 1; i < TWIG_NODES && score > best; i++) {
+              const t = i * step;
+              const angle = heading + off + bend * (t - step / 2) + wiggle(t - step / 2);
+              x += Math.cos(angle) * reach * step;
+              z += Math.sin(angle) * reach * step;
+              const y = lift * lengthShare * t - drop * t * t;
+              grown[i * 3] = x;
+              grown[i * 3 + 1] = y;
+              grown[i * 3 + 2] = z;
+              score -= this.lackOfRoom(spec, a.x + x, a.y + y, a.z + z, hang);
+            }
+            if (score > best) score -= this.crowding(twig, a, grown);
+            if (score <= best) continue;
+            best = score;
+            rest.set(grown);
+          }
+        }
+      }
+    }
+    const last = (TWIG_NODES - 1) * 3;
+    twig.length = Math.max(Math.hypot(rest[last], rest[last + 1], rest[last + 2]), 0.1);
+    twig.grown = true;
+    if (!leader) return;
+    bough.limbLength = bough.length + twig.length;
+    bough.limbRest.set(bough.rest);
+    for (let i = 1; i < TWIG_NODES; i++) {
+      a.set(rest[i * 3], rest[i * 3 + 1], rest[i * 3 + 2]);
+      this.sampleNodes(bough.rest, BOUGH_NODES, 1, b).add(a).toArray(bough.limbRest, (BOUGH_NODES - 1 + i) * 3);
+    }
+  }
+
+  /** How far a spot lies outside the reach, the band or the view a bough's wood keeps to. */
+  private lackOfRoom(spec: BoughSpec, x: number, y: number, z: number, hang: number): number {
+    const edge = this.leftEdge(y, z);
+    const limit = edge + Math.max(this.boughReach(spec, edge) - hang, 0.06);
+    const top = this.seenZ(spec.band[0], y);
+    const bottom = this.seenZ(spec.band[1], y);
+    return 6 * (Math.max(x - limit, 0) + Math.max(top - z, z - bottom, 0)) + 0.6 * Math.max(edge - x, 0);
+  }
+
+  /** How close a twig growing from `base` comes to its limb and to other twigs, as they are seen. */
+  private crowding(twig: Twig, base: THREE.Vector3, grown: Float32Array): number {
+    const { tmpC: p, bounds } = this;
+    const seen = (x: number, y: number, z: number, out: THREE.Vector3): THREE.Vector3 => {
+      const view = pondViewScaleAtY(bounds, y);
+      return out.set(x / view, 0, (z - pondFrustumCenterZAtY(bounds, y)) / view);
+    };
+    let crowded = 0;
+    for (const i of [TWIG_NODES >> 1, TWIG_NODES - 1]) {
+      seen(base.x + grown[i * 3], base.y + grown[i * 3 + 1], base.z + grown[i * 3 + 2], p);
+      const { x, z } = p;
+      if (!twig.leader) crowded += Math.max(CFG.twigRoom - this.limbDistance(twig.bough, x, z), 0);
+      for (const other of this.twigs) {
+        if (!other.grown || other === twig) continue;
+        // Twigs in front of or behind each other may cross; those of one layer keep apart.
+        if (Math.abs(other.bough.spec.rootY - twig.bough.spec.rootY) > 1) continue;
+        this.sampleNodes(other.bough.rest, BOUGH_NODES, other.s, p);
+        const { x: ox, y: oy, z: oz } = p;
+        const k = i * 3;
+        seen(ox + other.rest[k], oy + other.rest[k + 1], oz + other.rest[k + 2], p);
+        crowded += 0.6 * Math.max(CFG.twigRoom - Math.hypot(p.x - x, p.z - z), 0);
+      }
+    }
+    return crowded;
   }
 
   /**
@@ -1411,7 +1537,7 @@ export class OverhangingBranches {
           // Blossoms in the shade belong inside the cloud, not on its sunny edge.
           score -= backingInside * outward;
         } else if (limbsShow > 0) {
-          const limb = this.limbDistance(twig.bough.rest, seenX, seenZ);
+          const limb = this.limbDistance(twig.bough, seenX, seenZ);
           score -= limbsShow * Math.max(LIMB_ROOM * seenBlade - limb, 0);
         }
         if (score <= best) continue;
@@ -1429,9 +1555,9 @@ export class OverhangingBranches {
   }
 
   /** Distance on the water, as it is seen, between a point there and a resting limb. */
-  private limbDistance(rest: Float32Array, seenX: number, seenZ: number): number {
+  private limbDistance({ limbRest: rest }: Bough, seenX: number, seenZ: number): number {
     let nearest = Infinity;
-    for (let i = 0; i < BOUGH_NODES; i++) {
+    for (let i = 0; i < LIMB_NODES; i++) {
       const y = rest[i * 3 + 1];
       const view = pondViewScaleAtY(this.bounds, y);
       const x = rest[i * 3] / view;
@@ -1582,19 +1708,34 @@ export class OverhangingBranches {
       const slope = (2 * twig.s) / bough.length;
       const turn = b.x * bough.swayZ * slope - b.z * bough.swayX * slope;
       twig.yaw = THREE.MathUtils.clamp(turn, -0.3, 0.3);
-      const cos = Math.cos(twig.yaw);
-      const sin = Math.sin(twig.yaw);
+      // The wind across the twig bends it, ever more toward its tip; wind along it does nothing. It
+      // keeps its length: wood shifted instead of bent is squashed until it folds.
+      const { rest, live } = twig;
+      const tip = (TWIG_NODES - 1) * 3;
+      const chord = Math.max(Math.hypot(rest[tip], rest[tip + 2]), 1e-3);
+      const across = (rest[tip] * twig.swayZ - rest[tip + 2] * twig.swayX) / chord;
+      const curl = (2 * across) / twig.length;
+      let x = 0;
+      let z = 0;
       for (let i = 0; i < TWIG_NODES; i++) {
-        const t = i / (TWIG_NODES - 1);
-        const bend = t * t;
-        const x = twig.rest[i * 3];
-        const z = twig.rest[i * 3 + 2];
+        const at = i * 3;
+        if (i > 0) {
+          const angle = twig.yaw + (curl * (i - 0.5)) / (TWIG_NODES - 1);
+          const cos = Math.cos(angle);
+          const sin = Math.sin(angle);
+          const dx = rest[at] - rest[at - 3];
+          const dz = rest[at + 2] - rest[at - 1];
+          x += dx * cos - dz * sin;
+          z += dx * sin + dz * cos;
+        }
         // Offset from rest, bough included, so the reach limit holds for the whole branch.
-        const moved = carried + x * cos - z * sin - x + twig.swayX * bend;
-        twig.live[i * 3] = restX + x + easeInward(moved, room);
-        twig.live[i * 3 + 1] = a.y + twig.rest[i * 3 + 1];
-        twig.live[i * 3 + 2] = a.z + x * sin + z * cos + twig.swayZ * bend;
+        live[at] = restX + rest[at] + easeInward(carried + x - rest[at], room);
+        live[at + 1] = a.y + rest[at + 1];
+        live[at + 2] = a.z + z;
       }
+      if (!twig.leader) continue;
+      bough.limb.set(bough.live);
+      bough.limb.set(twig.live, (BOUGH_NODES - 1) * 3);
     }
 
     const { windDirX, windDirZ } = this;
@@ -1626,10 +1767,16 @@ export class OverhangingBranches {
         .multiply(this.tmpTurn)
         .multiply(leaf.restQuat)
         .multiply(this.tmpQuat.setFromEuler(this.tmpEuler));
-      this.sampleNodes(twig.live, TWIG_NODES, leaf.t, leaf.pos);
+      const { pos } = leaf;
+      this.sampleNodes(twig.live, TWIG_NODES, leaf.t, pos);
+      if (leaf.backing) {
+        // Straight away from the viewer, or its stem would be seen beside the twig.
+        const { cameraY, cameraZ } = this.bounds;
+        const share = BACKING_HANG / (cameraY - pos.y);
+        pos.set(pos.x * (1 + share), pos.y - BACKING_HANG, pos.z + (pos.z - cameraZ) * share);
+      }
       a.set(0, 0, -STEM_END * LEAF_PLANE_SIZE * leaf.scale * growth(leaf)).applyQuaternion(leaf.quat);
-      leaf.pos.add(a);
-      if (leaf.backing) leaf.pos.y -= BACKING_HANG;
+      pos.add(a);
     }
   }
 
@@ -1648,8 +1795,10 @@ export class OverhangingBranches {
     this.leafAttribute.needsUpdate = true;
 
     let vertex = 0;
-    for (const bough of this.boughs) vertex = this.writeRibbon(bough.live, BOUGH_NODES, vertex);
-    for (const twig of this.twigs) vertex = this.writeRibbon(twig.live, TWIG_NODES, vertex);
+    for (const bough of this.boughs) vertex = this.writeRibbon(bough.limb, LIMB_NODES, vertex);
+    for (const twig of this.twigs) {
+      if (!twig.leader) vertex = this.writeRibbon(twig.live, TWIG_NODES, vertex);
+    }
     this.woodPosition.needsUpdate = true;
     this.woodSide.needsUpdate = true;
 
@@ -1709,38 +1858,37 @@ export class OverhangingBranches {
 
   /** Per-node thickness, lens blur and lengths; they only change with the layout. */
   private writeStrandAttributes(): void {
+    const { tmpA: base } = this;
     let vertex = 0;
-    const write = (
-      count: number,
-      length: number,
-      radiusAt: (s: number) => number,
-      rest: Float32Array,
-      baseY: number,
-      baseZ: number,
-    ): void => {
-      for (let i = 0; i < count; i++) {
-        const s = i / (count - 1);
-        const blur = lensBlurAt(this.bounds, baseY + rest[i * 3 + 1], baseZ + rest[i * 3 + 2]);
-        for (let edge = -1; edge <= 1; edge += 2) {
-          this.woodStrand.setXYZW(vertex, edge, s * length, radiusAt(s), blur);
-          this.woodTip.setX(vertex, (1 - s) * length);
-          vertex++;
-        }
+    const write = (along: number, length: number, radius: number, y: number, z: number): void => {
+      const blur = lensBlurAt(this.bounds, y, z);
+      for (let edge = -1; edge <= 1; edge += 2) {
+        this.woodStrand.setXYZW(vertex, edge, along, radius, blur);
+        this.woodTip.setX(vertex, length - along);
+        vertex++;
       }
     };
-    for (const { spec, rest, length } of this.boughs) {
-      write(
-        BOUGH_NODES,
-        length,
-        (s) => THREE.MathUtils.lerp(spec.radius, 0.0095, s ** 0.8),
-        rest,
-        0,
-        0,
-      );
+    for (const bough of this.boughs) {
+      const { limbRest, length, limbLength } = bough;
+      for (let i = 0; i < LIMB_NODES; i++) {
+        const onLeader = (i + 1 - BOUGH_NODES) / (TWIG_NODES - 1);
+        const along = onLeader > 0
+          ? THREE.MathUtils.lerp(length, limbLength, onLeader)
+          : (i / (BOUGH_NODES - 1)) * length;
+        write(along, limbLength, limbRadius(bough, along), limbRest[i * 3 + 1], limbRest[i * 3 + 2]);
+      }
     }
-    for (const twig of this.twigs) {
-      const base = this.sampleNodes(twig.bough.rest, BOUGH_NODES, twig.s, this.tmpA);
-      write(TWIG_NODES, twig.length, (s) => twig.radius * (1 - 0.55 * s), twig.rest, base.y, base.z);
+    for (const { leader, bough, rest, length, radius, s } of this.twigs) {
+      if (leader) continue;
+      this.sampleNodes(bough.rest, BOUGH_NODES, s, base);
+      // Thicker where it leaves a thick part of the limb, but never as thick as the limb itself.
+      const limb = limbRadius(bough, s * bough.length);
+      const foot = THREE.MathUtils.clamp(limb * CFG.twigThickness, Math.min(radius, limb * 0.8), CFG.twigRadiusMax);
+      for (let i = 0; i < TWIG_NODES; i++) {
+        const t = i / (TWIG_NODES - 1);
+        const thick = THREE.MathUtils.lerp(foot, CFG.twigTipRadius, t ** 0.7);
+        write(t * length, length, thick, base.y + rest[i * 3 + 1], base.z + rest[i * 3 + 2]);
+      }
     }
     this.woodStrand.needsUpdate = true;
     this.woodTip.needsUpdate = true;
@@ -1781,6 +1929,17 @@ export class OverhangingBranches {
       .set(nodes[i + 3] - nodes[i], nodes[i + 4] - nodes[i + 1], nodes[i + 5] - nodes[i + 2])
       .normalize();
   }
+}
+
+/** Length of a curve from `a` to `b` bent toward `c` (quadratic Bézier). */
+function pathLength(a: THREE.Vector3, c: THREE.Vector3, b: THREE.Vector3): number {
+  // Mean of its chord and its control polygon: within a few percent for limbs this gently bent.
+  return (a.distanceTo(b) + a.distanceTo(c) + c.distanceTo(b)) / 2;
+}
+
+/** Radius of a limb this far from its root: it tapers evenly to the tip of its leader. */
+function limbRadius(bough: Bough, along: number): number {
+  return THREE.MathUtils.lerp(bough.spec.radius, CFG.twigTipRadius, (along / bough.limbLength) ** 0.85);
 }
 
 /** Fractional index into `blurRadiusPx` for a blur radius (pixels of a `BOKEH_BLUR_UNIT` texture). */

@@ -3,7 +3,7 @@
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
 **Waiting on:** **User** for the real-phone test, now on the live site, and the recording licence check (D29). The User had [PR #47](https://github.com/Ilovesupermarts/koifeeding/pull/47) (Phases S1–S3) merged on 2026-12-25; the checklist is in the pull request.
-**Active branch:** none (`claude/sakura-phase-s1` was merged in PR #47; start new work from `main`)
+**Active branch:** `claude/adoring-turing-pmqkma` (joined-up boughs, not merged yet)
 
 ## How it works
 
@@ -14,6 +14,12 @@ Shared place for progress reports, questions and approvals between **Claude Code
 5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in the active roadmap ([SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md); archived Option 2 specs in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md)).
 
 Neither agent is notified automatically: the User tells the other agent when it is their turn.
+
+---
+
+## 2026-12-25 — Note: joined-up boughs in both seasons (Claude Code)
+
+The User reported broken-looking cherry boughs from their phone and asked for the root cause and every other spot to be fixed. No decision needed. Limb ends no longer fold back or stop as stumps, twigs grow toward the tip, and all clusters and leaves hang from wood. This changes how the boughs of **both** seasons hang, Autumn included; places, layers, reach, blur, leaf counts and wind strength stay. Picture: [boughs-joined.jpg](./review/boughs-joined.jpg). Cause and measurements: the top entry in [PROGRESS.md](./PROGRESS.md); new rules: Contract 10.
 
 ---
 
