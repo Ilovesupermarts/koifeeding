@@ -989,6 +989,8 @@ export const POND_CONFIG = {
       petalScaleMax: 0.52,
       blossomScaleMin: 0.48,
       blossomScaleMax: 0.6,
+      /** Larger on wide screens, where the pond is drawn small: the notch in a petal still shows. */
+      landscapeSize: 1.3,
       /** Share of falling pieces that are whole blossoms. */
       blossomFallShare: 0.05,
       /** Afloat when the season begins, and at most. */
@@ -1382,6 +1384,8 @@ export const POND_CONFIG = {
       splash: { size: 0.85, strength: 0.075, durationScale: 0.8 },
       /** Mean seconds between calls of one frog: at night or in rain, and by day. */
       callEvery: [16, 110],
+      /** On mild, dry spring evenings: this much more often, but in shorter calls. */
+      springEvening: 0.35,
     },
 
     /** Japanese pond terrapins (ishigame): basking, swimming, coming up for air (`Terrapins`). */
@@ -1448,14 +1452,14 @@ export const POND_CONFIG = {
       /** Heights above the water it lives at: skimming, mid-air, and among the tops of the boughs, never above `ceiling`. */
       low: [0.45, 1.5],
       mid: [1.9, 3.1],
-      near: [5.4, 6.3],
-      ceiling: 6.6,
+      near: [4.4, 5.2],
+      ceiling: 5.4,
       /** Chance that it next climbs all the way up (one at a time) or to mid-air; seconds it stays there. */
       nearChance: 0.34,
       midChance: 0.25,
       nearTime: [2, 7],
       levelTime: [3, 10],
-      /** Fastest climb or descent (units / s): some 5 s from the water to the top. */
+      /** Fastest climb or descent (units / s): some 4 s from the water to the top. */
       climb: 1.3,
       /** Share of the lens blur (`lensBlurAt()`) it gets: 1, the same as everything else up there. */
       lensShare: 1,
@@ -1479,6 +1483,8 @@ export const POND_CONFIG = {
       /** A female dips her tail to lay eggs: chance per hover, and the tiny ring it leaves. */
       dipChance: 0.2,
       dipSplash: { size: 0.44, strength: 0.012, durationScale: 0.4 },
+      /** Their colours: red darters and a powder-blue skimmer in autumn, azure and emerald in spring. */
+      colors: { autumn: [0xb8341a, 0x6f8fa6, 0xc24a1e], sakura: [0x7fb0c8, 0x3f8f6a, 0x8fb4d6] },
     },
 
     /** Pond skaters (amenbo) on calm open water; rain drives them under the banks (`WaterStriders`). */
@@ -1498,7 +1504,7 @@ export const POND_CONFIG = {
 
     /** Overhead light on animals under water (the koi's is `overheadLight.koiGain`). */
     lampGain: 0.4,
-    /** Bell crickets in the garden on dry autumn nights (0 = off). */
+    /** Bell crickets in the garden on dry autumn nights (0 = off). None sing in the cherry season. */
     cricketVolume: 0.0065,
   },
 
@@ -1707,6 +1713,26 @@ export const POND_CONFIG = {
     koiVeilClear: 0.1,
     /** Light caught by the crests of rings and wakes. */
     waterCrestGain: 0.05,
+    /**
+     * *Yozakura* in the cherry season instead (blended by `AtmosphereState.sakuraMix`): moonlit ivory
+     * with a breath of pink above the water, sapphire on the floor. White blossoms throw back far
+     * more light than crimson leaves, so they need less of a glow.
+     */
+    sakura: {
+      nightColor: 0xffe4dc,
+      nightDeepColor: 0x627ad6,
+      leafGlow: 0.4,
+      /** What differs in the mirror image on the water (`waterMirror`). */
+      waterMirror: {
+        glow: 48,
+        backlit: 0.4,
+        leaves: 6.5,
+        /** Light of the sky that comes through the blossoms on dark days (share of an open gap's). */
+        dayBlossom: 0.3,
+        /** Pearly sheen of the cherry boughs mirrored along the left bank by day. */
+        sheen: 0.05,
+      },
+    },
   },
 
   /** Weather effects (3D falling raindrops, splash crowns, mist, wind, lightning). */
@@ -1788,6 +1814,8 @@ export const POND_CONFIG = {
       weatherSmoothSec: 0.68,
       /** Slightly gentler precipitation & mist smooth time so clouds gather ahead of rainfall. */
       precipSmoothSec: 0.82,
+      /** The light turning from one season's colours to the other's (~2 s to settle). */
+      seasonSmoothSec: 0.55,
       /** Web Audio parameter smoothing time constant matching visual rain/breeze transitions. */
       audioTimeConstantSec: 0.65,
     },

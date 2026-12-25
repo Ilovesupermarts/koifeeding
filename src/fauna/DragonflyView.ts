@@ -11,8 +11,7 @@ const CFG = POND_CONFIG.fauna.dragonflies;
 const COUNT = Math.max(...CFG.count);
 /** Wings beat far faster than the screen refreshes: each is drawn this many times, spread over a beat. */
 const GHOSTS = 3;
-/** Autumn darters are red, the skimmer powder blue. */
-const COLORS = [0xb8341a, 0x6f8fa6, 0xc24a1e] as const;
+const COLORS = CFG.colors.autumn.map((hex, i) => [new THREE.Color(hex), new THREE.Color(CFG.colors.sakura[i])] as const);
 /** Half the width of its picture (body lengths): wings, tail and a clear rim for the blur. */
 const REACH = 0.95;
 /** Pixels across that picture. */
@@ -191,7 +190,7 @@ export class DragonflyView {
   private readonly held: THREE.InstancedBufferAttribute;
   private readonly tint: THREE.InstancedBufferAttribute;
   private readonly layer: Layer;
-  private readonly colors = COLORS.map((hex) => new THREE.Color(hex));
+  private readonly colors = COLORS.map(([autumn]) => autumn.clone());
   private readonly matrix = new THREE.Matrix4();
   private readonly quaternion = new THREE.Quaternion();
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -250,6 +249,11 @@ export class DragonflyView {
     mesh.frustumCulled = false;
     this.group.add(mesh);
     this.layer = { mesh, spot, shot };
+  }
+
+  /** Colours for the season (`spring`: 0 red autumn darters .. 1 azure and emerald). */
+  public dress(spring: number): void {
+    this.colors.forEach((color, i) => color.copy(COLORS[i][0]).lerp(COLORS[i][1], spring));
   }
 
   /** Before the first `add()` of a frame. */

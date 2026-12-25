@@ -37,6 +37,7 @@ import { OverhangingBranches, type BranchLeafDetachment, type CanopyCanvases } f
 import { paintSakuraClusterCanvases, paintSakuraLooseCanvases } from './sakuraTexture';
 import {
   LEAF_SCALES,
+  looseSize,
   MOST_AIRBORNE,
   MOST_FLOATING,
   MOST_SUNKEN,
@@ -224,15 +225,16 @@ interface LilyPadItem extends LilyPadBody {
 
 interface DriftingLeafItem {
   readonly pose: LeafPose;
+  readonly kind: LeafKind;
   /** Its painting's layer among the season's loose leaves. */
   readonly layer: number;
   readonly phase: number;
   readonly spinSpeed: number;
   readonly localCircles: readonly LocalCircle[];
   readonly worldCircles: WorldCircle[];
-  readonly boundRadius: number;
-  readonly invMass: number;
-  readonly invInertia: number;
+  boundRadius: number;
+  invMass: number;
+  invInertia: number;
   readonly courseSpeed: number;
   courseAngle: number;
   angularVelocity: number;
@@ -652,13 +654,21 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
       pad.x = p.x;
       pad.z = p.z;
     }
+    const size = looseSize(this.season, bounds) / looseSize(this.season, this.bounds);
     this.bounds = bounds;
     this.fountain = fountain;
     this.shorelineColliders = shorelineColliders;
     this.padDrift.settle(1, 0);
     this.syncPadColliders();
     this.branches.resize(bounds);
-    this.sinkingLeaves.resize(bounds);
+    this.sinkingLeaves.resize(bounds, size);
+    if (size === 1) return;
+    this.fallingLeaves.rescale(size);
+    for (const leaf of this.leaves) {
+      this.sizeLeaf(leaf, leaf.scale * size);
+      // Where larger petals now overlap they slide apart instead of jumping.
+      leaf.settling = true;
+    }
   }
 
   public setLightningFlash(flash: number): void {
@@ -1237,7 +1247,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
    * ride on side by side. The pull is so weak that any koi, splash or outflow parts them again.
    */
   private gatherRafts(dt: number): void {
-    const { petalGatherReach: reach, petalGatherPull, raftGrip } = POND_CONFIG.foliage.sakuraFalling;
+    const { petalGatherReach, petalGatherPull, raftGrip } = POND_CONFIG.foliage.sakuraFalling;
+    const reach = petalGatherReach * looseSize(this.season, this.bounds);
     const pull = petalGatherPull * dt;
     const grip = 0.5 * (1 - Math.exp(-raftGrip * dt));
     const { leaves } = this;
@@ -1804,16 +1815,10 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
   ): DriftingLeafItem {
     const layer = this.paintings.layers[kind] + (variant % this.paintings.variants[kind]);
     const localCircles = LEAF_SHAPES[kind];
-    const boundRadius = BOUND_RADII[kind] * scale;
-
     const spinSpeed = (rand() - 0.5) * 0.08;
     const courseAngle = rand() * Math.PI * 2;
     const { falling, sunken } = this.season;
     const courseSpeed = falling.courseSpeed[0] + rand() * falling.courseSpeed[1];
-    const mass = scale * scale;
-    // Flat floating leaf rotational inertia (gyration radius 0.105*scale incl. added water inertia).
-    const gyration = 0.105 * scale;
-    const inertia = mass * gyration * gyration;
     const soaks = scale <= sunken.smallScaleMax && rand() < sunken.smallSoakChance;
     // The first leaves have been afloat for a while already.
     const afloat = landing ? 0 : rand() * sunken.soakMax * 0.7;
@@ -1826,14 +1831,15 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
 
     const leaf: DriftingLeafItem = {
       pose: { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() },
+      kind,
       layer,
       phase: rand() * Math.PI * 2,
       spinSpeed,
       localCircles,
-      worldCircles: localCircles.map((c) => ({ x: 0, z: 0, r: c.r * scale })),
-      boundRadius,
-      invMass: 1 / mass,
-      invInertia: 1 / inertia,
+      worldCircles: localCircles.map(() => ({ x: 0, z: 0, r: 0 })),
+      boundRadius: 0,
+      invMass: 1,
+      invInertia: 1,
       courseSpeed,
       courseAngle,
       angularVelocity: spinSpeed,
@@ -1860,10 +1866,23 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
       awashTime: 1,
       awashSide: rand() * Math.PI * 2,
     };
-    this.updateLeafWorldCircles(leaf);
+    this.sizeLeaf(leaf, scale);
     this.leaves.push(leaf);
     this.drawOrder.push(leaf);
     return leaf;
+  }
+
+  /** Gives a floating leaf its size, and with it its outline and weight. */
+  private sizeLeaf(leaf: DriftingLeafItem, scale: number): void {
+    leaf.scale = scale;
+    leaf.localCircles.forEach(({ r }, i) => (leaf.worldCircles[i].r = r * scale));
+    leaf.boundRadius = BOUND_RADII[leaf.kind] * scale;
+    const mass = scale * scale;
+    // Flat floating leaf rotational inertia (gyration radius 0.105*scale incl. added water inertia).
+    const gyration = 0.105 * scale;
+    leaf.invMass = 1 / mass;
+    leaf.invInertia = 1 / (mass * gyration * gyration);
+    this.updateLeafWorldCircles(leaf);
   }
 
   /** The leaves already afloat when the season begins. */
@@ -1903,7 +1922,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
 
     const spawnLeaf = (kind: LeafKind, index: number) => {
       const [smallest, spread] = LEAF_SCALES[kind];
-      const scale = smallest + rand() * spread;
+      const scale = (smallest + rand() * spread) * looseSize(this.season, bounds);
       const boundRadius = BOUND_RADII[kind] * scale;
 
       const pos = { x: 0, z: 0 };

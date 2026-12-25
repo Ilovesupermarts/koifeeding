@@ -99,6 +99,9 @@ export interface AtmosphereState extends MoodPreset {
   /** Clock time laid over the local sun: 6 = sunrise, 12 = midday, 18 = sunset (0..24). */
   readonly solarHour: number;
   readonly weather: WeatherCondition;
+  /** The garden's season, and how far its light has turned from autumn (0) to cherry blossom (1). */
+  readonly season: PondSeason;
+  readonly sakuraMix: number;
   /** Normalized solar elevation (-1 midnight .. +1 zenith). */
   readonly sunElevation: number;
   /** Smooth 0 (day) -> 1 (full night) factor across twilight. */
@@ -130,7 +133,7 @@ export interface AtmosphereState extends MoodPreset {
   readonly lampLevel: number;
   /** How far shadows and shade are the overhead light's and no longer the sun's (0..1). */
   readonly lampShare: number;
-  /** Its colour: 0 neutral white .. 1 the lantern amber of the night illumination. */
+  /** Its colour: 0 neutral white .. 1 that of the night illumination (lantern amber, or moonlit ivory). */
   readonly lampWarmth: number;
   /** Unit direction toward the light that casts the shadows: sun or moon, gliding to the overhead light. */
   readonly shadowDirection: readonly [number, number, number];

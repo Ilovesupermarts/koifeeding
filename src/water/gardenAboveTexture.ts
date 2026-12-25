@@ -1,31 +1,104 @@
 import * as THREE from 'three';
 import { paintGinkgoLeafCanvas, paintMomijiLeafCanvas } from '../foliage/leafTexture';
+import { BACKING_SAKURA, paintSakuraClusterCanvases, SAKURA_SPURS } from '../foliage/sakuraTexture';
 import { createRng } from '../pond/rockGeometry';
+import type { PondSeason } from '../types/pond';
 
 const SIZE = 512;
 const S = SIZE / 1024;
 
+/** The trees over the pond in one season. Lengths are for a tile of 1024 pixels. */
+interface Crowns {
+  /** Sprays that hang on the twigs, and which of them each bough bears (in turn). */
+  paint(): HTMLCanvasElement[];
+  readonly boughKinds: readonly number[];
+  /** Kinds that grow anywhere among the others (`mixed` of them), and the one that keeps to itself. */
+  readonly mixedKinds: number;
+  readonly mixed: number;
+  readonly aloneKind: number;
+  readonly wood: string;
+  /** How much a limb winds, and how thick it may be and still bear sprays. */
+  readonly winding: number;
+  readonly bearing: number;
+  /** Chance of a spray at every step along a twig, how far off it hangs, and its size. */
+  readonly density: number;
+  readonly scatter: number;
+  readonly side: readonly [number, number];
+  /** Colour of the shade inside the crowns (`r, g, b`), and its depth. */
+  readonly shade: string;
+  readonly shadeDepth: number;
+  /** Cover round a place that makes it an opening (none too bare, none closed). */
+  readonly gapCover: readonly [number, number];
+  /** How much the trees further off darken the openings. */
+  readonly farther: number;
+}
+
+const CROWNS: Readonly<Record<PondSeason, Crowns>> = {
+  // Crimson leads, with vermilion and gold among it, as on a hillside of maples.
+  autumn: {
+    paint: () => [
+      paintMomijiLeafCanvas({ centre: '#ff8f3c', mid: '#ee3c1c', tip: '#b01a10' }, 0),
+      paintMomijiLeafCanvas({ centre: '#ee5426', mid: '#c62414', tip: '#7c100a' }, 1),
+      paintMomijiLeafCanvas({ centre: '#ffc766', mid: '#f27a26', tip: '#c23a16' }, 2),
+      paintGinkgoLeafCanvas({ light: '#ffc958', deep: '#c98526' }, 0),
+    ],
+    boughKinds: [0, 1, 2, 0, 3],
+    mixedKinds: 3,
+    mixed: 0.8,
+    aloneKind: 3,
+    wood: '#120a07',
+    winding: 0.24,
+    bearing: 3.2,
+    density: 0.62,
+    scatter: 24,
+    side: [44, 66],
+    shade: '10, 2, 4',
+    shadeDepth: 0.6,
+    gapCover: [0.36, 0.68],
+    farther: 0.8,
+  },
+  // Old cherry trees in full bloom: clouds of blossom round dark, gnarled boughs.
+  sakura: {
+    paint: () => paintSakuraClusterCanvases().filter((_, i) => i !== BACKING_SAKURA && !SAKURA_SPURS.includes(i)),
+    boughKinds: [0, 1, 2, 3, 4],
+    mixedKinds: 5,
+    mixed: 0.4,
+    aloneKind: -1,
+    wood: '#1a0e10',
+    winding: 0.3,
+    bearing: 4.2,
+    density: 0.25,
+    scatter: 20,
+    side: [70, 104],
+    shade: '74, 38, 46',
+    shadeDepth: 0.7,
+    gapCover: [0.36, 0.68],
+    farther: 0.8,
+  },
+};
+
+/** Blue of the leaves as shares of their red and green (the painting has no channel left for it). */
+export const CROWN_BLUE: Readonly<Record<PondSeason, readonly [number, number]>> = {
+  autumn: [0, 0.2],
+  sakura: [0.45, 0.55],
+};
+
 /**
- * What the pond looks up at: the crowns of maples and ginkgo, sprays of leaves on dark twigs, and
- * how bright it is behind them.
+ * What the pond looks up at: the crowns of maples and ginkgo, sprays of leaves on dark twigs (or
+ * cherry boughs in bloom), and how bright it is behind them.
  *
  * R, G = red and green of the leaves when lit up, already multiplied by their cover and stored as
- * square roots (blue follows from green); B = brightness behind the trees (0 dark .. 1 the middle
+ * square roots (blue follows from both: `CROWN_BLUE`); B = brightness behind the trees (0 dark .. 1 the middle
  * of a gap); A = cover (0 open .. 1 leaf or wood). Tiles without a seam (`RepeatWrapping`).
  */
-export function createGardenAboveTexture(): THREE.Texture {
+export function createGardenAboveTexture(season: PondSeason): THREE.Texture {
+  const crowns = CROWNS[season];
   const canvas = document.createElement('canvas');
   canvas.width = SIZE;
   canvas.height = SIZE;
   const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
 
-  // Crimson leads, with vermilion and gold among it, as on a hillside of maples.
-  const kinds = [
-    paintMomijiLeafCanvas({ centre: '#ff8f3c', mid: '#ee3c1c', tip: '#b01a10' }, 0),
-    paintMomijiLeafCanvas({ centre: '#ee5426', mid: '#c62414', tip: '#7c100a' }, 1),
-    paintMomijiLeafCanvas({ centre: '#ffc766', mid: '#f27a26', tip: '#c23a16' }, 2),
-    paintGinkgoLeafCanvas({ light: '#ffc958', deep: '#c98526' }, 0),
-  ];
+  const kinds = crowns.paint();
   const shadedLeaves = new Map<HTMLCanvasElement, HTMLCanvasElement[]>();
   const shaded = (leaf: HTMLCanvasElement, shade: number): HTMLCanvasElement => {
     let set = shadedLeaves.get(leaf);
@@ -37,7 +110,7 @@ export function createGardenAboveTexture(): THREE.Texture {
         const x = c.getContext('2d')!;
         x.drawImage(leaf, 0, 0);
         x.globalCompositeOperation = 'source-atop';
-        x.fillStyle = `rgba(10, 2, 4, ${(i / (SHADES - 1)) * 0.6})`;
+        x.fillStyle = `rgba(${crowns.shade}, ${(i / (SHADES - 1)) * crowns.shadeDepth})`;
         x.fillRect(0, 0, c.width, c.height);
         return c;
       });
@@ -65,14 +138,14 @@ export function createGardenAboveTexture(): THREE.Texture {
 
   // Boughs wander across the tile and fork into twigs; the leaves hang along the twigs.
   const leaves: { x: number; y: number; kind: number }[] = [];
-  ctx.strokeStyle = '#120a07';
+  ctx.strokeStyle = crowns.wood;
   ctx.lineCap = 'round';
   const limb = (x: number, y: number, angle: number, length: number, width: number, kind: number): void => {
     const steps = Math.max(3, Math.round(length / (16 * S)));
     let a = angle;
     for (let i = 0; i < steps; i++) {
       const step = length / steps;
-      a += between(-0.24, 0.24);
+      a += between(-crowns.winding, crowns.winding);
       const nx = x + Math.cos(a) * step;
       const ny = y + Math.sin(a) * step;
       const w = width * (1 - (0.75 * i) / steps);
@@ -90,9 +163,10 @@ export function createGardenAboveTexture(): THREE.Texture {
       if (width > 3.2 * S && rng() < 0.62) {
         limb(x, y, a + (rng() < 0.5 ? -1 : 1) * between(0.5, 1.1), length * between(0.3, 0.5), width * 0.45, kind);
       }
-      if (width <= 3.2 * S) {
+      if (width <= crowns.bearing * S) {
         // Airy: from below, light finds its way between the leaves of every spray.
-        if (rng() < 0.62) leaves.push({ x: x + between(-24 * S, 24 * S), y: y + between(-24 * S, 24 * S), kind });
+        const off = crowns.scatter * S;
+        if (rng() < crowns.density) leaves.push({ x: x + between(-off, off), y: y + between(-off, off), kind });
       }
     }
   };
@@ -101,12 +175,13 @@ export function createGardenAboveTexture(): THREE.Texture {
     // Spread over the tile, or they leave it half empty.
     const x = ((i * 0.618034) % 1) * SIZE;
     const y = ((i + 0.5) / boughs) * SIZE;
-    limb(x, y, rng() * Math.PI * 2, between(280 * S, 440 * S), between(7 * S, 10 * S), [0, 1, 2, 0, 3][i % 5]);
+    limb(x, y, rng() * Math.PI * 2, between(280 * S, 440 * S), between(7 * S, 10 * S), crowns.boughKinds[i % 5]);
   }
 
   for (const leaf of leaves) {
-    const side = between(44 * S, 66 * S);
-    const kind = rng() < 0.8 || leaf.kind === 3 ? leaf.kind : Math.floor(rng() * 3);
+    const side = between(crowns.side[0] * S, crowns.side[1] * S);
+    const own = rng() < crowns.mixed || leaf.kind === crowns.aloneKind;
+    const kind = own ? leaf.kind : Math.floor(rng() * crowns.mixedKinds);
     const turn = rng() * Math.PI * 2;
     const squash = between(0.55, 1);
     const shade = between(0, 0.55);
@@ -143,7 +218,7 @@ export function createGardenAboveTexture(): THREE.Texture {
     const x = rng() * SIZE;
     const y = rng() * SIZE;
     const cover = coverAround(x, y);
-    if (cover < 0.36 || cover > 0.68) continue;
+    if (cover < crowns.gapCover[0] || cover > crowns.gapCover[1]) continue;
     const apart = (a: number, b: number): number => Math.min(Math.abs(a - b), SIZE - Math.abs(a - b));
     if (gaps.some((g) => Math.hypot(apart(g.x, x), apart(g.y, y)) < 215 * S)) continue;
     gaps.push({ x, y });
@@ -170,7 +245,7 @@ export function createGardenAboveTexture(): THREE.Texture {
   farCtx.globalCompositeOperation = 'source-in';
   farCtx.fillRect(0, 0, far.width, far.height);
   glow.globalCompositeOperation = 'source-over';
-  glow.globalAlpha = 0.8;
+  glow.globalAlpha = crowns.farther;
   const half = SIZE / 2;
   // Moved along, so that they stand in the gaps of the near ones; four tiles keep it seamless.
   for (let x = -1; x < 2; x++) for (let y = -1; y < 2; y++) glow.drawImage(far, x * half + 190 * S, y * half + 330 * S, half, half);

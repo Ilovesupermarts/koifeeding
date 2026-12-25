@@ -402,6 +402,7 @@ export class PondEngine {
       this.ripples.texelSize,
       this.ripples.isEncoded,
       this.targetAtmosphere,
+      this.season,
       this.overheadLight,
       this.noiseTexture,
       this.waterWaves.target.texture,
@@ -597,6 +598,7 @@ export class PondEngine {
     this.saveEnvironmentSettings();
     this.pondBed.setSeason(season);
     this.foliage.setSeason(season, this.targetAtmosphere);
+    this.waterSurface.setSeason(season);
     this.atmosphereDirty = true;
     this.refreshAtmosphere(true);
   }
@@ -1295,7 +1297,7 @@ export class PondEngine {
       atm.lampLevel * surfaceIntensity * THREE.MathUtils.lerp(1, nightSurfaceGain, atm.lampWarmth);
 
     // Bell crickets sing in the garden on dry, still autumn nights.
-    this.audio.setNight(atm.nightFactor, atm.rainStrength, atm.windStrength);
+    this.audio.setNight(atm.nightFactor, atm.rainStrength, atm.windStrength, atm.sakuraMix);
     // The temple bell around sunrise and sunset, birds on dry days. They follow the time and weather
     // that hold now, not the glide of the light toward them, which can sweep through other hours.
     const { solarHour, rainStrength, windStrength } = this.targetAtmosphere;
@@ -1572,6 +1574,7 @@ export class PondEngine {
     return {
       timeHours,
       weather,
+      season: this.season,
       sunriseHour: this.liveWeather.sunriseHour,
       sunsetHour: this.liveWeather.sunsetHour,
       liveWindSpeedKmh:

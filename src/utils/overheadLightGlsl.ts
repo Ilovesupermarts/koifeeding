@@ -15,10 +15,24 @@ export const LAMP_DIRECTION: Readonly<THREE.Vector3> = new THREE.Vector3(...OL.d
 const DAY_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.color);
 const NIGHT_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.nightColor);
 const NIGHT_DEEP_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.nightDeepColor);
+const SAKURA_NIGHT_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.sakura.nightColor);
+const SAKURA_NIGHT_DEEP_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.sakura.nightDeepColor);
+const tmpNight = new THREE.Color();
 
-/** Colour of the overhead light now: neutral white on dark days, lantern amber at night. */
+/** Neutral white on dark days, turning into the season's colour for the night. */
+function lampTintInto(
+  out: THREE.Color,
+  atm: Readonly<AtmosphereState>,
+  autumn: Readonly<THREE.Color>,
+  sakura: Readonly<THREE.Color>,
+): THREE.Color {
+  tmpNight.copy(autumn).lerp(sakura, atm.sakuraMix);
+  return out.copy(DAY_COLOR).lerp(tmpNight, atm.lampWarmth);
+}
+
+/** Colour of the overhead light now: white, lantern amber on autumn nights, moonlit ivory in spring. */
 export function lampColorInto(out: THREE.Color, atm: Readonly<AtmosphereState>): THREE.Color {
-  return out.copy(DAY_COLOR).lerp(NIGHT_COLOR, atm.lampWarmth);
+  return lampTintInto(out, atm, NIGHT_COLOR, SAKURA_NIGHT_COLOR);
 }
 
 /**
@@ -36,7 +50,7 @@ export interface OverheadLightUniforms {
   /** Its colour above and just under the water, and what is left of it down on the floor. */
   uLampColor: THREE.IUniform<THREE.Color>;
   uLampDeepColor: THREE.IUniform<THREE.Color>;
-  /** How far the garden is lit up for the night (0 white light .. 1 lantern amber and indigo). */
+  /** How far the garden is lit up for the night (0 white light .. 1 the season's night colours). */
   uLampWarmth: THREE.IUniform<number>;
   /** How far daylight is gone (0 day .. 1 night). */
   uNight: THREE.IUniform<number>;
@@ -64,7 +78,7 @@ export function updateOverheadLight(uniforms: OverheadLightUniforms, atm: Atmosp
   uniforms.uLampShare.value = atm.lampShare;
   uniforms.uSkyLight.value = atm.skyLight;
   lampColorInto(uniforms.uLampColor.value, atm);
-  uniforms.uLampDeepColor.value.copy(DAY_COLOR).lerp(NIGHT_DEEP_COLOR, atm.lampWarmth);
+  lampTintInto(uniforms.uLampDeepColor.value, atm, NIGHT_DEEP_COLOR, SAKURA_NIGHT_DEEP_COLOR);
   uniforms.uLampWarmth.value = atm.lampWarmth;
   uniforms.uNight.value = atm.nightFactor;
   uniforms.uShadowDir.value.set(...atm.shadowDirection);
@@ -95,7 +109,7 @@ export const OVERHEAD_LIGHT_GLSL = /* glsl */ `
   }
 
   // The same light after it has passed through 'depth' of water, which takes the red first: at
-  // night amber turns to indigo on the way down.
+  // night amber or ivory turns to indigo on the way down.
   vec3 lampLightBelow(vec3 n, float depth) {
     depth = max(depth, 0.0);
     vec3 color = mix(uLampDeepColor, uLampColor, exp(-depth * ${f(1 / OL.nightColorDepth)}));

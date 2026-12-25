@@ -24,7 +24,7 @@ import {
 } from './leafTexture';
 import { WET_LEAF_GLSL, type WetLeafUniforms } from './leafWetness';
 import { BACKING_SAKURA, LOOSE_PETAL_VARIANTS, SAKURA_SPURS } from './sakuraTexture';
-import { LEAF_SCALES, type LeafKind } from './seasonLeaves';
+import { LEAF_SCALES, looseSize, SEASON_LEAVES, type LeafKind } from './seasonLeaves';
 
 const CFG = POND_CONFIG.foliage.branches;
 const SAKURA = POND_CONFIG.foliage.sakuraBranches;
@@ -266,6 +266,8 @@ interface CanopyLook {
   readonly shadeTint: readonly [number, number, number];
   readonly backlight: number;
   readonly backlightTint: readonly [number, number, number];
+  /** Glow of the lit-up foliage at night. */
+  readonly leafGlow: number;
   readonly barkDark: readonly [number, number, number];
   readonly barkLight: readonly [number, number, number];
   readonly lenticelTint: readonly [number, number, number];
@@ -290,6 +292,7 @@ const LOOKS: Readonly<Record<PondSeason, CanopyLook>> = {
     shadeTint: [0, 0, 0],
     backlight: CFG.backlitTranslucency,
     backlightTint: AUTUMN_CANOPY_TINT,
+    leafGlow: POND_CONFIG.overheadLight.leafGlow,
     barkDark: [0.03, 0.019, 0.014],
     barkLight: [0.112, 0.076, 0.054],
     lenticelTint: [0, 0, 0],
@@ -312,6 +315,7 @@ const LOOKS: Readonly<Record<PondSeason, CanopyLook>> = {
     shadeTint: SAKURA.shadeTint,
     backlight: SAKURA.backlitTranslucency,
     backlightTint: SAKURA.backlightTint,
+    leafGlow: POND_CONFIG.overheadLight.sakura.leafGlow,
     barkDark: SAKURA.barkDark,
     barkLight: SAKURA.barkLight,
     lenticelTint: SAKURA.lenticelTint,
@@ -922,9 +926,8 @@ export class OverhangingBranches {
       .multiplyScalar(sunny * this.look.backlight);
     // At night the lit-up foliage glows with the overhead light instead (pale petals need less of it).
     lampColorInto(this.tmpColor, atm);
-    const glow = POND_CONFIG.overheadLight.leafGlow * (this.look.backlight / CFG.backlitTranslucency);
     this.lightUniforms.uCanopySun.value.add(
-      this.tmpColor.multiplyScalar(atm.lampLevel * atm.lampWarmth * glow),
+      this.tmpColor.multiplyScalar(atm.lampLevel * atm.lampWarmth * this.look.leafGlow),
     );
     this.shadowMaterial.opacity = this.look.shadowOpacity * atm.shadowStrength;
     this.shadowMesh.visible = this.shadowMaterial.opacity > 0.004;
@@ -1036,7 +1039,7 @@ export class OverhangingBranches {
     out.kind = whole ? 'sakuraBlossom' : 'sakuraPetal';
     out.variant = whole ? 0 : Math.floor(Math.random() * LOOSE_PETAL_VARIANTS);
     const [smallest, spread] = LEAF_SCALES[out.kind];
-    out.scale = smallest + Math.random() * spread;
+    out.scale = (smallest + Math.random() * spread) * looseSize(SEASON_LEAVES.sakura, this.bounds);
     // On an outer flower, in the cluster's own plane.
     const [near, far] = SHEDDING.petalFrom;
     const from = THREE.MathUtils.lerp(near, far, Math.random()) * LEAF_PLANE_SIZE * chosen.scale * chosen.fullness;

@@ -1,5 +1,5 @@
 import { POND_CONFIG } from '../config/pondConfig';
-import type { PondSeason } from '../types/pond';
+import type { PondBounds, PondSeason } from '../types/pond';
 
 export type LeafKind = 'ginkgo' | 'momiji' | 'sakuraPetal' | 'sakuraBlossom';
 
@@ -30,6 +30,8 @@ export interface SeasonLeaves {
   readonly kinds: readonly [LeafKind, LeafKind];
   /** Share of falling leaves that are of the first kind. */
   readonly firstShare: number;
+  /** Size of everything loose on tall and on wide screens (× `LEAF_SCALES`). */
+  readonly size: readonly [number, number];
   /** How many of each kind float when the season begins. */
   readonly afloat: readonly [number, number];
   readonly falling: FallingTuning;
@@ -45,6 +47,7 @@ export const SEASON_LEAVES: Readonly<Record<PondSeason, SeasonLeaves>> = {
   autumn: {
     kinds: ['ginkgo', 'momiji'],
     firstShare: 0.45,
+    size: [1, 1],
     afloat: [ginkgoLeafCount, momijiLeafCount],
     falling,
     sunken,
@@ -55,6 +58,7 @@ export const SEASON_LEAVES: Readonly<Record<PondSeason, SeasonLeaves>> = {
   sakura: {
     kinds: ['sakuraBlossom', 'sakuraPetal'],
     firstShare: sakuraFalling.blossomFallShare,
+    size: [1, sakuraFalling.landscapeSize],
     afloat: [sakuraFalling.initialBlossomCount, sakuraFalling.initialPetalCount],
     falling: { ...falling, ...sakuraFalling },
     sunken: { ...sunken, ...sakuraSunken },
@@ -67,6 +71,11 @@ export const SEASON_LEAVES: Readonly<Record<PondSeason, SeasonLeaves>> = {
     rafts: true,
   },
 };
+
+/** How large a season's loose leaves are in this view: in the air, afloat and under water alike. */
+export function looseSize(season: SeasonLeaves, bounds: PondBounds): number {
+  return season.size[bounds.halfWidth < bounds.halfHeight ? 0 : 1];
+}
 
 /** Room for the most that any season has in the air, afloat or under water. */
 const most = (count: (season: SeasonLeaves) => number): number =>

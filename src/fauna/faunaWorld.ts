@@ -64,6 +64,8 @@ export interface FaunaWorld {
   windDirX: number;
   windDirZ: number;
   cloud: number;
+  /** 0 autumn .. 1 cherry season. */
+  spring: number;
 }
 
 /** A turning wish on the water plane, not normalized. */

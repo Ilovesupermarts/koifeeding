@@ -10,7 +10,7 @@ import { wander } from '../utils/wander';
 import { LEAF_CURL, LEAF_PLANE_SIZE } from './FallingLeaves';
 import type { LeafShadows } from './LeafShadows';
 import { createLeafArrayTexture, LEAF_UNDERSIDE_GLSL } from './leafTexture';
-import { MOST_SUNKEN, SEASON_LEAVES, SUNKEN_SCALES, type SeasonLeaves } from './seasonLeaves';
+import { looseSize, MOST_SUNKEN, SEASON_LEAVES, SUNKEN_SCALES, type SeasonLeaves } from './seasonLeaves';
 import { SunkenLeafMotion } from './sunkenLeafMotion';
 
 const OL = POND_CONFIG.overheadLight;
@@ -239,9 +239,10 @@ export class SinkingLeaves {
   /** Strews a few leaves over the floor that sank before anyone was looking. */
   public strew(bounds: PondBounds): void {
     const layers = this.texture.image.depth;
-    const scale = SUNKEN_SCALES[this.season];
+    const size = looseSize(SEASON_LEAVES[this.season], bounds);
+    const [smallest, spread] = SUNKEN_SCALES[this.season];
     for (let i = 0; i < this.cfg.restingAtStart; i++) {
-      const leaf = this.take(Math.floor(Math.random() * layers), scale[0] + Math.random() * scale[1]);
+      const leaf = this.take(Math.floor(Math.random() * layers), (smallest + Math.random() * spread) * size);
       if (!leaf) return;
       const p = leaf.motion.position;
       for (let attempt = 0; attempt < 20; attempt++) {
@@ -304,9 +305,14 @@ export class SinkingLeaves {
     if (this.dirty) this.writeInstances();
   }
 
-  /** The floor was laid out anew: leaves on it settle where they are, or go if that is out of view. */
-  public resize(bounds: PondBounds): void {
+  /**
+   * The floor was laid out anew: leaves on it settle where they are, or go if that is out of view.
+   * `size`: how much larger they are in the new view.
+   */
+  public resize(bounds: PondBounds, size: number): void {
+    if (size !== 1) this.dirty = true;
     for (const leaf of this.slots) {
+      leaf.scale *= size;
       if (leaf.state !== 'resting' && leaf.state !== 'drifting') continue;
       if (this.isOutOfView(leaf, bounds) || !this.isClear(leaf)) {
         this.release(leaf);

@@ -23,6 +23,7 @@ import type { BranchLeafDetachment } from './OverhangingBranches';
 import {
   FLIGHT_PROFILES,
   LEAF_SCALES,
+  looseSize,
   MOST_AIRBORNE,
   type FlightProfile,
   type LeafKind,
@@ -88,8 +89,6 @@ interface FallingLeaf {
   shade: number;
   /** Height it was shed at (0 = not from a branch). */
   shedY: number;
-  /** Lens blur so far: it only ever comes into focus, even if a gust lifts it a hair towards the viewer. */
-  blur: number;
   /** Seconds in the air, and how many of them it takes to come out from under its cluster. */
   age: number;
   emergeTime: number;
@@ -335,7 +334,6 @@ export class FallingLeaves {
         curlPhase: 0,
         shade: 1,
         shedY: 0,
-        blur: Infinity,
         age: 0,
         emergeTime: 0,
       });
@@ -447,6 +445,11 @@ export class FallingLeaves {
     this.nextFallIn = this.cfg.firstDelay;
   }
 
+  /** The view was turned: everything in the air changes size with it. */
+  public rescale(factor: number): void {
+    for (const leaf of this.slots) leaf.scale *= factor;
+  }
+
   public dispose(): void {
     for (const { mesh } of this.buckets) {
       mesh.dispose();
@@ -526,7 +529,7 @@ export class FallingLeaves {
     leaf.kind = season.kinds[Math.random() < season.firstShare ? 0 : 1];
     leaf.variant = Math.floor(Math.random() * variants[leaf.kind]);
     const [smallest, spread] = LEAF_SCALES[leaf.kind];
-    leaf.scale = smallest + Math.random() * spread;
+    leaf.scale = (smallest + Math.random() * spread) * looseSize(season, bounds);
     leaf.curl = LEAF_CURL * (1 + Math.random() * 2.2);
     leaf.curlPhase = Math.random() * Math.PI * 2;
 
@@ -590,7 +593,6 @@ export class FallingLeaves {
   private takeOff(leaf: FallingLeaf): void {
     leaf.profile = FLIGHT_PROFILES[leaf.kind];
     leaf.age = 0;
-    leaf.blur = Infinity;
     leaf.active = true;
   }
 
@@ -695,8 +697,6 @@ export class FallingLeaves {
         : 0;
     const emerged = leaf.emergeTime > 0 ? THREE.MathUtils.smoothstep(leaf.age, 0, leaf.emergeTime) : 1;
 
-    leaf.blur = Math.min(leaf.blur, lensBlurAt(bounds, p.y, p.z));
-
     let level = 0;
     while (p.y > this.buckets[level].below) level++;
     const bucket = this.buckets[level];
@@ -708,7 +708,7 @@ export class FallingLeaves {
       slot,
       layer,
       curl,
-      leaf.blur,
+      lensBlurAt(bounds, p.y, p.z),
       lensFadeAt(bounds, p.x, p.y, p.z) * emerged,
     );
     bucket.light.setXY(slot, canopyShare, leaf.shade);
