@@ -76,6 +76,7 @@ export class PondFauna {
       windDirX: 1,
       windDirZ: 0,
       cloud: 0,
+      spring: 0,
     };
     for (let i = 0; i < this.world.koiSpeed.length; i++) this.lastKoi.push(new THREE.Vector3());
     this.light = {
@@ -121,6 +122,8 @@ export class PondFauna {
     world.windDirX = atm.windDirX;
     world.windDirZ = atm.windDirZ;
     world.cloud = atm.cloudCover;
+    world.spring = atm.sakuraMix;
+    this.dragonflies.view.dress(atm.sakuraMix);
     this.light.uExposure.value = atm.exposure;
     this.shadows.applyAtmosphere(atm);
   }

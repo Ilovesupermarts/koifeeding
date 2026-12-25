@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import { createRng } from '../pond/rockGeometry';
-import type { AtmosphereState, PondBounds } from '../types/pond';
+import type { AtmosphereState, PondBounds, PondSeason } from '../types/pond';
 import { OVERHEAD_LIGHT_GLSL, glslFloat as f, lampColorInto, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import {
   pondFrustumCenterZAtY,
@@ -9,9 +9,11 @@ import {
   pondViewScaleAtY,
   pondZFromNorm,
 } from '../utils/pondFrustum';
+import { lensBlurAt } from '../utils/lens';
 import { wander } from '../utils/wander';
-import { LEAF_CURL, LEAF_PLANE_SIZE, type LeafKind } from './FallingLeaves';
+import { LEAF_CURL, LEAF_PLANE_SIZE } from './FallingLeaves';
 import {
+  AUTUMN_CANOPY_TINT,
   BOKEH_BLUR_UNIT,
   BOKEH_LEAF_INSET,
   CANOPY_LIGHT_GLSL,
@@ -21,8 +23,17 @@ import {
   type CanopyLightUniforms,
 } from './leafTexture';
 import { WET_LEAF_GLSL, type WetLeafUniforms } from './leafWetness';
+import { BACKING_SAKURA, LOOSE_PETAL_VARIANTS, SAKURA_SPURS } from './sakuraTexture';
+import { LEAF_SCALES, looseSize, SEASON_LEAVES, type LeafKind } from './seasonLeaves';
 
 const CFG = POND_CONFIG.foliage.branches;
+const SAKURA = POND_CONFIG.foliage.sakuraBranches;
+const SHEDDING = POND_CONFIG.foliage.sakuraShedding;
+
+/** What hangs on the boughs: single leaves in autumn, whole clusters of blossoms in spring. */
+export type CanopyKind = 'ginkgo' | 'momiji' | 'sakura';
+/** The active season's paintings (nothing for what does not grow in it). */
+export type CanopyCanvases = Readonly<Record<CanopyKind, readonly HTMLCanvasElement[]>>;
 
 /** A leaf letting go of its twig, exactly as it hung there. Reused: read it at once. */
 export interface BranchLeafDetachment {
@@ -36,8 +47,8 @@ export interface BranchLeafDetachment {
   branchZone: 'upper' | 'lower';
   /** Share of the daylight reaching it between the leaves above (0..1). */
   shade: number;
-  /** Blur it was drawn with (pixels of a `BOKEH_BLUR_UNIT` leaf). */
-  blurPx: number;
+  /** One petal of a cluster that stays: it comes out from under its neighbours. */
+  emerges: boolean;
 }
 
 interface BoughSpec {
@@ -57,15 +68,14 @@ interface BoughSpec {
   readonly radius: number;
   readonly twigs: number;
   readonly leaves: number;
+  /** Grows short spurs instead of long twigs, so small foliage sits close together. */
+  readonly spurred?: boolean;
   /** Chance of each `[kind, variant]`. */
-  readonly foliage: ReadonlyArray<readonly [LeafKind, number, number]>;
+  readonly foliage: ReadonlyArray<readonly [CanopyKind, number, number]>;
 }
 
 /** Off-screen start of every bough (normalized; -1 is the left screen edge). */
 const ROOT_U = -1.08;
-
-/** The darkest maple: it hangs a little behind the others and gives the foliage its depth. */
-const BACKING_MOMIJI = 3;
 
 /**
  * Two flat layers, so every spray has one focus of its own and sharp and soft leaves never mix:
@@ -73,7 +83,7 @@ const BACKING_MOMIJI = 3;
  * in the left corners (creamy). The two upper maples grow into one cascade and the three lower
  * sprays nestle against each other; the gap between them is a window for the mid-left boulders.
  */
-const BOUGHS: readonly BoughSpec[] = [
+const BOUGHS_AUTUMN: readonly BoughSpec[] = [
   {
     // Arches across the top-left corner, behind the location badge.
     zone: 'upper',
@@ -116,6 +126,7 @@ const BOUGHS: readonly BoughSpec[] = [
     radius: 0.018,
     twigs: 6,
     leaves: 40,
+    spurred: true,
     foliage: [['ginkgo', 0, 0.4], ['ginkgo', 2, 0.34], ['ginkgo', 1, 0.26]],
   },
   {
@@ -144,6 +155,7 @@ const BOUGHS: readonly BoughSpec[] = [
     radius: 0.018,
     twigs: 5,
     leaves: 24,
+    spurred: true,
     foliage: [['ginkgo', 0, 0.42], ['ginkgo', 1, 0.3], ['ginkgo', 2, 0.28]],
   },
   {
@@ -176,9 +188,147 @@ const BOUGHS: readonly BoughSpec[] = [
     radius: 0.014,
     twigs: 2,
     leaves: 11,
+    spurred: true,
     foliage: [['ginkgo', 0, 0.4], ['ginkgo', 1, 0.3], ['momiji', 2, 0.3]],
   },
 ];
+
+/**
+ * The same seven boughs in the same two layers (so framing, reach and the window for the mid-left
+ * boulders stay as they are), as old cherry trees in full bloom. Variants: 0 hero, 1 bouquet,
+ * 2 airy tip, 3 shaded backing, 4 with young leaves, 5 near white, 6 buds.
+ */
+const BOUGHS_SAKURA: readonly BoughSpec[] = [
+  {
+    ...BOUGHS_AUTUMN[0],
+    radius: 0.032,
+    leaves: 47,
+    foliage: [['sakura', 0, 0.27], ['sakura', 1, 0.22], ['sakura', 5, 0.17], ['sakura', 2, 0.08], ['sakura', 3, 0.18], ['sakura', 6, 0.04], ['sakura', 4, 0.04]],
+  },
+  {
+    ...BOUGHS_AUTUMN[1],
+    radius: 0.034,
+    leaves: 47,
+    foliage: [['sakura', 0, 0.24], ['sakura', 1, 0.2], ['sakura', 5, 0.18], ['sakura', 2, 0.12], ['sakura', 3, 0.18], ['sakura', 6, 0.04], ['sakura', 4, 0.04]],
+  },
+  {
+    ...BOUGHS_AUTUMN[2],
+    radius: 0.026,
+    leaves: 34,
+    foliage: [['sakura', 0, 0.22], ['sakura', 1, 0.16], ['sakura', 2, 0.14], ['sakura', 5, 0.1], ['sakura', 6, 0.08], ['sakura', 3, 0.16], ['sakura', 4, 0.14]],
+  },
+  {
+    ...BOUGHS_AUTUMN[3],
+    radius: 0.032,
+    leaves: 41,
+    foliage: [['sakura', 0, 0.22], ['sakura', 1, 0.18], ['sakura', 2, 0.12], ['sakura', 5, 0.12], ['sakura', 6, 0.05], ['sakura', 3, 0.17], ['sakura', 4, 0.14]],
+  },
+  {
+    ...BOUGHS_AUTUMN[4],
+    radius: 0.026,
+    leaves: 26,
+    foliage: [['sakura', 1, 0.22], ['sakura', 0, 0.2], ['sakura', 2, 0.1], ['sakura', 5, 0.08], ['sakura', 6, 0.1], ['sakura', 3, 0.16], ['sakura', 4, 0.14]],
+  },
+  {
+    // Close to the lens: the rosier clusters, so the creamy blur keeps its colour.
+    ...BOUGHS_AUTUMN[5],
+    foliage: [['sakura', 1, 0.5], ['sakura', 6, 0.3], ['sakura', 0, 0.2]],
+  },
+  {
+    ...BOUGHS_AUTUMN[6],
+    spurred: false,
+    foliage: [['sakura', 1, 0.48], ['sakura', 6, 0.32], ['sakura', 0, 0.2]],
+  },
+];
+
+/** Everything in which the canopies of the seasons differ. */
+interface CanopyLook {
+  readonly boughs: readonly BoughSpec[];
+  /** Leaves (or clusters) on all boughs together. */
+  readonly count: number;
+  /** Size range of the common foliage; the largest sets how far it hangs past the wood. */
+  readonly scale: readonly [number, number];
+  readonly foregroundScale: number;
+  readonly landscapeScale: number;
+  readonly gnarl: number;
+  /** Share of the `SHINGLE_ROOM_*` its foliage keeps: less lets it bunch up and leave gaps between. */
+  readonly room: number;
+  /** How much the foliage keeps clear of its limbs, so that they show (0: grows over them). */
+  readonly limbsShow: number;
+  /** The darkest variant: it hangs a little behind the others and gives the foliage its depth. */
+  readonly backing: number;
+  /** How strongly that variant is kept to the bank side of its bough (0: grows anywhere). */
+  readonly backingInside: number;
+  /** Which paintings shade the pond floor. */
+  readonly shadowKind: CanopyKind;
+  readonly shadowOpacity: number;
+  readonly shadeMax: number;
+  readonly shadeTint: readonly [number, number, number];
+  readonly backlight: number;
+  readonly backlightTint: readonly [number, number, number];
+  /** Glow of the lit-up foliage at night. */
+  readonly leafGlow: number;
+  readonly barkDark: readonly [number, number, number];
+  readonly barkLight: readonly [number, number, number];
+  readonly lenticelTint: readonly [number, number, number];
+  readonly lenticelStrength: number;
+}
+
+const LOOKS: Readonly<Record<PondSeason, CanopyLook>> = {
+  autumn: {
+    boughs: BOUGHS_AUTUMN,
+    count: CFG.leafCountTarget,
+    scale: [CFG.momijiScaleMin, CFG.momijiScaleMax],
+    foregroundScale: CFG.foregroundLeafScale,
+    landscapeScale: CFG.landscapeLeafScale,
+    gnarl: 0.018,
+    room: 1,
+    limbsShow: 0,
+    backing: 3,
+    backingInside: 0,
+    shadowKind: 'momiji',
+    shadowOpacity: CFG.shadowOpacityMax,
+    shadeMax: CFG.canopyShadeMax,
+    shadeTint: [0, 0, 0],
+    backlight: CFG.backlitTranslucency,
+    backlightTint: AUTUMN_CANOPY_TINT,
+    leafGlow: POND_CONFIG.overheadLight.leafGlow,
+    barkDark: [0.03, 0.019, 0.014],
+    barkLight: [0.112, 0.076, 0.054],
+    lenticelTint: [0, 0, 0],
+    lenticelStrength: 0,
+  },
+  sakura: {
+    boughs: BOUGHS_SAKURA,
+    count: SAKURA.clusterCountTarget,
+    scale: [SAKURA.clusterScaleMin, SAKURA.clusterScaleMax],
+    foregroundScale: SAKURA.foregroundScale,
+    landscapeScale: SAKURA.landscapeScale,
+    gnarl: SAKURA.gnarl,
+    room: SAKURA.clusterRoom,
+    limbsShow: SAKURA.limbsShow,
+    backing: BACKING_SAKURA,
+    backingInside: SAKURA.backingInside,
+    shadowKind: 'sakura',
+    shadowOpacity: SAKURA.shadowOpacityMax,
+    shadeMax: SAKURA.canopyShadeMax,
+    shadeTint: SAKURA.shadeTint,
+    backlight: SAKURA.backlitTranslucency,
+    backlightTint: SAKURA.backlightTint,
+    leafGlow: POND_CONFIG.overheadLight.sakura.leafGlow,
+    barkDark: SAKURA.barkDark,
+    barkLight: SAKURA.barkLight,
+    lenticelTint: SAKURA.lenticelTint,
+    lenticelStrength: SAKURA.lenticelStrength,
+  },
+};
+
+/** Size range of one painting. */
+function scaleRange(look: CanopyLook, kind: CanopyKind, variant: number): readonly [number, number] {
+  if (kind === 'ginkgo') return [CFG.ginkgoScaleMin, CFG.ginkgoScaleMax];
+  if (kind === 'sakura' && SAKURA_SPURS.includes(variant)) return [SAKURA.spurScaleMin, SAKURA.spurScaleMax];
+  return look.scale;
+}
 
 const BOUGH_NODES = 13;
 const TWIG_NODES = 6;
@@ -202,6 +352,8 @@ const SHINGLE_ROOM_BANK = 0.21;
 const SHINGLE_ROOM_TIP = 0.3;
 const BACKING_ROOM = 0.15;
 const WHORL_ROOM = 0.2;
+/** How close to its limb a cluster's middle may lie before the limb stops showing (share of its size). */
+const LIMB_ROOM = 0.5;
 /** Length of ginkgo twigs as a share of maple ones. */
 const SPUR_LENGTH = 0.62;
 /** How far below its twig a backing leaf hangs (world units). */
@@ -212,8 +364,6 @@ const MAX_GUSTS = 3;
 
 interface Bough {
   readonly spec: BoughSpec;
-  /** Bears mostly ginkgo: short spurs, so its small fans sit close together. */
-  readonly spurred: boolean;
   /** Resting and live node positions (xyz). */
   readonly rest: Float32Array;
   readonly live: Float32Array;
@@ -245,9 +395,10 @@ interface Twig {
   yaw: number;
 }
 
+/** One leaf, or one cluster of blossoms: it hangs, shades and moves the same. */
 interface CanopyLeaf {
   readonly twig: Twig;
-  readonly kind: LeafKind;
+  readonly kind: CanopyKind;
   readonly variant: number;
   /** Size in portrait, and in the current view. */
   readonly baseScale: number;
@@ -276,18 +427,21 @@ interface CanopyLeaf {
   /** Draw position: lower leaves first. */
   slot: number;
   shade: number;
-  /** Resting height, which sets its blur. */
-  blurY: number;
   /** How much foliage it covers: it would drop out of sight behind it at once. */
   covers: number;
-  /** Seconds since it was shed (negative = attached and full-grown). */
+  /** Seconds since it was shed, or since its last petal went (negative = full-grown). */
   bareFor: number;
+  /** Blossom clusters: petals still to give, and the size they leave it (1 = full). */
+  petalsLeft: number;
+  fullness: number;
 }
 
 interface Gust {
   start: number;
   duration: number;
   strength: number;
+  /** Its front has reached the boughs. */
+  arrived: boolean;
 }
 
 const LEAF_VERTEX = /* glsl */ `
@@ -386,7 +540,7 @@ const LEAF_FRAGMENT = /* glsl */ `
     vec3 sheen = uSun * leafSheen(n, v, uSunDir)
       + uLampColor * (uLampLevel * LAMP_SURFACE * 3.14159) * leafSheen(n, v, LAMP_DIR);
     vec3 glow = canopyBacklight(albedo, vLeafPlane, n, vShade);
-    vec3 color = (albedo * light + glow + sheen) * vShade;
+    vec3 color = (albedo * light + glow + sheen) * canopyShade(vShade);
     // Third fetch, only in the rain.
     if (uWetness > 0.0) {
       color = wetLeaf(color, vec2(vLeafPlane.x, -vLeafPlane.y) + 0.5, vLayer, vAxisX, vAxisZ, vBlur, vShade);
@@ -416,6 +570,10 @@ const WOOD_VERTEX = /* glsl */ `
 const WOOD_FRAGMENT = /* glsl */ `
   precision highp float;
   uniform sampler2D uNoiseTex;
+  uniform vec3 uBarkDark;
+  uniform vec3 uBarkLight;
+  uniform vec3 uLenticelTint;
+  uniform float uLenticelStrength;
   uniform vec3 uAmbient;
   uniform vec3 uSun;
   uniform vec3 uSunDir;
@@ -445,7 +603,13 @@ const WOOD_FRAGMENT = /* glsl */ `
     vec3 n = normalize(normalize(vSide) * around + normalize(vViewDir) * sqrt(1.0 - around * around));
     vec2 barkUv = vec2(vStrand.y * 0.9, vStrand.x * 0.05 + vStrand.z * 7.0);
     float grain = texture2D(uNoiseTex, barkUv).r * 0.6 + texture2D(uNoiseTex, barkUv * 3.0).g * 0.4;
-    vec3 bark = mix(vec3(0.030, 0.019, 0.014), vec3(0.112, 0.076, 0.054), grain);
+    vec3 bark = mix(uBarkDark, uBarkLight, grain);
+    // Cherry bark: short pale lenticels ring the thicker limbs; the lens blur melts them away.
+    if (uLenticelStrength > 0.0) {
+      float dash = texture2D(uNoiseTex, vec2(vStrand.y * 2.6, around * 0.09 + vStrand.y * 0.21)).b;
+      float lenticel = smoothstep(0.56, 0.7, dash) * smoothstep(0.010, 0.018, radius);
+      bark = mix(bark, uLenticelTint, lenticel * uLenticelStrength / (1.0 + blur / max(radius, 0.005)));
+    }
 
     vec3 light = (uAmbient + uSun * max(dot(n, uSunDir), 0.0)) * 0.31831;
     light += uLampColor * (uLampLevel * LAMP_SURFACE * max(dot(n, LAMP_DIR), 0.0));
@@ -464,9 +628,9 @@ const WOOD_FRAGMENT = /* glsl */ `
  * move as one. `tryDetachLeaf()` hands a leaf, with its true pose and momentum, to `FallingLeaves`.
  *
  * Three draw calls: wood ribbons and leaves (`surfaceGroup`, surface scene) and dappled shade on
- * the pond floor (`shadowGroup`, underwater scene). The lens blur is baked into the leaf textures
- * and computed exactly for the wood, both from one curve over height (`canopyBlurPxAt()`), so a
- * twig is always as soft as the leaves on it.
+ * the pond floor (`shadowGroup`, underwater scene). The lens blur (`lensBlurAt()`, the same for
+ * everything at one place) is baked into the leaf textures and computed exactly for the wood, so a
+ * twig is as soft as the leaves on it, large or small.
  */
 export class OverhangingBranches {
   public readonly surfaceGroup = new THREE.Group();
@@ -474,35 +638,46 @@ export class OverhangingBranches {
   /** Backlight through the leaves, shared with `FallingLeaves` so a shed leaf keeps its light. */
   public readonly lightUniforms: CanopyLightUniforms;
 
+  private look: CanopyLook;
   private readonly boughs: Bough[] = [];
   private readonly twigs: Twig[] = [];
   private readonly leaves: CanopyLeaf[] = [];
-  private readonly gusts: Gust[] = [];
+  private readonly gusts: Gust[] = Array.from({ length: MAX_GUSTS }, () => ({
+    start: -100,
+    duration: 1,
+    strength: 0,
+    arrived: true,
+  }));
   private nextGustIn = 1.5;
+  /** Strength of a gust that has just reached the boughs (`takeGust()`), and the middle of them. */
+  private gustArrived = 0;
+  private heartX = 0;
+  private heartZ = 0;
   private time = 0;
   /** Clock of the turbulence: runs faster the harder it blows. */
   private eddyTime = 0;
   private lastDt = 1 / 60;
 
-  private readonly leafTexture: THREE.DataArrayTexture;
-  private readonly leafGeometry: THREE.PlaneGeometry;
+  /** The materials outlive a change of season (their shaders stay compiled); the rest is rebuilt. */
   private readonly leafMaterial: THREE.ShaderMaterial;
-  private readonly leafMesh: THREE.InstancedMesh;
-  private readonly leafAttribute: THREE.InstancedBufferAttribute;
-  private readonly variantBase: Record<LeafKind, number>;
-  private readonly variantCount: number;
-
-  private readonly woodGeometry = new THREE.BufferGeometry();
   private readonly woodMaterial: THREE.ShaderMaterial;
-  private readonly woodPosition: THREE.BufferAttribute;
-  private readonly woodSide: THREE.BufferAttribute;
-  private readonly woodStrand: THREE.BufferAttribute;
-  private readonly woodTip: THREE.BufferAttribute;
-
-  private readonly shadowTexture: THREE.DataTexture;
-  private readonly shadowGeometry: THREE.PlaneGeometry;
   private readonly shadowMaterial: THREE.MeshBasicMaterial;
-  private readonly shadowMesh: THREE.InstancedMesh;
+
+  private leafTexture!: THREE.DataArrayTexture;
+  private leafGeometry!: THREE.PlaneGeometry;
+  private leafMesh!: THREE.InstancedMesh;
+  private leafAttribute!: THREE.InstancedBufferAttribute;
+  private variantBase!: Readonly<Record<CanopyKind, number>>;
+
+  private woodGeometry!: THREE.BufferGeometry;
+  private woodPosition!: THREE.BufferAttribute;
+  private woodSide!: THREE.BufferAttribute;
+  private woodStrand!: THREE.BufferAttribute;
+  private woodTip!: THREE.BufferAttribute;
+
+  private shadowTexture!: THREE.DataTexture;
+  private shadowGeometry!: THREE.PlaneGeometry;
+  private shadowMesh!: THREE.InstancedMesh;
 
   private bounds: PondBounds;
   private windStrength = 0.16;
@@ -526,7 +701,7 @@ export class OverhangingBranches {
     quaternion: new THREE.Quaternion(),
     branchZone: 'upper',
     shade: 1,
-    blurPx: 0,
+    emerges: false,
   };
   private readonly tmpA = new THREE.Vector3();
   private readonly tmpB = new THREE.Vector3();
@@ -539,22 +714,20 @@ export class OverhangingBranches {
 
   constructor(
     bounds: PondBounds,
-    leafCanvases: Readonly<Record<LeafKind, readonly HTMLCanvasElement[]>>,
+    season: PondSeason,
+    canvases: CanopyCanvases,
     atm: AtmosphereState,
     overheadLight: OverheadLightUniforms,
     noiseTexture: THREE.Texture,
     wet: WetLeafUniforms,
   ) {
     this.bounds = bounds;
+    this.look = LOOKS[season];
     this.lightUniforms = {
       uCanopySun: { value: new THREE.Color(0, 0, 0) },
+      uCanopyTint: { value: new THREE.Vector3() },
+      uShadeTint: { value: new THREE.Vector3() },
     };
-    this.grow();
-
-    const canvases = [...leafCanvases.ginkgo, ...leafCanvases.momiji];
-    this.variantBase = { ginkgo: 0, momiji: leafCanvases.ginkgo.length };
-    this.variantCount = canvases.length;
-    this.leafTexture = createBokehLeafTexture(canvases, CFG.blurRadiusPx);
     const lighting = {
       ...this.lightUniforms,
       ...overheadLight,
@@ -563,27 +736,80 @@ export class OverhangingBranches {
       uSunDir: { value: new THREE.Vector3(0, 1, 0) },
       uLightningFlash: { value: 0 },
     };
-
-    this.leafGeometry = new THREE.PlaneGeometry(1, 1);
-    this.leafGeometry.rotateX(-Math.PI / 2);
-    this.leafAttribute = new THREE.InstancedBufferAttribute(
-      new Float32Array(this.leaves.length * 3),
-      3,
-    );
-    this.leafGeometry.setAttribute('aLeaf', this.leafAttribute);
     this.leafMaterial = new THREE.ShaderMaterial({
       vertexShader: LEAF_VERTEX,
       fragmentShader: LEAF_FRAGMENT,
       uniforms: {
         ...lighting,
         ...wet,
-        uLeaves: { value: this.leafTexture },
-        uLeafCount: { value: this.variantCount },
+        uLeaves: { value: null },
+        uLeafCount: { value: 1 },
       },
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
+    this.woodMaterial = new THREE.ShaderMaterial({
+      vertexShader: WOOD_VERTEX,
+      fragmentShader: WOOD_FRAGMENT,
+      uniforms: {
+        ...lighting,
+        uNoiseTex: { value: noiseTexture },
+        uBarkDark: { value: new THREE.Vector3() },
+        uBarkLight: { value: new THREE.Vector3() },
+        uLenticelTint: { value: new THREE.Vector3() },
+        uLenticelStrength: { value: 0 },
+      },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.shadowMaterial = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.build(canvases);
+    this.applyMood(atm);
+    this.resize(bounds);
+  }
+
+  /** Lets the other season's trees grow in place of these, in the same wind and weather. */
+  public setSeason(season: PondSeason, canvases: CanopyCanvases, atm: AtmosphereState): void {
+    this.disposeBuilt();
+    this.surfaceGroup.clear();
+    this.shadowGroup.clear();
+    this.look = LOOKS[season];
+    this.build(canvases);
+    this.applyMood(atm);
+    this.resize(this.bounds);
+  }
+
+  /** Grows the season's boughs and creates everything drawn from them. */
+  private build(canvases: CanopyCanvases): void {
+    const { look } = this;
+    this.grow();
+
+    const painted = [...canvases.ginkgo, ...canvases.momiji, ...canvases.sakura];
+    this.variantBase = {
+      ginkgo: 0,
+      momiji: canvases.ginkgo.length,
+      sakura: canvases.ginkgo.length + canvases.momiji.length,
+    };
+    this.leafTexture = createBokehLeafTexture(painted, CFG.blurRadiusPx);
+    const leafUniforms = this.leafMaterial.uniforms;
+    leafUniforms.uLeaves.value = this.leafTexture;
+    leafUniforms.uLeafCount.value = painted.length;
+    this.lightUniforms.uShadeTint.value.set(...look.shadeTint);
+    this.lightUniforms.uCanopyTint.value.set(...look.backlightTint);
+
+    this.leafGeometry = new THREE.PlaneGeometry(1, 1);
+    this.leafGeometry.rotateX(-Math.PI / 2);
+    this.leafAttribute = new THREE.InstancedBufferAttribute(
+      new Float32Array(this.leaves.length * 3),
+      3,
+    ).setUsage(THREE.DynamicDrawUsage);
+    this.leafGeometry.setAttribute('aLeaf', this.leafAttribute);
     this.leafMesh = new THREE.InstancedMesh(
       this.leafGeometry,
       this.leafMaterial,
@@ -615,36 +841,29 @@ export class OverhangingBranches {
       }
       node += count;
     }
+    this.woodGeometry = new THREE.BufferGeometry();
     this.woodGeometry.setIndex(index);
     this.woodGeometry.setAttribute('position', this.woodPosition);
     this.woodGeometry.setAttribute('aSide', this.woodSide);
     this.woodGeometry.setAttribute('aStrand', this.woodStrand);
     this.woodGeometry.setAttribute('aTipDistance', this.woodTip);
-    this.woodMaterial = new THREE.ShaderMaterial({
-      vertexShader: WOOD_VERTEX,
-      fragmentShader: WOOD_FRAGMENT,
-      uniforms: { ...lighting, uNoiseTex: { value: noiseTexture } },
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
+    const bark = this.woodMaterial.uniforms;
+    bark.uBarkDark.value.set(...look.barkDark);
+    bark.uBarkLight.value.set(...look.barkLight);
+    bark.uLenticelTint.value.set(...look.lenticelTint);
+    bark.uLenticelStrength.value = look.lenticelStrength;
     const wood = new THREE.Mesh(this.woodGeometry, this.woodMaterial);
     wood.frustumCulled = false;
     wood.renderOrder = 28;
     this.surfaceGroup.add(wood, this.leafMesh);
 
     this.shadowTexture = createCanopyShadowClusterTexture(
-      leafCanvases.momiji,
+      canvases[look.shadowKind],
       CFG.shadowBlurPx,
     );
+    this.shadowMaterial.map = this.shadowTexture;
     this.shadowGeometry = new THREE.PlaneGeometry(1, 1);
     this.shadowGeometry.rotateX(-Math.PI / 2);
-    this.shadowMaterial = new THREE.MeshBasicMaterial({
-      map: this.shadowTexture,
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    });
     this.shadowMesh = new THREE.InstancedMesh(
       this.shadowGeometry,
       this.shadowMaterial,
@@ -654,12 +873,20 @@ export class OverhangingBranches {
     this.shadowMesh.frustumCulled = false;
     this.shadowMesh.renderOrder = 2;
     this.shadowGroup.add(this.shadowMesh);
-
-    this.applyMood(atm);
-    this.resize(bounds);
   }
 
-  /** Re-anchors every bough to the new left edge. Counts never change, so no GPU buffer is rebuilt. */
+  /** Frees what `build()` made. */
+  private disposeBuilt(): void {
+    this.leafMesh.dispose();
+    this.leafGeometry.dispose();
+    this.leafTexture.dispose();
+    this.woodGeometry.dispose();
+    this.shadowMesh.dispose();
+    this.shadowGeometry.dispose();
+    this.shadowTexture.dispose();
+  }
+
+  /** Re-anchors every bough to the new left edge. Counts stay the same, so no GPU buffer is rebuilt. */
   public resize(bounds: PondBounds): void {
     this.bounds = bounds;
     this.layOut();
@@ -696,13 +923,13 @@ export class OverhangingBranches {
       (1 - atm.nightFactor);
     this.lightUniforms.uCanopySun.value
       .setHex(atm.sunColor)
-      .multiplyScalar(sunny * CFG.backlitTranslucency);
-    // At night the lit-up foliage glows with the overhead light instead.
+      .multiplyScalar(sunny * this.look.backlight);
+    // At night the lit-up foliage glows with the overhead light instead (pale petals need less of it).
     lampColorInto(this.tmpColor, atm);
     this.lightUniforms.uCanopySun.value.add(
-      this.tmpColor.multiplyScalar(atm.lampLevel * atm.lampWarmth * POND_CONFIG.overheadLight.leafGlow),
+      this.tmpColor.multiplyScalar(atm.lampLevel * atm.lampWarmth * this.look.leafGlow),
     );
-    this.shadowMaterial.opacity = CFG.shadowOpacityMax * atm.shadowStrength;
+    this.shadowMaterial.opacity = this.look.shadowOpacity * atm.shadowStrength;
     this.shadowMesh.visible = this.shadowMaterial.opacity > 0.004;
   }
 
@@ -726,18 +953,31 @@ export class OverhangingBranches {
       leaf.prev.copy(leaf.pos);
       if (leaf.bareFor >= 0) {
         leaf.bareFor += dt;
-        if (leaf.bareFor >= CFG.detachCooldownSec + CFG.regrowDurationSec) leaf.bareFor = -1;
+        if (leaf.bareFor >= CFG.detachCooldownSec + CFG.regrowDurationSec) {
+          leaf.bareFor = -1;
+          leaf.petalsLeft = SHEDDING.petalsPerCluster;
+        }
       }
+      if (leaf.kind === 'sakura') thinOut(leaf, dt);
     }
     this.pose();
     this.writeInstances();
   }
 
+  /** Strength of a gust whose front has reached the boughs since the last call (0: none has). */
+  public takeGust(): number {
+    const strength = this.gustArrived;
+    this.gustArrived = 0;
+    return strength;
+  }
+
   /**
    * Sheds one full-grown leaf that is in view: hides it, kicks its twig and returns its exact
    * pose, momentum and light. Returns `null` when nothing suitable is left on the branches.
+   * Blossom clusters never fall as a whole: they give petal after petal.
    */
   public tryDetachLeaf(preferredKind?: LeafKind): Readonly<BranchLeafDetachment> | null {
+    if (this.look === LOOKS.sakura) return this.shedPetal();
     let chosen: CanopyLeaf | null = null;
     let weights = 0;
     let chosenPreferred = false;
@@ -754,7 +994,7 @@ export class OverhangingBranches {
       weights += weight;
       if (Math.random() * weights < weight) chosen = leaf;
     }
-    if (!chosen) return null;
+    if (!chosen || chosen.kind === 'sakura') return null;
 
     const out = this.detachment;
     out.kind = chosen.kind;
@@ -765,7 +1005,7 @@ export class OverhangingBranches {
     out.quaternion.copy(chosen.quat);
     out.branchZone = chosen.twig.bough.spec.zone;
     out.shade = chosen.shade;
-    out.blurPx = canopyBlurPxAt(chosen.blurY);
+    out.emerges = false;
 
     chosen.bareFor = 0;
     this.tmpMatrix.makeScale(0, 0, 0);
@@ -777,32 +1017,78 @@ export class OverhangingBranches {
     return out;
   }
 
+  /**
+   * The wind tears a petal (rarely a whole blossom) off one of the outer flowers of a cluster in
+   * view, likeliest where the bough is blown about most. The cluster stays, a little thinner; once
+   * it has given all its petals it rests and blooms anew.
+   */
+  private shedPetal(): Readonly<BranchLeafDetachment> | null {
+    let chosen: CanopyLeaf | null = null;
+    let weights = 0;
+    for (const leaf of this.leaves) {
+      if (leaf.bareFor >= 0 || !this.isInView(leaf.pos)) continue;
+      const weight = Math.max(leaf.twig.bough.force, 0.01) / (1 + 6 * leaf.covers);
+      weights += weight;
+      if (Math.random() * weights < weight) chosen = leaf;
+    }
+    if (!chosen) return null;
+
+    const out = this.detachment;
+    const { bough } = chosen.twig;
+    const whole = Math.random() < POND_CONFIG.foliage.sakuraFalling.blossomFallShare;
+    out.kind = whole ? 'sakuraBlossom' : 'sakuraPetal';
+    out.variant = whole ? 0 : Math.floor(Math.random() * LOOSE_PETAL_VARIANTS);
+    const [smallest, spread] = LEAF_SCALES[out.kind];
+    out.scale = (smallest + Math.random() * spread) * looseSize(SEASON_LEAVES.sakura, this.bounds);
+    // On an outer flower, in the cluster's own plane.
+    const [near, far] = SHEDDING.petalFrom;
+    const from = THREE.MathUtils.lerp(near, far, Math.random()) * LEAF_PLANE_SIZE * chosen.scale * chosen.fullness;
+    const around = Math.random() * Math.PI * 2;
+    out.position
+      .set(Math.cos(around) * from, 0, Math.sin(around) * from)
+      .applyQuaternion(chosen.quat)
+      .add(chosen.pos);
+    out.quaternion
+      .copy(chosen.quat)
+      .multiply(this.tmpTurn.setFromAxisAngle(this.tmpA.set(0, 1, 0), Math.random() * Math.PI * 2));
+    const puff = SHEDDING.puff * Math.min(bough.force, 1.5);
+    out.velocity.subVectors(chosen.pos, chosen.prev).divideScalar(this.lastDt);
+    out.velocity.x += this.windDirX * puff;
+    out.velocity.z += this.windDirZ * puff;
+    out.branchZone = bough.spec.zone;
+    out.shade = chosen.shade;
+    out.emerges = true;
+
+    chosen.petalsLeft--;
+    if (chosen.petalsLeft <= 0) chosen.bareFor = 0;
+    chosen.twig.velX -= this.windDirX * SHEDDING.recoil;
+    chosen.twig.velZ -= this.windDirZ * SHEDDING.recoil;
+    return out;
+  }
+
   public dispose(): void {
-    this.leafMesh.dispose();
-    this.shadowMesh.dispose();
-    this.leafGeometry.dispose();
+    this.disposeBuilt();
     this.leafMaterial.dispose();
-    this.leafTexture.dispose();
-    this.woodGeometry.dispose();
     this.woodMaterial.dispose();
-    this.shadowGeometry.dispose();
     this.shadowMaterial.dispose();
-    this.shadowTexture.dispose();
   }
 
   // --------------------------------------------------------------------------------------------
   // Structure
   // --------------------------------------------------------------------------------------------
 
-  /** Decides once what grows where (seeded, so the trees look the same on every launch). */
+  /** Decides what grows where (seeded, so a season's trees look the same every time). */
   private grow(): void {
+    this.boughs.length = 0;
+    this.twigs.length = 0;
+    this.leaves.length = 0;
+    const { boughs, count: total, backing } = this.look;
     const rng = createRng(7741);
     const between = (a: number, b: number): number => a + (b - a) * rng();
-    const specLeaves = BOUGHS.reduce((n, b) => n + b.leaves, 0);
-    for (const spec of BOUGHS) {
+    const specLeaves = boughs.reduce((n, b) => n + b.leaves, 0);
+    for (const spec of boughs) {
       const bough: Bough = {
         spec,
-        spurred: spec.foliage[0][0] === 'ginkgo',
         rest: new Float32Array(BOUGH_NODES * 3),
         live: new Float32Array(BOUGH_NODES * 3),
         omega: Math.PI * 2 * between(CFG.boughFreqMin, CFG.boughFreqMax),
@@ -836,7 +1122,7 @@ export class OverhangingBranches {
       }
 
       const onBough = this.twigs.length - first;
-      const count = Math.round((spec.leaves * CFG.leafCountTarget) / specLeaves);
+      const count = Math.round((spec.leaves * total) / specLeaves);
       for (let i = 0; i < count; i++) {
         const twig = this.twigs[first + (i % onBough)];
         const k = Math.floor(i / onBough);
@@ -852,18 +1138,15 @@ export class OverhangingBranches {
           if (pick <= 0) break;
         }
         const [kind, variant] = leafType;
-        const ginkgo = kind === 'ginkgo';
         this.leaves.push({
           twig,
           kind,
           variant,
           scale: 1,
-          baseScale: ginkgo
-            ? between(CFG.ginkgoScaleMin, CFG.ginkgoScaleMax)
-            : between(CFG.momijiScaleMin, CFG.momijiScaleMax),
+          baseScale: between(...scaleRange(this.look, kind, variant)),
           t: terminal ? 1 : THREE.MathUtils.clamp(1.02 - (k / perTwig) * 0.95 + between(-0.06, 0.06), 0.06, 1),
           whorl: WHORL_NODES[WHORL_ORDER[k % WHORL_ORDER.length]],
-          backing: !ginkgo && variant === BACKING_MOMIJI,
+          backing: kind !== 'ginkgo' && variant === backing,
           turn: terminal ? between(-0.3, 0.3) : side * between(0.65, 1.45),
           droop: between(0.08, 0.78),
           roll: between(-0.58, 0.58),
@@ -877,13 +1160,13 @@ export class OverhangingBranches {
           prev: new THREE.Vector3(),
           slot: 0,
           shade: 1,
-          blurY: 0,
           covers: 0,
           bareFor: -1,
+          petalsLeft: SHEDDING.petalsPerCluster,
+          fullness: 1,
         });
       }
     }
-    for (let i = 0; i < MAX_GUSTS; i++) this.gusts.push({ start: -100, duration: 1, strength: 0 });
   }
 
   /** Screen position (normalized) and height -> world, following the tilted view exactly. */
@@ -933,7 +1216,7 @@ export class OverhangingBranches {
 
   /** Leaf size for the current view (portrait = 1). */
   private leafScale(): number {
-    return this.isPortrait() ? 1 : CFG.landscapeLeafScale;
+    return this.isPortrait() ? 1 : this.look.landscapeScale;
   }
 
   /** Places the resting skeleton for the current view. */
@@ -941,12 +1224,13 @@ export class OverhangingBranches {
     const rng = createRng(3307);
     const between = (a: number, b: number): number => a + (b - a) * rng();
     // Leaves hang about this far past the wood they grow on.
-    const leafLength = LEAF_PLANE_SIZE * CFG.momijiScaleMax * this.leafScale() * (STEM_END + BLADE_HALF);
+    const { foregroundScale, gnarl: bend, scale } = this.look;
+    const leafLength = LEAF_PLANE_SIZE * scale[1] * this.leafScale() * (STEM_END + BLADE_HALF);
     const lengthOf = (spec: BoughSpec): number =>
-      leafLength * (spec.foreground ? CFG.foregroundLeafScale : 1);
+      leafLength * (spec.foreground ? foregroundScale : 1);
     for (const leaf of this.leaves) {
       leaf.scale = leaf.baseScale * this.leafScale();
-      if (leaf.twig.bough.spec.foreground) leaf.scale *= CFG.foregroundLeafScale;
+      if (leaf.twig.bough.spec.foreground) leaf.scale *= foregroundScale;
     }
     const { tmpA: a, tmpB: b, tmpC: c } = this;
 
@@ -966,7 +1250,7 @@ export class OverhangingBranches {
         const w1 = 2 * s * (1 - s);
         const w2 = s * s;
         // A little gnarl so no limb is a perfect arc.
-        const gnarl = 0.018 * Math.sin(s * 9.5 + bough.phase) * Math.sin(s * Math.PI);
+        const gnarl = bend * Math.sin(s * 9.5 + bough.phase) * Math.sin(s * Math.PI);
         rest[i * 3] = a.x * w0 + c.x * w1 + b.x * w2 + gnarl;
         rest[i * 3 + 1] = a.y * w0 + c.y * w1 + b.y * w2;
         rest[i * 3 + 2] = a.z * w0 + c.z * w1 + b.z * w2 - gnarl;
@@ -980,6 +1264,9 @@ export class OverhangingBranches {
       }
       bough.length = length;
     }
+    const middle = Math.floor(BOUGH_NODES / 2) * 3;
+    this.heartX = this.boughs.reduce((sum, { rest }) => sum + rest[middle], 0) / this.boughs.length;
+    this.heartZ = this.boughs.reduce((sum, { rest }) => sum + rest[middle + 2], 0) / this.boughs.length;
 
     let side = 1;
     for (const twig of this.twigs) {
@@ -991,7 +1278,7 @@ export class OverhangingBranches {
       // Scaled with the view, so a twig close to the lens looks no longer than one low down.
       const length =
         ((leader ? between(0.16, 0.26) : between(0.24, 0.44)) *
-          (twig.bough.spurred ? SPUR_LENGTH : 1) *
+          (twig.bough.spec.spurred ? SPUR_LENGTH : 1) *
           pondViewScaleAtY(this.bounds, a.y)) /
         pondViewScaleAtY(this.bounds, CFG.heightMin);
       // End point, pulled back inside the reach and the canopy's height range.
@@ -1063,6 +1350,7 @@ export class OverhangingBranches {
    */
   private spaceLeaves(rng: () => number): void {
     const { tmpA: a, tmpB: b, leaves } = this;
+    const { backingInside, limbsShow, room: roomShare } = this.look;
     leaves.forEach((leaf, i) => {
       const { twig } = leaf;
       const { spec } = twig.bough;
@@ -1105,7 +1393,7 @@ export class OverhangingBranches {
         let gap = 0;
         // Thick near the bank, airier toward the tips so the water shows between them.
         const outward = THREE.MathUtils.clamp((x - edge) / this.boughReach(spec, edge), 0, 1);
-        const shingle = THREE.MathUtils.lerp(SHINGLE_ROOM_BANK, SHINGLE_ROOM_TIP, outward);
+        const shingle = roomShare * THREE.MathUtils.lerp(SHINGLE_ROOM_BANK, SHINGLE_ROOM_TIP, outward);
         for (let j = 0; j < i; j++) {
           const other = leaves[j];
           // `pos` holds the seen place and size of the leaves placed so far.
@@ -1119,6 +1407,13 @@ export class OverhangingBranches {
         score -= 2 * Math.max((edge - x) / view, this.bounds.topZ - seenZ, seenZ - this.bounds.bottomZ, 0);
         score -= 2 * Math.max(bandTop - seenZ, seenZ - bandBottom, 0);
         score += gap + 0.05 * t;
+        if (leaf.backing) {
+          // Blossoms in the shade belong inside the cloud, not on its sunny edge.
+          score -= backingInside * outward;
+        } else if (limbsShow > 0) {
+          const limb = this.limbDistance(twig.bough.rest, seenX, seenZ);
+          score -= limbsShow * Math.max(LIMB_ROOM * seenBlade - limb, 0);
+        }
         if (score <= best) continue;
         best = score;
         bestX = seenX;
@@ -1131,6 +1426,19 @@ export class OverhangingBranches {
       leaf.turn = bestTurn;
       leaf.pos.set(bestX, bestBlade, bestZ);
     });
+  }
+
+  /** Distance on the water, as it is seen, between a point there and a resting limb. */
+  private limbDistance(rest: Float32Array, seenX: number, seenZ: number): number {
+    let nearest = Infinity;
+    for (let i = 0; i < BOUGH_NODES; i++) {
+      const y = rest[i * 3 + 1];
+      const view = pondViewScaleAtY(this.bounds, y);
+      const x = rest[i * 3] / view;
+      const z = (rest[i * 3 + 2] - pondFrustumCenterZAtY(this.bounds, y)) / view;
+      nearest = Math.min(nearest, Math.hypot(x - seenX, z - seenZ));
+    }
+    return nearest;
   }
 
   /** Lower leaves draw first; leaves below others get less light. */
@@ -1162,16 +1470,9 @@ export class OverhangingBranches {
         }
       }
       leaf.covers = below;
-      leaf.shade = 1 - CFG.canopyShadeMax * (1 - Math.exp(-0.75 * above));
-      leaf.blurY = leaf.pos.y;
-      this.leafAttribute.setXYZ(
-        slot,
-        this.variantBase[leaf.kind] + leaf.variant,
-        leaf.shade,
-        canopyBlurTierAt(leaf.blurY),
-      );
+      leaf.shade = 1 - this.look.shadeMax * (1 - Math.exp(-0.75 * above));
+      this.leafAttribute.setXY(slot, this.variantBase[leaf.kind] + leaf.variant, leaf.shade);
     });
-    this.leafAttribute.needsUpdate = true;
   }
 
   // --------------------------------------------------------------------------------------------
@@ -1179,6 +1480,11 @@ export class OverhangingBranches {
   // --------------------------------------------------------------------------------------------
 
   private updateGusts(dt: number): void {
+    for (const gust of this.gusts) {
+      if (gust.arrived || this.gustAge(gust, this.windDelay(this.heartX, this.heartZ)) < SHEDDING.gustFront) continue;
+      gust.arrived = true;
+      this.gustArrived = Math.max(this.gustArrived, gust.strength);
+    }
     this.nextGustIn -= dt;
     if (this.nextGustIn > 0) return;
     const windy = THREE.MathUtils.clamp((this.windStrength - 0.1) / 0.8, 0, 1);
@@ -1188,6 +1494,7 @@ export class OverhangingBranches {
     let oldest = this.gusts[0];
     for (const gust of this.gusts) if (gust.start < oldest.start) oldest = gust;
     oldest.start = this.time;
+    oldest.arrived = false;
     oldest.duration = THREE.MathUtils.lerp(CFG.gustDurationMin, CFG.gustDurationMax, Math.random());
     oldest.strength = this.windStrength * CFG.gustStrengthWindGain * (0.55 + 0.45 * Math.random());
   }
@@ -1196,6 +1503,14 @@ export class OverhangingBranches {
   private windDelay(x: number, z: number): number {
     const speed = CFG.gustTravelCalm + CFG.gustTravelWind * this.windStrength;
     return (x * this.windDirX + z * this.windDirZ) / speed;
+  }
+
+  /**
+   * How far through a gust is (0 its front .. 1 gone) where the air arrives after `delay`. The front
+   * needs a moment: it is measured from the upwind corner of the canopy.
+   */
+  private gustAge(gust: Gust, delay: number): number {
+    return (this.time - delay - gust.start - 1) / gust.duration;
   }
 
   /**
@@ -1208,8 +1523,7 @@ export class OverhangingBranches {
     const swell = 1 + 0.55 * wander(t * 0.55, 0) + 0.3 * wander(t * 1.3, 1);
     let wind = this.breeze * 0.8 * Math.max(swell, 0.1);
     for (const gust of this.gusts) {
-      // The front needs a moment to arrive: measured from the upwind corner of the canopy.
-      const age = (this.time - delay - gust.start - 1) / gust.duration;
+      const age = this.gustAge(gust, delay);
       if (age <= 0 || age >= 1) continue;
       // Gusts build up quickly and die away slowly.
       const rise = THREE.MathUtils.smootherstep(age, 0, 0.32);
@@ -1326,8 +1640,12 @@ export class OverhangingBranches {
       size.setScalar((LEAF_PLANE_SIZE * leaf.scale * g) / BOKEH_LEAF_INSET);
       m.compose(leaf.pos, leaf.quat, size);
       this.leafMesh.setMatrixAt(leaf.slot, m);
+      // The lens' blur at its place, in pixels of the leaf's own painting.
+      const blur = lensBlurAt(this.bounds, leaf.pos.y, leaf.pos.z);
+      this.leafAttribute.setZ(leaf.slot, blurTier((blur * BOKEH_BLUR_UNIT) / Math.max(size.x, 1e-4)));
     }
     this.leafMesh.instanceMatrix.needsUpdate = true;
+    this.leafAttribute.needsUpdate = true;
 
     let vertex = 0;
     for (const bough of this.boughs) vertex = this.writeRibbon(bough.live, BOUGH_NODES, vertex);
@@ -1391,22 +1709,18 @@ export class OverhangingBranches {
 
   /** Per-node thickness, lens blur and lengths; they only change with the layout. */
   private writeStrandAttributes(): void {
-    // The blur is baked per leaf size: the wood takes that of a leaf of middling size.
-    const leafSize =
-      LEAF_PLANE_SIZE * 0.5 * (CFG.momijiScaleMin + CFG.momijiScaleMax) * this.leafScale();
-    const worldPerPx = (CFG.woodBlurMatch * leafSize) / (BOKEH_BLUR_UNIT * BOKEH_LEAF_INSET);
     let vertex = 0;
     const write = (
       count: number,
       length: number,
-      foreground: boolean | undefined,
       radiusAt: (s: number) => number,
-      yAt: (i: number) => number,
+      rest: Float32Array,
+      baseY: number,
+      baseZ: number,
     ): void => {
       for (let i = 0; i < count; i++) {
         const s = i / (count - 1);
-        const blur =
-          canopyBlurPxAt(yAt(i)) * worldPerPx * (foreground ? CFG.foregroundLeafScale : 1);
+        const blur = lensBlurAt(this.bounds, baseY + rest[i * 3 + 1], baseZ + rest[i * 3 + 2]);
         for (let edge = -1; edge <= 1; edge += 2) {
           this.woodStrand.setXYZW(vertex, edge, s * length, radiusAt(s), blur);
           this.woodTip.setX(vertex, (1 - s) * length);
@@ -1418,20 +1732,15 @@ export class OverhangingBranches {
       write(
         BOUGH_NODES,
         length,
-        spec.foreground,
         (s) => THREE.MathUtils.lerp(spec.radius, 0.0095, s ** 0.8),
-        (i) => rest[i * 3 + 1],
+        rest,
+        0,
+        0,
       );
     }
     for (const twig of this.twigs) {
-      const baseY = this.sampleNodes(twig.bough.rest, BOUGH_NODES, twig.s, this.tmpA).y;
-      write(
-        TWIG_NODES,
-        twig.length,
-        twig.bough.spec.foreground,
-        (s) => twig.radius * (1 - 0.55 * s),
-        (i) => baseY + twig.rest[i * 3 + 1],
-      );
+      const base = this.sampleNodes(twig.bough.rest, BOUGH_NODES, twig.s, this.tmpA);
+      write(TWIG_NODES, twig.length, (s) => twig.radius * (1 - 0.55 * s), twig.rest, base.y, base.z);
     }
     this.woodStrand.needsUpdate = true;
     this.woodTip.needsUpdate = true;
@@ -1474,26 +1783,34 @@ export class OverhangingBranches {
   }
 }
 
-/** Blur of anything in the canopy at height `y`, as a fractional index into `blurRadiusPx`. */
-function canopyBlurTierAt(y: number): number {
-  const { heightMin, heightMax, blurRadiusPx } = CFG;
-  const last = blurRadiusPx.length - 1;
-  return THREE.MathUtils.clamp((y - heightMin) / (heightMax - heightMin), 0, 1) * last;
+/** Fractional index into `blurRadiusPx` for a blur radius (pixels of a `BOKEH_BLUR_UNIT` texture). */
+function blurTier(px: number): number {
+  const { blurRadiusPx: tiers } = CFG;
+  if (px <= tiers[0]) return 0;
+  for (let i = 1; i < tiers.length; i++) {
+    if (px < tiers[i]) return i - 1 + (px - tiers[i - 1]) / (tiers[i] - tiers[i - 1]);
+  }
+  return tiers.length - 1;
 }
 
-/** The canopy's one depth-of-field curve: blur radius at height `y` (pixels of a 128 px leaf). */
-export function canopyBlurPxAt(y: number): number {
-  const tier = canopyBlurTierAt(y);
-  const low = Math.floor(tier);
-  const { blurRadiusPx } = CFG;
-  return THREE.MathUtils.lerp(blurRadiusPx[low], blurRadiusPx[Math.ceil(tier)], tier - low);
+/** A cluster that has given petals thins out little by little, then blooms anew. */
+function thinOut(leaf: CanopyLeaf, dt: number): void {
+  const { thinnedScale, petalsPerCluster, thinningRate } = SHEDDING;
+  const bloom = leaf.bareFor < 0 ? leaf.petalsLeft / petalsPerCluster : regrowth(leaf.bareFor);
+  const goal = THREE.MathUtils.lerp(thinnedScale, 1, bloom);
+  leaf.fullness += (goal - leaf.fullness) * (1 - Math.exp(-thinningRate * dt));
 }
 
 /** Size of a canopy leaf: 1 on the branch, 0 after being shed, then slowly growing back. */
 function growth(leaf: CanopyLeaf): number {
-  if (leaf.bareFor < 0) return 1;
+  if (leaf.kind === 'sakura') return leaf.fullness;
+  return leaf.bareFor < 0 ? 1 : regrowth(leaf.bareFor);
+}
+
+/** Share grown back this many seconds after a twig was bared. */
+function regrowth(bareFor: number): number {
   return THREE.MathUtils.smoothstep(
-    leaf.bareFor,
+    bareFor,
     CFG.detachCooldownSec,
     CFG.detachCooldownSec + CFG.regrowDurationSec,
   );

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
-import type { AtmosphereState, MoodPreset } from '../types/pond';
+import type { AtmosphereState, MoodPreset, PondSeason } from '../types/pond';
 import { glslFloat as f, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import {
   createUnderwaterShadingUniforms,
@@ -49,6 +49,7 @@ const STATIC_FLOOR_FRAGMENT = /* glsl */ `
   uniform vec2 uFloorSpan;
   uniform vec4 uRocks[MAX_BED_ROCKS];   // x, z, footprint radius, height (radius 0 = unused)
   uniform vec4 uPlants[MAX_BED_PLANTS]; // x, z, radius, kind (radius 0 = unused)
+  uniform float uSeason;                // 0 = autumn leaves, 1 = cherry petals on the silt
   varying vec2 vUv;
 
   float mod256(float x) {
@@ -122,6 +123,23 @@ const STATIC_FLOOR_FRAGMENT = /* glsl */ `
     return vec4(leaf, rib, h2.y, 0.0);
   }
 
+  // A few small fallen cherry petals instead: a soft oval with a notched tip and a rosy foot.
+  vec4 sunkenPetal(vec2 q) {
+    vec2 cell = floor(q);
+    vec2 h = hash22(cell + vec2(47.0, 131.0));
+    if (h.x > 0.2) return vec4(0.0);
+    vec2 h2 = hash22(cell + vec2(19.0, 83.0));
+    vec2 d = q - cell - (0.5 + (h2 - 0.5) * 0.6);
+    float ang = h2.x * 6.2831;
+    vec2 dr = vec2(cos(ang) * d.x - sin(ang) * d.y, sin(ang) * d.x + cos(ang) * d.y);
+    float L = 0.075 + 0.04 * h.y;
+    float x = dr.x / L;
+    float tip = 1.0 - 0.24 * (1.0 - smoothstep(0.0, 0.24 * L, abs(dr.y)));
+    float w = 0.66 * L * sqrt(max(0.0, 1.0 - x * x)) * (1.0 + 0.3 * x);
+    float petal = (1.0 - smoothstep(w * 0.7, w, abs(dr.y))) * (1.0 - smoothstep(tip - 0.16, tip, x)) * step(-1.0, x);
+    return vec4(petal, smoothstep(0.4, -0.9, x), h2.y, 0.0);
+  }
+
   void main() {
     vec2 xz = (vUv - 0.5) * uFloorSpan;
     vec2 warp = vec2(texFbm(xz * 0.9) - 0.5, texFbm(xz * 0.9 + vec2(5.2, 1.7)) - 0.5);
@@ -177,11 +195,18 @@ const STATIC_FLOOR_FRAGMENT = /* glsl */ `
     vec3 bigCol = mix(pebbleColor(big.z), albedo, 0.34) * (0.68 + 0.50 * big.y);
     albedo = mix(albedo * (1.0 - big.w * 0.28), bigCol, big.x * 0.86);
 
-    // Waterlogged sunken leaves (ginkgo gold, maple rust, old brown) half-dusted with silt.
-    vec4 leaf = sunkenLeaf(mat2(0.6, 0.8, -0.8, 0.6) * xz * 0.75 + warp * 0.2);
-    vec3 leafCol = mix(vec3(0.17, 0.09, 0.035), vec3(0.3, 0.2, 0.06), smoothstep(0.3, 0.7, leaf.z));
-    leafCol = mix(leafCol, vec3(0.26, 0.08, 0.04), smoothstep(0.75, 0.9, leaf.z));
-    albedo = mix(albedo, leafCol * (1.0 - leaf.y * 0.3), leaf.x * 0.7 * (1.0 - big.x));
+    if (uSeason < 0.5) {
+      // Waterlogged sunken leaves (ginkgo gold, maple rust, old brown) half-dusted with silt.
+      vec4 leaf = sunkenLeaf(mat2(0.6, 0.8, -0.8, 0.6) * xz * 0.75 + warp * 0.2);
+      vec3 leafCol = mix(vec3(0.17, 0.09, 0.035), vec3(0.3, 0.2, 0.06), smoothstep(0.3, 0.7, leaf.z));
+      leafCol = mix(leafCol, vec3(0.26, 0.08, 0.04), smoothstep(0.75, 0.9, leaf.z));
+      albedo = mix(albedo, leafCol * (1.0 - leaf.y * 0.3), leaf.x * 0.7 * (1.0 - big.x));
+    } else {
+      // Spring: petals gone cream and dusty blush under a film of silt.
+      vec4 petal = sunkenPetal(mat2(0.6, 0.8, -0.8, 0.6) * xz * 1.5 + warp * 0.2);
+      vec3 petalCol = mix(vec3(0.24, 0.17, 0.18), vec3(0.29, 0.23, 0.22), petal.z);
+      albedo = mix(albedo, petalCol * (1.0 - 0.16 * petal.y), petal.x * 0.42 * (1.0 - big.x));
+    }
 
     float floorAo = ao * (1.0 - mulm * 0.25);
     gl_FragColor = vec4(sqrt(max(albedo, vec3(0.0))), clamp(floorAo, 0.0, 1.0));
@@ -400,6 +425,7 @@ export class PondBed {
         uFloorSpan: { value: this.floorSpanUniform },
         uRocks: { value: this.rockSlots },
         uPlants: { value: this.plantSlots },
+        uSeason: { value: 0 },
       },
       depthTest: false,
       depthWrite: false,
@@ -463,6 +489,12 @@ export class PondBed {
   public markBakedDirty(): void {
     this.floorBakeDirty = true;
     this.shadowBakeDirty = true;
+  }
+
+  /** What lies on the silt: autumn leaves or cherry petals (baked again with the next frame). */
+  public setSeason(season: PondSeason): void {
+    this.staticFloorMaterial.uniforms.uSeason.value = season === 'sakura' ? 1 : 0;
+    this.floorBakeDirty = true;
   }
 
   /**

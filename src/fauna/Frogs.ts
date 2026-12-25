@@ -732,9 +732,10 @@ export class Frogs {
     if (frog.state !== 'sit' && frog.state !== 'float') return;
     frog.callIn -= dt;
     if (frog.callIn > 0) return;
-    const croaks = 2 + Math.floor(Math.random() * 4);
+    const mild = mildEvening(world);
+    const croaks = 2 + Math.floor(Math.random() * (4 - mild));
     frog.calling = croaks;
-    frog.callIn = this.nextCall(lively);
+    frog.callIn = this.nextCall(lively) / (1 + CFG.springEvening * mild);
     world.events.onFrogCall(frog.pos.x, frog.pos.z, frog.voice, croaks);
     // Another may answer.
     for (const other of this.frogs) {
@@ -771,6 +772,11 @@ export class Frogs {
     }
     shadows.addFloor(world, pos.x, pos.y, pos.z, yaw, length * 1.1, size * 0.7, 0.5);
   }
+}
+
+/** How far it is a dry spring evening or night (0..1): the frogs' own season. */
+function mildEvening(world: FaunaWorld): number {
+  return world.spring * THREE.MathUtils.smoothstep(world.night, 0.1, 0.5) * Math.max(0, 1 - world.rain * 4);
 }
 
 const UP = new THREE.Vector3(0, 1, 0);

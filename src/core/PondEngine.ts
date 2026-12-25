@@ -23,6 +23,7 @@ import type {
   LiveLocationWeather,
   MoodId,
   PondBounds,
+  PondSeason,
   WeatherCondition,
 } from '../types/pond';
 import { createSeamlessNoiseTexture } from '../utils/noiseTexture';
@@ -346,6 +347,7 @@ export class PondEngine {
       this.waterWaves.target.texture,
       this.cloudDriftOffset,
     );
+    this.pondBed.setSeason(this.season);
     this.shorelineBoulders = new ShorelineBoulders(this.habitat, this.pondBed.shared);
     this.fountain.attachStoneMaterials(this.shorelineBoulders.material, this.pondBed.rocks.material);
     this.koiSystem = new KoiSystem(
@@ -359,6 +361,7 @@ export class PondEngine {
     this.debrisPuffs = new DebrisPuffSystem(this.noiseTexture);
     this.foliage = new PondFoliage(
       this.bounds,
+      this.season,
       this.targetAtmosphere,
       this.habitat,
       this.fountain.getState(),
@@ -399,6 +402,7 @@ export class PondEngine {
       this.ripples.texelSize,
       this.ripples.isEncoded,
       this.targetAtmosphere,
+      this.season,
       this.overheadLight,
       this.noiseTexture,
       this.waterWaves.target.texture,
@@ -582,6 +586,23 @@ export class PondEngine {
     this.refreshAtmosphere(true);
   }
 
+  /** Active garden season (kept on this device, independent of live time & weather). */
+  public get season(): PondSeason {
+    return this.envSettings.season;
+  }
+
+  /** Turns the garden to another season; koi, lily pads, time and weather carry on. */
+  public setSeason(season: PondSeason): void {
+    if (season === this.season) return;
+    this.envSettings = { ...this.envSettings, season };
+    this.saveEnvironmentSettings();
+    this.pondBed.setSeason(season);
+    this.foliage.setSeason(season, this.targetAtmosphere);
+    this.waterSurface.setSeason(season);
+    this.atmosphereDirty = true;
+    this.refreshAtmosphere(true);
+  }
+
   /** Resets both timing and weather to track the user's live local time & weather. */
   public resetToLive(): void {
     this.timeTransitionMode = 'preset';
@@ -605,6 +626,7 @@ export class PondEngine {
     const mapped = moodIdToEnvironment(moodId);
     this.timeTransitionMode = 'preset';
     this.envSettings = {
+      ...this.envSettings,
       timeMode: 'custom',
       customTimeHours: mapped.timeHours,
       weatherMode: 'custom',
@@ -1275,7 +1297,7 @@ export class PondEngine {
       atm.lampLevel * surfaceIntensity * THREE.MathUtils.lerp(1, nightSurfaceGain, atm.lampWarmth);
 
     // Bell crickets sing in the garden on dry, still autumn nights.
-    this.audio.setNight(atm.nightFactor, atm.rainStrength, atm.windStrength);
+    this.audio.setNight(atm.nightFactor, atm.rainStrength, atm.windStrength, atm.sakuraMix);
     // The temple bell around sunrise and sunset, birds on dry days. They follow the time and weather
     // that hold now, not the glide of the light toward them, which can sweep through other hours.
     const { solarHour, rainStrength, windStrength } = this.targetAtmosphere;
@@ -1428,7 +1450,8 @@ export class PondEngine {
         durationScale: splash.durationScale,
       });
       if (wave > 0) this.pellets.addSurfaceWave(wx, wz, wave, this.waveSpeed);
-      this.fauna.onLeafDown(wx, wz);
+      // A petal is too light to startle anyone.
+      if (splash.strength >= POND_CONFIG.foliage.sunken.slipSplash.strength) this.fauna.onLeafDown(wx, wz);
     },
     onSilt: (wx, wy, wz, strength) => this.debrisPuffs.spawn('silt', wx, wy, wz, strength),
   };
@@ -1551,6 +1574,7 @@ export class PondEngine {
     return {
       timeHours,
       weather,
+      season: this.season,
       sunriseHour: this.liveWeather.sunriseHour,
       sunsetHour: this.liveWeather.sunsetHour,
       liveWindSpeedKmh:
@@ -1587,6 +1611,7 @@ export class PondEngine {
       customTimeHours: getLocalDecimalHours(),
       weatherMode: 'live',
       customWeather: 'clear',
+      season: 'autumn',
     };
     try {
       const raw = localStorage.getItem(ENV_STORAGE_KEY);
@@ -1600,6 +1625,8 @@ export class PondEngine {
             : defaults.customTimeHours,
         weatherMode: parsed.weatherMode === 'custom' ? 'custom' : 'live',
         customWeather: parsed.customWeather ?? defaults.customWeather,
+        // Saved before there were seasons: autumn.
+        season: parsed.season === 'sakura' ? 'sakura' : 'autumn',
       };
     } catch {
       return defaults;

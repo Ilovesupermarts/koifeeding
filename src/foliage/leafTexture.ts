@@ -11,9 +11,9 @@ export const LEAF_UNDERSIDE_GLSL = /* glsl */ `
 `;
 
 /** Side of every painted leaf canvas (pixels). */
-const LEAF_CANVAS_SIZE = 256;
+export const LEAF_CANVAS_SIZE = 256;
 
-type Point = readonly [number, number];
+export type Point = readonly [number, number];
 
 /** Autumn colours of a painted maple leaf, from where the lobes meet out to their tips. */
 export interface MomijiPalette {
@@ -28,7 +28,7 @@ export interface GinkgoPalette {
   readonly deep: string;
 }
 
-function createLeafCanvas(): CanvasRenderingContext2D {
+export function createLeafCanvas(): CanvasRenderingContext2D {
   const canvas = document.createElement('canvas');
   canvas.width = LEAF_CANVAS_SIZE;
   canvas.height = LEAF_CANVAS_SIZE;
@@ -38,14 +38,14 @@ function createLeafCanvas(): CanvasRenderingContext2D {
   return ctx;
 }
 
-function tracePolygon(ctx: CanvasRenderingContext2D, points: readonly Point[]): void {
+export function tracePolygon(ctx: CanvasRenderingContext2D, points: readonly Point[]): void {
   ctx.beginPath();
   points.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
   ctx.closePath();
 }
 
 /** A line along `points` that thins from `from` to `to` pixels: petioles, midribs and veins. */
-function strokeTapered(
+export function strokeTapered(
   ctx: CanvasRenderingContext2D,
   points: readonly Point[],
   from: number,
@@ -61,7 +61,7 @@ function strokeTapered(
 }
 
 /** Points along a quadratic curve. */
-function curvePoints(a: Point, control: Point, b: Point, steps: number): Point[] {
+export function curvePoints(a: Point, control: Point, b: Point, steps: number): Point[] {
   return Array.from({ length: steps + 1 }, (_, i) => {
     const t = i / steps;
     const u = 1 - t;
@@ -391,19 +391,33 @@ export interface CanopyLightUniforms {
   [name: string]: THREE.IUniform;
   /** Sunlight passing through leaves: sun colour × strength (0 under cloud and at night). */
   uCanopySun: { value: THREE.Color };
+  /** What the blade does to light passing through it (`AUTUMN_CANOPY_TINT`, or the blossoms' own). */
+  uCanopyTint: { value: THREE.Vector3 };
+  /** Colour of the deepest shade: black among maples, rose-lavender inside the blossom clouds. */
+  uShadeTint: { value: THREE.Vector3 };
 }
+
+/** Light through maple and ginkgo leaves comes out warmer. */
+export const AUTUMN_CANOPY_TINT = [1.22, 0.86, 0.56] as const;
 
 /**
  * Extra light on leaves up in the canopy, shared by the branches and the leaves they shed so
  * nothing changes when one lets go. `canopyBacklight()` is sunlight coming through the blade: it
- * takes on the leaf's own colour, warmed, and is strongest in the thin outer blade and on leaves
+ * takes on the leaf's own colour, tinted (`uCanopyTint`), and is strongest in the thin outer blade and on leaves
  * no others shade (`plane`: position on the painted leaf, ±0.5; `shade`: its share of the light).
  */
 export const CANOPY_LIGHT_GLSL = /* glsl */ `
   uniform vec3 uCanopySun;
+  uniform vec3 uCanopyTint;
+  uniform vec3 uShadeTint;
+
+  // What is left of the light on a leaf whose neighbours let through this share of it.
+  vec3 canopyShade(float shade) {
+    return mix(uShadeTint, vec3(1.0), shade);
+  }
 
   vec3 canopyBacklight(vec3 albedo, vec2 plane, vec3 n, float shade) {
-    vec3 through = pow(max(albedo, vec3(0.001)), vec3(0.75)) * vec3(1.22, 0.86, 0.56);
+    vec3 through = pow(max(albedo, vec3(0.001)), vec3(0.75)) * uCanopyTint;
     float thin = 0.65 + 0.55 * min(length(plane), 0.6);
     return uCanopySun * through * (thin * shade * (0.55 + 0.45 * (0.5 + 0.5 * n.y)));
   }
@@ -451,54 +465,62 @@ function bledLeafPixels(canvas: HTMLCanvasElement): Uint8Array {
   return out;
 }
 
-/** Turns a painted leaf canvas into a mipmapped texture. */
-export function createLeafTextureFromCanvas(canvas: HTMLCanvasElement): THREE.DataTexture {
-  const { width, height } = canvas;
-  const out = bledLeafPixels(canvas);
-  const tex = new THREE.DataTexture(out, width, height, THREE.RGBAFormat, THREE.UnsignedByteType);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.generateMipmaps = true;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return tex;
+/** The season's loose leaves in one texture (a layer each), for everything that falls and floats. */
+export interface LoosePaintings {
+  [name: string]: THREE.IUniform;
+  uLoose: { value: THREE.DataArrayTexture };
+  /** Layer of the first of them in the drop map (`LeafWetness`). */
+  uLooseWet: { value: number };
 }
 
+/** A leaf touching the water: soaked and dark where the water licks at it, cut off below. */
+export const WATERLINE_GLSL = /* glsl */ `
+  float waterlineShade(float height) {
+    return mix(0.6, 1.0, smoothstep(-0.002, 0.01, height));
+  }
+  float waterlineCut(float height) {
+    return smoothstep(-0.002, 0.002, height);
+  }
+`;
+
 /**
- * Shades a floating leaf's double-sided standard material: a paler underside, rain (`wetLayer`:
- * its layer in the drop map), and a waterline where part of a waterlogged leaf lies under water:
- * the surface pass draws only what is dry, `SinkingLeaves` the rest.
+ * Shades the floating leaves' double-sided standard material, all of them in one `InstancedMesh`
+ * (`aLayer`: which painting): a paler underside, rain, and a waterline where part of a waterlogged
+ * leaf lies under water: the surface pass draws only what is dry, `SinkingLeaves` the rest.
  */
 export function patchFloatingLeaf(
   material: THREE.MeshStandardMaterial,
-  wetLayer: number,
+  paintings: LoosePaintings,
   wet: WetLeafUniforms,
 ): void {
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, wet, { uWetLayer: { value: wetLayer } });
+    Object.assign(shader.uniforms, wet, paintings);
     const varyings = /* glsl */ `
-      varying vec3 vLeafX;
-      varying vec3 vLeafZ;
+      varying vec2 vLeafUv;
+      flat varying float vLayer;
+      flat varying vec3 vLeafX;
+      flat varying vec3 vLeafZ;
       varying float vLeafHeight;
     `;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\n${varyings}`)
+      .replace('#include <common>', `#include <common>\nattribute float aLayer;\n${varyings}`)
       .replace(
         '#include <begin_vertex>',
         /* glsl */ `#include <begin_vertex>
-        vLeafX = normalize(modelMatrix[0].xyz);
-        vLeafZ = normalize(modelMatrix[2].xyz);
-        vLeafHeight = (modelMatrix * vec4(transformed, 1.0)).y;`,
+        vLeafUv = uv;
+        vLayer = aLayer;
+        vLeafX = normalize(instanceMatrix[0].xyz);
+        vLeafZ = normalize(instanceMatrix[2].xyz);
+        vLeafHeight = (instanceMatrix * vec4(transformed, 1.0)).y;`,
       );
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\n${varyings}\nuniform float uWetLayer;\n${LEAF_UNDERSIDE_GLSL}\n${WET_LEAF_GLSL}`,
+        `#include <common>\n${varyings}\nuniform sampler2DArray uLoose;\nuniform float uLooseWet;\n${LEAF_UNDERSIDE_GLSL}\n${WATERLINE_GLSL}\n${WET_LEAF_GLSL}`,
       )
       .replace(
         '#include <map_fragment>',
-        /* glsl */ `#include <map_fragment>
+        /* glsl */ `diffuseColor *= texture(uLoose, vec3(vLeafUv, vLayer));
         if (vLeafHeight < -0.002) discard;
         if (!gl_FrontFacing) diffuseColor.rgb = leafUnderside(diffuseColor.rgb);`,
       )
@@ -506,11 +528,10 @@ export function patchFloatingLeaf(
         '#include <opaque_fragment>',
         /* glsl */ `
         if (uWetness > 0.0) {
-          outgoingLight = wetLeaf(outgoingLight, vMapUv, uWetLayer, vLeafX, vLeafZ, 0.0, 1.0);
+          outgoingLight = wetLeaf(outgoingLight, vLeafUv, uLooseWet + vLayer, vLeafX, vLeafZ, 0.0, 1.0);
         }
-        // Soaked and dark where the water licks at it.
-        outgoingLight *= mix(0.6, 1.0, smoothstep(-0.002, 0.01, vLeafHeight));
-        diffuseColor.a *= smoothstep(-0.002, 0.002, vLeafHeight);
+        outgoingLight *= waterlineShade(vLeafHeight);
+        diffuseColor.a *= waterlineCut(vLeafHeight);
         #include <opaque_fragment>`,
       );
   };
@@ -547,7 +568,7 @@ const linearToSrgbByte = (c: number): number =>
  * disc, in linear light with premultiplied alpha (no dark fringes), like the live lens blur of
  * the falling leaves. Pure JS: `ctx.filter` is missing on older iOS. Each output pixel sums the
  * disc's rows from running totals, so the cost grows with the radius, not the disc's area. Wide
- * discs leave nothing finer than a few texels: they are summed at every other texel only.
+ * discs leave nothing finer than a few texels: they are summed at every second or fourth texel only.
  * Returns straight-alpha sRGB bytes with v = 0 at the bottom of the canvas.
  */
 function discBlur(canvas: HTMLCanvasElement, radius: number): Uint8Array {
@@ -593,7 +614,7 @@ function discBlur(canvas: HTMLCanvasElement, radius: number): Uint8Array {
   }
 
   // Premultiplied linear means on a grid of every `step`-th texel (edges included).
-  const step = radius >= 8 ? 2 : 1;
+  const step = radius >= 16 ? 4 : radius >= 8 ? 2 : 1;
   const gw = Math.floor((w - 1) / step) + 2;
   const gh = Math.floor((h - 1) / step) + 2;
   const grid = new Float32Array(gw * gh * 4);
@@ -672,7 +693,18 @@ function finishLeafTexture(tex: THREE.DataTexture | THREE.DataArrayTexture): voi
   tex.needsUpdate = true;
 }
 
-/** Every painted leaf as one layer of a single texture, so all sunken leaves share a draw call. */
+/** Every loose leaf at full size as one layer of a single texture, for those in the air and afloat. */
+export function createLooseLeafTexture(leaves: readonly HTMLCanvasElement[]): THREE.DataArrayTexture {
+  const layerBytes = LEAF_CANVAS_SIZE * LEAF_CANVAS_SIZE * 4;
+  const data = new Uint8Array(layerBytes * leaves.length);
+  leaves.forEach((leaf, i) => data.set(bledLeafPixels(leaf), i * layerBytes));
+  const tex = new THREE.DataArrayTexture(data, LEAF_CANVAS_SIZE, LEAF_CANVAS_SIZE, leaves.length);
+  finishLeafTexture(tex);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** The same, smaller, for all leaves under water. */
 export function createLeafArrayTexture(leaves: readonly HTMLCanvasElement[]): THREE.DataArrayTexture {
   const size = SUNKEN_LEAF_SIZE;
   const data = new Uint8Array(size * size * 4 * leaves.length);

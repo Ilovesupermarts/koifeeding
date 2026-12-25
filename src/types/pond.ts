@@ -75,13 +75,18 @@ export interface LiveLocationWeather {
   readonly updatedAt: number;
 }
 
-/** User-customizable timing and weather settings (each axis can be live or custom). */
+/** Active garden season theme: peak-kōyō autumn or Somei-Yoshino cherry blossom spring. */
+export type PondSeason = 'autumn' | 'sakura';
+
+/** User-customizable season, timing and weather settings (time and weather can be live or custom). */
 export interface EnvironmentSettings {
   readonly timeMode: 'live' | 'custom';
   /** Custom local time in decimal hours [0, 24). */
   readonly customTimeHours: number;
   readonly weatherMode: 'live' | 'custom';
   readonly customWeather: WeatherCondition;
+  /** Active seasonal theme (independent of Live Local Time & Weather sync). */
+  readonly season: PondSeason;
 }
 
 /**
@@ -94,6 +99,9 @@ export interface AtmosphereState extends MoodPreset {
   /** Clock time laid over the local sun: 6 = sunrise, 12 = midday, 18 = sunset (0..24). */
   readonly solarHour: number;
   readonly weather: WeatherCondition;
+  /** The garden's season, and how far its light has turned from autumn (0) to cherry blossom (1). */
+  readonly season: PondSeason;
+  readonly sakuraMix: number;
   /** Normalized solar elevation (-1 midnight .. +1 zenith). */
   readonly sunElevation: number;
   /** Smooth 0 (day) -> 1 (full night) factor across twilight. */
@@ -125,7 +133,7 @@ export interface AtmosphereState extends MoodPreset {
   readonly lampLevel: number;
   /** How far shadows and shade are the overhead light's and no longer the sun's (0..1). */
   readonly lampShare: number;
-  /** Its colour: 0 neutral white .. 1 the lantern amber of the night illumination. */
+  /** Its colour: 0 neutral white .. 1 that of the night illumination (lantern amber, or moonlit ivory). */
   readonly lampWarmth: number;
   /** Unit direction toward the light that casts the shadows: sun or moon, gliding to the overhead light. */
   readonly shadowDirection: readonly [number, number, number];

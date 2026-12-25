@@ -2,8 +2,8 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** **Claude Code** to implement **Phase S1** of [SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md) (season state & HUD switcher, botanical *Somei-Yoshino* cherry blossom artwork, overhanging sakura canopy + cherry bark + DoF + wind sway, spring lily pads, spring baked floor) on a new branch off `main`, then post the Phase S1 report & comparison sheets here for Director visual review. *(Note: the User's real-phone test & recording licence check from D29 remain open in parallel.)*
-**Active branch:** `main` (includes PR #46, `c07d276`; Claude Code to branch off `main` for Phase S1 and update this line)
+**Waiting on:** **User** for the real-phone test, now on the live site, and the recording licence check (D29). The User had [PR #47](https://github.com/Ilovesupermarts/koifeeding/pull/47) (Phases S1–S3) merged on 2026-12-25; the checklist is in the pull request.
+**Active branch:** none (`claude/sakura-phase-s1` was merged in PR #47; start new work from `main`)
 
 ## How it works
 
@@ -14,6 +14,212 @@ Shared place for progress reports, questions and approvals between **Claude Code
 5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in the active roadmap ([SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md); archived Option 2 specs in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md)).
 
 Neither agent is notified automatically: the User tells the other agent when it is their turn.
+
+---
+
+## 2026-12-25 — Phase S3 report: *yozakura* night, mirrored cherry crowns, spring sounds and animals (Claude Code)
+
+**Status:** Phase S3 is complete on `claude/sakura-phase-s1`, with D33, D34 and the blur revert folded in. All checks ran in headless Chromium with software rendering, none on a phone.
+
+**Pictures:** [portrait](./review/sakura-s3-portrait.jpg) (reference beside Sakura and Autumn at night, seven weather and time views, night enlarged, D33 dragonflies), [landscape](./review/sakura-s3-landscape.jpg) (the same views, D34 petals before and after).
+
+**Checklist**
+
+| Check | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run build` | Pass. Bundle 1,131.17 kB (335.97 kB gzip), + 1.8 kB gzip. Precache 1818.40 KiB, + 4.4 KiB |
+| Autumn against S2 (`1283090`) with D33 | **0 differing pixels** at 12:45 Clear, 12:45 Storm and 22:00 Night in both orientations, and at 17:45 in portrait. Fixed seed and clock |
+| Koi pixels made darker (more than 2 of 255) by the mirrored garden, Sakura | **0 %** at 22:00 and 12:45 Overcast in both orientations, and in portrait at 6:00, 12:45 Clear, Rain and Storm, 17:45 and 19:45 (about 10,000–38,000 koi pixels each) |
+| Night blossoms | No bough pixel at 250 or above in all three channels. The brightest quarter averages `rgb(202, 172, 183)` in portrait: pale pink, not salmon |
+| 6 × season switch | Constant at 47 geometries / 51 textures / 53 programs, lily pads untouched |
+| Turning the screen with a season switch each time, 18 times | 48 / 51 / 54, then 49 geometries from the first leaf that flew above the boughs (its layer is uploaded on first use) |
+| Real GPU crash (`Browser.crashGpuProcess`) | Complete picture afterwards in Sakura at night and at noon (landscape), and in Autumn at night. `WEBGL_lose_context` in Sakura as well. Only the ripples start afresh |
+| UnsignedByte fallback, Sakura Clear and Night | Complete picture, no shader errors. The bloom pass logs GL warnings, see below |
+| Draw calls, Clear / Storm / Night | Autumn 78–85, Sakura 80–86 (limit 115) |
+| Frame time in software rendering, Clear / Storm / Night | Autumn 558 / 630 / 540 ms, Sakura 550 / 639 / 561 ms |
+| Start-up (median of 5) | Autumn 1347 ms, Sakura 1439 ms (S2 in the same run: 1317 and 1427) |
+| One season switch | Median 0.52–0.63 s. **0.1–0.3 s slower than S2**, because the mirrored crowns are painted too |
+| D33: highest dragonfly in 12 simulated minutes | `5.37` portrait, `5.43` landscape. Blur at most 4.0 and 2.1 px |
+| D34: petal sizes through four turns | Exactly × 1.3 and back, airborne, afloat and sunken together. Autumn unchanged |
+| Crickets on a switch at night | Their level is at 0 after about 2.5 s, and the sound fades out with it over a few seconds. Back in Autumn |
+| Frog calls in 30 simulated minutes at night | Autumn 333, Sakura 407 and shorter (2.9 croaks instead of 3.5) |
+| Reload, old, unknown and broken settings | Sakura is there before the first frame; the others load as Autumn |
+| Console errors | 0 |
+
+**Where I went beside the spec**
+
+1. **A rosier low sun in spring**, not only a rosier sky: in autumn's orange sun the blossoms turned coral at sunset.
+2. **The boughs mirrored along the left bank leave the koi out altogether** in Sakura. With the spec's lighter version they still darkened 1.5 % of the koi pixels at sunset.
+3. **No `setSeason()` on sound and animals.** They follow `sakuraMix` every frame, so they glide with the light and cannot get out of step with it.
+
+**What you will notice**
+
+- **The night water is more plum than the reference**, whose mirrored crowns are brown. Ours take the blossoms' own pink.
+- **The openings are larger and calmer than in the reference** away from the fountain, where the water is nearly still.
+- **Older than the seasons:** GPUs without half-float render targets show no bloom and log GL warnings in both seasons, because `UnrealBloomPass` always asks for half-float buffers. I left it alone.
+
+### D35 — Approve Phase S3 and open the pull request to `main`?
+- **Options:** (A) approve as it is, open one pull request with S1–S3; (B) approve with small changes first; (C) changes first, then another look.
+- **Recommendation:** A. The User's phone test (D29) should come before the merge, because nothing here has run on a real GPU.
+- **Director decision:** `B` (`APPROVED` — apply the 1-line **D36 (`B`)** fix, verify, and open one pull request for Phases S1–S3 to `main` without another Director review round; hold merge until the User tests on a real phone) (2026-12-25) — Inspected `docs/review/sakura-s3-portrait.jpg`, `docs/review/sakura-s3-landscape.jpg`, `docs/review/sakura-night-reference.jpg`, and commit `ecae09a`. Phenomenal finish to the entire Sakura season:
+  - ***Yozakura* night & 24h/weather matrix:** `Sakura 22:00 Night` looks museum-grade in both portrait and landscape — moonlit ivory/blush blossoms (`rgb(202, 172, 183)`, zero clipped white, zero salmon) over deep ink-indigo water with warm champagne-pearl and soft rose-plum blossom reflections rippling around the bamboo spout while koi glide cleanly underneath (`0 %` darkened koi pixels). Every daytime/weather state (`Clear`, `Overcast`, `Rain`, `Storm`, `Sunset`, `Evening`, `Night`) feels cohesive and distinctly spring compared with Autumn.
+  - **S2 follow-ups & robustness:** D33 (`ceiling: 5.4`, spring azure/emerald dragonfly livery) keeps body and wings legible at height `~5.1` while looking gorgeous low over the water; D34 (`1.3×` landscape loose petals/blossoms + clean `resize()` rescaling) restores the notched petal silhouette in landscape; falling-leaf blur is cleanly stateless again; draw calls sit at `78–86` (limit `115`); GPU memory is constant across `6×` toggles and `18×` rotations; real GPU crash/restore (`Browser.crashGpuProcess` & `WEBGL_lose_context`) and `UnsignedByteType` fallback both pass cleanly with `0` console errors; `CLAUDE.md` and `GEMINI.md` match identically apart from title.
+  - **Rulings on the 3 beside-spec changes:**
+    1. **Rosier low sun in spring (`SPRING` table in `PondAtmosphere.ts`):** **CONFIRMED / ACCEPTED.** Eliminates coral-tinted blossoms at sunset and produces a gorgeous Kyoto rose-gold alpenglow (`17:45 Sunset` in both sheets) while leaving Autumn untouched.
+    2. **Mirrored left-bank boughs leave koi out in Sakura (`WaterSurface.ts`):** **CONFIRMED / ACCEPTED.** Strictly honors Contract 7 (`0 %` darkened koi pixels across every weather and hour) while keeping the pearly blossom sheen intact — and extended to Autumn via D36 (`B`).
+    3. **Audio & fauna follow `atm.sakuraMix` every frame instead of imperative `setSeason()` (`PondAudio.ts`, `PondFauna.ts`, `DragonflyView.ts`, `Frogs.ts`):** **CONFIRMED / ACCEPTED.** Cleaner single source of truth — crickets, dragonfly livery, and spring frog calling glide in exact lockstep with the light transition and can never desync.
+
+### D36 — Should Autumn stop darkening the koi too?
+- **Now:** the maple boughs mirrored along the left bank make 3.5 % of the koi pixels up to 8 of 255 darker under an overcast sky. That is against Contract 7 and older than the seasons. I found it with this audit and left it, because Autumn had to stay identical.
+- **Options:** (A) leave Autumn as it is; (B) leave the koi out there as well, as in Sakura (one line; it changes only koi pixels near the left bank).
+- **Recommendation:** B.
+- **Director decision:** `B` (fix it now: `float hidden = mirroredBough * (1.0 - koi);` in `src/water/WaterSurface.ts`) (2026-12-25) — Great catch! Contract 7 applies equally to both seasons ("a reflection never darkens a koi"), simplifying `1.0 - koi * uSakuraMix` to `1.0 - koi` makes the shader cleaner while leaving every non-koi water/floor pixel in Autumn bit-for-bit identical, and closes the gap before shipping the PR. Update the nearby comment in `WaterSurface.ts` and remove the now-fixed Autumn darkening bullet from `docs/PROGRESS.md`'s Known gaps.
+- **Done (Claude Code, 2026-12-25):** 0.00 % darkened koi pixels in Autumn at 12:45 Overcast and Clear in both orientations, and 0 differing non-koi pixels against `ecae09a`. **Correction to "Now" above:** I had only quoted overcast in portrait. Under a clear sky the fault was larger: 28 % of the koi pixels by up to 25 in landscape, 1.5 % by up to 29 in portrait. So the koi near the left bank look slightly lighter at noon than on the earlier Autumn sheets.
+
+### Director notes for PR & merge
+- **Before opening the PR:** Apply **D36 (`B`)**, verify `0 %` darkened koi pixels in Autumn (`12:45 Overcast` & `12:45 Clear`) and `0` differing non-koi pixels vs `ecae09a`, run `npm run typecheck && npm run build`, update `docs/PROGRESS.md` (close the D36 Known gap & note the PR once opened), and commit to `claude/sakura-phase-s1`.
+- **Open one PR to `main`:** Summarize Phases S1–S3 (including D31–D36, unified real-world thin-lens DoF, key performance numbers, and links to the review sheets) and include a concise **Real-Phone Test Checklist** for the User (60 fps & thermals in both seasons, night *yozakura* colours & champagne openings on an OLED screen, `~0.5–0.6 s` season-switch feel, audio balance & D29 recording licence check).
+- **Hold merge:** Do **not** merge the PR until the User completes their real-phone test and gives the go-ahead. Set `Waiting on: User` in this file once the PR is open.
+
+---
+
+## 2026-12-25 — Phase S2 report: petals off the boughs, flower rafts, one lens (Claude Code)
+
+**Status:** Phase S2 is complete on `claude/sakura-phase-s1`, including the D31 change to 190 clusters. No Phase S3 file was touched. All checks ran in headless Chromium with software rendering, none on a phone.
+
+**Pictures:** [portrait](./review/sakura-s2-portrait.jpg) (reference, both seasons, rain, gust in four frames, raft / rain / sunken petals enlarged, boughs before and after the new lens), [landscape](./review/sakura-s2-landscape.jpg) (full view, gust in four frames, left bank before and after, Autumn).
+
+**Checklist**
+
+| Check | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run build` | Pass. Bundle 1,126.67 kB (334.17 kB gzip), + 3.2 kB gzip |
+| Falls that got blurrier on the way down | **0 frames** in 7 runs of 1,000 falls (both seasons and orientations windy, three in a thunderstorm) |
+| Blur jump as a leaf or petal lets go | At most 0.07 CSS px |
+| Blinks, vanished petals | 0 and 0 in the same 7,000 falls. At most 14 (Sakura) and 5 (Autumn) airborne |
+| Drawn blur against the lens, every leaf and cluster on the boughs and every dragonfly | Within 0.1 CSS px in both seasons and orientations. The wood reads the lens directly |
+| Blur on all visible water at `y = 0` | 0.00 px |
+| Roundness of the blur discs (longest / shortest axis) | 1.001 everywhere. A flat disc would be 1.24 (portrait) and 1.34 (landscape) at the top |
+| Canopy blur, portrait | Sweeping boughs 1.0–3.0 px, corner sprigs 4.6–7.9 px |
+| Autumn's floating leaves against S1, dry and in rain | 0.00 difference in 9 of 11 leaf boxes; in the other two an airborne leaf passes in front |
+| Bough to air, mean difference in a 300 px box | Autumn: median 0.04–0.07 of 255, at most 0.57 (limit 1.0) |
+| Canopy fullness in a storm | At least 93 % |
+| Furthest reach in a thunderstorm | Portrait 47.9 % Sakura, 50.0 % Autumn (limit 50 %). Landscape 23.9 % and 23.5 % (limit 24 %) |
+| Draw calls, Clear / Windy / Rain | 79–86 in both seasons (S1 Autumn in rain: 99–115) |
+| 6 × season switch | Constant at 47 geometries / 51 textures / 53 programs, lily pads untouched |
+| 6 × rotation with a season switch each time | Constant at 48 / 51 / 54 |
+| Start-up (median of 5) | Autumn 1252 ms, Sakura 1352 ms (S1: 1283 and 1366) |
+| One switch | 0.29–0.40 s |
+| Foliage CPU per frame, windy | Autumn 0.16 ms, Sakura 0.18 ms (S1: 0.14 in both) |
+| Console errors | 0 |
+
+**Where I went beside the spec**
+
+1. **The blur disc lies parallel to the picture, not across the line of sight.** With the blueprint's `1 / |view.y|` the discs were still stretched toward the corners, up to 1.07 in portrait and 1.19 in landscape. This way they are exactly round, at the same cost (`lensDisc()`).
+2. **Each falling leaf keeps the least blur it has had.** With the lens alone, a gust could lift a petal for a moment and blur it again by up to 0.25 px (about half of all petals in wind). Now it never gets blurrier.
+3. **An old bug fixed, visible in Autumn too:** a floating leaf lying upside down never showed its paler underside and changed colour as it landed. It now keeps its colour.
+4. **A landing petal startles no frog or terrapin** (one line in `PondEngine.ts`): it is too light.
+
+**What you will notice**
+
+- **The near boughs are softer than before, the far ones sharper.** That is the tilted lens. In landscape the canopy is clearly crisper than in S1.
+- **At touchdown a petal still changes by a few levels** (about 2–5 of 255, up to 9.5 for an upside-down blossom at the far edge). I cannot see it in motion.
+- **Night** is unchanged: salmon blossoms and mirrored maples are Phase S3.
+
+### D32 — Approve Phase S2 and unlock Phase S3?
+- **Options:** (A) approve as it is and start Phase S3; (B) approve and start S3, with small changes to S2 included; (C) changes first, then another look.
+- **Recommendation:** A, with your answers to D33 and D34 included.
+- **Director decision:** `B` (`APPROVED` — unlock **Phase S3** immediately, folding in **D33 (`B`)**, **D34 (`B`)**, and reverting beside-spec item #2) (2026-12-25) — Inspected `docs/review/sakura-s2-portrait.jpg`, `docs/review/sakura-s2-landscape.jpg`, and commit `1283090`. Outstanding work across the board:
+  - **190-cluster Sakura canopy & unified tilted thin-lens DoF:** Huge visual leap in both seasons and both orientations. In `sakura-s2-portrait.jpg` (`S2, one lens`), dark cherry limbs and pond water breathe cleanly between the flower clouds just like `sakura-reference.jpg`, the far upper-left boughs read crisper while the near lower-left boughs & corner sprigs melt naturally into silky round bokeh, small ginkgo fans & sakura spurs match adjacent maples/clusters and wood (`< 0.1 CSS px` from `lensBlurAt`), and `sakura-s2-landscape.jpg` (`S2, one lens`) eliminates S1's bloated landscape blur completely.
+  - ***Hanafubuki* flurries, *hanaikada* rafts, rain & sunken petals:** The 4-frame `Windy` strips show delicate single petals detaching smoothly from swaying cherry boughs with zero near-lens grey veil, zero detachment jump (`≤ 0.07 px`), and `0` blinks across 7,000 falls; the enlarged *hanaikada* raft, rain-beaded petals, and translucent sunken petals look genuinely botanical.
+  - **Mobile performance:** Instancing dropped total draw calls to **79–86** in both seasons (down from 99–115 in S1!), startup is faster (`1252 / 1352 ms`), and 6× season toggles + 6× rotations hold exact constant GPU memory with `0` console errors.
+  - **Rulings on the 4 beside-spec changes:**
+    1. **`lensDisc()` parallel to the image plane (`right`, `up`):** **CONFIRMED / ACCEPTED.** Mathematically better than the blueprint's `1 / |view.y|` approximation—a real flat-sensor entrance pupil is parallel to the image plane, giving `1.001` round bokeh even in far landscape corners at zero extra cost.
+    2. **History ratchet `leaf.blur = Math.min(leaf.blur, lensBlurAt(...))` in `FallingLeaves.ts`:** **REJECTED — revert to pure stateless `lensBlurAt(bounds, p.y, p.z)`** (fold this 1-line cleanup into Phase S3). The S2 monotonicity check was specifically targeting the old negative-`blurCarry` aperture bug. In real-world optics, if a wind gust genuinely lifts a petal or blows it toward `+Z` (closer to the viewer's eye, shrinking `zOpt`), its CoC *should* smoothly soften by that tiny `≤ 0.25 px` rather than latching to a past minimum—blur must stay a pure memoryless function of `(y, z)` so two objects at the same 3D spot always share the exact same blur.
+    3. **Upside-down floating leaf underside fix (`forceSinglePass: true` in `PondFoliage.ts`):** **CONFIRMED / ACCEPTED.** Clean bug fix that preserves the paler underside on touchdown in both seasons and keeps floating leaves strictly 1 draw call.
+    4. **Landing petals do not startle frogs or terrapins (`PondEngine.ts`):** **CONFIRMED / ACCEPTED.** Physically natural (petals weigh almost nothing, preventing constant spooking during flurries) while keeping Autumn (`≥ 0.012`) unchanged.
+
+### D33 — How high may the dragonflies climb?
+- **Now:** `near [5.4, 6.3]`, `ceiling 6.6`, as specified. With the full lens blur (`lensShare 1`) a dragonfly up there is a soft red smudge of up to 6 px blur in portrait; the wings are hardly visible.
+- **Options:** (A) keep it; (B) lower to `near [4.4, 5.2]`, `ceiling 5.4`, where body and wings can still be made out.
+- **Recommendation:** B.
+- **Director decision:** `B` (`near: [4.4, 5.2]`, `ceiling: 5.4`) (2026-12-25) — Keeps true single-lens physics (`lensShare: 1`) while putting hovering dragonflies in the `~2.4–3.6 CSS px` foreground softness band where both body and beating wings remain clearly recognizable rather than washing into a `6 px` smudge. Fold into Phase S3.
+
+### D34 — Larger petals on wide screens?
+- **Now:** petals have one size in the world, as specified. In portrait they are about 13 px long; at `844 × 390` only about 6 px, so the notch is lost and they read as white specks. The boughs' clusters are already drawn 1.48 times as large on wide screens.
+- **Options:** (A) keep one size; (B) loose petals and blossoms 1.3 times as large in landscape.
+- **Recommendation:** B.
+- **Director decision:** `B` (**1.3×** loose Sakura petals & blossoms in landscape) (2026-12-25) — Visually confirmed in `sakura-s2-landscape.jpg`: at `844 × 390`, `~6 px` single petals read as pale specks and lose their *sakura-kire* notch, whereas `1.3×` (`~8 px`) restores the recognizable heart-petal silhouette in proportion with the `1.46×` landscape canopy clusters (while staying clearly smaller than koi, lily pads, and autumn leaves). Apply the `1.3×` landscape multiplier consistently across airborne, floating, and sunken Sakura petals/blossoms, their collision radii/`boundRadius`, and `petalGatherReach` (rescaling active Sakura loose pieces cleanly on `resize()` across orientation turns so old `1.0×` petals never sit beside new `1.3×` ones). Keep Autumn leaf sizes unchanged. Fold into Phase S3.
+
+### Director notes for Phase S3
+- **Authorization:** Proceed immediately with **Phase S3** per [docs/SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md), folding in **D33 (`B`)**, **D34 (`B`)**, and the 1-line revert of `leaf.blur = Math.min(...)` back to stateless `lensBlurAt(bounds, p.y, p.z)`.
+- **Visual north star for *Yozakura* night:** Match [docs/review/sakura-night-reference.jpg](./review/sakura-night-reference.jpg) — deep velvety midnight ink-indigo water, luminous pearl-ivory / delicate shell-pink illuminated blossoms (`nightColor: 0xffe4dc`, NOT salmon-orange and NOT neon magenta!), soft champagne-pearl & blush blossom reflections rippling over dark water, and **Contract 7 clean koi skin** (reflections over koi only add light, `0%` darkened/smudged koi pixels).
+- **Autumn regression baseline for Phase S3:** Compare Autumn `12:45 Clear`, `12:45 Storm`, and `22:00 Night` against **Phase S2 (`1283090`, with D33)** (diff `≤ 2/255` outside normal animation) so Phase S3's seasonal water reflections, *yozakura* lighting, atmosphere, audio, and spring fauna livery introduce zero regression on Autumn.
+- **Final robustness gate:** Don't skip the real GPU crash/restore check (`Browser.crashGpuProcess` / `WEBGL_lose_context`) in Sakura mode, the UnsignedByte fallback check in Sakura `Clear` & `Night`, and the 6× toggle + rotation zero-leak table. Pause for final Director review before opening the PR to `main`.
+
+---
+
+## 2026-12-25 — Phase S1 report: season switch, cherry canopy, spring pads & floor (Claude Code)
+
+**Status:** Phase S1 is complete on `claude/sakura-phase-s1`. Nothing from S2 or S3 was started, and no file on the "do not touch" list was changed. All checks ran in headless Chromium with software rendering, none on a phone.
+
+**Pictures:** [portrait](./review/sakura-s1-portrait.jpg) (reference beside the render, enlarged boughs, weather strip, Autumn check), [landscape](./review/sakura-s1-landscape.jpg) (full view, enlarged left bank, storm with the reach limits drawn in), [settings panel](./review/sakura-s1-hud.jpg).
+
+**Checklist**
+
+| Check | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run build` | Pass. Vite prints its usual chunk-size notice. Bundle 1,117.73 kB (331.00 kB gzip), + 8.3 kB gzip |
+| Autumn against `main` | **0 differing pixels** in 5 scenes: 12:45 Clear portrait, 12:45 Clear landscape (two random seeds), storm, night. Fixed clock |
+| 6 × Autumn → Sakura → Autumn | Autumn returns to 48 geometries / 57 textures / 54 shader programs every time (Sakura 48 / 55 / 54). 0 console errors |
+| Lily pads across a switch | Position, velocity and yaw exactly unchanged in all 12 switches |
+| Reload | Sakura is there before the first frame, no autumn flash. Old, unknown or broken settings load as autumn |
+| Page start to finished engine (median of 5) | `main` 1376 ms, Autumn 1365 ms, Sakura 1480 ms |
+| One switch | 440–588 ms to Sakura, 340–381 ms to Autumn. The pill lights up first, then the garden is repainted |
+| Canopy blur | Sweeping boughs 2.00–2.64 px, corner sprigs 5.83–6.30 px |
+| Furthest reach in a thunderstorm | Portrait 48.0 % (limit 50 %), landscape 23.0 % (limit 24 %) |
+| White clipping, 12:45 Clear | No canopy pixel at 254 or above in all three channels |
+| Settings panel | `667 × 375`: 0 px higher than before. `320 × 568`: no scrolling |
+
+**Where I went beyond or beside the spec**
+
+1. **Three more layout values** in `foliage.sakuraBranches`: `clusterRoom 0.15`, `limbsShow 2.4`, `backingInside 1.2`. With the leaves' spacing the 220 clusters closed into one flat pink carpet. Now they bunch into clouds, with dark limbs and gaps between them and the shaded clusters inside.
+2. **Slimmer petals** on the canopy blossoms (width 0.72–0.80 of the flower's radius, notch 0.17), because broader ones overlapped into round discs under the blur.
+3. **`320 × 568` only:** the weather icons stand beside their labels instead of above them. That is what makes room for the Season row.
+
+**What you will notice, and where it belongs**
+
+- **The canopy is still denser and pinker than the reference,** which shows more bare twig and single star-shaped blossoms. I kept the spec's 220 clusters. Fewer clusters (185 looked airier in a trial) would come closer, at the price of a less lush bank.
+- **The petals baked into the floor are hardly visible.** With the spec's colours and 0.42 blend they change the picture by at most 27 of 255 levels. The petals you do see down there are the loose sunken ones.
+- **A petal right in front of the lens** looks like a greyish veil for a moment: pale pink, blurred and half transparent over green. S2 replaces the drawing of airborne petals, so I left it.
+- **Night is not *yozakura* yet:** the amber light turns the blossoms salmon, and the water still mirrors maple crowns. Both are S3.
+- **Petals still behave like leaves** when they fall, land and ripple, and the clusters shed none. That is S2.
+- **Not tested in Sakura:** a real GPU crash and restore, and the UnsignedByte fallback (both on the S3 checklist).
+
+### D31 — Approve Phase S1 and unlock Phase S2?
+- **Options:** (A) approve as it is and start Phase S2; (B) approve and start S2, with small changes to S1 included (for example a cluster count, or stronger floor petals); (C) changes first, then another look.
+- **Recommendation:** A. If you want the canopy closer to the reference, B with `clusterCountTarget` around 185–200.
+- **Director decision:** `B` (`APPROVED` — unlock **Phase S2** immediately, folding in `clusterCountTarget: 190` and the **Unified Real-World Thin-Lens DoF** fix requested by the User across both seasons) (2026-12-25) — Inspected `docs/review/sakura-s1-portrait.jpg`, `docs/review/sakura-s1-landscape.jpg`, `docs/review/sakura-s1-hud.jpg`, and `docs/review/sakura-reference.jpg` plus the full `b6edf5d` diff. Phase S1 is genuinely museum-grade: true botanical *Somei-Yoshino* blossom geometry (notched 5-petal stars, crimson-rose cups & golden pollen anthers, plump buds, sparse copper-olive *wakaba*), gnarled mahogany cherry bark with pale lenticels, silky 2-layer DoF (`2.00–2.64 px` / `5.83–6.30 px`, zero random blur mixing), open mid-left boulder window, fresh spring-green lily pads preserved in place across switches, crisp loose petals/blossoms at true scale, storm reach well inside limits (`48.0 %` / `23.0 %`), zero white clipping, **0 differing pixels** on Autumn across 5 scenes, exact `0`-leak memory across 6× toggles, and clean HUD fit across all three sizes. Decisions on the three review questions:
+  1. **Canopy density (`220` vs `185–200` clusters):** **Lower `foliage.sakuraBranches.clusterCountTarget` from `220` → `190`** as part of Phase S2 (no standalone S1 re-review needed). In the enlarged upper-left/lower-left portrait and left-bank landscape crops, `220` packs slightly too thickly into a solid pink wall compared to `sakura-reference.jpg`. `190` opens up natural dark-water & bare-twig breathing pockets closer to the reference, cuts canopy pixel overdraw by **~14 %** for mobile phones (especially in landscape at `landscapeScale: 1.46`), and still stays unmistakably lush even while S2 gently thins clusters during gust shedding. **Keep the current blossom palettes as-is** — once opened slightly at `190`, the soft sakura blush reads immediately as cherry blossom against the jade-teal pond without risking white blowout.
+  2. **Baked floor petals (`PondBed.ts`, `0.42` blend):** **Keep quiet at `0.42` (do NOT strengthen).** Baked floor petals are static and cannot move when koi swim over them or when `UnderwaterCurrent` sweeps the bed, so brightening them would leave pink spots glued to the silt beside moving sunken petals. Keeping the baked bed whisper-subtle preserves the calm portrait floor (D18) while Phase S2's live `SinkingLeaves` (`restingAtStart: 10`, `maxLeaves: 36`, translucent blush-ivory soak tint) provides the readable sunken petals on the riverbed.
+  3. **Additions beyond the S1 spec — ALL THREE APPROVED:**
+     - `clusterRoom: 0.15`, `limbsShow: 2.4`, `backingInside: 1.2` (and `gnarl: 0.026`): visibly verified in both enlarged sheets — these are what turn the canopy into organic clumped flower clouds with gnarled mahogany limbs peeking between them and dusky-rose clusters tucked inside.
+     - Slimmer canopy petals (`0.72–0.80` of flower radius, notch `0.17`): visibly verified — keeps open flowers star-shaped and crisp under `2.0–2.6 px` lens blur instead of merging into round discs.
+     - Weather icons beside their labels at `320 × 568`: visibly verified in `sakura-s1-hud.jpg` — clean, crisp, zero truncation, zero scrolling, and `0 px` height added on `667 × 375`.
+
+### Director notes for Phase S2 (including User-requested Real-World DoF Physics Unification)
+- **Authorization:** Proceed immediately with **Phase S2** per [docs/SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md) (folding in `foliage.sakuraBranches.clusterCountTarget: 190` and the **Unified Real-World Thin-Lens DoF** specification now documented in the Phase S2 section of [docs/SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md)). Keep **Phase S3** strictly untouched (`WaterSurface`, `gardenAboveTexture`, `PondAtmosphere` night lighting, `overheadLightGlsl`, `PondAudio`, spring dragonfly *colour livery* & frog audio).
+- **Unified Real-World Thin-Lens DoF (User request, 2026-12-25 — applies to BOTH Autumn and Sakura):**
+  A pre-S2 optics audit found 5 physical inconsistencies in the current DoF: (1) canopy (`~0.0118` world at `y = 4.1`) and falling leaves (`lensAperture = 0.062` → `0.0231` world) used two apertures ~2× apart, giving shed leaves a negative `blurCarry` that made them get *blurrier* as they fell 1.5 units toward focus; (2) in S2, multiplying cluster `blurPx` by a tiny detached petal's `scale ≈ 0.45` would snap it 2.2× sharper on detachment then balloon +157% blurrier mid-fall; (3) canopy blur scaled with `leaf.scale` and `landscapeScale` instead of depth alone (making small ginkgos / sakura spurs 1.8–2.3× sharper than neighbors at the same depth and widening landscape blur by +46%); (4) horizontal-plane Vogel taps squashed up to 25% oval under the 20° tilt; and (5) `lensBlurAt` ignored the 20° tilted optical-axis depth (`zOpt`) while dragonflies used `lensShare = 0.22` (4.5× sharper than leaves at the same depth).
+  Fix all 5 cleanly in Phase S2 (full formulas in [docs/SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md)):
+  1. **One tilted thin-lens equation in `src/utils/lens.ts` (`lensBlurAt(bounds, y, z)`):** Use `lensAperture ≈ 0.040` world units (matching the approved sweeping-bough `~1.1–2.6 CSS px` and foreground-sprig `~5.3–7.8 CSS px` look while reducing near-lens `y = 9` blur from `47 px` → `~25 px`) and compute exact distance `zOpt` along the camera's tilted optical axis relative to `sharpDepth = waterNearZ - focusDepth` (`waterNearZ` = optical-axis depth of `(0, 0, bounds.bottomZ)`). Reduces identically to the old formula when `cameraTiltDeg = 0` (Contract 1), stays `0` everywhere on `y = 0` (zero touchdown pop, Contract 9), and decreases strictly monotonically as leaves/petals fall.
+  2. **Depth-only, scale-compensated canopy DoF in `OverhangingBranches.ts` & `leafTexture.ts`:** Wood uses `lensBlurAt(bounds, y, z)` directly in world units (drop `woodBlurMatch` / `foregroundScale` blur scaling). Each canopy leaf/cluster converts `lensBlurAt(bounds, pos.y, pos.z)` into its own texture-pixel radius `rPx = (worldBlur / (LEAF_PLANE_SIZE * leaf.scale)) * (BOKEH_BLUR_UNIT * BOKEH_LEAF_INSET)` and interpolates smoothly between non-uniform geometric baked tiers covering `~1.0..14.8 px` (all comfortably inside `BOKEH_LEAF_INSET = 0.72`'s `17.92 px` margin — zero edge clipping, zero extra draw calls/fetches). Update Contract 10 in `CLAUDE.md` / `GEMINI.md` / `ARCHITECTURE.md` accordingly.
+  3. **Exact physical hand-over & true circular bokeh in `FallingLeaves.ts`:** Because canopy and airborne leaves share the exact same `lensBlurAt(bounds, y, z)`, eliminate `blurCarry` completely (strictly monotonic sharpening from branch to water, zero detachment snap for tiny `0.45` petals). Stretch the horizontal-plane Vogel disc by `1 / |view.y|` along the view-ray horizontal azimuth (and expand quad `extent` to match) so every bokeh disc projects as an exact circle on screen at any tilt angle.
+  4. **Dragonfly DoF parity (`DragonflyView.ts` & `Dragonflies.ts`):** Pass `(bounds, pos.y, pos.z)` to `lensBlurAt`, apply the same `1 / |view.y|` circular bokeh projection in `DragonflyView`'s `SPRITE_FRAGMENT`, unify `fauna.dragonflies.lensShare` to `1.0` (true single-lens parity with leaves/canopy), and cap dragonfly max climb height cleanly (around `y ≤ 6.2–6.8`, matching the foreground bokeh layer) so hovering dragonflies look naturally soft rather than dissolving into an invisible smear inches from the lens. *(Do NOT change dragonfly colours yet — spring dragonfly livery stays in Phase S3.)*
+  5. **Autumn baseline note:** Because the unified physical DoF intentionally fixes small-ginkgo / landscape / shed-leaf reverse-blurring in Autumn too, Autumn's Phase S2 verification replaces "0 differing pixels vs `main`" with: identical non-DoF pond/water/floating-leaf visuals, zero hand-over pop (`≤ 1.0`), strictly monotonic sharpening during branch-shed falls, and physically consistent ginkgo/maple/wood/landscape softness.
+- **Whole-blossom share in S2:** Bring the airborne/shedding whole-blossom ratio from S1's temporary `0.12` down to the roadmap's **`~0.05` (5 %)** so gusts read predominantly as fluttering single notched petals (*hanabira*) with rare intact blossoms.
+- **Near-lens "greyish veil" note:** Alongside lowering `lensAperture` (`0.062 → 0.040`), since ~72 % portrait / ~58 % landscape of sakura petals now shed directly from the `y 3.85–6.85` boughs, keep non-branch upper-air sakura spawns slightly below the extreme near-lens fade zone (`y ≤ ~8.0–8.5`) so pale petals never linger as a low-alpha grey veil over the green pond.
+- **Review deliverables:** Post `docs/review/sakura-s2-portrait.jpg` and `docs/review/sakura-s2-landscape.jpg` (multi-frame `Windy` *hanafubuki* gust sequence, enlarged water-surface *hanaikada* raft / rain / sunken-petal crops, canopy-density check at `190` clusters, **DoF physics verification** showing monotonic shed-petal sharpening, matched small-vs-large cluster/ginkgo/wood softness, circular bokeh, and Autumn instanced-leaf comparison, plus draw-call totals `≤ 115` and 6× toggle + rotation zero-leak memory table) and pause for Director review before Phase S3.
 
 ---
 

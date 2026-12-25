@@ -107,6 +107,7 @@ const PAD_LIGHT_FRAGMENT = /* glsl */ `
 /** Water gathering on one lily pad: its material, the pools' place and fullness, and rain rings. */
 export class LilyPadPools {
   public readonly material: THREE.MeshStandardMaterial;
+  private readonly wetLayer = { value: 0 };
   private readonly pools: THREE.Vector4[] = [];
   private readonly hit = new THREE.Vector4(0, 0, 10, 0);
   /** Resting place (x, z), full radius and the level at which each pool starts to gather. */
@@ -132,6 +133,7 @@ export class LilyPadPools {
     }));
     for (const { x, z, radius } of this.basins) this.pools.push(new THREE.Vector4(x, z, radius, 0));
 
+    this.wetLayer.value = wetLayer;
     this.material = new THREE.MeshStandardMaterial({
       map,
       transparent: true,
@@ -142,7 +144,7 @@ export class LilyPadPools {
     });
     this.material.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, wet, {
-        uWetLayer: { value: wetLayer },
+        uWetLayer: this.wetLayer,
         uPools: { value: this.pools },
         uPoolHit: { value: this.hit },
       });
@@ -161,6 +163,12 @@ export class LilyPadPools {
         .replace('#include <opaque_fragment>', PAD_LIGHT_FRAGMENT);
     };
     this.material.customProgramCacheKey = () => 'lily-pad';
+  }
+
+  /** Repaints the pad; its water stays where it is. */
+  public setPainting(map: THREE.Texture, wetLayer: number): void {
+    this.material.map = map;
+    this.wetLayer.value = wetLayer;
   }
 
   /** A raindrop strikes the pad at (x, z) in pad units. */

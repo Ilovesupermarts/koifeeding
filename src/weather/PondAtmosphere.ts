@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { POND_CONFIG, WEATHER_OPTIONS } from '../config/pondConfig';
-import type { AtmosphereState, MoodId, WeatherCondition } from '../types/pond';
+import type { AtmosphereState, MoodId, PondSeason, WeatherCondition } from '../types/pond';
 import { LAMP_DIRECTION } from '../utils/overheadLightGlsl';
 
 interface TimePaletteKeyframe {
@@ -249,6 +249,28 @@ const KEYFRAMES: readonly TimePaletteKeyframe[] = [
   },
 ];
 
+/**
+ * What the garden and the sky lend the water in the cherry season instead, one entry for each of the
+ * `KEYFRAMES`: fresh sage green by day, petal blush at dawn and sunset, indigo-plum at night.
+ * `[canopyReflect, skyReflect, sunColor]`: a low sun is rosier than in autumn, or the pale blossoms
+ * would turn orange in it. The water's own colours stay as they are.
+ */
+const SPRING: readonly (readonly [THREE.Color, THREE.Color, THREE.Color])[] = (
+  [
+    [0x1c1630, 0x3a4a94, 0xb4c4ff], // midnight
+    [0x241e38, 0x7270a8, 0xdcc2d8],
+    [0x3c5048, 0xf4c6be, 0xffd6be], // dawn
+    [0x35684a, 0xcceafa, 0xfff5dc],
+    [0x38704c, 0xdbf3ff, 0xfff8e6], // midday
+    [0x3e6847, 0xe2ebf3, 0xffeccc],
+    [0x5a4050, 0xf6bca4, 0xffc8a6], // sunset
+    [0x35264a, 0x8a78b8, 0xffbea4],
+    [0x2a2044, 0x666ab2, 0xffd2c0],
+    [0x1c1630, 0x3a4a94, 0xb4c4ff], // night
+    [0x1c1630, 0x3a4a94, 0xb4c4ff],
+  ] as const
+).map(([canopy, sky, sun]) => [new THREE.Color(canopy), new THREE.Color(sky), new THREE.Color(sun)] as const);
+
 interface WeatherModifier {
   readonly cloudCover: number;
   readonly cloudShadow: number;
@@ -468,6 +490,7 @@ export interface AtmosphereInputs {
   /** Local decimal hours in [0, 24). */
   readonly timeHours: number;
   readonly weather: WeatherCondition;
+  readonly season: PondSeason;
   readonly sunriseHour?: number;
   readonly sunsetHour?: number;
   /** Optional live wind speed (km/h) to enrich breeze chop when in live mode. */
@@ -519,6 +542,8 @@ interface MutableAtmosphereState {
   timeHours: number;
   solarHour: number;
   weather: WeatherCondition;
+  season: PondSeason;
+  sakuraMix: number;
   sunElevation: number;
   nightFactor: number;
   directLightStrength: number;
@@ -589,6 +614,8 @@ function evaluateInto(
   sunriseRaw: number,
   sunsetRaw: number,
   weatherTag: WeatherCondition,
+  season: PondSeason,
+  sakuraMix: number,
   w: Readonly<ContinuousWeatherState>,
   windDirX: number,
   windDirZ: number,
@@ -603,15 +630,15 @@ function evaluateInto(
   const canonicalHour = mapToCanonicalSolarHour(timeHours, sunrise, sunset);
 
   // Find bracketing keyframes.
-  let a = KEYFRAMES[0];
-  let b = KEYFRAMES[KEYFRAMES.length - 1];
+  let from = 0;
   for (let i = 0; i < KEYFRAMES.length - 1; i++) {
     if (canonicalHour >= KEYFRAMES[i].hour && canonicalHour <= KEYFRAMES[i + 1].hour) {
-      a = KEYFRAMES[i];
-      b = KEYFRAMES[i + 1];
+      from = i;
       break;
     }
   }
+  const a = KEYFRAMES[from];
+  const b = KEYFRAMES[from + 1];
   const span = Math.max(0.0001, b.hour - a.hour);
   const rawT = THREE.MathUtils.clamp((canonicalHour - a.hour) / span, 0, 1);
   // Smoothstep easing prevents abrupt derivative kinks across dawn/dusk transitions.
@@ -624,6 +651,13 @@ function evaluateInto(
   tmpSun.copy(a.sunColor).lerp(b.sunColor, t);
   tmpAmbient.copy(a.ambientColor).lerp(b.ambientColor, t);
   tmpBg.copy(a.background).lerp(b.background, t);
+  if (sakuraMix > 0) {
+    const [canopyA, skyA, sunA] = SPRING[from];
+    const [canopyB, skyB, sunB] = SPRING[from + 1];
+    tmpCanopy.lerp(tmpTint.copy(canopyA).lerp(canopyB, t), sakuraMix);
+    tmpSky.lerp(tmpTint.copy(skyA).lerp(skyB, t), sakuraMix);
+    tmpSun.lerp(tmpTint.copy(sunA).lerp(sunB, t), sakuraMix);
+  }
 
   const nightFactor = THREE.MathUtils.lerp(a.nightFactor, b.nightFactor, t);
 
@@ -795,6 +829,8 @@ function evaluateInto(
   out.timeHours = timeHours;
   out.solarHour = canonicalHour;
   out.weather = weatherTag;
+  out.season = season;
+  out.sakuraMix = sakuraMix;
   out.sunElevation = sunElevation;
   out.nightFactor = nightFactor;
   out.directLightStrength = directLightStrength;
@@ -868,6 +904,8 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
     timeHours: 9,
     solarHour: 9,
     weather: 'clear',
+    season: 'autumn',
+    sakuraMix: 0,
     sunElevation: 0.7,
     nightFactor: 0,
     directLightStrength: 1,
@@ -915,6 +953,8 @@ export function evaluateAtmosphere(inputs: AtmosphereInputs): AtmosphereState {
     inputs.sunriseHour ?? 6.25,
     inputs.sunsetHour ?? 18.75,
     inputs.weather,
+    inputs.season,
+    inputs.season === 'sakura' ? 1 : 0,
     tmpInstantWeather,
     Math.sin(windRad),
     Math.cos(windRad),
@@ -998,6 +1038,9 @@ export class AtmosphereBlender {
   private readonly sunsetHour: DampedScalar;
   private readonly windAngleRad: DampedScalar;
 
+  /** 0 autumn .. 1 cherry season. */
+  private readonly sakuraMix: DampedScalar;
+
   private readonly cloudCover: DampedScalar;
   private readonly cloudShadow: DampedScalar;
   private readonly daylight: DampedScalar;
@@ -1037,6 +1080,7 @@ export class AtmosphereBlender {
     this.sunsetHour = makeDamped(THREE.MathUtils.clamp(initialInputs.sunsetHour ?? 18.75, 15.5, 22.0));
     const initWindRad = THREE.MathUtils.degToRad((initialInputs.windDirectionDeg ?? 225) + 180);
     this.windAngleRad = makeDamped(initWindRad);
+    this.sakuraMix = makeDamped(initialInputs.season === 'sakura' ? 1 : 0);
 
     const w = this.currentWeather;
     this.cloudCover = makeDamped(w.cloudCover);
@@ -1060,7 +1104,7 @@ export class AtmosphereBlender {
     this.thunderStrength = makeDamped(w.thunderStrength);
     this.koiDepthBias = makeDamped(w.koiDepthBias);
     this.springs = [
-      this.timeHours, this.sunriseHour, this.sunsetHour, this.windAngleRad,
+      this.timeHours, this.sunriseHour, this.sunsetHour, this.windAngleRad, this.sakuraMix,
       this.cloudCover, this.cloudShadow, this.daylight, this.directMult, this.glitterMult, this.causticMult,
       this.reflectionMult, this.glareRoughness, this.exposureMult, this.skyDesat,
       this.skyTintR, this.skyTintG, this.skyTintB, this.skyTintWeight, this.waterDarken,
@@ -1073,6 +1117,8 @@ export class AtmosphereBlender {
       this.sunriseHour.value,
       this.sunsetHour.value,
       initialInputs.weather,
+      initialInputs.season,
+      this.sakuraMix.value,
       this.currentWeather,
       Math.sin(this.windAngleRad.value),
       Math.cos(this.windAngleRad.value),
@@ -1121,6 +1167,13 @@ export class AtmosphereBlender {
     );
     const targetWindRad = THREE.MathUtils.degToRad((targetInputs.windDirectionDeg ?? 225) + 180);
     const curWindAngle = stepDampedAngle(this.windAngleRad, targetWindRad, weatherSmooth, dt);
+
+    const curSakura = stepDamped(
+      this.sakuraMix,
+      targetInputs.season === 'sakura' ? 1 : 0,
+      tCfg.seasonSmoothSec,
+      dt,
+    );
 
     cur.cloudCover = stepDamped(this.cloudCover, tgt.cloudCover, weatherSmooth, dt);
     cur.cloudShadow = stepDamped(this.cloudShadow, tgt.cloudShadow, weatherSmooth, dt);
@@ -1180,6 +1233,8 @@ export class AtmosphereBlender {
       curSunrise,
       curSunset,
       targetInputs.weather,
+      targetInputs.season,
+      curSakura,
       cur,
       Math.sin(curWindAngle),
       Math.cos(curWindAngle),

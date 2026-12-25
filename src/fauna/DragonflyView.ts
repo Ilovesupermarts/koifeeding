@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { PondBounds } from '../types/pond';
-import { airborneOrder, lensBlurAt, lensFadeAt } from '../utils/lens';
+import { airborneOrder, LENS_DISC_GLSL, lensBlurAt, lensFadeAt } from '../utils/lens';
 import { createPaintedTexture } from '../utils/paintedTexture';
 import type { UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import { CreatureBuilder } from './creatureMesh';
@@ -11,8 +11,7 @@ const CFG = POND_CONFIG.fauna.dragonflies;
 const COUNT = Math.max(...CFG.count);
 /** Wings beat far faster than the screen refreshes: each is drawn this many times, spread over a beat. */
 const GHOSTS = 3;
-/** Autumn darters are red, the skimmer powder blue. */
-const COLORS = [0xb8341a, 0x6f8fa6, 0xc24a1e] as const;
+const COLORS = CFG.colors.autumn.map((hex, i) => [new THREE.Color(hex), new THREE.Color(CFG.colors.sakura[i])] as const);
 /** Half the width of its picture (body lengths): wings, tail and a clear rim for the blur. */
 const REACH = 0.95;
 /** Pixels across that picture. */
@@ -99,11 +98,14 @@ const SPRITE_VERTEX = /* glsl */ `
   attribute vec4 aSpot; // middle, blur disc radius
   attribute vec3 aShot; // which picture, half its width (world units), opacity
   varying vec2 vAt;
-  varying float vBlur;
   varying vec3 vShot;
+  flat varying float vBlur;
+  flat varying vec4 vDisc;
+  ${LENS_DISC_GLSL}
   void main() {
-    vAt = position.xz * (aShot.y + aSpot.w);
     vBlur = aSpot.w;
+    vDisc = lensDisc(normalize(aSpot.xyz - cameraPosition), vBlur);
+    vAt = position.xz * (aShot.y + lensReach(vDisc));
     vShot = aShot;
     gl_Position = projectionMatrix * viewMatrix * vec4(aSpot.xyz + vec3(vAt.x, 0.0, vAt.y), 1.0);
   }
@@ -114,8 +116,9 @@ const SPRITE_FRAGMENT = /* glsl */ `
   precision highp float;
   uniform sampler2D uPictures; // premultiplied
   varying vec2 vAt;
-  varying float vBlur;
   varying vec3 vShot;
+  flat varying float vBlur;
+  flat varying vec4 vDisc;
 
   vec4 tap(vec2 at, float lod) {
     vec2 uv = vec2(at.x, -at.y) / vShot.y * 0.5 + 0.5;
@@ -136,9 +139,9 @@ const SPRITE_FRAGMENT = /* glsl */ `
       // Each tap covers its share of the disc through a matching mip level.
       float lod = max(pixelLod, log2(max(vBlur * 0.5 * texels, 1.0)));
       for (int i = 0; i < ${BLUR_TAPS}; i++) {
-        float r = sqrt((float(i) + 0.5) / float(${BLUR_TAPS})) * vBlur;
+        float r = sqrt((float(i) + 0.5) / float(${BLUR_TAPS}));
         float a = float(i) * 2.39996323;
-        sum += tap(vAt + r * vec2(cos(a), sin(a)), lod);
+        sum += tap(vAt + r * (cos(a) * vDisc.xy + sin(a) * vDisc.zw), lod);
       }
       sum /= float(${BLUR_TAPS});
     }
@@ -163,7 +166,7 @@ export interface DragonflyPose {
   readonly curl: number;
 }
 
-/** One draw call of quads: those below the top of the boughs, or those above. */
+/** The one draw call of quads. */
 interface Layer {
   readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
   readonly spot: THREE.InstancedBufferAttribute;
@@ -186,9 +189,8 @@ export class DragonflyView {
   private readonly pictures: THREE.WebGLRenderTarget;
   private readonly held: THREE.InstancedBufferAttribute;
   private readonly tint: THREE.InstancedBufferAttribute;
-  private readonly under: Layer;
-  private readonly over: Layer;
-  private readonly colors = COLORS.map((hex) => new THREE.Color(hex));
+  private readonly layer: Layer;
+  private readonly colors = COLORS.map(([autumn]) => autumn.clone());
   private readonly matrix = new THREE.Matrix4();
   private readonly quaternion = new THREE.Quaternion();
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -235,29 +237,29 @@ export class DragonflyView {
       depthWrite: false,
       side: THREE.DoubleSide,
     });
-    const layer = (): Layer => {
-      const quad = new THREE.InstancedBufferGeometry();
-      quad.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0, 1], 3));
-      quad.setIndex([0, 1, 2, 2, 1, 3]);
-      const spot = dynamic(4);
-      const shot = dynamic(3);
-      quad.setAttribute('aSpot', spot);
-      quad.setAttribute('aShot', shot);
-      quad.instanceCount = 0;
-      const mesh = new THREE.Mesh(quad, this.spriteMaterial);
-      mesh.frustumCulled = false;
-      this.group.add(mesh);
-      return { mesh, spot, shot };
-    };
-    this.under = layer();
-    this.over = layer();
+    const quad = new THREE.InstancedBufferGeometry();
+    quad.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0, 1], 3));
+    quad.setIndex([0, 1, 2, 2, 1, 3]);
+    const spot = dynamic(4);
+    const shot = dynamic(3);
+    quad.setAttribute('aSpot', spot);
+    quad.setAttribute('aShot', shot);
+    quad.instanceCount = 0;
+    const mesh = new THREE.Mesh(quad, this.spriteMaterial);
+    mesh.frustumCulled = false;
+    this.group.add(mesh);
+    this.layer = { mesh, spot, shot };
+  }
+
+  /** Colours for the season (`spring`: 0 red autumn darters .. 1 azure and emerald). */
+  public dress(spring: number): void {
+    this.colors.forEach((color, i) => color.copy(COLORS[i][0]).lerp(COLORS[i][1], spring));
   }
 
   /** Before the first `add()` of a frame. */
   public begin(): void {
     this.models.count = 0;
-    this.under.mesh.geometry.instanceCount = 0;
-    this.over.mesh.geometry.instanceCount = 0;
+    this.layer.mesh.geometry.instanceCount = 0;
   }
 
   /** Lowest first: later ones are drawn over earlier ones. `who` picks the colour. */
@@ -270,22 +272,19 @@ export class DragonflyView {
     const color = this.colors[who % this.colors.length];
     this.tint.setXYZ(at, color.r, color.g, color.b);
 
-    const order = airborneOrder(pos.y);
-    const layer = order > 28 ? this.over : this.under;
-    const { geometry } = layer.mesh;
-    const slot = geometry.instanceCount++;
-    layer.spot.setXYZW(slot, pos.x, pos.y, pos.z, lensBlurAt(bounds, pos.y) * CFG.lensShare);
-    layer.shot.setXYZ(slot, at, REACH * size, lensFadeAt(bounds, pos.x, pos.y, pos.z));
-    layer.mesh.renderOrder = order;
+    const { mesh, spot, shot } = this.layer;
+    mesh.geometry.instanceCount++;
+    spot.setXYZW(at, pos.x, pos.y, pos.z, lensBlurAt(bounds, pos.y, pos.z) * CFG.lensShare);
+    shot.setXYZ(at, at, REACH * size, lensFadeAt(bounds, pos.x, pos.y, pos.z));
+    mesh.renderOrder = airborneOrder(pos.y);
   }
 
   /** After the last `add()` of a frame. */
   public end(): void {
     // The first frame draws everything once, so that the shaders are compiled at start-up.
-    for (const { mesh, spot, shot } of [this.under, this.over]) {
-      mesh.visible = mesh.geometry.instanceCount > 0 || !this.compiled;
-      spot.needsUpdate = shot.needsUpdate = mesh.visible;
-    }
+    const { mesh, spot, shot } = this.layer;
+    mesh.visible = mesh.geometry.instanceCount > 0 || !this.compiled;
+    spot.needsUpdate = shot.needsUpdate = mesh.visible;
     if (this.models.count > 0) this.models.instanceMatrix.needsUpdate = this.held.needsUpdate = this.tint.needsUpdate = true;
   }
 
@@ -306,8 +305,7 @@ export class DragonflyView {
   public dispose(): void {
     this.models.dispose();
     this.models.geometry.dispose();
-    this.under.mesh.geometry.dispose();
-    this.over.mesh.geometry.dispose();
+    this.layer.mesh.geometry.dispose();
     this.modelMaterial.dispose();
     this.spriteMaterial.dispose();
     this.pictures.dispose();

@@ -17,7 +17,7 @@ import bellUrl from './samples/temple-bell.mp3';
  * - Whisper-soft filtered ambient garden water hush
  * - Delicate water-droplet "plips" when tossed pellets strike the surface
  * - Warm muffled surface "gulp / bloop" resonance when a koi eats a pellet
- * - Frogs calling and plopping into the water, bell crickets on dry nights
+ * - Frogs calling and plopping into the water, bell crickets on dry autumn nights
  */
 const THUNDER_NOISE_SECONDS = 12;
 const THUNDER_ENVELOPE_POINTS = 512;
@@ -65,7 +65,7 @@ export class PondAudio {
   private rainHighFilter: BiquadFilterNode | null = null;
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
-  /** Bell crickets (built when the first dry night comes) and how loudly they sing now (0..1). */
+  /** Bell crickets (built when the first dry autumn night comes) and how loudly they sing now (0..1). */
   private cricketGain: GainNode | null = null;
   private cricketLevel = 0;
   private rainStrength = 0;
@@ -201,8 +201,11 @@ export class PondAudio {
     }
   }
 
-  /** How much the night invites the bell crickets to sing: dark, dry and still. Call every frame. */
-  public setNight(night: number, rain: number, wind: number): void {
+  /**
+   * How much the night invites the bell crickets to sing: dark, dry, still and autumn (`spring`: 0
+   * autumn .. 1 cherry season, when there are none). Call every frame.
+   */
+  public setNight(night: number, rain: number, wind: number, spring: number): void {
     this.night = night;
     if (this.ctx && this.fountainGain && Math.abs(night - this.fountainNight) > 0.01) {
       this.fountainNight = night;
@@ -211,7 +214,8 @@ export class PondAudio {
     const level =
       Math.max(0, (night - 0.45) / 0.55) *
       Math.max(0, 1 - rain * 6) *
-      Math.max(0, Math.min(1, (0.75 - wind) / 0.35));
+      Math.max(0, Math.min(1, (0.75 - wind) / 0.35)) *
+      (1 - spring);
     if (level > 0 && !this.cricketGain) this.startCrickets();
     if (!this.ctx || !this.cricketGain || Math.abs(level - this.cricketLevel) < 0.01) return;
     this.cricketLevel = level;

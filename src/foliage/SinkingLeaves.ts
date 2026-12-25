@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { PondHabitat } from '../pond/PondHabitat';
 import type { UnderwaterCurrent } from '../pond/UnderwaterCurrent';
-import type { AtmosphereState, PondBounds } from '../types/pond';
+import type { AtmosphereState, PondBounds, PondSeason } from '../types/pond';
 import { glslFloat as f } from '../utils/overheadLightGlsl';
 import { pondFrustumCenterZAtY, pondHalfWidthAtZ, pondViewScaleAtY, pondXZFromNorm } from '../utils/pondFrustum';
 import { UNDERWATER_SHADING_GLSL, type UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
@@ -10,9 +10,9 @@ import { wander } from '../utils/wander';
 import { LEAF_CURL, LEAF_PLANE_SIZE } from './FallingLeaves';
 import type { LeafShadows } from './LeafShadows';
 import { createLeafArrayTexture, LEAF_UNDERSIDE_GLSL } from './leafTexture';
+import { looseSize, MOST_SUNKEN, SEASON_LEAVES, SUNKEN_SCALES, type SeasonLeaves } from './seasonLeaves';
 import { SunkenLeafMotion } from './sunkenLeafMotion';
 
-const CFG = POND_CONFIG.foliage.sunken;
 const OL = POND_CONFIG.overheadLight;
 /** A leaf this far outside the view (world units) is gone. */
 const OUT_OF_VIEW = 0.35;
@@ -41,6 +41,7 @@ const FRAGMENT = /* glsl */ `
   precision highp sampler2DArray;
   uniform sampler2DArray uLeaves;
   uniform float uSurfaceLight;
+  uniform float uPetals; // 1 in the cherry season
   varying vec3 vWorldPos;
   varying vec3 vNormal;
   varying vec2 vUv;
@@ -59,10 +60,16 @@ const FRAGMENT = /* glsl */ `
       N = -N;
       albedo = leafUnderside(albedo);
     }
-    // Soaked through: darker at once, then slowly browner on the floor.
     float soak = vLeaf.y;
-    float grey = dot(albedo, vec3(0.35, 0.5, 0.15));
-    albedo = mix(albedo * 0.86, mix(albedo, vec3(grey) * vec3(1.25, 0.95, 0.62), 0.45) * 0.62, soak);
+    if (uPetals > 0.5) {
+      // A soaked petal turns glassy: pale blush, later ivory, and the floor shows through it.
+      albedo = mix(albedo * vec3(0.94, 0.88, 0.88), mix(albedo, vec3(0.74, 0.6, 0.48), 0.4) * 0.78, soak);
+      leaf.a *= mix(0.94, 0.74, soak);
+    } else {
+      // Soaked through: darker at once, then slowly browner on the floor.
+      float grey = dot(albedo, vec3(0.35, 0.5, 0.15));
+      albedo = mix(albedo * 0.86, mix(albedo, vec3(grey) * vec3(1.25, 0.95, 0.62), 0.45) * 0.62, soak);
+    }
 
     vec3 p = vWorldPos;
     // Right under the surface it is lit like its dry half.
@@ -86,6 +93,12 @@ const FRAGMENT = /* glsl */ `
   }
 `;
 
+/** Where something afloat is, and how it lies. */
+export interface LeafPose {
+  readonly position: THREE.Vector3;
+  readonly quaternion: THREE.Quaternion;
+}
+
 /** One leaf under water; `PondFoliage` keeps hold of it while the leaf is awash. */
 export interface SunkenLeaf {
   state: 'free' | 'awash' | 'drifting' | 'resting';
@@ -107,7 +120,7 @@ export interface SunkenLeaf {
  * Waterlogged leaves, from the moment one side dips under until a surge of the undercurrent has
  * swept them out of view. While a leaf is `awash`, `PondFoliage` still floats it and this class
  * draws the part below the waterline. `letSink()` sets it free: it flutters down
- * (`SunkenLeafMotion`), comes to rest on the floor or a stone, slowly browns, quivers when the
+ * (`SunkenLeafMotion`), comes to rest on the floor or a stone, slowly browns (a petal turns glassy), quivers when the
  * next surge arrives, lifts off in a puff of silt and tumbles away.
  *
  * One draw call; `mesh` belongs in the underwater scene.
@@ -117,7 +130,7 @@ export class SinkingLeaves {
   private readonly slots: SunkenLeaf[] = [];
   /** Slots from the lowest leaf up: the order they are drawn in. */
   private readonly order: SunkenLeaf[];
-  private readonly texture: THREE.DataArrayTexture;
+  private texture: THREE.DataArrayTexture;
   private readonly material: THREE.ShaderMaterial;
   /** Light on a leaf on the water as a share of the light this shader would give it. */
   private readonly surfaceLight = { value: 0.6 };
@@ -138,12 +151,13 @@ export class SinkingLeaves {
   /** `onSilt` fires where a leaf stirs up the floor (world position, strength 0..1). */
   constructor(
     leafCanvases: readonly HTMLCanvasElement[],
+    private season: PondSeason,
     shading: UnderwaterShadingUniforms,
     private readonly habitat: PondHabitat,
     private readonly current: UnderwaterCurrent,
     private readonly onSilt: (x: number, y: number, z: number, strength: number) => void,
   ) {
-    for (let i = 0; i < CFG.maxLeaves; i++) {
+    for (let i = 0; i < MOST_SUNKEN; i++) {
       this.slots.push({
         state: 'free',
         motion: new SunkenLeafMotion(habitat, current),
@@ -163,21 +177,27 @@ export class SinkingLeaves {
     this.material = new THREE.ShaderMaterial({
       vertexShader: VERTEX,
       fragmentShader: FRAGMENT,
-      uniforms: { ...shading, uLeaves: { value: this.texture }, uSurfaceLight: this.surfaceLight },
+      uniforms: {
+        ...shading,
+        uLeaves: { value: this.texture },
+        uSurfaceLight: this.surfaceLight,
+        uPetals: { value: 0 },
+      },
       transparent: true,
       depthWrite: true,
       side: THREE.DoubleSide,
     });
     const geometry = new THREE.PlaneGeometry(LEAF_PLANE_SIZE, LEAF_PLANE_SIZE, 5, 5);
     geometry.rotateX(-Math.PI / 2);
-    this.leafAttribute = new THREE.InstancedBufferAttribute(new Float32Array(CFG.maxLeaves * 4), 4);
+    this.leafAttribute = new THREE.InstancedBufferAttribute(new Float32Array(MOST_SUNKEN * 4), 4);
     this.leafAttribute.setUsage(THREE.DynamicDrawUsage);
     geometry.setAttribute('aLeaf', this.leafAttribute);
-    this.mesh = new THREE.InstancedMesh(geometry, this.material, CFG.maxLeaves);
+    this.mesh = new THREE.InstancedMesh(geometry, this.material, MOST_SUNKEN);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.mesh.frustumCulled = false;
     // Over the floor and the leaves' own shadows (1.2), under koi shadows (2) and koi (20 and up).
     this.mesh.renderOrder = 1.5;
+    this.dress();
   }
 
   public applyAtmosphere(atm: Readonly<AtmosphereState>): void {
@@ -196,10 +216,33 @@ export class SinkingLeaves {
     return n;
   }
 
+  /** Clears the water and the floor for the leaves of another season. */
+  public setSeason(season: PondSeason, leafCanvases: readonly HTMLCanvasElement[]): void {
+    this.season = season;
+    this.texture.dispose();
+    this.texture = createLeafArrayTexture(leafCanvases);
+    this.material.uniforms.uLeaves.value = this.texture;
+    for (const leaf of this.slots) this.release(leaf);
+    this.dress();
+  }
+
+  /** How the season's leaves behave under water. */
+  private get cfg(): SeasonLeaves['sunken'] {
+    return SEASON_LEAVES[this.season].sunken;
+  }
+
+  private dress(): void {
+    this.material.uniforms.uPetals.value = this.season === 'sakura' ? 1 : 0;
+    for (const { motion } of this.slots) motion.tuning = this.cfg;
+  }
+
   /** Strews a few leaves over the floor that sank before anyone was looking. */
-  public strew(bounds: PondBounds, count: number, layers: number): void {
-    for (let i = 0; i < count; i++) {
-      const leaf = this.take(Math.floor(Math.random() * layers), 0.7 + Math.random() * 0.35);
+  public strew(bounds: PondBounds): void {
+    const layers = this.texture.image.depth;
+    const size = looseSize(SEASON_LEAVES[this.season], bounds);
+    const [smallest, spread] = SUNKEN_SCALES[this.season];
+    for (let i = 0; i < this.cfg.restingAtStart; i++) {
+      const leaf = this.take(Math.floor(Math.random() * layers), (smallest + Math.random() * spread) * size);
       if (!leaf) return;
       const p = leaf.motion.position;
       for (let attempt = 0; attempt < 20; attempt++) {
@@ -228,7 +271,7 @@ export class SinkingLeaves {
   }
 
   /** Follows the floating leaf's pose while it is awash. */
-  public followAwash(leaf: SunkenLeaf, floating: Readonly<THREE.Object3D>): void {
+  public followAwash(leaf: SunkenLeaf, floating: Readonly<LeafPose>): void {
     leaf.motion.position.copy(floating.position);
     leaf.motion.quaternion.copy(floating.quaternion);
     this.dirty = true;
@@ -262,9 +305,14 @@ export class SinkingLeaves {
     if (this.dirty) this.writeInstances();
   }
 
-  /** The floor was laid out anew: leaves on it settle where they are, or go if that is out of view. */
-  public resize(bounds: PondBounds): void {
+  /**
+   * The floor was laid out anew: leaves on it settle where they are, or go if that is out of view.
+   * `size`: how much larger they are in the new view.
+   */
+  public resize(bounds: PondBounds, size: number): void {
+    if (size !== 1) this.dirty = true;
     for (const leaf of this.slots) {
+      leaf.scale *= size;
       if (leaf.state !== 'resting' && leaf.state !== 'drifting') continue;
       if (this.isOutOfView(leaf, bounds) || !this.isClear(leaf)) {
         this.release(leaf);
@@ -305,11 +353,12 @@ export class SinkingLeaves {
   }
 
   private take(layer: number, scale: number): SunkenLeaf | null {
-    const leaf = this.slots.find((s) => s.state === 'free');
-    if (!leaf) return null;
+    const index = this.slots.findIndex((s) => s.state === 'free');
+    if (index < 0 || index >= this.cfg.maxLeaves) return null;
+    const leaf = this.slots[index];
     leaf.layer = layer;
     leaf.scale = scale;
-    leaf.liftOff = THREE.MathUtils.lerp(CFG.liftOffMin, CFG.liftOffMax, Math.random());
+    leaf.liftOff = THREE.MathUtils.lerp(this.cfg.liftOffMin, this.cfg.liftOffMax, Math.random());
     this.dirty = true;
     return leaf;
   }
@@ -344,7 +393,7 @@ export class SinkingLeaves {
       const dx = p.x - koi.x;
       const dz = p.z - koi.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > CFG.koiStirRadius || dist < 1e-3) continue;
+      if (dist > this.cfg.koiStirRadius || dist < 1e-3) continue;
       const push = 0.35 * Math.min(koi.speed, 1.2);
       this.liftOff(
         leaf,
@@ -399,7 +448,7 @@ export class SinkingLeaves {
     const { motion } = leaf;
     const { position: p, quaternion } = motion;
     leaf.state = 'resting';
-    leaf.restY = this.habitat.floorHeightAt(p.x, p.z) + CFG.restHeight;
+    leaf.restY = this.habitat.floorHeightAt(p.x, p.z) + this.cfg.restHeight;
     const floor = motion.readFloorNormal(p.x, p.z);
     const face = motion.normal.set(0, 1, 0).applyQuaternion(quaternion);
     this.tmpVec.copy(floor).multiplyScalar(face.dot(floor) >= 0 ? 1 : -1);
