@@ -4,6 +4,19 @@
 >
 > **Important:** Implement **one phase at a time**. Complete the active phase, verify it thoroughly, update the docs (`docs/PROGRESS.md`, `docs/ARCHITECTURE.md`, `CLAUDE.md`, `GEMINI.md`, `README.md` as affected), and pause for Director + User review before starting the next phase.
 
+> **State on 2026-12-25: finished.** Every phase below is approved and in `main` (PR #26). The specs stay as the record of what was asked; they no longer describe the pond everywhere. After PR #26 the User asked for changes that replace parts of them. **Do not restore these from the specs:**
+>
+> | Spec below | What holds now | Since |
+> | :--- | :--- | :--- |
+> | Phase 2: branches on springs, "3-tier wind physics" | Boughs, twigs and leaves follow irregular wind without rebound (Contract 10) | PR #27 |
+> | Phases 4C, 4D: fountain stream, foam rings and strands | Clear water that bends the live picture of the pond, sheets and drops (Contract 2) | PR #28 |
+> | Phase 3 and D12: lily pads in fixed pockets | Pads drift freely over the whole pond (Contract 11) | PR #30 |
+> | Phases 4A–4C and D16: dark, crisp koi shadows | Soft shadows without an outline (Contract 8) | PR #33 |
+> | Phases 4A–4G: "night koi-show" wall lights, night palette unchanged, koi by far the brightest | One even overhead light that follows how dark it is; lantern amber over indigo water at night; koi below the reflections (Contract 7) | PRs #39, #40, #43, #44 |
+> | Phase 4C: canopy reflected as a dark tint | A true mirror image of the crowns over the pond, on dark days and at night (Contract 7) | PR #42 |
+>
+> New work gets a new spec. The report on PRs #27–#44 and the open decisions are in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md).
+
 ---
 
 ## Visual North Star (Option 2 Mockup)
@@ -625,7 +638,7 @@ Before stopping for Director + User review, Claude Code must verify and report i
 
 ## Phase 4 Specification — Option 2 Visual Art-Direction Revamp (4A) + Smoked-Glass Minimal HUD (4B)
 
-> **Status: Phase 4B (HUD) APPROVED; Phase 4A continued in Phase 4C, which is implemented and awaits Director review (2026-12-22).** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D13–D15) and the [Phase 4C Specification](#phase-4c-specification--visual-alignment-pass-side-by-side-against-docsreviewoption2-referencejpg) below, comparing side-by-side against [docs/review/option2-reference.jpg](./review/option2-reference.jpg).
+> **Status: APPROVED (2026-12-22): Phase 4B (HUD) with D13; Phase 4A through Phase 4C and the phases after it.** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D13–D15) and the [Phase 4C Specification](#phase-4c-specification--visual-alignment-pass-side-by-side-against-docsreviewoption2-referencejpg) below, comparing side-by-side against [docs/review/option2-reference.jpg](./review/option2-reference.jpg).
 >
 > **Differences from the spec below:**
 > - *Fountain stones:* they wear the shoreline boulders' shader (`attachStoneMaterial()`), merged into one mesh, instead of a repainted `createMossyGraniteTexture()`: same granite, moss, wet rim and night wash, and fewer draw calls.
@@ -1083,7 +1096,7 @@ Upgrade both leaf painters (`256×256` — or `320×320` if helpful for crisper 
 
 ## Phase 4G Specification — Thick Peak *Kōyō* (`紅葉`) Foliage Density & Warm Sunlit Tapestry
 
-> **Status: APPROVED (2026-12-23) — All Option 2 phases complete; ready for User phone test & PR.** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D26). Accepted differences from the spec:
+> **Status: APPROVED (2026-12-23) — All Option 2 phases complete, merged in PR #26.** See [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md) (D26). Accepted differences from the spec:
 > - **Leaf spacing (`room`):** `0.21` at the bank rising to `0.3` at the canopy's outer edge instead of a flat `0.24`, so the tips stay airier; `0.2` instead of `0.15` inside a ginkgo whorl, where the fans otherwise stacked like coins. Backing leaves use `0.15` as asked.
 > - **Ginkgo whorls:** three nodes of four as asked, but filled side by side (3, 2 and 1 fans on a twig of six). Filled one after another, the third node would never have been reached. The fans also spread less widely, or they closed into rosettes in landscape.
 > - **Boulder window:** the second maple bough and its band end a little higher and the ginkgo band starts a little lower, because the larger leaves had begun to close the gap.

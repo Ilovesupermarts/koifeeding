@@ -107,8 +107,23 @@ export const POND_CONFIG = {
     ruffled: 1.3,
     gustScale: 0.045,
     gustSpeed: [0.12, 0.7] as readonly [number, number],
-    /** The finest facets, drawn only for the sun's sparkle: lengths (world units) and steepness. */
-    facets: { count: 16, length: [0.62, 0.15] as readonly [number, number], calmSlope: 0.085, windSlope: 0.05 },
+    /**
+     * The finest facets, drawn only for the sun's sparkle. They shape every glint, so they run near
+     * the diagonals: crossing along the screen's axes, they cut the glints into small upright boxes.
+     */
+    facets: {
+      count: 16,
+      /** Lengths (world units; shorter ones chop the glints into dashes) and steepness. */
+      length: [0.8, 0.3] as readonly [number, number],
+      calmSlope: 0.115,
+      windSlope: 0.05,
+      /** How far they stray from the diagonals (radians, both sides together). */
+      stray: 0.6,
+      /** Their crests are bent: how far (world units), how tightly (radians per unit), and how fast that wanders (radians / s). */
+      bend: 0.16,
+      bendScale: 2.4,
+      bendPace: [0.31, 0.23] as readonly [number, number],
+    },
     /** Grid of the picture they are drawn into. */
     texelsPerUnit: 90,
     maxTexels: 420000,
