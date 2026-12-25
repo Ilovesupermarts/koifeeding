@@ -828,12 +828,11 @@ export const POND_CONFIG = {
       heightMin: 3.8,
       heightMax: 7.0,
       /**
-       * Lens blur (pixels of a 128 px leaf) baked at heights evenly spaced from `heightMin` to
-       * `heightMax`. Leaves and wood in between take the blur in between (`canopyBlurPxAt()`).
+       * Blurs baked into the leaf textures (pixels of a 128 px leaf). Each leaf mixes the two nearest
+       * to what the lens (`lensBlurAt()`) does at its place, given its size. They cover the largest
+       * leaves low on wide screens (≈ 1) to the smallest ones close to the lens (≈ 14.5).
        */
-      blurRadiusPx: [2.0, 3.4, 5.0, 6.6] as readonly number[],
-      /** Blur of the wood as a share of the blur of a leaf at the same height. */
-      woodBlurMatch: 0.9,
+      blurRadiusPx: [1.0, 2.2, 4.4, 8.4, 14.8] as readonly number[],
       /** Furthest reach from the left edge: share of the visible width, and a world-unit cap. */
       portraitReachFrac: 0.5,
       landscapeReachFrac: 0.24,
@@ -922,11 +921,11 @@ export const POND_CONFIG = {
 
     /**
      * Overhanging Somei-Yoshino cherry blossom canopy overrides (shares the height range, the
-     * 2-layer bokeh curve `blurRadiusPx`, the reach limits and the wind of `branches`).
+     * baked blurs, the reach limits and the wind of `branches`).
      */
     sakuraBranches: {
       /** Blossom clusters on all boughs together. */
-      clusterCountTarget: 220,
+      clusterCountTarget: 190,
       /** Cluster scale (× `LEAF_PLANE_SIZE`): full flower sprays, and the smaller bud clusters. */
       clusterScaleMin: 0.84,
       clusterScaleMax: 1.14,
@@ -961,17 +960,143 @@ export const POND_CONFIG = {
       lenticelStrength: 0.42,
     },
 
-    /** Loose cherry petals and whole blossoms (scales × `LEAF_PLANE_SIZE`). */
-    sakuraPetals: {
-      /** Afloat when the season begins (`ginkgoLeafCount` + `momijiLeafCount` in autumn). */
-      petalCount: 9,
-      blossomCount: 2,
+    /** How the blossom clusters shed their petals (`OverhangingBranches.tryDetachLeaf()`). */
+    sakuraShedding: {
+      /** Petals a cluster gives before it rests and blooms anew. */
+      petalsPerCluster: 6,
+      /** Size of a cluster that has given them all: it only thins out, no hole opens in the canopy. */
+      thinnedScale: 0.88,
+      /** How quickly it thins out (1/s). */
+      thinningRate: 0.35,
+      /** Where on the cluster they come from (share of its size, from the middle), and their puff downwind (units/s). */
+      petalFrom: [0.14, 0.32] as readonly [number, number],
+      puff: 0.25,
+      /** Seconds in which a petal comes out from under the flowers around it. */
+      emergeTime: 0.22,
+      /** Kick (units/s) the twig gets, a fraction of what a whole leaf gives it. */
+      recoil: 0.02,
+      /** A gust this far into its rise over the canopy sets off a flurry (share of its duration). */
+      gustFront: 0.14,
+    },
+
+    /**
+     * Cherry petals and whole blossoms on their way down and afloat. Whatever is not named here is as
+     * for the autumn leaves (`falling`).
+     */
+    sakuraFalling: {
+      /** Sizes (× `LEAF_PLANE_SIZE`). */
       petalScaleMin: 0.38,
       petalScaleMax: 0.52,
       blossomScaleMin: 0.48,
       blossomScaleMax: 0.6,
       /** Share of falling pieces that are whole blossoms. */
-      blossomFallShare: 0.12,
+      blossomFallShare: 0.05,
+      /** Afloat when the season begins, and at most. */
+      initialPetalCount: 24,
+      initialBlossomCount: 2,
+      maxFloating: 44,
+
+      maxAirborne: 14,
+      firstDelay: 1.2,
+      /** Single petals in between, now and then in calm air. */
+      intervalMean: 2.4,
+      intervalMin: 0.5,
+      intervalMax: 7,
+      windRateGain: 0.8,
+      gustChance: 0,
+      gustChanceWind: 0,
+      /** *Hanafubuki*: from this wind on, each gust over the boughs shakes a flurry loose. */
+      flurryWind: 0.45,
+      flurryPetals: [3, 7] as readonly [number, number],
+      flurryStagger: [0.12, 0.52] as readonly [number, number],
+      /** Share of petals that come off the boughs in view (portrait, landscape); the rest blows in. */
+      branchShare: [0.72, 0.58] as readonly [number, number],
+      /** None starts in front of the lens: so close, a pale petal is only a grey veil. */
+      nearLensShare: 0,
+      nearLensShareLandscape: 0,
+      sideStartYMin: 5.2,
+      sideStartYMax: 8.2,
+      landscapeTargetMin: -0.55,
+      landscapeGlide: 3.8,
+
+      /** Flight of a petal: hardly any weight, so it dances, slips far sideways and goes with the wind. */
+      petalFlight: {
+        gravity: 1.9,
+        flatFallSpeed: 0.62,
+        releaseSpeed: 0.04,
+        edgeDragRatio: 0.05,
+        pressureLead: 0.013,
+        gyrationSq: 0.0034,
+        tiltDampingMin: 1.6,
+        tiltDampingMax: 3.6,
+        spinRateMax: 3.6,
+        windGain: 1.85,
+        gustSwirl: 0.42,
+        guideSpeedMax: 0.95,
+        cushionHeight: 0.8,
+        cushionLeveling: 60,
+      },
+      /** A whole blossom drops calyx first and turns like a pinwheel. */
+      blossomFlight: {
+        gravity: 2.6,
+        flatFallSpeed: 1.0,
+        releaseSpeed: 0.08,
+        edgeDragRatio: 0.16,
+        pressureLead: 0.006,
+        gyrationSq: 0.0046,
+        tiltDampingMin: 3.4,
+        tiltDampingMax: 4.8,
+        spinRateMax: 5.2,
+        windGain: 1.35,
+        gustSwirl: 0.32,
+        guideSpeedMax: 1.0,
+        cushionHeight: 1.0,
+        cushionLeveling: 50,
+      },
+
+      /** A petal weighs almost nothing: the faintest ring where its edge touches, barely one as it lies down. */
+      contactSplash: { size: 0.42, strength: 0.008, durationScale: 0.38 },
+      flopSplash: { size: 0.42, strength: 0.0035, durationScale: 0.38 },
+      flopPoints: 3,
+      landingSurfaceWave: 0.015,
+      rockKick: 0.5,
+      rainKick: 0.6,
+
+      /**
+       * *Hanaikada* (flower rafts): the water's skin draws petals whose middles are closer than
+       * `petalGatherReach` together (units/s²), and they ride along with each other (`raftGrip`, 1/s).
+       * Any koi, tap or outflow is far stronger and scatters them. `raftShare` of the first petals
+       * already lie in such rafts.
+       */
+      petalGatherReach: 0.22,
+      petalGatherPull: 0.022,
+      raftGrip: 1.6,
+      raftShare: 0.6,
+      /** Speed of its own a petal has on the water: least, and how much more. */
+      courseSpeed: [0.004, 0.006] as readonly [number, number],
+    },
+
+    /** Soaked petals under water. Whatever is not named here is as for the autumn leaves (`sunken`). */
+    sakuraSunken: {
+      maxLeaves: 36,
+      restingAtStart: 10,
+      /** A petal counts for this many leaves when the undercurrent decides whether to come. */
+      crowding: 0.5,
+      minFloating: 18,
+      soakMin: 22,
+      soakMax: 75,
+      maxAwash: 6,
+      awashMin: 4,
+      awashMax: 8,
+      slipSplash: { size: 0.42, strength: 0.004, durationScale: 0.36 },
+      /** Lighter than a leaf: it hangs in the water, and the current takes it sooner. */
+      gravity: 0.2,
+      flatFallSpeed: 0.17,
+      pressureLead: 0.014,
+      gyrationSq: 0.0016,
+      stillTurn: 1.6,
+      liftOffMin: 0.25,
+      liftOffMax: 0.65,
     },
 
     /**
@@ -981,7 +1106,7 @@ export const POND_CONFIG = {
     falling: {
       /** Speed (world units / s) of a leaf sliding off a shoreline boulder it came down on. */
       stoneSlideSpeed: 0.55,
-      /** Leaves in the air at the same time (each one has its own blur material). */
+      /** Leaves in the air at the same time. */
       maxAirborne: 5,
       /** Seconds before the first leaf after the app opens. */
       firstDelay: 2.5,
@@ -1011,9 +1136,12 @@ export const POND_CONFIG = {
       sideStartYMin: 5.2,
       sideStartYMax: 8.0,
 
-      /** Lens blur: radius of the blur disc at the camera (world units), shrinking to 0 at the water. */
-      lensAperture: 0.062,
-      /** Height above the water below which a leaf is fully sharp. */
+      /**
+       * The viewer's lens, shared by boughs, falling leaves and dragonflies (`lensBlurAt()`): radius
+       * of the blur disc at the camera (world units), shrinking to 0 at the water.
+       */
+      lensAperture: 0.04,
+      /** Distance before the nearest water at which the lens is still sharp. */
       focusDepth: 0.35,
       /** Distances from the camera between which a leaf fades in (right against the lens). */
       nearFadeStart: 0.75,
@@ -1026,6 +1154,8 @@ export const POND_CONFIG = {
       gravity: 3.2,
       /** Steady falling speed lying flat (world units/s; edge-on dives are faster). */
       flatFallSpeed: 1.25,
+      /** Speed of its own a leaf has on the water: least, and how much more (world units/s). */
+      courseSpeed: [0.02, 0.016] as readonly [number, number],
       /** Gentle downward start of a leaf letting go of a branch (world units/s). */
       releaseSpeed: 0.12,
       /** Drag along the leaf's face, as a fraction of the drag across it. */
@@ -1090,6 +1220,8 @@ export const POND_CONFIG = {
       maxLeaves: 22,
       /** Leaves already lying on the floor when the app opens. */
       restingAtStart: 5,
+      /** How much one of them counts when the undercurrent decides whether to come. */
+      crowding: 1,
       /** Leaves up to this size get waterlogged by themselves, with this chance. */
       smallScaleMax: 1.0,
       smallSoakChance: 0.8,
@@ -1168,6 +1300,9 @@ export const POND_CONFIG = {
       dropRadiusMin: 0.014,
       /** Size of the pads' beads relative to the leaves' (a pad is painted 2.5 times as large). */
       padDropScale: 0.6,
+      /** Petals are small: they carry fewer beads, larger in proportion. */
+      dropsPerPetal: 6,
+      petalDropScale: 2,
       /** Beads swell and run off this often per second in a storm. */
       runOffRate: 0.03,
       /** Light lost by a soaked blade, and brightness of the glints. */
@@ -1310,19 +1445,20 @@ export const POND_CONFIG = {
       sunFull: 0.42,
       windMax: 0.62,
       rainMax: 0.04,
-      /** Heights above the water it lives at: skimming, mid-air, and close to the lens (`cameraHeight`). */
+      /** Heights above the water it lives at: skimming, mid-air, and among the tops of the boughs, never above `ceiling`. */
       low: [0.45, 1.5],
       mid: [1.9, 3.1],
-      near: [7.8, 8.8],
-      /** Chance that it next climbs to the lens (one at a time) or to mid-air; seconds it stays there. */
+      near: [5.4, 6.3],
+      ceiling: 6.6,
+      /** Chance that it next climbs all the way up (one at a time) or to mid-air; seconds it stays there. */
       nearChance: 0.34,
       midChance: 0.25,
       nearTime: [2, 7],
       levelTime: [3, 10],
-      /** Fastest climb or descent (units / s): some 8 s from the water to the lens. */
+      /** Fastest climb or descent (units / s): some 5 s from the water to the top. */
       climb: 1.3,
-      /** Share of the falling leaves' lens blur it gets: its body is far thinner than a leaf. */
-      lensShare: 0.22,
+      /** Share of the lens blur (`lensBlurAt()`) it gets: 1, the same as everything else up there. */
+      lensShare: 1,
       dartSpeed: 2.9,
       cruiseSpeed: 1.25,
       accel: 9,

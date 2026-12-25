@@ -1,0 +1,99 @@
+import { POND_CONFIG } from '../config/pondConfig';
+import type { PondSeason } from '../types/pond';
+
+export type LeafKind = 'ginkgo' | 'momiji' | 'sakuraPetal' | 'sakuraBlossom';
+
+/** The same settings with plain numbers in them, so that a season can have its own. */
+type Tuning<T> = T extends number ? number : { readonly [K in keyof T]: Tuning<T[K]> };
+
+const { falling, sunken, branches, sakuraFalling, sakuraSunken, ginkgoLeafCount, momijiLeafCount } =
+  POND_CONFIG.foliage;
+
+/** How things fall and float (`POND_CONFIG.foliage.falling`). */
+export type FallingTuning = Tuning<typeof falling>;
+/** How they soak, sink and lie on the floor (`POND_CONFIG.foliage.sunken`). */
+export type SunkenTuning = Tuning<typeof sunken>;
+/** How something light flies: the part of `falling` that is physics. */
+export type FlightProfile = Tuning<typeof sakuraFalling.petalFlight>;
+
+/** Gusts that shake several petals loose at once. */
+export interface FlurryTuning {
+  /** Weakest wind (0..1) that does. */
+  readonly wind: number;
+  readonly petals: readonly [number, number];
+  /** Seconds between them. */
+  readonly stagger: readonly [number, number];
+}
+
+/** What falls and floats in a season, and how it moves. */
+export interface SeasonLeaves {
+  readonly kinds: readonly [LeafKind, LeafKind];
+  /** Share of falling leaves that are of the first kind. */
+  readonly firstShare: number;
+  /** How many of each kind float when the season begins. */
+  readonly afloat: readonly [number, number];
+  readonly falling: FallingTuning;
+  readonly sunken: SunkenTuning;
+  /** Share shed by the boughs in view (portrait, landscape). */
+  readonly branchShare: readonly [number, number];
+  readonly flurry: FlurryTuning | null;
+  /** The water's skin draws the small ones together into rafts. */
+  readonly rafts: boolean;
+}
+
+export const SEASON_LEAVES: Readonly<Record<PondSeason, SeasonLeaves>> = {
+  autumn: {
+    kinds: ['ginkgo', 'momiji'],
+    firstShare: 0.45,
+    afloat: [ginkgoLeafCount, momijiLeafCount],
+    falling,
+    sunken,
+    branchShare: [branches.branchDetachShare, branches.branchDetachShareLandscape],
+    flurry: null,
+    rafts: false,
+  },
+  sakura: {
+    kinds: ['sakuraBlossom', 'sakuraPetal'],
+    firstShare: sakuraFalling.blossomFallShare,
+    afloat: [sakuraFalling.initialBlossomCount, sakuraFalling.initialPetalCount],
+    falling: { ...falling, ...sakuraFalling },
+    sunken: { ...sunken, ...sakuraSunken },
+    branchShare: sakuraFalling.branchShare,
+    flurry: {
+      wind: sakuraFalling.flurryWind,
+      petals: sakuraFalling.flurryPetals,
+      stagger: sakuraFalling.flurryStagger,
+    },
+    rafts: true,
+  },
+};
+
+/** Room for the most that any season has in the air, afloat or under water. */
+const most = (count: (season: SeasonLeaves) => number): number =>
+  Math.max(...Object.values(SEASON_LEAVES).map(count));
+export const MOST_AIRBORNE = most((s) => s.falling.maxAirborne);
+/** New falls pause at this many afloat. */
+export const MOST_FLOATING = most((s) => s.falling.maxFloating + s.falling.maxAirborne);
+export const MOST_SUNKEN = most((s) => s.sunken.maxLeaves);
+
+/** How each kind flies. */
+export const FLIGHT_PROFILES: Readonly<Record<LeafKind, FlightProfile>> = {
+  ginkgo: falling,
+  momiji: falling,
+  sakuraPetal: sakuraFalling.petalFlight,
+  sakuraBlossom: sakuraFalling.blossomFlight,
+};
+
+/** Smallest size of each kind (× `LEAF_PLANE_SIZE`), and how much larger it may be. */
+export const LEAF_SCALES: Readonly<Record<LeafKind, readonly [number, number]>> = {
+  ginkgo: [0.78, 0.34],
+  momiji: [0.85, 0.38],
+  sakuraPetal: [sakuraFalling.petalScaleMin, sakuraFalling.petalScaleMax - sakuraFalling.petalScaleMin],
+  sakuraBlossom: [sakuraFalling.blossomScaleMin, sakuraFalling.blossomScaleMax - sakuraFalling.blossomScaleMin],
+};
+
+/** Sizes of what already lies on the floor when a season begins (smallest, and how much larger). */
+export const SUNKEN_SCALES: Readonly<Record<PondSeason, readonly [number, number]>> = {
+  autumn: [0.7, 0.35],
+  sakura: LEAF_SCALES.sakuraPetal,
+};

@@ -1448,7 +1448,8 @@ export class PondEngine {
         durationScale: splash.durationScale,
       });
       if (wave > 0) this.pellets.addSurfaceWave(wx, wz, wave, this.waveSpeed);
-      this.fauna.onLeafDown(wx, wz);
+      // A petal is too light to startle anyone.
+      if (splash.strength >= POND_CONFIG.foliage.sunken.slipSplash.strength) this.fauna.onLeafDown(wx, wz);
     },
     onSilt: (wx, wy, wz, strength) => this.debrisPuffs.spawn('silt', wx, wy, wz, strength),
   };

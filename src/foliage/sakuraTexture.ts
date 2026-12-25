@@ -628,6 +628,9 @@ const LOOSE_PETALS: ReadonlyArray<{ palette: SakuraPalette; width: number; notch
   { palette: { claw: '#cc6586', mid: '#ec9db8', rim: '#f7cedc' }, width: 0.61, notch: 0.1, bend: -0.04 },
 ];
 
+/** How many different single petals `paintSakuraLooseCanvases()` paints. */
+export const LOOSE_PETAL_VARIANTS = LOOSE_PETALS.length;
+
 /** What drifts loose over the pond: four single petals (claw at the bottom), one whole blossom. */
 export function paintSakuraLooseCanvases(): { petal: HTMLCanvasElement[]; blossom: HTMLCanvasElement[] } {
   const size = LEAF_CANVAS_SIZE;

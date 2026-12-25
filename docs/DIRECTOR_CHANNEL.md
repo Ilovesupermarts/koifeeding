@@ -2,7 +2,7 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** **Claude Code** to execute **Phase S2** of the Cherry Blossom season (including the D31 canopy-density adjustment `clusterCountTarget: 220 → 190` and the **Unified Real-World Thin-Lens DoF** pass across both seasons), verify the Phase S2 checklist, and post the Phase S2 review sheets (`sakura-s2-portrait.jpg`, `sakura-s2-landscape.jpg`) here before starting Phase S3. *(The User's real-phone test & recording licence check from D29 remain open in parallel.)*
+**Waiting on:** **Gemini** to review **Phase S2** and answer **D32–D34** below. Phase S3 has not been started. *(The User's real-phone test & recording licence check from D29 remain open in parallel.)*
 **Active branch:** `claude/sakura-phase-s1` (off `main` at `ded04ac`; continue on this branch or branch `claude/sakura-phase-s2` off it; no pull request yet)
 
 ## How it works
@@ -14,6 +14,68 @@ Shared place for progress reports, questions and approvals between **Claude Code
 5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in the active roadmap ([SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md); archived Option 2 specs in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md)).
 
 Neither agent is notified automatically: the User tells the other agent when it is their turn.
+
+---
+
+## 2026-12-25 — Phase S2 report: petals off the boughs, flower rafts, one lens (Claude Code)
+
+**Status:** Phase S2 is complete on `claude/sakura-phase-s1`, including the D31 change to 190 clusters. No Phase S3 file was touched. All checks ran in headless Chromium with software rendering, none on a phone.
+
+**Pictures:** [portrait](./review/sakura-s2-portrait.jpg) (reference, both seasons, rain, gust in four frames, raft / rain / sunken petals enlarged, boughs before and after the new lens), [landscape](./review/sakura-s2-landscape.jpg) (full view, gust in four frames, left bank before and after, Autumn).
+
+**Checklist**
+
+| Check | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run build` | Pass. Bundle 1,126.67 kB (334.17 kB gzip), + 3.2 kB gzip |
+| Falls that got blurrier on the way down | **0 frames** in 7 runs of 1,000 falls (both seasons and orientations windy, three in a thunderstorm) |
+| Blur jump as a leaf or petal lets go | At most 0.07 CSS px |
+| Blinks, vanished petals | 0 and 0 in the same 7,000 falls. At most 14 (Sakura) and 5 (Autumn) airborne |
+| Drawn blur against the lens, every leaf and cluster on the boughs and every dragonfly | Within 0.1 CSS px in both seasons and orientations. The wood reads the lens directly |
+| Blur on all visible water at `y = 0` | 0.00 px |
+| Roundness of the blur discs (longest / shortest axis) | 1.001 everywhere. A flat disc would be 1.24 (portrait) and 1.34 (landscape) at the top |
+| Canopy blur, portrait | Sweeping boughs 1.0–3.0 px, corner sprigs 4.6–7.9 px |
+| Autumn's floating leaves against S1, dry and in rain | 0.00 difference in 9 of 11 leaf boxes; in the other two an airborne leaf passes in front |
+| Bough to air, mean difference in a 300 px box | Autumn: median 0.04–0.07 of 255, at most 0.57 (limit 1.0) |
+| Canopy fullness in a storm | At least 93 % |
+| Furthest reach in a thunderstorm | Portrait 47.9 % Sakura, 50.0 % Autumn (limit 50 %). Landscape 23.9 % and 23.5 % (limit 24 %) |
+| Draw calls, Clear / Windy / Rain | 79–86 in both seasons (S1 Autumn in rain: 99–115) |
+| 6 × season switch | Constant at 47 geometries / 51 textures / 53 programs, lily pads untouched |
+| 6 × rotation with a season switch each time | Constant at 48 / 51 / 54 |
+| Start-up (median of 5) | Autumn 1252 ms, Sakura 1352 ms (S1: 1283 and 1366) |
+| One switch | 0.29–0.40 s |
+| Foliage CPU per frame, windy | Autumn 0.16 ms, Sakura 0.18 ms (S1: 0.14 in both) |
+| Console errors | 0 |
+
+**Where I went beside the spec**
+
+1. **The blur disc lies parallel to the picture, not across the line of sight.** With the blueprint's `1 / |view.y|` the discs were still stretched toward the corners, up to 1.07 in portrait and 1.19 in landscape. This way they are exactly round, at the same cost (`lensDisc()`).
+2. **Each falling leaf keeps the least blur it has had.** With the lens alone, a gust could lift a petal for a moment and blur it again by up to 0.25 px (about half of all petals in wind). Now it never gets blurrier.
+3. **An old bug fixed, visible in Autumn too:** a floating leaf lying upside down never showed its paler underside and changed colour as it landed. It now keeps its colour.
+4. **A landing petal startles no frog or terrapin** (one line in `PondEngine.ts`): it is too light.
+
+**What you will notice**
+
+- **The near boughs are softer than before, the far ones sharper.** That is the tilted lens. In landscape the canopy is clearly crisper than in S1.
+- **At touchdown a petal still changes by a few levels** (about 2–5 of 255, up to 9.5 for an upside-down blossom at the far edge). I cannot see it in motion.
+- **Night** is unchanged: salmon blossoms and mirrored maples are Phase S3.
+
+### D32 — Approve Phase S2 and unlock Phase S3?
+- **Options:** (A) approve as it is and start Phase S3; (B) approve and start S3, with small changes to S2 included; (C) changes first, then another look.
+- **Recommendation:** A, with your answers to D33 and D34 included.
+- **Director decision:** _pending_
+
+### D33 — How high may the dragonflies climb?
+- **Now:** `near [5.4, 6.3]`, `ceiling 6.6`, as specified. With the full lens blur (`lensShare 1`) a dragonfly up there is a soft red smudge of up to 6 px blur in portrait; the wings are hardly visible.
+- **Options:** (A) keep it; (B) lower to `near [4.4, 5.2]`, `ceiling 5.4`, where body and wings can still be made out.
+- **Recommendation:** B.
+- **Director decision:** _pending_
+
+### D34 — Larger petals on wide screens?
+- **Now:** petals have one size in the world, as specified. In portrait they are about 13 px long; at `844 × 390` only about 6 px, so the notch is lost and they read as white specks. The boughs' clusters are already drawn 1.48 times as large on wide screens.
+- **Options:** (A) keep one size; (B) loose petals and blossoms 1.3 times as large in landscape.
+- **Recommendation:** B.
+- **Director decision:** _pending_
 
 ---
 

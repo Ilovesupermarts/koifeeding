@@ -166,23 +166,27 @@ function writeDrops(
   });
 }
 
-function createDropMap(
-  leaves: readonly HTMLCanvasElement[],
-  pads: readonly HTMLCanvasElement[],
-): THREE.DataArrayTexture {
+/** Everything the rain falls on, in the order of the drop map's layers. */
+export interface WetCanvases {
+  /** Leaves and blossom clusters. */
+  readonly leaves: readonly HTMLCanvasElement[];
+  /** Loose petals and blossoms: painted as large as a leaf, but small on the water. */
+  readonly petals: readonly HTMLCanvasElement[];
+  readonly pads: readonly HTMLCanvasElement[];
+}
+
+function createDropMap({ leaves, petals, pads }: WetCanvases): THREE.DataArrayTexture {
   const bytes = MAP_SIZE * MAP_SIZE * 4;
-  const data = new Uint8Array(bytes * (leaves.length + pads.length));
-  [...leaves, ...pads].forEach((canvas, i) => {
-    const pad = i >= leaves.length;
-    writeDrops(
-      canvas,
-      data.subarray(i * bytes, (i + 1) * bytes),
-      pad ? CFG.dropsPerPad : CFG.dropsPerLeaf,
-      pad ? CFG.padDropScale : 1,
-      6151 + i * 211,
-    );
+  const layers = [
+    ...leaves.map((canvas) => ({ canvas, count: CFG.dropsPerLeaf, scale: 1 })),
+    ...petals.map((canvas) => ({ canvas, count: CFG.dropsPerPetal, scale: CFG.petalDropScale })),
+    ...pads.map((canvas) => ({ canvas, count: CFG.dropsPerPad, scale: CFG.padDropScale })),
+  ];
+  const data = new Uint8Array(bytes * layers.length);
+  layers.forEach(({ canvas, count, scale }, i) => {
+    writeDrops(canvas, data.subarray(i * bytes, (i + 1) * bytes), count, scale, 6151 + i * 211);
   });
-  const map = new THREE.DataArrayTexture(data, MAP_SIZE, MAP_SIZE, leaves.length + pads.length);
+  const map = new THREE.DataArrayTexture(data, MAP_SIZE, MAP_SIZE, layers.length);
   map.format = THREE.RGBAFormat;
   map.type = THREE.UnsignedByteType;
   map.minFilter = THREE.LinearFilter;
@@ -211,10 +215,9 @@ export class LeafWetness {
   private readonly sky = new THREE.Color();
   private readonly tmpColor = new THREE.Color();
 
-  /** Drop map layers: the leaves in the given order, then the pads. */
-  constructor(leaves: readonly HTMLCanvasElement[], pads: readonly HTMLCanvasElement[]) {
+  constructor(canvases: WetCanvases) {
     this.uniforms = {
-      uDropMap: { value: createDropMap(leaves, pads) },
+      uDropMap: { value: createDropMap(canvases) },
       uWetness: { value: 0 },
       uDropClock: { value: 0 },
       uDropHalf: { value: new THREE.Vector3(0, 1, 0) },
@@ -224,10 +227,10 @@ export class LeafWetness {
   }
 
   /** Lays the beads out anew for other paintings; how wet everything is stays as it was. */
-  public setCanvases(leaves: readonly HTMLCanvasElement[], pads: readonly HTMLCanvasElement[]): void {
+  public setCanvases(canvases: WetCanvases): void {
     const { uDropMap } = this.uniforms;
     uDropMap.value.dispose();
-    uDropMap.value = createDropMap(leaves, pads);
+    uDropMap.value = createDropMap(canvases);
   }
 
   public applyAtmosphere(atm: Readonly<AtmosphereState>): void {

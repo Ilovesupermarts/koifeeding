@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { POND_CONFIG } from '../config/pondConfig';
+import type { FlightProfile } from './seasonLeaves';
 
 /** Longest physics step (s); frames are split into steps no longer than this. */
 const MAX_STEP = 1 / 120;
@@ -16,8 +16,8 @@ export interface LeafBreeze {
  * Air pushes hard against the leaf's face and barely along it, and the push acts ahead of the
  * leaf's middle in the direction it slides. Nothing scripts the path: a tilted leaf slides
  * sideways, its leading edge lifts, it slows and stalls, tips back and slides the other way
- * (flutter); a spinning one winds down in a spiral. Leaf axes: x across the blade, y the face
- * normal, z along the stem.
+ * (flutter); a spinning one winds down in a spiral. A petal does the same with less weight to
+ * it (`FlightProfile`). Leaf axes: x across the blade, y the face normal, z along the stem.
  */
 export class LeafFlight {
   public readonly position = new THREE.Vector3();
@@ -28,6 +28,7 @@ export class LeafFlight {
   /** Where the leaf is headed on the water (world x, z). */
   public readonly target = new THREE.Vector2();
 
+  private profile!: FlightProfile;
   private tiltDamping = 2;
   private spinRate = 0;
   private phase = 0;
@@ -43,6 +44,7 @@ export class LeafFlight {
    * shed by a branch passes the pose and momentum it had there and peels off without a jump.
    */
   public launch(
+    profile: FlightProfile,
     x: number,
     y: number,
     z: number,
@@ -51,7 +53,8 @@ export class LeafFlight {
     initialVelocity?: Readonly<THREE.Vector3>,
     initialQuaternion?: Readonly<THREE.Quaternion>,
   ): void {
-    const cfg = POND_CONFIG.foliage.falling;
+    const cfg = profile;
+    this.profile = profile;
     this.position.set(x, y, z);
     this.target.set(targetX, targetZ);
     this.age = 0;
@@ -102,7 +105,7 @@ export class LeafFlight {
   }
 
   private integrate(h: number, breeze: Readonly<LeafBreeze>): void {
-    const cfg = POND_CONFIG.foliage.falling;
+    const cfg = this.profile;
     const { position: p, velocity: v, angularVelocity: w, normal: n, relVel, slide, torque } = this;
     this.age += h;
 

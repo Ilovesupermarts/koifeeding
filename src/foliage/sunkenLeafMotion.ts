@@ -3,14 +3,15 @@ import { POND_CONFIG } from '../config/pondConfig';
 import type { PondHabitat } from '../pond/PondHabitat';
 import type { UnderwaterCurrent, WaterFlow } from '../pond/UnderwaterCurrent';
 import { wander } from '../utils/wander';
+import type { SunkenTuning } from './seasonLeaves';
 
-const CFG = POND_CONFIG.foliage.sunken;
+const { discRatio } = POND_CONFIG.foliage.sunken;
 /** Longest physics step (s); frames are split into steps no longer than this. */
 const MAX_STEP = 1 / 60;
 /** Reach of the blade from its middle (world units at scale 1): what a leaning leaf stands on. */
 const BLADE_RADIUS = 0.15;
 /** Jeffery's shape factor of a disc: -1 for a sheet, 0 for a ball. */
-const SHAPE = (CFG.discRatio ** 2 - 1) / (CFG.discRatio ** 2 + 1);
+const SHAPE = (discRatio ** 2 - 1) / (discRatio ** 2 + 1);
 
 /**
  * Movement of one waterlogged leaf: a thin disc in water (3D rigid body, leaf axes as in
@@ -28,6 +29,8 @@ export class SunkenLeafMotion {
   public readonly floorNormal = new THREE.Vector3(0, 1, 0);
   /** Standing or lying on the floor. */
   public grounded = false;
+  /** How a leaf of this season moves (a petal hangs in the water longer than a leaf). */
+  public tuning: SunkenTuning = POND_CONFIG.foliage.sunken;
 
   private time = 0;
   private readonly flow: WaterFlow = { velocity: new THREE.Vector3(), shear: 0 };
@@ -82,7 +85,7 @@ export class SunkenLeafMotion {
 
   private integrate(h: number, scale: number): void {
     const { position: p, velocity: v, angularVelocity: w, normal: n, rel, slide, turn, tmp, flow } = this;
-    const { habitat, current } = this;
+    const { habitat, current, tuning: cfg } = this;
     this.time += h;
     const t = this.time;
     this.before.copy(p);
@@ -97,8 +100,8 @@ export class SunkenLeafMotion {
     const downZ = speed > 1e-4 ? water.z / speed : 0;
     if (strength > 0) {
       const rise = (habitat.floorHeightAt(p.x + downX * 0.3, p.z + downZ * 0.3) - floor) / 0.3;
-      const eddy = strength * CFG.eddyLift;
-      water.y += speed * THREE.MathUtils.clamp(rise, 0, CFG.riseMax) + eddy * (0.35 + wander(t * 0.8, 0));
+      const eddy = strength * cfg.eddyLift;
+      water.y += speed * THREE.MathUtils.clamp(rise, 0, cfg.riseMax) + eddy * (0.35 + wander(t * 0.8, 0));
       water.x += eddy * wander(t * 0.7, 1);
       water.z += eddy * wander(t * 0.7, 2);
     }
@@ -108,21 +111,21 @@ export class SunkenLeafMotion {
     const relSpeed = rel.length();
     const across = rel.dot(n);
     slide.copy(rel).addScaledVector(n, -across);
-    const drag = CFG.gravity / (CFG.flatFallSpeed * CFG.flatFallSpeed);
+    const drag = cfg.gravity / (cfg.flatFallSpeed * cfg.flatFallSpeed);
     const faceForce = -drag * relSpeed * across;
-    v.y -= CFG.gravity * h;
+    v.y -= cfg.gravity * h;
     v.addScaledVector(n, faceForce * h);
-    v.addScaledVector(slide, -(drag * CFG.edgeDragRatio * relSpeed + CFG.creepDrag) * h);
+    v.addScaledVector(slide, -(drag * cfg.edgeDragRatio * relSpeed + cfg.creepDrag) * h);
 
     // The face force acts ahead of the middle, on the leading side: it rocks from side to side.
     if (relSpeed > 1e-4) {
-      tmp.crossVectors(slide, n).multiplyScalar((CFG.pressureLead * faceForce) / relSpeed);
-      w.addScaledVector(tmp, h / CFG.gyrationSq);
+      tmp.crossVectors(slide, n).multiplyScalar((cfg.pressureLead * faceForce) / relSpeed);
+      w.addScaledVector(tmp, h / cfg.gyrationSq);
     }
 
     // The water's own turning as a thin disc takes it on (Jeffery): half the shear's vorticity,
     // plus the strain, which holds the disc flat in the stream and then whips it over.
-    const shear = flow.shear * CFG.shearGain;
+    const shear = flow.shear * cfg.shearGain;
     turn.set(downZ * shear * 0.5, 0, -downX * shear * 0.5);
     if (shear > 0) {
       const along = n.x * downX + n.z * downZ;
@@ -131,23 +134,23 @@ export class SunkenLeafMotion {
     }
     // Eddies; in still water the leaf's own warp keeps it rocking and slowly turning.
     const stir = this.grounded
-      ? strength * CFG.eddyTurn
-      : THREE.MathUtils.lerp(CFG.stillTurn, CFG.eddyTurn, strength);
+      ? strength * cfg.eddyTurn
+      : THREE.MathUtils.lerp(cfg.stillTurn, cfg.eddyTurn, strength);
     turn.x += stir * wander(t * 0.9, 3);
     turn.y += stir * wander(t * 0.6, 4);
     turn.z += stir * wander(t * 0.9, 5);
-    const rate = THREE.MathUtils.lerp(CFG.stillDamping, CFG.turnRate, strength);
+    const rate = THREE.MathUtils.lerp(cfg.stillDamping, cfg.turnRate, strength);
     const keep = Math.exp(-rate * h);
     w.sub(turn).multiplyScalar(keep).add(turn);
 
     // On the floor: it stands on its lower edge, tips flat, and grips once the water is still.
-    const support = floor + CFG.restHeight + BLADE_RADIUS * scale * Math.sqrt(Math.max(0, 1 - n.y * n.y));
+    const support = floor + cfg.restHeight + BLADE_RADIUS * scale * Math.sqrt(Math.max(0, 1 - n.y * n.y));
     this.grounded = p.y <= support + 0.012;
     if (this.grounded) {
       const calm = 1 - strength;
       const m = this.readFloorNormal(p.x, p.z);
       const face = n.dot(m) >= 0 ? 1 : -1;
-      tmp.crossVectors(n, m).multiplyScalar(face * CFG.tipOver * calm * h);
+      tmp.crossVectors(n, m).multiplyScalar(face * cfg.tipOver * calm * h);
       w.add(tmp).multiplyScalar(Math.exp(-4 * calm * h));
       const grip = Math.exp(-(0.3 + 5 * calm) * h);
       v.x *= grip;
@@ -158,11 +161,11 @@ export class SunkenLeafMotion {
     p.addScaledVector(v, h);
     if (p.y < support) {
       // Eased up, so the edge of a stone lifts it instead of snapping it.
-      p.y = Math.min(support, p.y + CFG.floorLift * h);
+      p.y = Math.min(support, p.y + cfg.floorLift * h);
       if (v.y < 0) v.y = 0;
     }
     // A boulder is wider the deeper the leaf gets: it is eased aside, never thrown clear at once.
-    const room = Math.hypot(p.x - this.before.x, p.z - this.before.z) + CFG.boulderShove * h;
+    const room = Math.hypot(p.x - this.before.x, p.z - this.before.z) + cfg.boulderShove * h;
     habitat.slideAlongShoreline(this.before, p, BLADE_RADIUS * scale * 0.7);
     const shoveX = p.x - this.before.x;
     const shoveZ = p.z - this.before.z;

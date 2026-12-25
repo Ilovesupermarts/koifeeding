@@ -12,9 +12,8 @@ import { Perches } from './perches';
 const CFG = POND_CONFIG.fauna.dragonflies;
 const BRANCHES = POND_CONFIG.foliage.branches;
 const BEATS_PER_SECOND = 31;
-/** It crosses the heights of the overhanging boughs only clear of them. */
+/** From here up, among the heights of the overhanging boughs, it keeps clear of them. */
 const CANOPY_LOW = BRANCHES.heightMin - 0.5;
-const CANOPY_HIGH = BRANCHES.heightMax + 0.35;
 
 type Flight = 'away' | 'fly' | 'hover' | 'perch' | 'dip';
 
@@ -61,7 +60,7 @@ interface Dragonfly extends DragonflyPose {
 /**
  * Dragonflies over the pond on dry, light days without much wind. They never fly straight: a course
  * that keeps wandering, sudden turns, uneven speed and short stops make up the path, which leads
- * from just over the water up to the viewer's face and gradually down again. On the way they hover,
+ * from just over the water up towards the viewer, beside the boughs, and gradually down again. On the way they hover,
  * chase each other, dip their tails into the water and rest on the lotus buds and boulders. When
  * the weather turns or the sun gets low they fly off.
  */
@@ -269,7 +268,7 @@ export class Dragonflies {
     return true;
   }
 
-  /** Comes in over an edge of the view, low over the water or right past the viewer. */
+  /** Comes in over an edge of the view, low over the water or high up beside the boughs. */
   private flyIn(world: FaunaWorld, fly: Dragonfly): void {
     const { bounds } = world;
     const { pos } = fly;
@@ -277,9 +276,10 @@ export class Dragonflies {
     pos.y = close ? randomIn(CFG.near) : randomIn(CFG.mid);
     const scale = pondViewScaleAtY(bounds, pos.y);
     // Under the boughs or from the right, the far edge or the near one.
-    const side = Math.random() < 0.3 ? -1 : 1;
     const across = Math.random() < 0.6;
-    pondXZFromNorm(bounds, across ? side : Math.random() * 1.2 - 0.4, across ? Math.random() * 1.4 - 0.7 : side, this.spot);
+    const side = Math.random() < 0.3 && !(across && close) ? -1 : 1;
+    const leftmost = close ? canopyEdge(bounds) + 0.2 : -0.4;
+    pondXZFromNorm(bounds, across ? side : THREE.MathUtils.lerp(leftmost, 0.8, Math.random()), across ? Math.random() * 1.4 - 0.7 : side, this.spot);
     const beyond = 0.3 / scale;
     pos.x = (this.spot.x + (across ? side * beyond : 0)) * scale;
     pos.z = (this.spot.z + (across ? 0 : side * beyond)) * scale + pondFrustumCenterZAtY(bounds, pos.y);
@@ -323,7 +323,7 @@ export class Dragonflies {
   }
 
   private anyNear(fly: Dragonfly): boolean {
-    return this.flies.some((other) => other !== fly && other.state !== 'away' && Math.max(other.level, other.pos.y) > CANOPY_HIGH);
+    return this.flies.some((other) => other !== fly && other.state !== 'away' && Math.max(other.level, other.pos.y) > CANOPY_LOW);
   }
 
   /** Next: a perch, a place to dip, another height, or more of the same. */
@@ -334,8 +334,8 @@ export class Dragonflies {
     fly.homing = false;
     const settled = fly.levelFor > 0;
     if (!settled) {
-      // From the lens it always comes down; from the water it goes up now and then.
-      const high = fly.pos.y > CANOPY_HIGH;
+      // From up there it always comes down; from the water it goes up now and then.
+      const high = fly.pos.y > CANOPY_LOW;
       const dice = Math.random();
       if (!high && dice < CFG.nearChance && !this.anyNear(fly)) {
         fly.level = randomIn(CFG.near);
@@ -485,7 +485,7 @@ export class Dragonflies {
 
     // It never keeps to one height exactly either (but stays on its side of the boughs).
     let level = fly.level + (0.2 + 0.05 * fly.level) * wander(t * 0.3, fly.lane + 7);
-    level = fly.level > CANOPY_HIGH ? Math.max(level, CANOPY_HIGH + 0.4) : Math.min(level, CANOPY_LOW - 0.1);
+    level = Math.min(level, fly.level > CANOPY_LOW ? CFG.ceiling : CANOPY_LOW - 0.1);
     if (fly.prey) {
       const { pos: at, state } = fly.prey;
       if (fly.chaseFor <= 0 || state === 'away' || state === 'perch' || at.y > CANOPY_LOW) {
@@ -512,12 +512,13 @@ export class Dragonflies {
       // Turn back well before the edge of the view, which is close by near the lens.
       this.locate(world, pos);
       const { u, v } = this.seen;
-      const canopy = Math.min(1, Math.max(0, Math.min(pos.y - CANOPY_LOW + 0.4, CANOPY_HIGH + 0.4 - pos.y) / 0.4));
+      const canopy = THREE.MathUtils.clamp((pos.y - CANOPY_LOW + 0.4) / 0.4, 0, 1);
       const clear = canopyEdge(bounds);
-      let strain = Math.max(Math.abs(u), Math.abs(v)) - (fly.homing ? 0.86 : 0.5);
-      const crossing = pos.y < CANOPY_LOW ? level > CANOPY_LOW : pos.y > CANOPY_HIGH && level < CANOPY_HIGH;
+      // Beside the boughs there is less room: it uses all of it.
+      let strain = Math.max(Math.abs(u), Math.abs(v)) - (fly.homing ? 0.86 : 0.5 + 0.2 * canopy);
+      const crossing = pos.y < CANOPY_LOW && level > CANOPY_LOW;
       if (crossing || canopy > 0) strain = Math.max(strain, (clear + 0.3 - u) * (crossing ? 1 : canopy));
-      if (crossing && u < clear + 0.1) level = pos.y < CANOPY_LOW ? CANOPY_LOW - 0.1 : CANOPY_HIGH + 0.1;
+      if (crossing && u < clear + 0.1) level = CANOPY_LOW - 0.1;
       if (strain > 0) {
         // Towards the middle, but not the same spot every time.
         const middle = (crossing || canopy > 0 ? (clear + 1) * 0.5 : 0) + 0.25 * wander(t * 0.23, fly.lane + 8);
