@@ -219,7 +219,7 @@ class PlantGeometryBuilder {
  */
 export class WaterPlants {
   public readonly mesh: THREE.Mesh;
-  private readonly material: THREE.ShaderMaterial;
+  public readonly material: THREE.ShaderMaterial;
   private readonly koiSpheres: THREE.Vector4[] = [];
   private readonly nibbles: THREE.Vector4[] = [];
   private builtVersion = -1;

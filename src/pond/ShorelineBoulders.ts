@@ -74,14 +74,14 @@ const BOULDER_FRAGMENT = /* glsl */ `
 
     // Dark lines where the granite is cracked and dented.
     vec3 albedo = weatheredStone(p, N, vStone.rgb);
-    float crack = 1.0 - smoothstep(0.0, 0.022, abs(texFbm(p.xz * 1.7 + vec2(p.y * 1.3, 8.9)) - 0.5));
-    float crevice = max(1.0 - smoothstep(0.3, 0.62, vOcc), crack * 0.5);
-    albedo *= mix(vec3(1.0), vec3(0.3, 0.28, 0.25), crevice);
-    // Olive algae stain just above the water, then the darkening of soaked stone.
-    float stain = (1.0 - smoothstep(0.03, 0.17, height + ragged)) * 0.45;
-    albedo = mix(albedo, vec3(0.085, 0.095, 0.045), stain);
+    float crack = 1.0 - smoothstep(0.0, 0.024, abs(texFbm(p.xz * 1.7 + vec2(p.y * 1.3, 8.9)) - 0.5));
+    float crevice = max(1.0 - smoothstep(0.3, 0.64, vOcc), crack * 0.58);
+    albedo *= mix(vec3(1.0), vec3(0.25, 0.23, 0.21), crevice);
+    // Olive algae stain just above the water, then the darkening of soaked stone and capillary rim.
+    float stain = (1.0 - smoothstep(0.03, 0.17, height + ragged)) * 0.48;
+    albedo = mix(albedo, vec3(0.08, 0.09, 0.042), stain);
     albedo = mix(albedo, mossColor, moss * 0.95);
-    albedo *= mix(1.0, ${f(CFG.wetDarken)}, wet) * mix(1.0, 0.8, meniscus);
+    albedo *= mix(1.0, ${f(CFG.wetDarken)}, wet) * mix(1.0, 0.68, meniscus);
 
     vec3 n = normalize(N - vec3(slope.x, 0.0, slope.y) * mix(1.1, 2.2, moss));
     float ao = mix(0.55, 1.0, vOcc) * mix(0.88, 1.0, smoothstep(0.0, 0.16, height));

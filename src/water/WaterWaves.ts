@@ -80,6 +80,9 @@ interface Wave {
  */
 export class WaterWaves {
   public readonly target: THREE.WebGLRenderTarget;
+  /** Current RMS slope of macro ripples and fine facets (used to normalize wave-driven caustics). */
+  public rippleSlope: number = WV.calmSlope;
+  public facetSlope: number = WV.facets.calmSlope;
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly quad: THREE.Mesh;
@@ -171,8 +174,10 @@ export class WaterWaves {
 
   /** Lets the ripples run on. They grow with the wind and run mostly with it. */
   public update(dt: number, windStrength: number, windDirX: number, windDirZ: number): void {
-    const ripples = (WV.calmSlope + WV.windSlope * windStrength) * this.rippleNorm;
-    const facets = (WV.facets.calmSlope + WV.facets.windSlope * windStrength) * this.facetNorm;
+    this.rippleSlope = WV.calmSlope + WV.windSlope * windStrength;
+    this.facetSlope = WV.facets.calmSlope + WV.facets.windSlope * windStrength;
+    const ripples = this.rippleSlope * this.rippleNorm;
+    const facets = this.facetSlope * this.facetNorm;
     for (let i = 0; i < this.waves.length; i++) {
       const w = this.waves[i];
       w.phase = (w.phase - w.omega * dt) % (Math.PI * 2);

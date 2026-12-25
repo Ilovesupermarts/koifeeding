@@ -134,12 +134,12 @@ export const POND_CONFIG = {
    * round the pond with the sky, or the light, shining through the gaps between them.
    */
   waterMirror: {
-    /** Height of the crowns over the water, width of one painted tile, and its softness (mips). */
+    /** Height of the crowns over the water, width of one painted tile, and its softness (mips on 512x512). */
     height: 4.2,
     tile: 9,
-    blur: 0.4,
+    blur: 0.0,
     /** Extra softness in wind: ripples too fine to draw ruffle the water. */
-    ruffledBlur: 0.9,
+    ruffledBlur: 0.85,
     /** Brightness behind the trees (painted) at which the sky begins to show, and shows fully. */
     open: [0.1, 0.32] as readonly [number, number],
     /** Brightness of the sky and of the light in those gaps by day. */
@@ -151,8 +151,8 @@ export const POND_CONFIG = {
     leaves: 5.5,
     /** Mirrored light at which it hides most of the floor below it at night (never of a koi). */
     cover: 0.08,
-    /** Over a koi: extra softness (mips), and at night extra light from the leaves, to show on pale skin. */
-    koiSoft: 2.2,
+    /** Over a koi: extra softness (mips on 512x512), and at night extra light from the leaves, to show on pale skin. */
+    koiSoft: 1.4,
     koiGlint: 1.2,
   },
 

@@ -50,11 +50,13 @@ const ROCK_FRAGMENT = /* glsl */ `
     N = normalize(mix(N, vec3(0.0, 1.0, 0.0), bankedSilt * 0.5));
 
     // Shoreline boulders (mossiness + 2): pale granite at the waterline, stained olive-brown by
-    // algae and silt further down, so the flanks sink into the pond instead of glowing.
+    // algae and silt further down, with horizontal rock strata breaking up tall submerged flanks.
     float shoreline = step(1.5, vStone.a);
     float mossiness = vStone.a - 2.0 * shoreline;
-    float sunk = shoreline * smoothstep(0.0, 0.5, -p.y);
-    vec3 stone = weatheredStone(p, N, mix(vStone.rgb, vStone.rgb * vec3(0.34, 0.33, 0.24), sunk));
+    float sunk = shoreline * smoothstep(0.0, 0.48, -p.y);
+    float strata = texFbm(vec2(p.x * 1.1 + p.z * 0.9, p.y * 5.2));
+    vec3 sunkTint = vStone.rgb * vec3(0.28, 0.28, 0.21) * (0.72 + 0.56 * smoothstep(0.28, 0.72, strata));
+    vec3 stone = weatheredStone(p, N, mix(vStone.rgb, sunkTint, sunk));
 
     // Moss & algae on the lit upper faces, patchy, never right at the silted foot.
     // Skewed by height, so the pattern does not smear into streaks down the steep flanks.
@@ -69,16 +71,19 @@ const ROCK_FRAGMENT = /* glsl */ `
     float fringe = moss * (1.0 - moss) * 2.2;
     vec3 albedo = mix(stone, mossColor, moss * 0.94);
     albedo = mix(albedo, algae, fringe * 0.35);
-    // Algae mats break up the long flanks of the shoreline boulders.
-    float mat = smoothstep(0.44, 0.66, texFbm(q * 1.7 + 6.1));
-    albedo = mix(albedo, mix(vec3(0.05, 0.07, 0.028), vec3(0.11, 0.125, 0.045), mossTone), mat * sunk * 0.8);
+    // Algae mats and dark horizontal ledges break up the long flanks of the shoreline boulders.
+    float mat = smoothstep(0.42, 0.66, texFbm(q * 1.7 + 6.1));
+    albedo = mix(albedo, mix(vec3(0.045, 0.065, 0.025), vec3(0.10, 0.115, 0.042), mossTone), mat * sunk * 0.84);
 
     // Fine silt dusting the flat tops and banked up around the foot of the stone.
     float footSilt = 1.0 - smoothstep(0.0, 0.16, above);
     float topDust = smoothstep(0.75, 0.98, N.y) * 0.25 * (1.0 - moss);
     albedo = mix(albedo, vec3(0.2, 0.17, 0.12), clamp(footSilt * 0.65 + topDust, 0.0, 1.0));
 
-    albedo = mix(albedo, vec3(0.075, 0.08, 0.048) * (0.7 + 0.6 * mossTone), bankedSilt * 0.8);
+    albedo = mix(albedo, vec3(0.075, 0.08, 0.048) * (0.7 + 0.6 * mossTone), bankedSilt * 0.85);
+    // Subtle dark waterline contact meniscus right beneath the surface film.
+    float meniscusSub = shoreline * exp(-max(-p.y, 0.0) * 26.0);
+    albedo *= 1.0 - 0.24 * meniscusSub;
 
     float ao = vOcc * mix(0.5, 1.0, smoothstep(0.0, 0.22, above));
     // Stronger modelling than the flat floor: sunlit faces bright, the far side in shade.
