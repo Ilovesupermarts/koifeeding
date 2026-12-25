@@ -55,5 +55,5 @@ The installed Android app draws the time and battery on the water, since the pho
 - [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) — Detailed technical documentation of modules, functions, shaders, and the koi AI state machine
 - [docs/PROGRESS.md](./docs/PROGRESS.md) — Shared changelog and current-state snapshot
 - [docs/DIRECTOR_CHANNEL.md](./docs/DIRECTOR_CHANNEL.md) — Reports and decisions between Claude Code and Gemini, with pictures in `docs/review/`
-- [docs/SAKURA_ROADMAP.md](./docs/SAKURA_ROADMAP.md) — The three-phase spec of the cherry blossom season (all three phases built, final review pending)
+- [docs/SAKURA_ROADMAP.md](./docs/SAKURA_ROADMAP.md) — The three-phase spec of the cherry blossom season (all three phases built and approved)
 - [docs/OPTION2_ROADMAP.md](./docs/OPTION2_ROADMAP.md) — The finished Option 2 design specs, and what has replaced parts of them since

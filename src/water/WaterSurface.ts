@@ -247,12 +247,12 @@ const WATER_FRAGMENT = /* glsl */ `
     vec3 envColor = mix(canopyTint, skyTint, skyOpen);
 
     // The boughs over the left bank mirrored in the water: broken dark foliage, rocking with the
-    // ripples. It hides some of the pond below, as a dark reflection does. Cherry boughs are airy and
-    // pale: they hide little, leave the koi alone, and lie on the water as a pearly sheen.
+    // ripples. It hides some of the pond below, as a dark reflection does, but never a koi. Cherry
+    // boughs are airy and pale: they hide little, and lie on the water as a pearly sheen.
     float leftBank = 1.0 - smoothstep(0.02, 0.34, screenUv.x + (edgeNoise - 0.5) * 0.3);
     float mirroredBough = leftBank * crowns.a * uDirectLightStrength * (1.0 - uCloudCover * 0.5);
     vec3 blossom = crownColor(crowns) * uSkyReflectColor * uSakuraMix;
-    float hidden = mirroredBough * (1.0 - koi * uSakuraMix);
+    float hidden = mirroredBough * (1.0 - koi);
     underwater *= mix(vec3(1.0), SEASON(vec3(0.55, 0.62, 0.60), vec3(0.80, 0.78, 0.80)), hidden);
     envColor = mix(envColor, uCanopyReflectColor * 0.35 + blossom * 0.5, hidden);
 

@@ -228,7 +228,7 @@ Maintain these invariants when modifying shaders, geometry, or systems:
 
 14. **Seasons (`PondSeason`, `PondEngine.setSeason()`, `docs/SAKURA_ROADMAP.md`)**
    - `EnvironmentSettings.season` is `'autumn'` (default, also for settings saved before there were seasons) or `'sakura'`. It is the user's choice, never derived from date, place or weather; `resetToLive()` and `setMood()` keep it.
-   - **Autumn must not change by a pixel** while the cherry season is built: anything seasonal is a value that equals the old constant in autumn (`LOOKS.autumn`, `AUTUMN_CANOPY_TINT`, `PAD_PAINTINGS.autumn`) or sits behind `uSeason < 0.5`. Compare against the last approved build with a fixed seed and clock. (The one lens of Contract 9 changed the softness of autumn's leaves on purpose.) Autumn at noon, sunset, night and in a thunderstorm is pixel-identical before and after Phase S3.
+   - **Autumn must not change by a pixel** while the cherry season is built: anything seasonal is a value that equals the old constant in autumn (`LOOKS.autumn`, `AUTUMN_CANOPY_TINT`, `PAD_PAINTINGS.autumn`) or sits behind `uSeason < 0.5`. Compare against the last approved build with a fixed seed and clock. (The one lens of Contract 9 changed the softness of autumn's leaves on purpose.) Autumn at noon, sunset, night and in a thunderstorm is pixel-identical before and after Phase S3, except that the boughs mirrored at the left bank no longer darken the koi (Director decision D36).
    - Only the active season's paintings exist: they are painted at start-up or in `setSeason()`, and the old ones are disposed. Materials stay, so a switch compiles no shader. After Autumn → Sakura → Autumn, `renderer.info.memory` must be back at the same numbers.
    - A switch replaces boughs, loose leaves, pad paintings, drop maps, the baked floor and the crowns the water mirrors; light, sky, crickets and the animals' colours follow within about 2 s (`sakuraMix`). Lily pads keep place, speed and turn; koi and animals notice nothing.
    - **Blossoms are pale:** they reflect about three times as much light as maple leaves. Their backlight, tint and shade have their own values (`foliage.sakuraBranches`); they must neither clip to flat white nor turn grey or black inside (`shadeTint` is rose-lavender). What keeps them readable through the canopy's blur is the deep crimson floral centre, the notch and the air between the petals: do not soften these.
@@ -237,9 +237,9 @@ Maintain these invariants when modifying shaders, geometry, or systems:
    - **A flurry needs its gust:** `OverhangingBranches.takeGust()` reports a gust when its front reaches the boughs, and only then `FallingLeaves.onGust()` shakes a flurry loose. Never start one from a timer.
    - Rafts (*hanaikada*) are held together by a pull so weak that any koi, tap or outflow parts them (`petalGatherPull`): never let petals stick.
    - **Loose petals and blossoms are `1.3×` larger in landscape** (`sakuraFalling.landscapeSize`, D34), airborne, afloat and under water alike: every new size goes through `looseSize(season, bounds)`, and turning the phone rescales what is there (`PondFoliage.resize()`), outlines and mass included. Autumn's leaves have one size.
-   - **In the cherry season nothing mirrored darkens a koi, by day either:** the boughs mirrored at the left bank (`mirroredBough`) leave the fish out. Check with the mirror image on and off, on koi pixels only.
+   - **In neither season does anything mirrored darken a koi, by day either:** the boughs mirrored at the left bank (`mirroredBough`) leave the fish out. Check with the mirror image on and off, on koi pixels only.
    - Blossoms in a low sun turn orange: spring has a rosier sun at dawn and sunset (`SPRING` in `PondAtmosphere.ts`). The pond's own green stays the same in both seasons.
-   - All three phases are built; the cherry season waits for the final approval in `docs/DIRECTOR_CHANNEL.md`.
+   - All three phases are built and approved (D35); the merge to `main` waits for the User's test on a real phone.
 
 ---
 
