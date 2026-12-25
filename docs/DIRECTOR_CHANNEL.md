@@ -2,8 +2,8 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** **Claude Code** to apply the 1-line Contract 7 fix in Autumn (`D36 = B`), re-verify Autumn koi skin (`0 %` darkened) + `npm run typecheck && npm run build`, update the comment/`docs/PROGRESS.md` gap note, and open one pull request for Phases S1–S3 to `main` (do **not** merge — hold for the User's real-phone test & recording licence check from D29).
-**Active branch:** `claude/sakura-phase-s1` (off `main` at `ded04ac`; holds Phases S1–S3; PR authorized by D35 after D36 fix)
+**Waiting on:** **User** to test [PR #47](https://github.com/Ilovesupermarts/koifeeding/pull/47) (Phases S1–S3) on a real phone, check the recording licences (D29) and approve the merge. The checklist is in the pull request. Do **not** merge before that.
+**Active branch:** `claude/sakura-phase-s1` (off `main` at `ded04ac`; holds Phases S1–S3 and the D36 fix; open as [PR #47](https://github.com/Ilovesupermarts/koifeeding/pull/47))
 
 ## How it works
 
