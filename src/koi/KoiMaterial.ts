@@ -237,6 +237,12 @@ const KOI_FRAGMENT = /* glsl */ `
     return pow(clamp(focused * 0.50, 0.0, 1.4), 1.5);
   }
 
+  // A direction, or another one where there is none: on the edge of a fold two sides of a fin can
+  // cancel out. One pixel that is not a number goes black through the bloom, and the screen with it.
+  vec3 unitOr(vec3 v, vec3 otherwise) {
+    return dot(v, v) > 1e-12 ? normalize(v) : otherwise;
+  }
+
   void main() {
     vec4 tex = texture2D(uMap, vUv);
     if (tex.a < 0.035) discard;
@@ -252,9 +258,9 @@ const KOI_FRAGMENT = /* glsl */ `
     float deepMurk = smoothstep(0.25, 1.85, depth);
 
     // 1. Micro-scale normal perturbation (crisp near surface, softened by murky water at depth).
-    vec3 Nbase = normalize(gl_FrontFacing ? vNormal : -vNormal);
-    vec3 T = normalize(vTangent - Nbase * dot(vTangent, Nbase));
-    vec3 B = normalize(cross(Nbase, T));
+    vec3 Nbase = unitOr(gl_FrontFacing ? vNormal : -vNormal, vec3(0.0, 1.0, 0.0));
+    vec3 T = unitOr(vTangent - Nbase * dot(vTangent, Nbase), Nbase.zxy);
+    vec3 B = unitOr(cross(Nbase, T), Nbase.yzx);
     vec3 mapN = texture2D(uScaleNormalMap, vUv).xyz * 2.0 - 1.0;
     // Scales are tiny on screen at normal pond zoom: fade their relief as texels shrink below a pixel
     // so the body reads as smooth wet skin with a soft sheen instead of a crosshatched mesh.

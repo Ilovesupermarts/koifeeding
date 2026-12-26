@@ -92,13 +92,13 @@ export class PondFauna {
     const sitters = most(CFG.frogs.count) + most(CFG.terrapins.count);
     this.shadows = new FaunaShadows(
       fish + sitters + most(CFG.dragonflies.count) + most(CFG.striders.count) + most(CFG.birds.whiteEye.count) + most(CFG.birds.bulbul.count),
-      sitters + most(CFG.dragonflies.count),
+      sitters + most(CFG.dragonflies.count) + most(CFG.birds.whiteEye.count) + most(CFG.birds.bulbul.count),
     );
     this.shoals = new FishShoals(shading, this.light);
     this.frogs = new Frogs(this.perches, shading, this.light);
     this.terrapins = new Terrapins(this.perches, this.world.swimmers, shading, this.light);
     this.dragonflies = new Dragonflies(this.perches, shading, this.light, hdr, samples);
-    this.birds = new CanopyBirds(shading, this.light, hdr, samples);
+    this.birds = new CanopyBirds(this.perches, shading, this.light, hdr, samples);
     this.striders = new WaterStriders(shading, this.light);
     this.snails = new PondSnails(shading, this.light);
     this.underwaterGroup.add(
@@ -115,6 +115,7 @@ export class PondFauna {
       this.terrapins.skin.surfaceMesh,
       this.dragonflies.view.group,
       this.birds.view.group,
+      this.birds.spray.mesh,
     );
   }
 
@@ -170,6 +171,7 @@ export class PondFauna {
   public onKoiGulp(x: number, z: number): void {
     this.shoals.onFed(this.world, x, z);
     this.terrapins.jolt(x, z, 0.45, FRIGHT.smallReach, false);
+    this.birds.onKoiGulp(x, z);
   }
 
   /** After koi, foliage and habitat have moved. */
@@ -184,6 +186,7 @@ export class PondFauna {
       this.terrapins.settle(world);
       this.frogs.settle(world);
       this.dragonflies.settle(world);
+      this.birds.settle();
     }
     this.shadows.begin();
     this.shoals.update(dt, world, this.shadows);

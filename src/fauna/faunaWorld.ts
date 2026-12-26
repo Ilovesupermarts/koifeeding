@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { POND_CONFIG } from '../config/pondConfig';
 import { PondHabitat } from '../pond/PondHabitat';
 import type { FountainDisturbance, PondBounds } from '../types/pond';
 import { pondHalfWidthAtZ } from '../utils/pondFrustum';
@@ -105,6 +106,22 @@ export interface Steer {
 export const randomIn = (range: readonly [number, number]): number =>
   range[0] + Math.random() * (range[1] - range[0]);
 
+/** A value that also has a speed, so that it starts and stops softly. */
+export interface Gliding {
+  at: number;
+  speed: number;
+}
+
+/** Glides toward `goal` without overshooting; `rate`: how briskly (1/s). */
+export function glide(value: Gliding, goal: number, rate: number, dt: number): number {
+  const off = value.at - goal;
+  const pull = (value.speed + rate * off) * dt;
+  const left = Math.exp(-rate * dt);
+  value.speed = (value.speed - rate * pull) * left;
+  value.at = goal + (off + pull) * left;
+  return value.at;
+}
+
 export const approach = (from: number, to: number, rate: number, dt: number): number =>
   from + (to - from) * (1 - Math.exp(-rate * dt));
 
@@ -115,6 +132,12 @@ export const turnBetween = (from: number, to: number): number =>
 /** How far inside the visible water a point is (world units, negative outside). */
 export function viewInset(bounds: PondBounds, x: number, z: number): number {
   return Math.min(pondHalfWidthAtZ(bounds, z) - Math.abs(x), z - bounds.topZ, bounds.bottomZ - z);
+}
+
+/** Left of this (±1 at the edges) the overhanging boughs may be in the way. */
+export function canopyEdge(bounds: PondBounds): number {
+  const { landscapeReachFrac, portraitReachFrac } = POND_CONFIG.foliage.branches;
+  return (bounds.halfWidth > bounds.halfHeight ? landscapeReachFrac : portraitReachFrac) * 2 - 1;
 }
 
 /** Moves a point on the water plane at least `room` inside the view. */
