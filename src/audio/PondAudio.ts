@@ -1,5 +1,6 @@
 import { POND_CONFIG } from '../config/pondConfig';
 import { croakEvery } from '../fauna/faunaWorld';
+import { hourCurve } from '../utils/hourCurve';
 
 /**
  * Web Audio sound stage for the Japanese koi pond: three acoustic depth buses (close tactile water,
@@ -97,17 +98,6 @@ function bellHour(solarHour: number, margin = 0): boolean {
   return POND_CONFIG.sound.bell.hours.some(
     ([from, to]) => solarHour >= from - margin && solarHour < to + margin,
   );
-}
-
-/** How much the birds sing at a solar hour (0..1). */
-function birdChorus(solarHour: number): number {
-  const { chorus } = POND_CONFIG.sound.birds;
-  for (let i = 1; i < chorus.length; i++) {
-    const [h0, v0] = chorus[i - 1];
-    const [h1, v1] = chorus[i];
-    if (solarHour >= h0 && solarHour < h1) return v0 + ((solarHour - h0) / (h1 - h0)) * (v1 - v0);
-  }
-  return 0;
 }
 
 /** Three-tier rain blend matching visual tiers: drizzle (0.28), rain (0.62), heavy (0.86), storm (1.0). */
@@ -457,7 +447,7 @@ export class PondAudio {
     if (!bellHour(solarHour)) this.bellAt = -1;
     else if (this.bellAt < 0 && !this.muted) this.bellAt = now + between(cfg.bell.firstAfter);
 
-    const chorus = rain < cfg.birds.rainMax && wind < cfg.birds.windMax ? birdChorus(solarHour) : 0;
+    const chorus = rain < cfg.birds.rainMax && wind < cfg.birds.windMax ? hourCurve(cfg.birds.chorus, solarHour) : 0;
     if (chorus <= 0) {
       this.birdsAt = -1;
       if (this.birds) this.fadeAway(this.birds, now);

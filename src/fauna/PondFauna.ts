@@ -4,6 +4,7 @@ import type { PondHabitat } from '../pond/PondHabitat';
 import type { ShorelineBoulders } from '../pond/ShorelineBoulders';
 import type { AtmosphereState, FountainDisturbance, ForageNibbleEvent, PondBounds } from '../types/pond';
 import type { UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
+import { CanopyBirds } from './CanopyBirds';
 import { Dragonflies } from './Dragonflies';
 import { FaunaShadows } from './FaunaShadows';
 import { FishShoals } from './FishShoals';
@@ -13,7 +14,7 @@ import { PondSnails } from './PondSnails';
 import { Terrapins } from './Terrapins';
 import { WaterStriders } from './WaterStriders';
 import type { FaunaLight } from './faunaShading';
-import type { FaunaWorld, PadHost, PondFaunaEvents } from './faunaWorld';
+import type { BlossomHost, FaunaWorld, PadHost, PondFaunaEvents } from './faunaWorld';
 
 const CFG = POND_CONFIG.fauna;
 const FRIGHT = CFG.terrapins.fright;
@@ -36,6 +37,7 @@ export class PondFauna {
   private readonly frogs: Frogs;
   private readonly terrapins: Terrapins;
   private readonly dragonflies: Dragonflies;
+  private readonly birds: CanopyBirds;
   private readonly striders: WaterStriders;
   private readonly snails: PondSnails;
   private readonly lastKoi: THREE.Vector3[] = [];
@@ -43,7 +45,7 @@ export class PondFauna {
   constructor(
     bounds: PondBounds,
     habitat: PondHabitat,
-    foliage: PadHost,
+    foliage: PadHost & BlossomHost,
     shading: UnderwaterShadingUniforms,
     boulders: ShorelineBoulders,
     koiSpheres: readonly THREE.Vector4[],
@@ -69,6 +71,7 @@ export class PondFauna {
       koiSpeed: new Float32Array(Math.ceil(koiSpheres.length / 2)),
       swimmers: CFG.terrapins.sizes.map(() => new THREE.Vector4()),
       time: 0,
+      solarHour: 12,
       sunElevation: 1,
       night: 0,
       rain: 0,
@@ -88,13 +91,14 @@ export class PondFauna {
     const fish = CFG.shoals.schools.reduce((sum, school) => sum + most(school.count), 0);
     const sitters = most(CFG.frogs.count) + most(CFG.terrapins.count);
     this.shadows = new FaunaShadows(
-      fish + sitters + most(CFG.dragonflies.count) + most(CFG.striders.count),
+      fish + sitters + most(CFG.dragonflies.count) + most(CFG.striders.count) + most(CFG.birds.whiteEye.count) + most(CFG.birds.bulbul.count),
       sitters + most(CFG.dragonflies.count),
     );
     this.shoals = new FishShoals(shading, this.light);
     this.frogs = new Frogs(this.perches, shading, this.light);
     this.terrapins = new Terrapins(this.perches, this.world.swimmers, shading, this.light);
     this.dragonflies = new Dragonflies(this.perches, shading, this.light, hdr, samples);
+    this.birds = new CanopyBirds(shading, this.light, hdr, samples);
     this.striders = new WaterStriders(shading, this.light);
     this.snails = new PondSnails(shading, this.light);
     this.underwaterGroup.add(
@@ -110,11 +114,13 @@ export class PondFauna {
       this.frogs.skin.surfaceMesh,
       this.terrapins.skin.surfaceMesh,
       this.dragonflies.view.group,
+      this.birds.view.group,
     );
   }
 
   public applyMood(atm: AtmosphereState): void {
     const { world } = this;
+    world.solarHour = atm.solarHour;
     world.sunElevation = atm.sunElevation;
     world.night = atm.nightFactor;
     world.rain = atm.rainStrength;
@@ -125,6 +131,7 @@ export class PondFauna {
     world.spring = atm.sakuraMix;
     this.dragonflies.view.dress(atm.sakuraMix);
     this.light.uExposure.value = atm.exposure;
+    this.birds.applyMood(atm);
     this.shadows.applyAtmosphere(atm);
   }
 
@@ -134,12 +141,14 @@ export class PondFauna {
     this.frogs.startle(x, z, reach);
     this.terrapins.jolt(x, z, Math.min(1, 0.25 + reach * 0.85), FRIGHT.reach, true);
     this.dragonflies.startle(x, z, reach);
+    this.birds.startle(this.world, x, z, CFG.birds.startleReach);
     this.striders.startle(x, z, reach);
   }
 
-  /** Your hand comes down to the water or sweeps across it: only the terrapins look up that much. */
+  /** Your hand comes down to the water or sweeps across it: only the terrapins look up that much, and birds right under it. */
   public onHand(x: number, z: number): void {
     this.terrapins.jolt(x, z, 1, FRIGHT.reach, true);
+    this.birds.startle(this.world, x, z, CFG.birds.startleReach);
   }
 
   /** A leaf touches down. */
@@ -182,6 +191,7 @@ export class PondFauna {
     this.terrapins.update(dt, world, this.shadows);
     this.striders.update(dt, world, this.shadows);
     this.dragonflies.update(dt, world, this.shadows);
+    this.birds.update(dt, world, this.shadows);
     this.snails.update(dt, world);
     this.shadows.end();
   }
@@ -189,6 +199,7 @@ export class PondFauna {
   /** Off-screen pictures the surface pass needs; once a frame, before the two passes. */
   public renderPictures(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
     this.dragonflies.view.render(renderer, camera);
+    this.birds.view.render(renderer, camera, this.world.spring > 0.01);
   }
 
   public dispose(): void {
@@ -198,6 +209,7 @@ export class PondFauna {
     this.terrapins.dispose();
     this.striders.dispose();
     this.dragonflies.dispose();
+    this.birds.dispose();
     this.snails.dispose();
   }
 

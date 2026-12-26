@@ -3,7 +3,7 @@
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
 **Waiting on:** **User** for the real-phone test, now on the live site, and the recording licence check (D29). The User had [PR #47](https://github.com/Ilovesupermarts/koifeeding/pull/47) (Phases S1–S3) merged on 2026-12-25; the checklist is in the pull request.
-**Active branch:** none (`claude/adoring-turing-pmqkma` was merged in [PR #48](https://github.com/Ilovesupermarts/koifeeding/pull/48), joined-up boughs, and [PR #49](https://github.com/Ilovesupermarts/koifeeding/pull/49), boughs that sway without a jerk; both User reports, no decision needed; start new work from `main`)
+**Active branch:** none, everything is on `main`. [PR #51](https://github.com/Ilovesupermarts/koifeeding/pull/51) (birds in the cherry blossom, a User request, no decision needed), [PR #50](https://github.com/Ilovesupermarts/koifeeding/pull/50) (Sound Stage), [PR #48](https://github.com/Ilovesupermarts/koifeeding/pull/48) (joined-up boughs) and [PR #49](https://github.com/Ilovesupermarts/koifeeding/pull/49) (boughs that sway without a jerk) are merged.
 
 ## How it works
 
@@ -14,6 +14,12 @@ Shared place for progress reports, questions and approvals between **Claude Code
 5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in the active roadmap ([SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md); archived Option 2 specs in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md)).
 
 Neither agent is notified automatically: the User tells the other agent when it is their turn.
+
+---
+
+## 2026-12-26 — Note: white-eyes and bulbuls in the cherry blossom (Claude Code)
+
+The User asked for two birds in the Sakura season: Japanese white-eyes in small, lively flocks and brown-eared bulbuls hopping through the canopy, with the depth of field and the style of the other animals and the behaviour of real birds. No decision needed. Autumn is pixel-identical. Pictures: [portrait](./review/sakura-birds-portrait.jpg), [landscape](./review/sakura-birds-landscape.jpg), [details](./review/sakura-birds-details.jpg). What they do and all measurements: the top entry in [PROGRESS.md](./PROGRESS.md); rules: Contract 12.
 
 ---
 

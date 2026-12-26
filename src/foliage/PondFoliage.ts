@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
-import type { FloatingPad, PadHost } from '../fauna/faunaWorld';
+import type { BlossomHost, FloatingPad, PadHost } from '../fauna/faunaWorld';
 import type { PondHabitat } from '../pond/PondHabitat';
 import type { UnderwaterCurrent } from '../pond/UnderwaterCurrent';
 import type {
@@ -314,7 +314,7 @@ const STEM_FLIP = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0
  * Only the active season is painted. `setSeason()` repaints everything in place: the lily pads
  * drift on as they were, all loose leaves make way for the new season's.
  */
-export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
+export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, BlossomHost {
   public readonly surfaceGroup = new THREE.Group();
   public readonly shadowGroup = new THREE.Group();
 
@@ -712,6 +712,44 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
   public pressPad(index: number, x: number, z: number, kick: number): void {
     const pad = this.lilyPads[index];
     PondFoliage.strike(pad.rocking, x - pad.x, z - pad.z, kick);
+  }
+
+  /** The blossoming boughs, for the birds (`BlossomHost`). */
+  public get boughsVersion(): number {
+    return this.branches.version;
+  }
+
+  public get clusterCount(): number {
+    return this.branches.clusterCount;
+  }
+
+  public isSprig(cluster: number): boolean {
+    return this.branches.isSprig(cluster);
+  }
+
+  public woodAt(cluster: number, along: number, out: THREE.Vector3, direction?: THREE.Vector3): THREE.Vector3 {
+    return this.branches.woodAt(cluster, along, out, direction);
+  }
+
+  public footing(cluster: number, along: number, farthest: number): number {
+    return this.branches.footing(cluster, along, farthest);
+  }
+
+  public flowerAt(cluster: number, x: number, z: number, out: THREE.Vector3): THREE.Vector3 {
+    return this.branches.flowerAt(cluster, x, z, out);
+  }
+
+  public sprigCover(x: number, z: number, r: number): number {
+    return this.branches.sprigCover(x, z, r);
+  }
+
+  public shakeTwig(cluster: number, x: number, z: number, weight: number): void {
+    this.branches.shakeTwig(cluster, x, z, weight);
+  }
+
+  /** A bird knocks a petal off a cluster: it falls like one the wind has torn off. */
+  public knockPetal(cluster: number): void {
+    this.fallingLeaves.drop(() => this.branches.knockPetal(cluster));
   }
 
   /** Gently pushes nearby floating leaves and lily pads away when water is disturbed. */

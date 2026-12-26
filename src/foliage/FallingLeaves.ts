@@ -500,19 +500,32 @@ export class FallingLeaves {
     this.spawn();
   }
 
-  private spawn(): void {
-    const cfg = this.cfg;
-    const { season, variants } = this.paintings;
+  /** A place in the air for one more, while there is room for it on the water too. */
+  private freeSlot(): FallingLeaf | null {
+    const { maxFloating, maxAirborne } = this.cfg;
     // Hold back while older leaves are still going under to make room.
-    if (this.host.floatingLeafCount >= cfg.maxFloating + cfg.maxAirborne) return;
+    if (this.host.floatingLeafCount >= maxFloating + maxAirborne) return null;
     let free: FallingLeaf | null = null;
     let airborne = 0;
     for (const slot of this.slots) {
       if (slot.active) airborne++;
       else free ??= slot;
     }
-    if (!free || airborne >= cfg.maxAirborne) return;
-    const leaf = free;
+    return airborne < maxAirborne ? free : null;
+  }
+
+  /** Something in the canopy knocks a petal off: it falls from there, if there is room in the air. */
+  public drop(shed: () => Readonly<BranchLeafDetachment> | null): void {
+    const leaf = this.freeSlot();
+    const petal = leaf && shed();
+    if (leaf && petal) this.launchFromBranch(leaf, petal);
+  }
+
+  private spawn(): void {
+    const cfg = this.cfg;
+    const { season, variants } = this.paintings;
+    const leaf = this.freeSlot();
+    if (!leaf) return;
     const { bounds, windDirX, windDirZ, windStrength } = this.host;
 
     const landscape = bounds.halfWidth > bounds.halfHeight;

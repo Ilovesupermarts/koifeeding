@@ -7,7 +7,7 @@ const CANOPY_TOP = POND_CONFIG.foliage.branches.heightMax;
 
 /**
  * The viewer's eye for everything between the lens and the pond (overhanging boughs, falling
- * leaves and petals, dragonflies): one open lens focused on the water, so that all of them blur,
+ * leaves and petals, dragonflies, birds): one open lens focused on the water, so that all of them blur,
  * fade and overlap alike.
  */
 
