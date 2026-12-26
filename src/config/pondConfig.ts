@@ -978,7 +978,31 @@ export const POND_CONFIG = {
       barkDark: [0.026, 0.015, 0.018] as readonly [number, number, number],
       barkLight: [0.098, 0.06, 0.066] as readonly [number, number, number],
       lenticelTint: [0.19, 0.13, 0.135] as readonly [number, number, number],
-      lenticelStrength: 0.42,
+      lenticelStrength: 0.26,
+      /**
+       * Wood stout enough to carry birds (User request 2026-12-26). `limb`: × `BoughSpec.radius`;
+       * `twig`: radius at its foot (share of its limb there, at most `twigMax`); `tip`: at every
+       * tip; `taper`: 1 thins out evenly, less sooner; `landscape`: all of it on wide screens,
+       * where blossoms and birds are drawn larger too.
+       */
+      wood: { limb: 2.1, twig: 0.52, twigMax: 0.028, tip: 0.0075, taper: 1, landscape: 1.35 },
+      /**
+       * How boughs and twigs spring under birds (the wind never makes them rebound). `*Pace`:
+       * × how quickly they follow the wind (`boughFreq*`, `twigFreq*`); `slowedBy`: per unit of
+       * weight; `damping`: ratio (0.13: some three swings to be seen); `*Give`: how far a tip goes
+       * down per unit of weight on it, `giveMax` at most; `stalkLag`: how far the blossoms stay
+       * behind on their stalks (radians per unit/s).
+       */
+      bounce: {
+        boughPace: 4.2,
+        twigPace: 3,
+        slowedBy: 0.1,
+        damping: 0.13,
+        boughGive: 0.018,
+        twigGive: 0.036,
+        giveMax: 0.3,
+        stalkLag: 0.12,
+      },
     },
 
     /** How the blossom clusters shed their petals (`OverhangingBranches.tryDetachLeaf()`). */
@@ -1547,9 +1571,12 @@ export const POND_CONFIG = {
         beat: 12.5,
         bound: 0.42,
         boundClosed: 0.28,
-        /** Kick for the twig it lands on (units/s), the share its bough takes, and petals shaken loose. */
-        twigKick: 0.2,
-        boughShare: 0.05,
+        /** Weight on its twig (a white-eye is 1), how hard it lands on it (units/s: along its way, and down), and its bough's share of that. */
+        weight: 1,
+        twigKick: 0.3,
+        twigPress: 0.3,
+        boughShare: 0.08,
+        /** Petals shaken loose. */
         landingPetals: 0.08,
         sipPetals: 0.03,
       },
@@ -1579,8 +1606,11 @@ export const POND_CONFIG = {
         beat: 7.5,
         bound: 0.74,
         boundClosed: 0.42,
-        twigKick: 0.5,
-        boughShare: 0.16,
+        /** Seven times as heavy in life: the wood gives ever less the more it is bent. */
+        weight: 3.2,
+        twigKick: 0.8,
+        twigPress: 0.7,
+        boughShare: 0.3,
         landingPetals: 0.55,
         sipPetals: 0.12,
       },
@@ -1606,8 +1636,8 @@ export const POND_CONFIG = {
       nightMax: 0.3,
       /** Seconds until the first of a kind comes after the start or when the weather clears. */
       firstAfter: { whiteEye: [3, 6], bulbul: [14, 28] },
-      /** Room they give each other in the air (× their length), how briskly, and how far off their way at most. */
-      flightRoom: { apart: 0.85, briskness: 11, most: 0.7 },
+      /** Room they give each other in the air (× their length), how briskly, at most how fast (units/s), and how far off their way at most. */
+      flightRoom: { apart: 0.85, briskness: 11, speed: 1.6, most: 0.7 },
       /** Height over the water at which they come and go. */
       travelHeight: [4.5, 5],
       /** Seconds after which the flock moves on to another bough. */

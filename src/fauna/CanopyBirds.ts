@@ -69,6 +69,8 @@ interface Bird extends BirdFigure {
   /** Direction of its twig, and where its feet were last. */
   readonly twig: THREE.Vector3;
   readonly lastFoot: THREE.Vector3;
+  /** Radius of the wood under its feet. */
+  girth: number;
 
   readonly from: THREE.Vector3;
   readonly fromVel: THREE.Vector3;
@@ -436,9 +438,15 @@ export class CanopyBirds {
     }
     bird.delay = -1;
     if (bird.state !== 'perch' || bird.cluster < 0 || world.foliage.clusterCount === 0) return;
-    const { twigKick, boughShare } = bird.flock.cfg;
-    const push = -0.6 * twigKick * this.scale;
-    world.foliage.shakeTwig(bird.cluster, Math.sin(bird.yaw) * push, Math.cos(bird.yaw) * push, boughShare);
+    this.kickTwig(world, bird, -0.6, 0.5);
+  }
+
+  /** Feet on the twig: along its heading (against it as it pushes off), and down. */
+  private kickTwig(world: FaunaWorld, bird: Bird, ahead: number, down: number): void {
+    const { twigKick, twigPress, boughShare } = bird.flock.cfg;
+    const push = ahead * twigKick * this.scale;
+    const press = down * twigPress * this.scale;
+    world.foliage.shakeTwig(bird.cluster, Math.sin(bird.yaw) * push, press, Math.cos(bird.yaw) * push, boughShare);
   }
 
   private vanish(bird: Bird): void {
@@ -477,7 +485,8 @@ export class CanopyBirds {
     N.y += 4 * s * (1 - s) * Math.min(0.05 + dist * 0.14, 0.24) * this.scale;
 
     this.makeRoom(dt, bird);
-    const free = smoothstep(s, 0, 0.2) * (bird.leaving ? 1 : 1 - smoothstep(s, 0.7, 1));
+    // Counted in seconds: on the shortest hops there is no time to swerve.
+    const free = smoothstep(bird.age, 0, 0.3) * (bird.leaving ? 1 : smoothstep(T - bird.age, 0, 0.3));
     N.x += bird.asideX * free;
     N.z += bird.asideZ * free;
 
@@ -533,7 +542,7 @@ export class CanopyBirds {
 
   /** Birds in the air ease apart before they fly through each other, as seen from above. */
   private makeRoom(dt: number, bird: Bird): void {
-    const { apart, briskness, most } = CFG.flightRoom;
+    const { apart, briskness, speed, most } = CFG.flightRoom;
     let x = 0;
     let z = 0;
     for (const other of this.birds) {
@@ -548,8 +557,9 @@ export class CanopyBirds {
       z += dz * push;
     }
     const fade = Math.exp(-dt * 0.9);
-    bird.asideX = bird.asideX * fade + x * briskness * dt;
-    bird.asideZ = bird.asideZ * fade + z * briskness * dt;
+    const step = dt * Math.min(briskness, (speed * this.scale) / Math.max(Math.hypot(x, z), 1e-3));
+    bird.asideX = bird.asideX * fade + x * step;
+    bird.asideZ = bird.asideZ * fade + z * step;
     const limit = (most * bird.size) / Math.max(Math.hypot(bird.asideX, bird.asideZ), most * bird.size);
     bird.asideX *= limit;
     bird.asideZ *= limit;
@@ -563,8 +573,7 @@ export class CanopyBirds {
     bird.tailSwing = bird.kind === 'bulbul' ? 0.55 : 0.3;
     bird.tailClock = 0;
     if (bird.kind === 'bulbul') bird.crest = Math.max(bird.crest, 0.9);
-    const kick = cfg.twigKick * this.scale;
-    foliage.shakeTwig(bird.cluster, Math.sin(bird.yaw) * kick, Math.cos(bird.yaw) * kick, cfg.boughShare);
+    this.kickTwig(world, bird, 1, 1);
     if (Math.random() < cfg.landingPetals) {
       foliage.knockPetal(bird.cluster);
       if (bird.kind === 'bulbul' && Math.random() < 0.35) foliage.knockPetal(bird.cluster);
@@ -584,7 +593,8 @@ export class CanopyBirds {
   /** Middle of the body of a bird standing upright at its place on the twig. */
   private seatOf(world: FaunaWorld, bird: Bird, out: THREE.Vector3): THREE.Vector3 {
     world.foliage.woodAt(bird.cluster, bird.along, out, bird.twig);
-    out.y += standHeight(bird.kind) * bird.size;
+    bird.girth = world.foliage.girthAt(bird.cluster, bird.along);
+    out.y += standHeight(bird.kind) * bird.size + bird.girth;
     return out;
   }
 
@@ -611,14 +621,17 @@ export class CanopyBirds {
     if (bird.age > bird.until) this.next(world, bird);
     if (bird.state !== 'perch') return;
 
+    foliage.bearWeight(bird.cluster, bird.along, bird.flock.cfg.weight * this.scale);
     foliage.woodAt(bird.cluster, bird.along, P, bird.twig);
     // A twig that jerks unsettles it: it balances with wings and tail.
     const jerk = dt > 0 ? P.distanceTo(bird.lastFoot) / dt : 0;
+    // It rides on the twig.
+    bird.pos.add(P).sub(bird.lastFoot);
     bird.lastFoot.copy(P);
-    bird.unrest = approach(bird.unrest, clamp((jerk - 0.14) * 3.2, 0, 1), jerk > 0.14 ? 9 : 2.5, dt);
+    bird.unrest = approach(bird.unrest, clamp((jerk - 0.14) * 1.4, 0, 1), jerk > 0.14 ? 9 : 2.5, dt);
 
     const { size, kind } = bird;
-    const height = standHeight(kind) * size;
+    const height = standHeight(kind) * size + bird.girth;
     const hanging = bird.act === 'rest' ? 0 : bird.hang;
     bird.roll = approach(bird.roll, hanging, 9, dt);
 
@@ -784,9 +797,8 @@ export class CanopyBirds {
     if (bird.sipped || t < 0.3) return;
     bird.sipped = true;
     bird.pollen = Math.min(1, bird.pollen + (1 - bird.pollen) * 0.22);
-    const { sipPetals, twigKick } = bird.flock.cfg;
-    const nudge = 0.12 * twigKick * this.scale;
-    world.foliage.shakeTwig(bird.cluster, Math.sin(bird.yaw) * nudge, Math.cos(bird.yaw) * nudge, 0);
+    const { sipPetals } = bird.flock.cfg;
+    this.kickTwig(world, bird, 0.12, 0.12);
     if (Math.random() < sipPetals) world.foliage.knockPetal(bird.cluster);
   }
 
@@ -934,6 +946,7 @@ function createBird(who: number, nth: number, flock: Flock): Bird {
     pos: vector(),
     twig: vector(),
     lastFoot: vector(),
+    girth: 0,
     from: vector(),
     fromVel: vector(),
     to: vector(),
