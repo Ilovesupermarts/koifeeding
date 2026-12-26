@@ -19,8 +19,8 @@ interface BirdShape {
   readonly headSize: readonly [number, number, number];
   /** The bill: length, thickness, and how far its tip bends down. */
   readonly bill: readonly [number, number, number];
-  /** Middle of the eye from the neck, its radius, and the ring of white feathers round it (0: none). */
-  readonly eye: readonly [number, number, number];
+  /** How high and how far forward from the neck the eye lies on the head, its radius, and the ring of white feathers round it (0: none). */
+  readonly eye: readonly [number, number];
   readonly eyeSize: number;
   readonly eyeRing: number;
   /** Shaggy feathers on the nape (0: none). */
@@ -57,9 +57,9 @@ const SHAPES: Readonly<Record<BirdKind, BirdShape>> = {
     head: [0, 0.018, 0.098],
     headSize: [0.084, 0.082, 0.098],
     bill: [0.088, 0.0145, 0.012],
-    eye: [0.066, 0.04, 0.128],
-    eyeSize: 0.021,
-    eyeRing: 0.041,
+    eye: [0.048, 0.128],
+    eyeSize: 0.0175,
+    eyeRing: 0.042,
     crest: 0,
     shoulder: [0.082, 0.05, 0.15],
     arm: 0.17,
@@ -89,7 +89,7 @@ const SHAPES: Readonly<Record<BirdKind, BirdShape>> = {
     head: [0, 0.012, 0.08],
     headSize: [0.053, 0.052, 0.076],
     bill: [0.092, 0.0135, 0.014],
-    eye: [0.045, 0.026, 0.104],
+    eye: [0.026, 0.104],
     eyeSize: 0.0125,
     eyeRing: 0,
     crest: 0.062,
@@ -212,6 +212,42 @@ function addFeather(b: CreatureBuilder, bone: number, length: number, width: num
   );
 }
 
+const middle = new THREE.Vector3();
+const eyeAt = new THREE.Vector3();
+const outward = new THREE.Vector3();
+const forward = new THREE.Vector3();
+const upward = new THREE.Vector3();
+const skin = new THREE.Vector3();
+
+/** A round patch laid over the curve of the head where the eye is, `height` above the skin from its middle (0) to its rim (1). */
+function addCheekPatch(b: CreatureBuilder, s: BirdShape, side: number, radius: number, height: (t: number) => number, look: PartLook): void {
+  const [rx, ry, rz] = s.headSize;
+  middle.fromArray(s.head);
+  const up = (s.eye[0] - middle.y) / ry;
+  const ahead = (s.eye[1] - middle.z) / rz;
+  eyeAt.set(side * rx * Math.sqrt(1 - up * up - ahead * ahead), up * ry, ahead * rz);
+  outward.set(eyeAt.x / (rx * rx), eyeAt.y / (ry * ry), eyeAt.z / (rz * rz)).normalize();
+  forward.set(0, 0, 1).addScaledVector(outward, -outward.z).normalize();
+  upward.crossVectors(forward, outward);
+  const rows = 5;
+  const around = 14;
+  b.grid(
+    rows,
+    around,
+    true,
+    (r, c) => {
+      const t = r / (rows - 1);
+      const a = (c / around) * Math.PI * 2;
+      skin.copy(eyeAt).addScaledVector(forward, Math.cos(a) * radius * t).addScaledVector(upward, Math.sin(a) * radius * t);
+      skin.divideScalar(Math.hypot(skin.x / rx, skin.y / ry, skin.z / rz));
+      outward.set(skin.x / (rx * rx), skin.y / (ry * ry), skin.z / (rz * rz)).normalize();
+      skin.addScaledVector(outward, height(t)).add(middle);
+      return [skin.x, skin.y, skin.z];
+    },
+    look,
+  );
+}
+
 export function createBirdModel(kind: BirdKind): CreatureModel {
   const s = SHAPES[kind];
   const b = new CreatureBuilder();
@@ -252,13 +288,11 @@ export function createBirdModel(kind: BirdKind): CreatureModel {
     7,
     plain(HEAD, PLAIN.bill, 0.7),
   );
+  // Eyes lie in the head: only the curve of the cornea stands out, a quarter of the eye's radius, and the ring is a patch
+  // of feathers that follows the cheek. Whole balls would bulge like a frog's, above all seen from here, over the bird.
   for (const side of [-1, 1]) {
-    const [ex, ey, ez] = s.eye;
-    // The ring is a flat rosette on the cheek, the eye stands out of it.
-    if (s.eyeRing > 0) {
-      b.ball(side * (ex - 0.006), ey, ez, s.eyeRing * 0.58, s.eyeRing * 0.92, s.eyeRing, 12, plain(HEAD, PLAIN.ring, 0.15));
-    }
-    b.ball(side * ex, ey, ez, s.eyeSize, s.eyeSize, s.eyeSize, 9, plain(HEAD, PLAIN.eye, 1));
+    if (s.eyeRing > 0) addCheekPatch(b, s, side, s.eyeRing, (t) => 0.0028 - 0.006 * t ** 4, plain(HEAD, PLAIN.ring, 0.15));
+    addCheekPatch(b, s, side, s.eyeSize, (t) => s.eyeSize * (0.25 - 0.32 * t * t) + (s.eyeRing > 0 ? 0.0028 : 0.001), plain(HEAD, PLAIN.eye, 1));
   }
   if (s.crest > 0) {
     // Loose feathers standing off the back of the crown.
