@@ -50,6 +50,26 @@ import { getLocalDecimalHours, WeatherService } from '../weather/WeatherService'
 const ENV_STORAGE_KEY = 'koi-pond:environment-v1';
 const PREFS_STORAGE_KEY = 'koi-pond:prefs-v1';
 
+/**
+ * What glows (three's `LuminosityHighPassShader`), less every pixel that is not a number: the blur
+ * would spread a single one over half the screen, which then goes black for a frame.
+ */
+const BLOOM_HIGH_PASS = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform vec3 defaultColor;
+  uniform float defaultOpacity;
+  uniform float luminosityThreshold;
+  uniform float smoothWidth;
+  varying vec2 vUv;
+  void main() {
+    vec4 texel = texture2D(tDiffuse, vUv);
+    float v = luminance(texel.xyz);
+    vec4 outputColor = vec4(defaultColor.rgb, defaultOpacity);
+    float alpha = smoothstep(luminosityThreshold, luminosityThreshold + smoothWidth, v);
+    gl_FragColor = v >= 0.0 && v < 1.0e6 ? mix(outputColor, texel, alpha) : outputColor;
+  }
+`;
+
 /** Remembered between visits: sound on/off and koi school size. */
 interface PondPrefs {
   muted: boolean;
@@ -484,6 +504,7 @@ export class PondEngine {
       0.52,
       supportsHalfFloat ? 1.04 : 0.88,
     );
+    this.bloomPass.materialHighPassFilter.fragmentShader = BLOOM_HIGH_PASS;
     this.bloomPass.enabled = this.targetAtmosphere.bloomStrength > 0.005;
     this.outputPass = new OutputPass();
     // RenderPass and bloom draw in place (needsSwap = false) and OutputPass draws to the canvas,

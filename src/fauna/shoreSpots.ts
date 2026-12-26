@@ -29,6 +29,8 @@ export interface ShoreSpot {
 /** Highest its feet can stand to reach the water, and how far ahead of them the bill goes in (× its length). */
 const FEET_MAX = { whiteEye: 0.25, bulbul: 0.21 } as const;
 const AHEAD = { whiteEye: 0.42, bulbul: 0.44 } as const;
+/** Highest the stone behind it may rise over its feet (× its length): its tail has to clear it. */
+const TAIL_ROOM = 0.33;
 const GRID = 71;
 /** So many of one kind find room round one boulder. */
 const PER_STONE = { whiteEye: 4, bulbul: 2 } as const;
@@ -110,10 +112,14 @@ export class ShoreSpots {
         if (surface.heightAt(wx, wz) > -0.03 || surface.heightAt(x + dx * ahead * 0.7, z + dz * ahead * 0.7) > 0.02) continue;
         if (viewInset(bounds, wx, wz) < 0.3 * size) continue;
         if (!Perches.isOpen(world, wx + dx * 0.4 * size, wz + dz * 0.4 * size, 0.2 * size, rock.id)) continue;
+        // Room for its tail behind it.
+        let behind = -Infinity;
+        for (const back of [0.3, 0.38, 0.46]) behind = Math.max(behind, surface.heightAt(x - dx * back * size, z - dz * back * size) - y);
+        if (behind > TAIL_ROOM * size) continue;
         const up = this.wayUp(world, surface, x, y, z, dx, dz, size, kind);
         if (!up) continue;
         found.push({
-          score: normal.y * 1.2 - y / size + Math.min(viewInset(bounds, x, z), size * 1.5) * 0.6,
+          score: normal.y * 1.2 - y / size - Math.max(0, behind / size - 0.1) * 1.5 + Math.min(viewInset(bounds, x, z), size * 1.5) * 0.6,
           spot: {
             kind,
             surface,
