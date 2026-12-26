@@ -1655,13 +1655,85 @@ export const POND_CONFIG = {
   },
 
   /**
-   * Recorded garden sounds (`PondAudio`, files in `src/audio/samples`). Hours are solar hours
-   * (`AtmosphereState.solarHour`: 6 = sunrise, 12 = midday, 18 = sunset, wherever the user is), so
-   * what is heard always fits the light on the pond.
+   * Sound stage & recorded garden sounds (`PondAudio`, files in `src/audio/samples`). Hours are
+   * solar hours (`AtmosphereState.solarHour`: 6 = sunrise, 12 = midday, 18 = sunset, wherever the
+   * user is), so what is heard always fits the light on the pond.
    */
   sound: {
-    /** The bamboo spout pours day and night, so it is always heard; softer once it is dark. */
-    fountain: { level: 0.25, nightShare: 0.6, fadeIn: 2.5 },
+    /** The bamboo spout pours day and night, so it is always heard; softer at night & in heavy rain. */
+    fountain: {
+      level: 0.25,
+      trickleShare: 0.22,
+      nightShare: 0.6,
+      stormShare: 0.62,
+      fadeIn: 2.5,
+      pan: 0.56,
+    },
+    /** Gentle shoreline lapping bed (`water-lap.mp3`), breathing with breeze and hushed by downpours. */
+    waterLap: {
+      baseLevel: 0.032,
+      windGain: 0.068,
+      fadeIn: 1.8,
+    },
+    /** Far-field acoustic low-pass: open in clear air, hushed & softened in fog/mist and rain curtains. */
+    atmosphere: {
+      clearCutoffHz: 14000,
+      mistCutoffHz: 3500,
+      rainCutoffHz: 4400,
+    },
+    /** Three-tier rain soundstage (`rain-drizzle.mp3`, `rain-leaves.mp3`, `rain-heavy.mp3` when present). */
+    rain: {
+      drizzleLevel: 0.22,
+      leavesLevel: 0.24,
+      heavyLevel: 0.30,
+      fadeIn: 1.4,
+      /** Crisp individual water taps when visible raindrops hit lily pads & leaves (`catchRain`). */
+      padDropLevel: 0.042,
+      padDropMinIntervalSec: 0.16,
+    },
+    /** Garden breeze (`wind-trees.mp3` when present) and left-margin canopy gust swells (`leaf-rustle.mp3`). */
+    wind: {
+      bedLevel: 0.19,
+      fadeIn: 1.6,
+      /** Left-panned rustle triggered as a travelling gust bends the overhanging boughs (`takeGust`). */
+      gustPan: -0.55,
+      gustLevel: 0.14,
+      gustMinStrength: 0.12,
+      gustCooldownSec: 1.4,
+      /** Duration range (s) of one synthesized or sampled leaf-rustle swell. */
+      gustDuration: [1.9, 3.2] as readonly [number, number],
+    },
+    /** Rolling distant thunder (`thunder-rolls.mp3` when present, else dual-band harmonic synthesis). */
+    thunder: {
+      level: 0.34,
+      panMax: 0.55,
+      sliceSeconds: [4.5, 7.0] as readonly [number, number],
+    },
+    /** Tactile close-field water impacts (`water-drop.mp3`, `water-plop.mp3`) & finger drag swish. */
+    tactile: {
+      pelletDropLevel: 0.082,
+      padDropSampleLevel: 0.055,
+      plopSampleLevel: 0.13,
+      gulpPlopLevel: 0.068,
+    },
+    /** Tactile slow finger-drag water swish panned under the user's finger. */
+    dragSwish: {
+      level: 0.048,
+      minIntervalSec: 0.14,
+      durationSec: 0.24,
+    },
+    /** Dry autumn night crickets (`crickets-night.mp3` layered with delicate suzumushi trills). */
+    crickets: {
+      bedLevel: 0.095,
+      suzumushiShareWithBed: 0.55,
+      fadeIn: 2.0,
+    },
+    /** Sampled pond frog calls (`frog-call.mp3`, 3 isolated croak slots synced to frog throat pulses). */
+    frogs: {
+      sampleLevel: 0.105,
+      slotSeconds: 0.5,
+      slotCount: 3,
+    },
     /** A temple bell far off: single strokes around sunrise and around sunset, silent otherwise. */
     bell: {
       hours: [
@@ -1673,6 +1745,8 @@ export const POND_CONFIG = {
       firstAfter: [8, 20],
       every: [150, 300],
       pan: -0.35,
+      /** Gentle lower-mid warmth so the bronze overtones carry on small phone speakers (Hz, Q, dB). */
+      warmth: { frequency: 310, q: 1.1, gainDb: 3.0 },
       /** Its echo off the hills: delay (s), share kept by each repeat, loudness, top (Hz). */
       echo: { delay: 0.52, feedback: 0.5, wet: 0.4, tone: 520 },
     },
@@ -1691,6 +1765,10 @@ export const POND_CONFIG = {
       level: 0.29,
       rainMax: 0.06,
       windMax: 0.62,
+      /** Mist hushes birds slightly so fog feels quieter and more spacious. */
+      mistQuietShare: 0.62,
+      /** Chance to pick the solo spring songbird (`birds-spring.mp3`) during the Sakura season. */
+      sakuraSpringShare: 0.38,
       firstAfter: [2, 6],
       /** Seconds one piece of the recording lasts, and the pause after it at chorus 1 and 0. */
       piece: [6, 10],

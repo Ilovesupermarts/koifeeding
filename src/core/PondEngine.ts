@@ -153,6 +153,7 @@ export class PondEngine {
   private lastAudioSyncTime = -1;
   private lastAudioRain = -1;
   private lastAudioWind = -1;
+  private lastAudioMist = -1;
   private lastThemeSyncTime = -1;
   private lastThemeHex = -1;
   private readonly envListeners = new Set<(snapshot: PondEnvironmentSnapshot) => void>();
@@ -437,7 +438,11 @@ export class PondEngine {
       this.targetAtmosphere.windDirX,
       this.targetAtmosphere.windDirZ,
     );
-    this.audio.setWeather(this.targetAtmosphere.rainStrength, this.targetAtmosphere.windStrength);
+    this.audio.setWeather(
+      this.targetAtmosphere.rainStrength,
+      this.targetAtmosphere.windStrength,
+      this.targetAtmosphere.mistStrength,
+    );
     this.syncThemeColor(this.targetAtmosphere.backgroundColor);
 
     // Compose Underwater Scene (Pass 1)
@@ -897,6 +902,7 @@ export class PondEngine {
     if (this.isSlowDragging) {
       // Gentle finger wake across the water surface during a slow meditative drag.
       this.injectWorldRipple(hit.x, hit.z, 0.022, -0.09);
+      this.audio.playDragSwish(this.audioPanAt(hit.x, hit.z), this.pointerRecentSpeedWorld);
       if (now - this.lastDragWaveTime >= 110) {
         this.lastDragWaveTime = now;
         this.pellets.addSurfaceWave(hit.x, hit.z, 0.24);
@@ -1300,19 +1306,21 @@ export class PondEngine {
     this.audio.setNight(atm.nightFactor, atm.rainStrength, atm.windStrength, atm.sakuraMix);
     // The temple bell around sunrise and sunset, birds on dry days. They follow the time and weather
     // that hold now, not the glide of the light toward them, which can sweep through other hours.
-    const { solarHour, rainStrength, windStrength } = this.targetAtmosphere;
-    this.audio.updateGarden(solarHour, rainStrength, windStrength);
+    const { solarHour, rainStrength, windStrength, mistStrength, sakuraMix } = this.targetAtmosphere;
+    this.audio.updateGarden(solarHour, rainStrength, windStrength, mistStrength, sakuraMix);
 
-    // Keep rain & breeze Web Audio layers smoothly synchronized with the visual transition.
+    // Keep rain, breeze & mist Web Audio layers smoothly synchronized with the visual transition.
     if (
       this.elapsedTime - this.lastAudioSyncTime >= 0.1 &&
       (Math.abs(atm.rainStrength - this.lastAudioRain) > 0.004 ||
-        Math.abs(atm.windStrength - this.lastAudioWind) > 0.004)
+        Math.abs(atm.windStrength - this.lastAudioWind) > 0.004 ||
+        Math.abs(atm.mistStrength - this.lastAudioMist) > 0.004)
     ) {
       this.lastAudioSyncTime = this.elapsedTime;
       this.lastAudioRain = atm.rainStrength;
       this.lastAudioWind = atm.windStrength;
-      this.audio.setWeather(atm.rainStrength, atm.windStrength, 0.22);
+      this.lastAudioMist = atm.mistStrength;
+      this.audio.setWeather(atm.rainStrength, atm.windStrength, atm.mistStrength, 0.22);
     }
     if (
       this.elapsedTime - this.lastThemeSyncTime >= 0.2 &&
@@ -1412,8 +1420,13 @@ export class PondEngine {
 
   private readonly weatherCallbacks = {
     onRainImpact: this.onRainImpact,
-    catchRain: (wx: number, wz: number, energy: number): number | null =>
-      this.foliage.catchRain(wx, wz, energy),
+    catchRain: (wx: number, wz: number, energy: number): number | null => {
+      const hitY = this.foliage.catchRain(wx, wz, energy);
+      if (hitY !== null) {
+        this.audio.playPadRaindrop(this.audioPanAt(wx, wz), energy);
+      }
+      return hitY;
+    },
     onThunder: (intensity: number, delaySeconds: number): void => {
       this.audio.playThunder(intensity, delaySeconds);
     },
@@ -1454,6 +1467,8 @@ export class PondEngine {
       if (splash.strength >= POND_CONFIG.foliage.sunken.slipSplash.strength) this.fauna.onLeafDown(wx, wz);
     },
     onSilt: (wx, wy, wz, strength) => this.debrisPuffs.spawn('silt', wx, wy, wz, strength),
+    onCanopyGust: (strength) =>
+      this.audio.playLeafRustle(strength, this.atmosphereBlender.current.sakuraMix),
   };
 
   private readonly faunaEvents: PondFaunaEvents = {

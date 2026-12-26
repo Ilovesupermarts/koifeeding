@@ -1,24 +1,18 @@
 import { POND_CONFIG } from '../config/pondConfig';
 import { croakEvery } from '../fauna/faunaWorld';
 import { hourCurve } from '../utils/hourCurve';
-import fountainUrl from './samples/bamboo-fountain.mp3';
-import birdsUrl from './samples/garden-birds.mp3';
-import bellUrl from './samples/temple-bell.mp3';
 
 /**
- * Web Audio soundscape for the Japanese koi pond: mostly synthesized, plus three small recordings.
+ * Web Audio sound stage for the Japanese koi pond: three acoustic depth buses (close tactile water,
+ * mid-field pond & weather, far-field garden with mist low-pass), adaptive synthesis fallback, and
+ * automatic drop-in MP3 recordings (`src/audio/samples/*.mp3`, precached offline by Workbox).
  *
- * Recorded (`samples/`, `POND_CONFIG.sound`), fetched after the first tap and kept offline by the
- * service worker; nothing waits for them, and without them the pond simply sounds as synthesized:
- * - The bamboo fountain, day and night (takes over from the synthesized trickle)
- * - A distant temple bell around sunrise and sunset
- * - Small birds on dry days
- *
- * Synthesizes:
- * - Whisper-soft filtered ambient garden water hush
- * - Delicate water-droplet "plips" when tossed pellets strike the surface
- * - Warm muffled surface "gulp / bloop" resonance when a koi eats a pellet
- * - Frogs calling and plopping into the water, bell crickets on dry autumn nights
+ * Recordings are fetched after the first tap; nothing waits for them, and without any recording the
+ * pond remains acoustically complete via synthesis:
+ * - Fountain & water: `bamboo-fountain.mp3`, `fountain-trickle.mp3`, `water-lap.mp3`, `water-drop.mp3`, `water-plop.mp3`
+ * - Weather & canopy: `rain-drizzle.mp3`, `rain-leaves.mp3`, `rain-heavy.mp3`, `wind-trees.mp3`, `leaf-rustle.mp3`, `thunder-rolls.mp3`
+ * - Garden wildlife & bell: `temple-bell.mp3`, `garden-birds.mp3`, `birds-dawn.mp3`, `birds-morning.mp3`,
+ *   `birds-day.mp3`, `birds-spring.mp3`, `crickets-night.mp3`, `frog-call.mp3`
  */
 const THUNDER_NOISE_SECONDS = 12;
 const THUNDER_ENVELOPE_POINTS = 512;
@@ -26,8 +20,60 @@ const GULP_NOISE_VARIANTS = 4;
 /** Seconds before a recording that could not be fetched is asked for again (at the next tap). */
 const RECORDING_RETRY_SECONDS = 30;
 
-const RECORDINGS = { fountain: fountainUrl, bell: bellUrl, birds: birdsUrl } as const;
-type RecordingName = keyof typeof RECORDINGS;
+/**
+ * Vite scans `src/audio/samples/*.mp3` at build time and bundles only the MP3s that actually exist
+ * on disk (zero 404s for optional drop-in slots, automatic Workbox precaching as files are added).
+ */
+const BUNDLED_SAMPLES = import.meta.glob<string>('./samples/*.mp3', {
+  eager: true,
+  import: 'default',
+});
+
+const SAMPLE_FILES = {
+  fountain: './samples/bamboo-fountain.mp3',
+  fountainTrickle: './samples/fountain-trickle.mp3',
+  bell: './samples/temple-bell.mp3',
+  birds: './samples/garden-birds.mp3',
+  birdsDawn: './samples/birds-dawn.mp3',
+  birdsMorning: './samples/birds-morning.mp3',
+  birdsDay: './samples/birds-day.mp3',
+  birdsSpring: './samples/birds-spring.mp3',
+  cricketsNight: './samples/crickets-night.mp3',
+  frogCall: './samples/frog-call.mp3',
+  rainDrizzle: './samples/rain-drizzle.mp3',
+  rainLeaves: './samples/rain-leaves.mp3',
+  rainHeavy: './samples/rain-heavy.mp3',
+  windTrees: './samples/wind-trees.mp3',
+  leafRustle: './samples/leaf-rustle.mp3',
+  thunderRolls: './samples/thunder-rolls.mp3',
+  waterLap: './samples/water-lap.mp3',
+  waterDrop: './samples/water-drop.mp3',
+  waterPlop: './samples/water-plop.mp3',
+} as const;
+
+type RecordingName = keyof typeof SAMPLE_FILES;
+
+const RECORDING_ORDER: readonly RecordingName[] = [
+  'fountain',
+  'fountainTrickle',
+  'waterLap',
+  'bell',
+  'birds',
+  'birdsDawn',
+  'birdsMorning',
+  'birdsDay',
+  'birdsSpring',
+  'cricketsNight',
+  'frogCall',
+  'rainDrizzle',
+  'rainLeaves',
+  'rainHeavy',
+  'windTrees',
+  'leafRustle',
+  'thunderRolls',
+  'waterDrop',
+  'waterPlop',
+];
 
 /** One playing piece of a recording. */
 interface PlayingPiece {
@@ -40,6 +86,13 @@ interface PlayingPiece {
 const between = ([from, to]: readonly [number, number]): number =>
   from + Math.random() * (to - from);
 
+const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
+
+const smoothstep = (edge0: number, edge1: number, x: number): number => {
+  const t = clamp01((x - edge0) / Math.max(0.0001, edge1 - edge0));
+  return t * t * (3 - 2 * t);
+};
+
 /** True while the temple bell rings (`margin`: solar hours of grace on both sides). */
 function bellHour(solarHour: number, margin = 0): boolean {
   return POND_CONFIG.sound.bell.hours.some(
@@ -47,44 +100,87 @@ function bellHour(solarHour: number, margin = 0): boolean {
   );
 }
 
+/** Three-tier rain blend matching visual tiers: drizzle (0.28), rain (0.62), heavy (0.86), storm (1.0). */
+function rainTierWeights(r: number): readonly [drizzle: number, leaves: number, heavy: number] {
+  if (r <= 0.002) return [0, 0, 0];
+  const drizzle = clamp01(r / 0.3) * (1 - 0.35 * smoothstep(0.65, 1.0, r));
+  const leaves = smoothstep(0.18, 0.62, r) * (1 - 0.25 * smoothstep(0.86, 1.0, r));
+  const heavy = smoothstep(0.48, 0.96, r);
+  return [drizzle, leaves, heavy];
+}
+
 export class PondAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  /** Three acoustic depth planes: horizon (mist-filtered), pond perimeter, and close tactile surface. */
+  private farBus: GainNode | null = null;
+  private farMistFilter: BiquadFilterNode | null = null;
+  private midBus: GainNode | null = null;
+  private closeBus: GainNode | null = null;
+
+  /** Shared looping pink-noise buffer powering ambient water, rain, wind, gusts & drag swishes. */
+  private pinkNoise: AudioBuffer | null = null;
+
+  /** Synthesized rain tiers (smoothly ducked out if matching recorded rain loops are present). */
+  private rainLowGain: GainNode | null = null;
   private rainMidGain: GainNode | null = null;
   private rainHighGain: GainNode | null = null;
   private rainHighFilter: BiquadFilterNode | null = null;
+  /** Recorded rain-tier loop gains (created lazily if matching MP3s are present). */
+  private rainDrizzleLoopGain: GainNode | null = null;
+  private rainLeavesLoopGain: GainNode | null = null;
+  private rainHeavyLoopGain: GainNode | null = null;
+
+  /** Garden breeze bed (synthesized fallback + optional recorded `wind-trees.mp3` loop). */
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
-  /** Bell crickets (built when the first dry autumn night comes) and how loudly they sing now (0..1). */
+  private windLoopGain: GainNode | null = null;
+  /** Gentle shoreline water-lap bed (`water-lap.mp3`), breathing with breeze. */
+  private waterLapLoopGain: GainNode | null = null;
+
+  /** Bell crickets (built when the first dry autumn night comes) + recorded `crickets-night.mp3`. */
   private cricketGain: GainNode | null = null;
+  private cricketsLoopGain: GainNode | null = null;
   private cricketLevel = 0;
+
   private rainStrength = 0;
   private windStrength = 0.16;
+  private mistStrength = 0;
   private ambientStarted = false;
   private muted = false;
   private readonly thunderTimers: number[] = [];
   private backgrounded = false;
-  /** Long brown-noise bed shared by every thunder roll (each roll reads a random stretch of it). */
+  /** Long brown-noise bed shared by every synthesized thunder roll. */
   private thunderNoise: AudioBuffer | null = null;
-  /** A few pre-built decaying noise bursts for koi gulps (picked at random). */
+  /** A few pre-built decaying noise bursts for koi gulps, plops & pad raindrops. */
   private gulpNoise: AudioBuffer[] = [];
   private readonly thunderEnvelope = new Float32Array(THUNDER_ENVELOPE_POINTS);
+
   private readonly recordings: Partial<Record<RecordingName, AudioBuffer>> = {};
   private readonly fetching = new Set<RecordingName>();
   private recordingsRetryAt = 0;
+
   /** The synthesized trickle, until the recorded fountain takes over. */
   private trickleOut: GainNode | null = null;
   private trickleSources: AudioScheduledSourceNode[] = [];
   private fountainGain: GainNode | null = null;
+  private fountainTrickleGain: GainNode | null = null;
   private night = 0;
-  private fountainNight = 0;
+  private fountainFactor = -1;
+
   private bell: PlayingPiece | null = null;
   private bellBus: GainNode | null = null;
   private birds: PlayingPiece | null = null;
   private birdsOffset = 0;
+  private rustleOffset = 0;
+  private thunderOffset = 0;
   /** Audio clock times of the next bell stroke and the next birds (negative: not their time). */
   private bellAt = -1;
   private birdsAt = -1;
+  /** Audio clock throttles for frequent tactile events. */
+  private lastGustAt = -10;
+  private lastPadDropAt = -10;
+  private lastDragSwishAt = -10;
 
   public get isMuted(): boolean {
     return this.muted;
@@ -101,10 +197,42 @@ export class PondAudio {
         (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return;
 
-      this.ctx = new AudioCtx();
-      this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = this.muted ? 0 : 0.75;
-      this.masterGain.connect(this.ctx.destination);
+      const ctx = new AudioCtx();
+      this.ctx = ctx;
+
+      // Transparent safety limiter prevents mobile speaker clipping during storm + feeding peaks.
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -10;
+      limiter.knee.value = 18;
+      limiter.ratio.value = 3;
+      limiter.attack.value = 0.015;
+      limiter.release.value = 0.25;
+      limiter.connect(ctx.destination);
+
+      const master = ctx.createGain();
+      master.gain.value = this.muted ? 0 : 0.75;
+      master.connect(limiter);
+      this.masterGain = master;
+
+      // Depth buses: Far (mist/rain atmospheric LPF), Mid (fountain, rain, gusts, frogs), Close (touch).
+      const farMistFilter = ctx.createBiquadFilter();
+      farMistFilter.type = 'lowpass';
+      farMistFilter.frequency.value = POND_CONFIG.sound.atmosphere.clearCutoffHz;
+      farMistFilter.Q.value = 0.65;
+      farMistFilter.connect(master);
+      this.farMistFilter = farMistFilter;
+
+      const farBus = ctx.createGain();
+      farBus.connect(farMistFilter);
+      this.farBus = farBus;
+
+      const midBus = ctx.createGain();
+      midBus.connect(master);
+      this.midBus = midBus;
+
+      const closeBus = ctx.createGain();
+      closeBus.connect(master);
+      this.closeBus = closeBus;
     }
 
     if (this.ctx.state === 'suspended' && !this.backgrounded) {
@@ -159,68 +287,155 @@ export class PondAudio {
     return this.muted;
   }
 
-  /** Smoothly adjusts procedural rainfall & garden breeze soundscape layers. */
+  /**
+   * Smoothly adjusts 3-tier rainfall, garden breeze, storm fountain ducking, and the far-field
+   * mist/rain acoustic low-pass filter.
+   */
   public setWeather(
     rainStrength: number,
     windStrength: number,
+    mistStrength = this.mistStrength,
     timeConstant: number = POND_CONFIG.weather.transition.audioTimeConstantSec,
   ): void {
-    this.rainStrength = Math.max(0, Math.min(1, rainStrength));
-    this.windStrength = Math.max(0, Math.min(1, windStrength));
+    this.rainStrength = clamp01(rainStrength);
+    this.windStrength = clamp01(windStrength);
+    this.mistStrength = clamp01(mistStrength);
     if (!this.ctx || !this.ambientStarted) return;
 
     const now = this.ctx.currentTime;
     const tc = Math.max(0.05, timeConstant);
     const r = this.rainStrength;
     const w = Math.max(0, this.windStrength - 0.22);
+    const m = this.mistStrength;
+    const [drizzleW, leavesW, heavyW] = rainTierWeights(r);
+    const rainCfg = POND_CONFIG.sound.rain;
 
+    // Recorded rain tiers take over their respective bands when present.
+    const hasDrizzle = this.rainDrizzleLoopGain !== null;
+    const hasLeaves = this.rainLeavesLoopGain !== null;
+    const hasHeavy = this.rainHeavyLoopGain !== null;
+
+    if (this.rainDrizzleLoopGain) {
+      this.rainDrizzleLoopGain.gain.setTargetAtTime(drizzleW * rainCfg.drizzleLevel, now, tc);
+    }
+    if (this.rainLeavesLoopGain) {
+      this.rainLeavesLoopGain.gain.setTargetAtTime(leavesW * rainCfg.leavesLevel, now, tc);
+    }
+    if (this.rainHeavyLoopGain) {
+      this.rainHeavyLoopGain.gain.setTargetAtTime(heavyW * rainCfg.heavyLevel, now, tc);
+    }
+
+    // Synthesized 3-band rain fallback fills whichever tiers have no recording loaded yet.
+    const lowSynth = hasHeavy ? 0 : heavyW * 0.14 + leavesW * 0.04;
+    const midSynth = hasLeaves && hasDrizzle ? 0 : (hasLeaves ? drizzleW * 0.11 : r * 0.22);
+    const highSynth =
+      hasDrizzle && hasLeaves && hasHeavy
+        ? 0
+        : Math.pow(r, 0.85) * (hasDrizzle ? 0.045 : 0.095);
+
+    if (this.rainLowGain) {
+      this.rainLowGain.gain.setTargetAtTime(lowSynth, now, tc * 1.1);
+    }
     if (this.rainMidGain) {
-      this.rainMidGain.gain.setTargetAtTime(r * 0.22, now, tc);
+      this.rainMidGain.gain.setTargetAtTime(midSynth, now, tc);
     }
     if (this.rainHighGain) {
-      this.rainHighGain.gain.setTargetAtTime(Math.pow(r, 0.85) * 0.095, now, tc);
+      this.rainHighGain.gain.setTargetAtTime(highSynth, now, tc);
     }
     if (this.rainHighFilter) {
       this.rainHighFilter.frequency.setTargetAtTime(2400 + r * 1800, now, tc * 1.1);
     }
+
+    // Garden breeze bed (recorded loop when present, else LFO-swept bandpass pink noise).
+    if (this.windLoopGain) {
+      this.windLoopGain.gain.setTargetAtTime(
+        Math.pow(w / 0.78, 0.9) * POND_CONFIG.sound.wind.bedLevel,
+        now,
+        tc * 1.15,
+      );
+    }
     if (this.windGain) {
-      this.windGain.gain.setTargetAtTime(w * 0.14, now, tc * 1.15);
+      const synthWind = this.windLoopGain ? 0 : w * 0.14;
+      this.windGain.gain.setTargetAtTime(synthWind, now, tc * 1.15);
     }
     if (this.windFilter) {
-      this.windFilter.frequency.setTargetAtTime(260 + w * 420, now, tc * 1.15);
+      // Dry wind sounds slightly airier through foliage than damp storm air.
+      const dryness = 1 - r * 0.35;
+      this.windFilter.frequency.setTargetAtTime(260 + w * 460 * dryness, now, tc * 1.15);
     }
+
+    // Shoreline water-lap bed: subtle calm water motion that grows with breeze and yields to downpours.
+    if (this.waterLapLoopGain) {
+      const lapCfg = POND_CONFIG.sound.waterLap;
+      const rainMask = 1 - smoothstep(0.35, 0.88, r);
+      const lapTarget = (lapCfg.baseLevel + this.windStrength * lapCfg.windGain) * rainMask;
+      this.waterLapLoopGain.gain.setTargetAtTime(lapTarget, now, tc * 1.2);
+    }
+
+    // Atmospheric low-pass on far-field sounds: mist & heavy rain noticeably soften distant highs.
+    if (this.farMistFilter) {
+      const atmCfg = POND_CONFIG.sound.atmosphere;
+      const mistCut =
+        atmCfg.clearCutoffHz * Math.pow(atmCfg.mistCutoffHz / atmCfg.clearCutoffHz, m);
+      const rainCut =
+        atmCfg.clearCutoffHz * Math.pow(atmCfg.rainCutoffHz / atmCfg.clearCutoffHz, r * 0.9);
+      this.farMistFilter.frequency.setTargetAtTime(Math.min(mistCut, rainCut), now, tc * 1.1);
+    }
+
+    this.syncFountainLevel(tc * 1.2);
   }
 
   /**
-   * How much the night invites the bell crickets to sing: dark, dry, still and autumn (`spring`: 0
+   * How much the night invites the crickets to sing: dark, dry, still and autumn (`spring`: 0
    * autumn .. 1 cherry season, when there are none). Call every frame.
    */
   public setNight(night: number, rain: number, wind: number, spring: number): void {
     this.night = night;
-    if (this.ctx && this.fountainGain && Math.abs(night - this.fountainNight) > 0.01) {
-      this.fountainNight = night;
-      this.fountainGain.gain.setTargetAtTime(this.fountainLevel(), this.ctx.currentTime, 1.5);
-    }
+    this.syncFountainLevel(1.5);
     const level =
       Math.max(0, (night - 0.45) / 0.55) *
       Math.max(0, 1 - rain * 6) *
       Math.max(0, Math.min(1, (0.75 - wind) / 0.35)) *
       (1 - spring);
     if (level > 0 && !this.cricketGain) this.startCrickets();
-    if (!this.ctx || !this.cricketGain || Math.abs(level - this.cricketLevel) < 0.01) return;
+    if (!this.ctx || Math.abs(level - this.cricketLevel) < 0.01) return;
     this.cricketLevel = level;
-    this.cricketGain.gain.setTargetAtTime(
-      level * POND_CONFIG.fauna.cricketVolume,
-      this.ctx.currentTime,
-      1.5,
-    );
+    this.syncCricketLevels(1.5);
+  }
+
+  private syncCricketLevels(timeConstant: number): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    const cfg = POND_CONFIG.sound.crickets;
+    const hasBed = this.cricketsLoopGain !== null;
+    if (this.cricketsLoopGain) {
+      this.cricketsLoopGain.gain.setTargetAtTime(
+        this.cricketLevel * cfg.bedLevel,
+        now,
+        timeConstant,
+      );
+    }
+    if (this.cricketGain) {
+      const suzumushiShare = hasBed ? cfg.suzumushiShareWithBed : 1;
+      this.cricketGain.gain.setTargetAtTime(
+        this.cricketLevel * POND_CONFIG.fauna.cricketVolume * suzumushiShare,
+        now,
+        timeConstant,
+      );
+    }
   }
 
   /**
    * The sounds with a time of their own: the temple bell around sunrise and sunset, birds on dry
    * days, never both at once. When their time is over they fade away. Call every frame.
    */
-  public updateGarden(solarHour: number, rain: number, wind: number): void {
+  public updateGarden(
+    solarHour: number,
+    rain: number,
+    wind: number,
+    mist = 0,
+    sakuraMix = 0,
+  ): void {
     if (!this.ctx || !this.ambientStarted || this.ctx.state !== 'running') return;
     const cfg = POND_CONFIG.sound;
     const now = this.ctx.currentTime;
@@ -245,19 +460,265 @@ export class PondAudio {
       if (this.birdsAt >= 0) {
         this.birdsAt = Math.max(this.birdsAt, this.bell.ends + cfg.pauseAfterBell);
       }
-    } else if (this.birdsAt >= 0 && now >= this.birdsAt && this.recordings.birds) {
-      this.birds = this.singBirds(this.recordings.birds, now, chorus);
-      const pause = cfg.birds.pauseQuiet + (cfg.birds.pauseBusy - cfg.birds.pauseQuiet) * chorus;
+    } else if (this.birdsAt >= 0 && now >= this.birdsAt) {
+      const picked = this.pickBirdRecording(solarHour, sakuraMix);
+      if (!picked) return;
+      this.birds = this.singBirds(picked.buffer, now, chorus, mist, picked.fullPhrase);
+      const mistStretch = 1 + clamp01(mist) * 0.45;
+      const pause =
+        (cfg.birds.pauseQuiet + (cfg.birds.pauseBusy - cfg.birds.pauseQuiet) * chorus) *
+        mistStretch;
       this.birdsAt = this.birds.ends + pause * (0.7 + Math.random() * 0.6);
     }
   }
 
-  /** One stroke of the temple bell, with its echo off the hills. */
+  /** Selects the birdsong recording that best fits the current solar hour and season. */
+  private pickBirdRecording(
+    solarHour: number,
+    sakuraMix: number,
+  ): { buffer: AudioBuffer; fullPhrase: boolean } | null {
+    const r = this.recordings;
+    // In Sakura season, sprinkle in solo spring songbird melodies in full phrases.
+    if (
+      sakuraMix > 0.35 &&
+      r.birdsSpring &&
+      Math.random() < POND_CONFIG.sound.birds.sakuraSpringShare * sakuraMix
+    ) {
+      return { buffer: r.birdsSpring, fullPhrase: true };
+    }
+
+    const roll = Math.random();
+    let preferred: AudioBuffer | undefined;
+    if (solarHour < 7.75) {
+      // Early dawn chorus -> morning birds -> general garden birds.
+      preferred =
+        roll < 0.65
+          ? (r.birdsDawn ?? r.birdsMorning ?? r.birds)
+          : roll < 0.9
+            ? (r.birdsMorning ?? r.birdsDawn ?? r.birds)
+            : (r.birds ?? r.birdsDawn);
+    } else if (solarHour < 11.25) {
+      // Crisp morning birdsong + existing garden-birds chorus.
+      preferred =
+        roll < 0.5
+          ? (r.birdsMorning ?? r.birds ?? r.birdsDawn)
+          : roll < 0.85
+            ? (r.birds ?? r.birdsMorning)
+            : (r.birdsDawn ?? r.birdsMorning ?? r.birds);
+    } else {
+      // Midday & afternoon: sparse solo wren phrases alternating with gentle garden birds.
+      preferred =
+        roll < 0.6
+          ? (r.birdsDay ?? r.birds ?? r.birdsMorning)
+          : (r.birds ?? r.birdsDay ?? r.birdsMorning);
+    }
+
+    const fallback = preferred ?? r.birds ?? r.birdsMorning ?? r.birdsDawn ?? r.birdsDay ?? r.birdsSpring;
+    return fallback ? { buffer: fallback, fullPhrase: fallback === r.birdsSpring } : null;
+  }
+
+  /**
+   * Left-panned foliage rustle swell synced to a travelling gust hitting `OverhangingBranches`.
+   * Uses `leaf-rustle.mp3` when present, else a seasonal multi-band fluttered synthesis fallback.
+   */
+  public playLeafRustle(strength: number, sakuraMix = 0): void {
+    if (this.muted || !this.ctx || !this.midBus || this.ctx.state !== 'running') return;
+    const cfg = POND_CONFIG.sound.wind;
+    const s = clamp01(strength);
+    if (s < cfg.gustMinStrength) return;
+
+    const now = this.ctx.currentTime;
+    if (now - this.lastGustAt < cfg.gustCooldownSec) return;
+    this.lastGustAt = now;
+
+    const duration = between(cfg.gustDuration);
+    const pan = cfg.gustPan + (Math.random() - 0.5) * 0.16;
+    const level = cfg.gustLevel * (0.35 + 0.65 * s) * (1 - this.rainStrength * 0.35);
+
+    const recorded = this.recordings.leafRustle;
+    if (recorded && recorded.duration > 0.5) {
+      const length = Math.min(duration, recorded.duration);
+      const room = Math.max(0, recorded.duration - length);
+      let offset = Math.random() * room;
+      if (room > length && Math.abs(offset - this.rustleOffset) < length * 0.5) {
+        offset = (offset + room * 0.5) % room;
+      }
+      this.rustleOffset = offset;
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = recorded;
+      // Autumn's crisp maple/ginkgo leaves rustle slightly higher; cherry blossoms whisper softer.
+      src.playbackRate.value = (1.03 - sakuraMix * 0.08) * (0.95 + Math.random() * 0.1);
+
+      const gain = this.ctx.createGain();
+      const attack = length * 0.32;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(level, now + attack);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + length);
+
+      this.connectWithPan(src, gain, pan, this.midBus);
+      src.start(now, offset, length + 0.05);
+      return;
+    }
+
+    // Synthesized canopy leaf-rustle swell: crisp high-mid autumn foliage vs airy spring whisper.
+    if (!this.pinkNoise) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.pinkNoise;
+    src.loop = true;
+
+    const bodyBand = this.ctx.createBiquadFilter();
+    bodyBand.type = 'bandpass';
+    bodyBand.frequency.value = 2150 - sakuraMix * 550 + (Math.random() - 0.5) * 280;
+    bodyBand.Q.value = 1.4;
+
+    const shimmerBand = this.ctx.createBiquadFilter();
+    shimmerBand.type = 'bandpass';
+    shimmerBand.frequency.value = 4100 - sakuraMix * 950 + (Math.random() - 0.5) * 350;
+    shimmerBand.Q.value = 1.8;
+
+    const shimmerGain = this.ctx.createGain();
+    shimmerGain.gain.value = 0.52 - sakuraMix * 0.16;
+
+    // Irregular leaf-flutter shimmer via slow LFO modulating the body filter frequency.
+    const flutter = this.ctx.createOscillator();
+    flutter.type = 'sine';
+    flutter.frequency.value = 2.6 + Math.random() * 2.2;
+    const flutterDepth = this.ctx.createGain();
+    flutterDepth.gain.value = 340 * (0.6 + 0.4 * s);
+    flutter.connect(flutterDepth);
+    flutterDepth.connect(bodyBand.frequency);
+
+    const mix = this.ctx.createGain();
+    const env = this.ctx.createGain();
+    const peak = level * 0.72;
+    const attack = duration * 0.34;
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(peak, now + attack);
+    env.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    src.connect(bodyBand);
+    src.connect(shimmerBand);
+    bodyBand.connect(mix);
+    shimmerBand.connect(shimmerGain);
+    shimmerGain.connect(mix);
+    this.connectWithPan(mix, env, pan, this.midBus);
+
+    src.start(now, Math.random() * this.pinkNoise.duration, duration + 0.08);
+    flutter.start(now);
+    flutter.stop(now + duration + 0.08);
+  }
+
+  /**
+   * Soft organic tap when a visible falling raindrop strikes a floating lily pad or leaf
+   * (`WeatherEffects` -> `catchRain`). Distinctly warmer/duller than open-water pellet plips.
+   */
+  public playPadRaindrop(panX: number, energy = 0.8): void {
+    if (this.muted || !this.ctx || !this.closeBus || this.ctx.state !== 'running') return;
+    // In a downpour the continuous rain bed already dominates; keep individual pad taps for drizzle/rain.
+    const mask = 1 - smoothstep(0.62, 0.92, this.rainStrength);
+    if (mask <= 0.05) return;
+
+    const cfg = POND_CONFIG.sound.rain;
+    const now = this.ctx.currentTime;
+    if (now - this.lastPadDropAt < cfg.padDropMinIntervalSec) return;
+    this.lastPadDropAt = now;
+
+    const e = Math.max(0.35, Math.min(1.25, energy));
+    const drop = this.recordings.waterDrop;
+    if (drop) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = drop;
+      src.playbackRate.value = (0.72 + Math.random() * 0.34) / Math.sqrt(e);
+
+      const warmth = this.ctx.createBiquadFilter();
+      warmth.type = 'lowpass';
+      warmth.frequency.value = 1150 + Math.random() * 450;
+      warmth.Q.value = 0.8;
+
+      const gain = this.ctx.createGain();
+      gain.gain.value =
+        POND_CONFIG.sound.tactile.padDropSampleLevel * e * mask * (0.65 + Math.random() * 0.35);
+
+      src.connect(warmth);
+      this.connectWithPan(warmth, gain, panX, this.closeBus);
+      src.start(now);
+      return;
+    }
+
+    const variants = this.ensureGulpNoise();
+    const src = this.ctx.createBufferSource();
+    src.buffer = variants[Math.floor(Math.random() * variants.length)];
+
+    const band = this.ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = 720 + Math.random() * 520;
+    band.Q.value = 2.4;
+
+    const gain = this.ctx.createGain();
+    const peak = cfg.padDropLevel * e * mask * (0.65 + Math.random() * 0.35);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.055);
+
+    src.connect(band);
+    this.connectWithPan(band, gain, panX, this.closeBus);
+    src.start(now, 0, 0.065);
+  }
+
+  /** Feather-soft spatialized water swish when dragging a finger slowly through the pond. */
+  public playDragSwish(panX: number, worldSpeed: number): void {
+    if (this.muted || !this.ctx || !this.closeBus || this.ctx.state !== 'running') {
+      return;
+    }
+    const lapBuffer = this.recordings.waterLap ?? this.pinkNoise;
+    if (!lapBuffer) return;
+    if (worldSpeed < 0.15) return;
+
+    const cfg = POND_CONFIG.sound.dragSwish;
+    const now = this.ctx.currentTime;
+    if (now - this.lastDragSwishAt < cfg.minIntervalSec) return;
+    this.lastDragSwishAt = now;
+
+    const speedNorm = clamp01((worldSpeed - 0.15) / 2.2);
+    const dur = cfg.durationSec;
+    const src = this.ctx.createBufferSource();
+    src.buffer = lapBuffer;
+    src.loop = true;
+
+    const band = this.ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.setValueAtTime(420 + speedNorm * 420, now);
+    band.frequency.exponentialRampToValueAtTime(300 + speedNorm * 240, now + dur);
+    band.Q.value = this.recordings.waterLap ? 1.0 : 1.6;
+
+    const gain = this.ctx.createGain();
+    const peak = cfg.level * (this.recordings.waterLap ? 1.45 : 1) * (0.35 + 0.65 * speedNorm);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.045);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(band);
+    this.connectWithPan(band, gain, panX, this.closeBus);
+    src.start(now, Math.random() * Math.max(0.1, lapBuffer.duration - dur), dur + 0.04);
+  }
+
+  /** One stroke of the temple bell, with lower-mid phone warmth and its echo off the hills. */
   private ringBell(buffer: AudioBuffer, now: number): PlayingPiece {
     const ctx = this.ctx as AudioContext;
     const cfg = POND_CONFIG.sound.bell;
+    const bus = this.farBus ?? this.masterGain!;
     if (!this.bellBus) {
       this.bellBus = ctx.createGain();
+
+      // Gentle lower-mid warmth so the 1532 bronze overtones remain audible on phone speakers.
+      const warmth = ctx.createBiquadFilter();
+      warmth.type = 'peaking';
+      warmth.frequency.value = cfg.warmth.frequency;
+      warmth.Q.value = cfg.warmth.q;
+      warmth.gain.value = cfg.warmth.gainDb;
+      this.bellBus.connect(warmth);
+
       const delay = ctx.createDelay(1);
       delay.delayTime.value = cfg.echo.delay;
       const tone = ctx.createBiquadFilter();
@@ -268,12 +729,12 @@ export class PondAudio {
       feedback.gain.value = cfg.echo.feedback;
       const wet = ctx.createGain();
       wet.gain.value = cfg.echo.wet;
-      this.connectWithPan(this.bellBus, ctx.createGain(), cfg.pan);
-      this.bellBus.connect(delay);
+      this.connectWithPan(warmth, ctx.createGain(), cfg.pan, bus);
+      warmth.connect(delay);
       delay.connect(tone);
       tone.connect(feedback);
       feedback.connect(delay);
-      this.connectWithPan(tone, wet, -cfg.pan);
+      this.connectWithPan(tone, wet, -cfg.pan, bus);
     }
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -285,18 +746,27 @@ export class PondAudio {
     return { source, gain, ends: now + buffer.duration };
   }
 
-  /** A piece of the bird recording, somewhere in the trees around the pond. */
-  private singBirds(buffer: AudioBuffer, now: number, chorus: number): PlayingPiece {
+  /** A piece of a bird recording, somewhere in the trees around the pond. */
+  private singBirds(
+    buffer: AudioBuffer,
+    now: number,
+    chorus: number,
+    mist: number,
+    fullPhrase = false,
+  ): PlayingPiece {
     const ctx = this.ctx as AudioContext;
     const cfg = POND_CONFIG.sound.birds;
-    const length = Math.min(between(cfg.piece), buffer.duration);
-    const room = buffer.duration - length;
+    const length = fullPhrase ? buffer.duration : Math.min(between(cfg.piece), buffer.duration);
+    const room = fullPhrase ? 0 : Math.max(0, buffer.duration - length);
     // Never nearly the same piece twice in a row.
-    let offset = Math.random() * room;
-    if (Math.abs(offset - this.birdsOffset) < length * 0.6) offset = (offset + room / 2) % room;
-    this.birdsOffset = offset;
-    const level = cfg.level * (0.6 + 0.4 * chorus) * (0.75 + Math.random() * 0.25);
-    const fade = Math.min(cfg.fade, length / 2);
+    let offset = fullPhrase ? 0 : Math.random() * room;
+    if (!fullPhrase && room > 0 && Math.abs(offset - this.birdsOffset) < length * 0.6) {
+      offset = (offset + room / 2) % room;
+    }
+    if (!fullPhrase) this.birdsOffset = offset;
+    const mistScale = 1 - clamp01(mist) * (1 - cfg.mistQuietShare);
+    const level = cfg.level * mistScale * (0.6 + 0.4 * chorus) * (0.75 + Math.random() * 0.25);
+    const fade = fullPhrase ? Math.min(0.18, length * 0.2) : Math.min(cfg.fade, length / 2);
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
@@ -305,7 +775,12 @@ export class PondAudio {
     gain.gain.linearRampToValueAtTime(level, now + fade);
     gain.gain.setValueAtTime(level, now + length - fade);
     gain.gain.linearRampToValueAtTime(0, now + length);
-    this.connectWithPan(source, gain, (Math.random() * 2 - 1) * cfg.panMax);
+    this.connectWithPan(
+      source,
+      gain,
+      (Math.random() * 2 - 1) * cfg.panMax,
+      this.farBus ?? this.masterGain!,
+    );
     source.start(now, offset, length);
     return { source, gain, ends: now + length };
   }
@@ -323,14 +798,15 @@ export class PondAudio {
     piece.source.stop(now + fade + 0.05);
   }
 
-  /** Fetches the recordings that are still missing, without anything waiting for them. */
+  /** Fetches the bundled recordings that are still missing, without anything waiting for them. */
   private fetchRecordings(): void {
     const { ctx } = this;
     if (!ctx || performance.now() < this.recordingsRetryAt) return;
-    for (const name of Object.keys(RECORDINGS) as RecordingName[]) {
-      if (this.recordings[name] || this.fetching.has(name)) continue;
+    for (const name of RECORDING_ORDER) {
+      const url = BUNDLED_SAMPLES[SAMPLE_FILES[name]];
+      if (!url || this.recordings[name] || this.fetching.has(name)) continue;
       this.fetching.add(name);
-      void fetch(RECORDINGS[name])
+      void fetch(url)
         .then((response) => {
           if (!response.ok) throw new Error(`${response.status}`);
           return response.arrayBuffer();
@@ -339,7 +815,7 @@ export class PondAudio {
         .then((buffer) => {
           if (this.ctx !== ctx) return;
           this.recordings[name] = buffer;
-          if (name === 'fountain') this.startFountain(buffer);
+          this.onRecordingReady(name, buffer);
         })
         .catch(() => {
           this.recordingsRetryAt = performance.now() + RECORDING_RETRY_SECONDS * 1000;
@@ -348,9 +824,102 @@ export class PondAudio {
     }
   }
 
-  private fountainLevel(): number {
-    const { level, nightShare } = POND_CONFIG.sound.fountain;
-    return level * (1 + (nightShare - 1) * this.night);
+  /** Activates continuous recorded layers as soon as they finish decoding. */
+  private onRecordingReady(name: RecordingName, buffer: AudioBuffer): void {
+    if (name === 'fountain') {
+      this.startFountain(buffer);
+      return;
+    }
+    if (name === 'fountainTrickle' && !this.fountainTrickleGain) {
+      this.startFountainTrickle(buffer);
+      return;
+    }
+    if (name === 'waterLap' && !this.waterLapLoopGain) {
+      this.waterLapLoopGain = this.startLoopBed(buffer, this.midBus ?? this.masterGain!);
+      this.setWeather(
+        this.rainStrength,
+        this.windStrength,
+        this.mistStrength,
+        POND_CONFIG.sound.waterLap.fadeIn,
+      );
+    } else if (name === 'cricketsNight' && !this.cricketsLoopGain) {
+      this.cricketsLoopGain = this.startLoopBed(buffer, this.farBus ?? this.masterGain!);
+      this.syncCricketLevels(POND_CONFIG.sound.crickets.fadeIn);
+    } else if (name === 'rainDrizzle' && !this.rainDrizzleLoopGain) {
+      this.rainDrizzleLoopGain = this.startLoopBed(buffer, this.midBus ?? this.masterGain!);
+      this.setWeather(
+        this.rainStrength,
+        this.windStrength,
+        this.mistStrength,
+        POND_CONFIG.sound.rain.fadeIn,
+      );
+    } else if (name === 'rainLeaves' && !this.rainLeavesLoopGain) {
+      this.rainLeavesLoopGain = this.startLoopBed(buffer, this.midBus ?? this.masterGain!);
+      this.setWeather(
+        this.rainStrength,
+        this.windStrength,
+        this.mistStrength,
+        POND_CONFIG.sound.rain.fadeIn,
+      );
+    } else if (name === 'rainHeavy' && !this.rainHeavyLoopGain) {
+      this.rainHeavyLoopGain = this.startLoopBed(buffer, this.midBus ?? this.masterGain!);
+      this.setWeather(
+        this.rainStrength,
+        this.windStrength,
+        this.mistStrength,
+        POND_CONFIG.sound.rain.fadeIn,
+      );
+    } else if (name === 'windTrees' && !this.windLoopGain) {
+      this.windLoopGain = this.startLoopBed(buffer, this.farBus ?? this.masterGain!);
+      this.setWeather(
+        this.rainStrength,
+        this.windStrength,
+        this.mistStrength,
+        POND_CONFIG.sound.wind.fadeIn,
+      );
+    }
+  }
+
+  /** Starts a seamless looping bed (rain, wind, water lap or night crickets) at 0 gain. */
+  private startLoopBed(recording: AudioBuffer, bus: AudioNode): GainNode | null {
+    if (!this.ctx) return null;
+    const source = this.ctx.createBufferSource();
+    source.buffer = this.seamlessLoop(recording);
+    source.loop = true;
+    const gain = this.ctx.createGain();
+    gain.gain.value = 0;
+    source.connect(gain);
+    gain.connect(bus);
+    source.start(this.ctx.currentTime, Math.random() * source.buffer.duration);
+    return gain;
+  }
+
+  /** Combined night + storm fountain loudness scale (0..1 of base level). */
+  private fountainScale(): number {
+    const { nightShare, stormShare } = POND_CONFIG.sound.fountain;
+    const nightScale = 1 + (nightShare - 1) * this.night;
+    const stormScale = 1 + (stormShare - 1) * smoothstep(0.45, 1.0, this.rainStrength);
+    return nightScale * stormScale;
+  }
+
+  private syncFountainLevel(timeConstant: number, force = false): void {
+    if (!this.ctx) return;
+    const scale = this.fountainScale();
+    if (!force && Math.abs(scale - this.fountainFactor) < 0.01) return;
+    this.fountainFactor = scale;
+    const now = this.ctx.currentTime;
+    const cfg = POND_CONFIG.sound.fountain;
+    if (this.fountainGain) {
+      this.fountainGain.gain.setTargetAtTime(cfg.level * scale, now, timeConstant);
+    }
+    if (this.fountainTrickleGain) {
+      // Complements `bamboo-fountain.mp3` softly; takes full level automatically if primary is absent.
+      const share = this.fountainGain ? cfg.trickleShare : 1;
+      this.fountainTrickleGain.gain.setTargetAtTime(cfg.level * share * scale, now, timeConstant);
+    }
+    if (!this.fountainGain && !this.fountainTrickleGain && this.trickleOut) {
+      this.trickleOut.gain.setTargetAtTime(scale, now, timeConstant);
+    }
   }
 
   /** The recorded bamboo fountain takes over from the synthesized trickle, on its spot. */
@@ -358,19 +927,62 @@ export class PondAudio {
     if (!this.ctx || this.fountainGain) return;
     const { ctx } = this;
     const now = ctx.currentTime;
-    const { fadeIn } = POND_CONFIG.sound.fountain;
+    const { level, fadeIn, pan } = POND_CONFIG.sound.fountain;
 
     const source = ctx.createBufferSource();
     source.buffer = this.seamlessLoop(recording);
     source.loop = true;
-    this.fountainNight = this.night;
+    this.fountainFactor = this.fountainScale();
     this.fountainGain = ctx.createGain();
     this.fountainGain.gain.setValueAtTime(0, now);
-    this.fountainGain.gain.setTargetAtTime(this.fountainLevel(), now, fadeIn / 3);
-    this.connectWithPan(source, this.fountainGain, 0.56);
+    this.fountainGain.gain.setTargetAtTime(level * this.fountainFactor, now, fadeIn / 3);
+    this.connectWithPan(source, this.fountainGain, pan, this.midBus ?? this.masterGain!);
     source.start(now, Math.random() * source.buffer.duration);
 
-    this.trickleOut?.gain.setTargetAtTime(0, now, fadeIn / 3);
+    this.retireSynthTrickle(fadeIn);
+    this.syncFountainLevel(fadeIn / 3, true);
+  }
+
+  /** Delicate sparkling water-trickle complement (`fountain-trickle.mp3`, CC0) at the spout corner. */
+  private startFountainTrickle(recording: AudioBuffer): void {
+    if (!this.ctx || this.fountainTrickleGain) return;
+    const { ctx } = this;
+    const now = ctx.currentTime;
+    const { level, trickleShare, fadeIn, pan } = POND_CONFIG.sound.fountain;
+
+    const source = ctx.createBufferSource();
+    source.buffer = this.seamlessLoop(recording);
+    source.loop = true;
+
+    const sparkle = ctx.createBiquadFilter();
+    sparkle.type = 'highpass';
+    sparkle.frequency.value = 1100;
+    sparkle.Q.value = 0.6;
+    source.connect(sparkle);
+
+    this.fountainFactor = this.fountainScale();
+    const share = this.fountainGain ? trickleShare : 1;
+    this.fountainTrickleGain = ctx.createGain();
+    this.fountainTrickleGain.gain.setValueAtTime(0, now);
+    this.fountainTrickleGain.gain.setTargetAtTime(
+      level * share * this.fountainFactor,
+      now,
+      fadeIn / 3,
+    );
+    this.connectWithPan(
+      sparkle,
+      this.fountainTrickleGain,
+      Math.min(0.85, pan + 0.04),
+      this.midBus ?? this.masterGain!,
+    );
+    source.start(now, Math.random() * source.buffer.duration);
+    this.retireSynthTrickle(fadeIn);
+  }
+
+  private retireSynthTrickle(fadeIn: number): void {
+    if (!this.ctx || !this.trickleOut) return;
+    const now = this.ctx.currentTime;
+    this.trickleOut.gain.setTargetAtTime(0, now, fadeIn / 3);
     for (const trickle of this.trickleSources) trickle.stop(now + fadeIn * 3);
     this.trickleSources = [];
     this.trickleOut = null;
@@ -378,17 +990,18 @@ export class PondAudio {
 
   /**
    * A copy of a steady recording that loops without a seam: its end is laid over its start with
-   * equal power (two stretches of water are unrelated noise), and the MP3's padding is cut off.
+   * equal power (two stretches of water/rain/wind are unrelated noise), and MP3 padding is cut off.
    */
   private seamlessLoop(recording: AudioBuffer): AudioBuffer {
     const ctx = this.ctx as AudioContext;
     const { sampleRate, numberOfChannels } = recording;
-    const trim = Math.floor(sampleRate * 0.06);
-    const fade = Math.floor(sampleRate * 2);
-    const length = recording.length - trim * 2 - fade;
+    const trim = Math.min(Math.floor(sampleRate * 0.06), Math.floor(recording.length * 0.05));
+    const usable = recording.length - trim * 2;
+    const fade = Math.min(Math.floor(sampleRate * 2), Math.floor(usable * 0.25));
+    const length = Math.max(1, usable - fade);
     const loop = ctx.createBuffer(numberOfChannels, length, sampleRate);
     for (let c = 0; c < numberOfChannels; c++) {
-      const from = recording.getChannelData(c).subarray(trim, recording.length - trim);
+      const from = recording.getChannelData(c).subarray(trim, trim + usable);
       const to = loop.getChannelData(c);
       to.set(from.subarray(0, length));
       for (let i = 0; i < fade; i++) {
@@ -421,12 +1034,48 @@ export class PondAudio {
     if (this.muted || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
 
     const now = this.ctx.currentTime;
+    const bus = this.farBus ?? this.masterGain;
+    const cfg = POND_CONFIG.sound.thunder;
+    const pan = (Math.random() * 2 - 1) * cfg.panMax;
+
+    // Recorded distant thunder rolls take over cleanly when `thunder-rolls.mp3` is bundled.
+    const recorded = this.recordings.thunderRolls;
+    if (recorded && recorded.duration > 1.5) {
+      const slice = Math.min(between(cfg.sliceSeconds), recorded.duration);
+      const room = Math.max(0, recorded.duration - slice);
+      // Bright flashes catch the crisp clap-to-roll onset; dimmer flashes stay in the distant rumble tail.
+      let offset: number;
+      if (intensity > 0.72) {
+        offset = Math.random() * Math.min(0.9, room);
+      } else {
+        const tailStart = Math.min(4.2, room * 0.45);
+        offset = tailStart + Math.random() * Math.max(0, room - tailStart);
+        if (room > slice && Math.abs(offset - this.thunderOffset) < slice * 0.4) {
+          offset = tailStart + ((offset - tailStart + (room - tailStart) * 0.5) % Math.max(0.1, room - tailStart));
+        }
+      }
+      this.thunderOffset = offset;
+
+      const src = this.ctx.createBufferSource();
+      src.buffer = recorded;
+      src.playbackRate.value = 0.94 + Math.random() * 0.12;
+
+      const gain = this.ctx.createGain();
+      const peak = cfg.level * Math.min(1.15, Math.max(0.35, intensity));
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(peak, now + 0.35);
+      gain.gain.setValueAtTime(peak * 0.85, now + slice * 0.45);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + slice);
+
+      this.connectWithPan(src, gain, pan, bus);
+      src.start(now, offset, slice + 0.08);
+      return;
+    }
+
+    // Synthesized fallback: deep sub-rumble + subtle lower-mid harmonic body for phone speakers.
     const duration = 3.2 + Math.random() * 1.4;
     const noise = this.ensureThunderNoise();
 
-    // Organic brown-ish rumbling noise (a random stretch of the shared bed) shaped by the soft
-    // dual-peak atmospheric roll envelope times the swell/decay gain, as one smooth gain curve
-    // (no per-sample work on the main thread per roll).
     const peak = Math.max(0.001, 0.24 * Math.min(1.1, intensity));
     const attack = 0.28;
     const curve = this.thunderEnvelope;
@@ -454,15 +1103,26 @@ export class PondAudio {
     lowpass.frequency.setValueAtTime(145 + intensity * 65, now);
     lowpass.frequency.exponentialRampToValueAtTime(62, now + duration);
 
+    // Parallel mid-bass body lets distant thunder register warmly on small smartphone speakers.
+    const midBody = this.ctx.createBiquadFilter();
+    midBody.type = 'bandpass';
+    midBody.frequency.setValueAtTime(215 + intensity * 45, now);
+    midBody.frequency.exponentialRampToValueAtTime(130, now + duration);
+    midBody.Q.value = 1.1;
+
+    const midBodyGain = this.ctx.createGain();
+    midBodyGain.gain.value = 0.38;
+
+    const sum = this.ctx.createGain();
     const gain = this.ctx.createGain();
-    // The curve starts at 0 (silent attack), so no setValueAtTime is needed (and some engines
-    // reject other automation events overlapping a value curve).
     gain.gain.setValueCurveAtTime(curve, now, duration);
 
-    this.connectWithPan(src, gain, (Math.random() - 0.5) * 0.7);
-    src.disconnect();
     src.connect(lowpass);
-    lowpass.connect(gain);
+    lowpass.connect(sum);
+    src.connect(midBody);
+    midBody.connect(midBodyGain);
+    midBodyGain.connect(sum);
+    this.connectWithPan(sum, gain, pan, bus);
     src.start(now, offset, duration + 0.05);
   }
 
@@ -473,9 +1133,11 @@ export class PondAudio {
       this.ensureGulpNoise();
       this.ensureThunderNoise();
     };
-    const idle = (window as Window & {
-      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
-    }).requestIdleCallback;
+    const idle = (
+      window as Window & {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      }
+    ).requestIdleCallback;
     if (idle) idle(build, { timeout: 4000 });
     else window.setTimeout(build, 1500);
   }
@@ -515,23 +1177,35 @@ export class PondAudio {
     if (this.muted || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
 
     const now = this.ctx.currentTime;
+    const bus = this.closeBus ?? this.masterGain;
+    const clamped = Math.max(0.45, Math.min(intensity, 1.55));
+    const drop = this.recordings.waterDrop;
+
+    if (drop) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = drop;
+      src.playbackRate.value = (0.94 + Math.random() * 0.26) / (0.88 + clamped * 0.14);
+      const dropGain = this.ctx.createGain();
+      dropGain.gain.value = POND_CONFIG.sound.tactile.pelletDropLevel * clamped;
+      this.connectWithPan(src, dropGain, panX, bus);
+      src.start(now);
+    }
+
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
-    const clamped = Math.max(0.45, Math.min(intensity, 1.55));
 
-    // Upward resonant chirp simulates the air cavity collapse of a tiny water drop.
-    // Faster impacts create a slightly deeper, fuller air cavity; tiny skips sound crisp and high.
+    // Upward resonant chirp simulates the air cavity collapse of a tiny water drop (softened when sampled drop is present).
     const startFreq = (480 + Math.random() * 240) / (0.85 + clamped * 0.18);
     osc.type = 'sine';
     osc.frequency.setValueAtTime(startFreq, now);
     osc.frequency.exponentialRampToValueAtTime(startFreq * (2.05 + clamped * 0.12), now + 0.058);
 
-    const peakGain = 0.068 * clamped;
+    const peakGain = (drop ? 0.036 : 0.068) * clamped;
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.linearRampToValueAtTime(peakGain, now + 0.006);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.08 + clamped * 0.015);
 
-    this.connectWithPan(osc, gain, panX);
+    this.connectWithPan(osc, gain, panX, bus);
     osc.start(now);
     osc.stop(now + 0.11);
   }
@@ -541,6 +1215,8 @@ export class PondAudio {
     if (this.muted || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
 
     const now = this.ctx.currentTime;
+    const bus = this.closeBus ?? this.masterGain;
+    const scale = Math.min(intensity, 1.2);
 
     // 1. Low-mid water cavity gulp tone.
     const osc = this.ctx.createOscillator();
@@ -553,14 +1229,35 @@ export class PondAudio {
     osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.15, now + 0.16);
 
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(0.14 * Math.min(intensity, 1.2), now + 0.014);
+    gain.gain.linearRampToValueAtTime(0.13 * scale, now + 0.014);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
 
-    this.connectWithPan(osc, gain, panX);
+    this.connectWithPan(osc, gain, panX, bus);
     osc.start(now);
     osc.stop(now + 0.2);
 
-    // 2. Subtle soft splash burst (bandpass-filtered short noise, one of a few pre-built bursts).
+    // 2. Organic water surface plop layer (`water-plop.mp3` when present, else filtered noise burst).
+    const plop = this.recordings.waterPlop;
+    if (plop && plop.duration > 0.4) {
+      const slot = Math.floor(Math.random() * 3);
+      const offset = Math.min(slot * 0.45 + 0.02, Math.max(0, plop.duration - 0.35));
+      const src = this.ctx.createBufferSource();
+      src.buffer = plop;
+      src.playbackRate.value = 0.88 + Math.random() * 0.2;
+
+      const lowpass = this.ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.value = 820 + Math.random() * 240;
+      lowpass.Q.value = 0.8;
+
+      const plopGain = this.ctx.createGain();
+      plopGain.gain.value = POND_CONFIG.sound.tactile.gulpPlopLevel * scale;
+      src.connect(lowpass);
+      this.connectWithPan(lowpass, plopGain, panX, bus);
+      src.start(now, offset, 0.36);
+      return;
+    }
+
     const variants = this.ensureGulpNoise();
     const noiseSrc = this.ctx.createBufferSource();
     noiseSrc.buffer = variants[Math.floor(Math.random() * variants.length)];
@@ -571,12 +1268,11 @@ export class PondAudio {
     filter.Q.value = 1.6;
 
     const noiseGain = this.ctx.createGain();
-    noiseGain.gain.setValueAtTime(0.045 * Math.min(intensity, 1.2), now);
+    noiseGain.gain.setValueAtTime(0.045 * scale, now);
     noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
 
     noiseSrc.connect(filter);
-    filter.connect(noiseGain);
-    noiseGain.connect(this.masterGain);
+    this.connectWithPan(filter, noiseGain, panX, bus);
     noiseSrc.start(now);
   }
 
@@ -584,6 +1280,24 @@ export class PondAudio {
   public playPlop(panX = 0, intensity = 1): void {
     if (this.muted || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
+    const bus = this.closeBus ?? this.masterGain;
+    const clamped = Math.max(0.55, Math.min(intensity, 1.35));
+    const plop = this.recordings.waterPlop;
+
+    if (plop && plop.duration > 0.4) {
+      const slot = Math.floor(Math.random() * 3);
+      const offset = Math.min(slot * 0.45 + 0.02, Math.max(0, plop.duration - 0.4));
+      const src = this.ctx.createBufferSource();
+      src.buffer = plop;
+      src.playbackRate.value = (0.94 + Math.random() * 0.2) / Math.sqrt(clamped);
+
+      const plopGain = this.ctx.createGain();
+      plopGain.gain.value = POND_CONFIG.sound.tactile.plopSampleLevel * clamped;
+      this.connectWithPan(src, plopGain, panX, bus);
+      src.start(now, offset, 0.42);
+      return;
+    }
+
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     const base = (250 + Math.random() * 60) / Math.max(0.7, intensity);
@@ -594,7 +1308,7 @@ export class PondAudio {
     gain.gain.setValueAtTime(0.0001, now);
     gain.gain.linearRampToValueAtTime(0.085 * intensity, now + 0.01);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.17);
-    this.connectWithPan(osc, gain, panX);
+    this.connectWithPan(osc, gain, panX, bus);
     osc.start(now);
     osc.stop(now + 0.18);
 
@@ -609,7 +1323,7 @@ export class PondAudio {
     sprayGain.gain.setValueAtTime(0.03 * intensity, now);
     sprayGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.16);
     spray.connect(band);
-    this.connectWithPan(band, sprayGain, panX);
+    this.connectWithPan(band, sprayGain, panX, bus);
     spray.start(now);
   }
 
@@ -618,9 +1332,34 @@ export class PondAudio {
     if (this.muted || !this.ctx || !this.masterGain || this.ctx.state !== 'running') return;
     const { ctx } = this;
     const now = ctx.currentTime;
-    const length = 0.13;
     const every = croakEvery(voice);
+    const bus = this.midBus ?? this.masterGain;
 
+    // Sampled tree-frog croaks (`frog-call.mp3`, 3 isolated slots) synced to each visual throat pulse.
+    const recorded = this.recordings.frogCall;
+    if (recorded && recorded.duration > 0.45) {
+      const cfg = POND_CONFIG.sound.frogs;
+      const startSlot = Math.floor(Math.random() * cfg.slotCount);
+      const rate = 0.86 + voice * 0.28;
+      for (let i = 0; i < croaks; i++) {
+        const at = now + i * every;
+        const slot = (startSlot + i) % cfg.slotCount;
+        const offset = Math.min(slot * cfg.slotSeconds + 0.02, Math.max(0, recorded.duration - 0.44));
+        const swell = 0.72 + 0.28 * Math.sin(((i + 0.7) / Math.max(1, croaks)) * Math.PI);
+
+        const src = ctx.createBufferSource();
+        src.buffer = recorded;
+        src.playbackRate.value = rate * (0.97 + Math.random() * 0.06);
+
+        const gain = ctx.createGain();
+        gain.gain.value = cfg.sampleLevel * swell;
+        this.connectWithPan(src, gain, panX, bus);
+        src.start(at, offset, cfg.slotSeconds - 0.03);
+      }
+      return;
+    }
+
+    const length = 0.13;
     // A buzzing throat, coloured by the mouth and the swollen vocal sacs.
     const throat = ctx.createOscillator();
     throat.type = 'sawtooth';
@@ -657,7 +1396,7 @@ export class PondAudio {
     soft.type = 'lowpass';
     soft.frequency.value = 2600;
     out.connect(soft);
-    this.connectWithPan(soft, ctx.createGain(), panX);
+    this.connectWithPan(soft, ctx.createGain(), panX, bus);
     throat.start(now);
     throat.stop(now + croaks * every + 0.1);
   }
@@ -671,8 +1410,35 @@ export class PondAudio {
       void this.ctx.close();
       this.ctx = null;
     }
+    this.masterGain = null;
+    this.farBus = null;
+    this.farMistFilter = null;
+    this.midBus = null;
+    this.closeBus = null;
+    this.pinkNoise = null;
+    this.rainLowGain = null;
+    this.rainMidGain = null;
+    this.rainHighGain = null;
+    this.rainHighFilter = null;
+    this.rainDrizzleLoopGain = null;
+    this.rainLeavesLoopGain = null;
+    this.rainHeavyLoopGain = null;
+    this.windGain = null;
+    this.windFilter = null;
+    this.windLoopGain = null;
+    this.waterLapLoopGain = null;
+    this.cricketGain = null;
+    this.cricketsLoopGain = null;
+    this.trickleOut = null;
+    this.trickleSources = [];
+    this.fountainGain = null;
+    this.fountainTrickleGain = null;
+    this.bellBus = null;
+    this.bell = null;
+    this.birds = null;
     this.thunderNoise = null;
     this.gulpNoise = [];
+    this.ambientStarted = false;
   }
 
   /**
@@ -684,7 +1450,7 @@ export class PondAudio {
     const { ctx } = this;
     this.cricketGain = ctx.createGain();
     this.cricketGain.gain.value = 0;
-    this.cricketGain.connect(this.masterGain);
+    this.cricketGain.connect(this.farBus ?? this.masterGain);
     this.cricketLevel = 0;
     for (const [pitch, shiver, seconds, level, pan] of [
       [4050, 26, 11, 1, -0.62],
@@ -703,10 +1469,12 @@ export class PondAudio {
           const s = i / count;
           const swell = Math.sin(Math.PI * Math.min(1, s * 1.35)) ** 0.8 * (1 - s * 0.35);
           const beat = 0.42 + 0.58 * Math.max(0, Math.sin(t * shiver * Math.PI * 2)) ** 2;
-          const ring = Math.sin(t * pitch * Math.PI * 2) + 0.18 * Math.sin(t * pitch * 2.01 * Math.PI * 2);
+          const ring =
+            Math.sin(t * pitch * Math.PI * 2) + 0.18 * Math.sin(t * pitch * 2.01 * Math.PI * 2);
           data[from + i] = ring * Math.max(0, swell) * beat;
         }
-        at += length + (Math.random() < 0.3 ? 1.6 + Math.random() * 1.8 : 0.35 + Math.random() * 0.5);
+        at +=
+          length + (Math.random() < 0.3 ? 1.6 + Math.random() * 1.8 : 0.35 + Math.random() * 0.5);
       }
       const src = ctx.createBufferSource();
       src.buffer = buffer;
@@ -724,10 +1492,13 @@ export class PondAudio {
     }
   }
 
-  /** Very gentle looping pink-noise garden water hush, fountain trickle, rain & breeze layers. */
+  /** Very gentle looping pink-noise garden water hush, fountain trickle, 3-band rain & breeze. */
   private startAmbientWater(): void {
     if (!this.ctx || !this.masterGain || this.ambientStarted) return;
     this.ambientStarted = true;
+
+    const midBus = this.midBus ?? this.masterGain;
+    const farBus = this.farBus ?? this.masterGain;
 
     const sampleRate = this.ctx.sampleRate;
     const duration = 4;
@@ -753,6 +1524,7 @@ export class PondAudio {
       const t = i / fade;
       out[i] = out[i] * t + out[length - fade + i] * (1 - t);
     }
+    this.pinkNoise = buffer;
 
     const src = this.ctx.createBufferSource();
     src.buffer = buffer;
@@ -767,7 +1539,7 @@ export class PondAudio {
 
     src.connect(lowpass);
     lowpass.connect(ambientGain);
-    ambientGain.connect(this.masterGain);
+    ambientGain.connect(midBus);
     src.start();
 
     // Subtle spatialized bamboo fountain water trickle (top-right corner, soft modulated babble).
@@ -814,18 +1586,30 @@ export class PondAudio {
     sparkleGain.gain.value = 0.018;
 
     this.trickleOut = this.ctx.createGain();
+    this.fountainFactor = this.fountainScale();
+    this.trickleOut.gain.value = this.fountainFactor;
     trickleBand.connect(trickleGain);
     trickleGain.connect(this.trickleOut);
     trickleHigh.connect(sparkleGain);
     sparkleGain.connect(this.trickleOut);
-    this.connectWithPan(this.trickleOut, this.ctx.createGain(), 0.56);
+    this.connectWithPan(
+      this.trickleOut,
+      this.ctx.createGain(),
+      POND_CONFIG.sound.fountain.pan,
+      midBus,
+    );
     trickleSrc.start(0, 1.3);
     this.trickleSources = [trickleSrc, lfo, lfoAmp];
 
-    // Rain-on-pond procedural bed (warm mid-band rain patter + crisp droplet surface shimmer).
+    // Rain-on-pond procedural bed (deep downpour body + warm mid patter + crisp droplet shimmer).
     const rainSrc = this.ctx.createBufferSource();
     rainSrc.buffer = buffer;
     rainSrc.loop = true;
+
+    const rainLowBand = this.ctx.createBiquadFilter();
+    rainLowBand.type = 'bandpass';
+    rainLowBand.frequency.value = 340;
+    rainLowBand.Q.value = 0.6;
 
     const rainMidBand = this.ctx.createBiquadFilter();
     rainMidBand.type = 'bandpass';
@@ -837,20 +1621,25 @@ export class PondAudio {
     rainHighBand.frequency.value = 2600;
     this.rainHighFilter = rainHighBand;
 
+    this.rainLowGain = this.ctx.createGain();
+    this.rainLowGain.gain.value = 0;
     this.rainMidGain = this.ctx.createGain();
     this.rainMidGain.gain.value = 0;
     this.rainHighGain = this.ctx.createGain();
     this.rainHighGain.gain.value = 0;
 
+    rainSrc.connect(rainLowBand);
     rainSrc.connect(rainMidBand);
     rainSrc.connect(rainHighBand);
+    rainLowBand.connect(this.rainLowGain);
     rainMidBand.connect(this.rainMidGain);
     rainHighBand.connect(this.rainHighGain);
-    this.rainMidGain.connect(this.masterGain);
-    this.rainHighGain.connect(this.masterGain);
+    this.rainLowGain.connect(midBus);
+    this.rainMidGain.connect(midBus);
+    this.rainHighGain.connect(midBus);
     rainSrc.start(0, 0.7);
 
-    // Garden wind hush through overhanging maple & bamboo foliage.
+    // Garden wind hush through overhanging maple & cherry foliage (far bus).
     const windSrc = this.ctx.createBufferSource();
     windSrc.buffer = buffer;
     windSrc.loop = true;
@@ -875,23 +1664,29 @@ export class PondAudio {
 
     windSrc.connect(windFilter);
     windFilter.connect(this.windGain);
-    this.windGain.connect(this.masterGain);
+    this.windGain.connect(farBus);
     windSrc.start(0, 2.1);
 
     // Apply any weather state set before audio unlocked.
-    this.setWeather(this.rainStrength, this.windStrength);
+    this.setWeather(this.rainStrength, this.windStrength, this.mistStrength);
   }
 
-  private connectWithPan(source: AudioNode, gain: GainNode, panX: number): void {
-    if (!this.ctx || !this.masterGain) return;
+  private connectWithPan(
+    source: AudioNode,
+    gain: GainNode,
+    panX: number,
+    destination?: AudioNode,
+  ): void {
+    const dest = destination ?? this.masterGain;
+    if (!this.ctx || !dest) return;
     source.connect(gain);
     if (typeof this.ctx.createStereoPanner === 'function') {
       const panner = this.ctx.createStereoPanner();
       panner.pan.value = Math.max(-0.85, Math.min(0.85, panX));
       gain.connect(panner);
-      panner.connect(this.masterGain);
+      panner.connect(dest);
     } else {
-      gain.connect(this.masterGain);
+      gain.connect(dest);
     }
   }
 }
