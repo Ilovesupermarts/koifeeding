@@ -210,6 +210,8 @@ export interface PondFoliageEvents {
   onLeafSplash(x: number, z: number, splash: LeafSplash, wave: number): void;
   /** A sunken leaf stirs up the floor. */
   onSilt(x: number, y: number, z: number, strength: number): void;
+  /** A travelling gust reaches the overhanging left boughs (normalized strength ~0..1). */
+  onCanopyGust?(strength: number): void;
 }
 
 /** Stalk to tip (× pad scale). */
@@ -757,7 +759,13 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost {
 
     // 0. Branches first: a leaf shed below continues from this frame's twig position.
     this.branches.update(dt, elapsedTime, bounds);
-    if (this.branches.takeGust() > 0) this.fallingLeaves.onGust();
+    const gustStrength = this.branches.takeGust();
+    if (gustStrength > 0) {
+      this.fallingLeaves.onGust();
+      this.events.onCanopyGust?.(
+        Math.min(1, gustStrength / Math.max(0.01, cfg.branches.gustStrengthWindGain)),
+      );
+    }
 
     // Leaves in the air (touchdowns join `leaves` below in this same frame).
     this.fallingLeaves.update(dt, elapsedTime);

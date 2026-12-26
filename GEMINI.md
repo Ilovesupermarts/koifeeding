@@ -96,8 +96,8 @@ src/
 │   ├── BubbleSystem.ts          # Pooled translucent surface gulp, splash, rain & fountain micro-bubbles (InstancedMesh)
 │   └── DebrisPuffSystem.ts      # Pooled silt clouds & algae flecks stirred up by grazing koi (InstancedMesh, underwater pass)
 ├── audio/
-│   ├── PondAudio.ts             # Web Audio soundscape: synthesized (ambient water hush, rain patter, garden wind, distant thunder, pellet plips, koi gulps, frog calls & plops, bell crickets on autumn nights) plus three recordings by time of day (bamboo fountain, temple bell, birds)
-│   └── samples/                 # The three recordings (MP3) & README with sources, licences and how they were made
+│   ├── PondAudio.ts             # Three-bus Web Audio sound stage (close tactile water, mid pond/weather/gusts/frogs, far garden w/ mist LPF + safety limiter): 19 auto-discovered MP3 recordings (fountain + trickle, bell, dawn/morning/day/spring birds, autumn crickets, tree frogs, 3-tier rain, wind, canopy leaf rustle, intensity-aware thunder, shoreline water lap, droplets & plops) with seamless synthesis fallback
+│   └── samples/                 # 19 mastered MP3 recordings (~2.42 MB total) & README with verified Freesound sources, CC0 / CC-BY 4.0 attributions and ffmpeg recipes
 ├── ui/HudOverlay.ts             # Ultra-minimal Zen HUD (top-left location/weather badge, fade-away hint, stacked waveform sound toggle & settings buttons, live/custom timing & weather & season & count popover)
 ├── ui/PondStatusBar.ts          # Time & battery drawn on the water while the installed app hides the system bars; fades the pond's edge into Chrome's black camera strip, and asks Chrome for that strip again after switching apps
 └── styles/main.css              # Mobile-first safe-area CSS, touch-action locks, warm smoked-glass HUD & location badge
