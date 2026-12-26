@@ -367,6 +367,10 @@ export interface FountainDisturbance {
   /** World XZ point where the pouring water stream plunges into the pond surface (y = 0). */
   impactX: number;
   impactZ: number;
+  /** A point in the middle of the falling water, a little above halfway down from the spout. */
+  pourX: number;
+  pourY: number;
+  pourZ: number;
   /** Unit horizontal direction the spout water flows across the pond. */
   flowDirX: number;
   flowDirZ: number;

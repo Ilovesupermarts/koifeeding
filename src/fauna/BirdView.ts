@@ -32,6 +32,8 @@ const TUCKED = 0.8;
 /** Between the limbs (28) and the blossoms (29) of the boughs, and over the blossoms. */
 const AMONG_BLOSSOMS = 28.5;
 const OVER_BLOSSOMS = 30;
+/** Behind the fountain's falling water (16) and over its stones. */
+const BEHIND_POUR = 15.9;
 /**
  * Beating wings are drawn at this many moments of the picture's exposure, each on its own share of
  * the pixels in a fine weave that the lens dissolves: a true smear, whatever lies over what.
@@ -122,6 +124,8 @@ export interface BirdFigure extends BirdPose, WingBeat {
   readonly seated: number;
   /** Down over the water or on a stone: under all of the boughs. */
   readonly low: boolean;
+  /** Beside the fountain: its falling water runs over the bill. */
+  readonly pouring: boolean;
 }
 
 /**
@@ -272,13 +276,14 @@ export class BirdView {
     this.shots[who].set(pos.x, pos.y, pos.z, half);
     this.looks[who].set(bird.pollen, bird.low ? 0 : CFG.canopyShade * bird.seated * (1 - 0.6 * over), this.smeared[who] ? 1 : 0, 1 - bird.fold);
 
-    const blur = lensBlurAt(bounds, pos.y, pos.z);
+    // Nearly in focus nothing would dissolve the weave of beating wings: a disc as wide as the weave does.
+    const weave = this.smeared[who] ? (WEAVE_DISC * half * 2) / CFG.pictureSize[kind] : 0;
+    const blur = Math.max(lensBlurAt(bounds, pos.y, pos.z), weave);
     if (bird.low) {
       // They come lowest first.
-      if (this.below.count === 0) this.below.mesh.renderOrder = airborneOrder(Math.max(pos.y, 0));
-      // In focus nothing would dissolve the weave of beating wings: a disc as wide as the weave does.
-      const weave = this.smeared[who] ? (WEAVE_DISC * half * 2) / CFG.pictureSize[kind] : 0;
-      this.below.add(bounds, who, pos.x, pos.y, pos.z, half, Math.max(blur, weave));
+      if (bird.pouring) this.below.mesh.renderOrder = BEHIND_POUR;
+      else if (this.below.count === 0) this.below.mesh.renderOrder = airborneOrder(Math.max(pos.y, 0));
+      this.below.add(bounds, who, pos.x, pos.y, pos.z, half, blur);
       return;
     }
     // Seen through a gap it is behind the blossoms, all of it or in part.

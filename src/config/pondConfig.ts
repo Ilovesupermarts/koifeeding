@@ -1695,9 +1695,13 @@ export const POND_CONFIG = {
         gulpTime: { whiteEye: [1.15, 1.5], bulbul: [1.5, 2] },
         /** Hops on the stone (× length): how far, how high, and seconds each takes. */
         hop: { reach: 0.38, height: 0.13, time: 0.17 },
-        /** A bulbul bathes at this share of its visits, so many times over, this far out from the stone. */
-        bathChance: 0.6,
-        baths: [2, 3],
+        /**
+         * Share of the visits at which they bathe, and so many times over. A bulbul flies out onto the
+         * water, this far from the stone; white-eyes hop in from the rim of one boulder, two or three
+         * side by side, and straight out again.
+         */
+        bathChance: { whiteEye: 0.5, bulbul: 0.6 },
+        baths: { whiteEye: [3, 5], bulbul: [2, 3] },
         bathReach: [0.8, 1.6],
         /**
          * It keeps clear of koi, and of where they will be so many seconds on. It waits for them to pass,
@@ -1706,11 +1710,16 @@ export const POND_CONFIG = {
         koiAhead: 0.7,
         koiDepth: -0.4,
         bathWaits: 6,
+        /** Looks round at most, while the others of its party are not there yet. */
+        partyWaits: 9,
         /** Seconds it is in the water, and how fast the water slows it (1/s). */
-        washTime: [0.32, 0.5],
-        washDrag: 6.5,
-        /** Seconds of shaking its feathers dry, and of preening after the last bath. */
+        washTime: { whiteEye: [0.6, 1.15], bulbul: [0.32, 0.5] },
+        washDrag: { whiteEye: 9, bulbul: 6.5 },
+        /** Ducks of a white-eye's head and breast per second: under, and up again, water over its back. */
+        ducks: 2.7,
+        /** Seconds of shaking its feathers dry after the last bath, and between two, and of preening after the last. */
         shakeTime: [0.6, 1],
+        shakeBetween: [0.24, 0.45],
         preenTime: [2.5, 5.5],
         /** Chance that a bulbul comes or goes low over the water. */
         lowPassChance: 0.45,
@@ -1719,18 +1728,71 @@ export const POND_CONFIG = {
           whiteEye: { size: 0.44, strength: 0.03, durationScale: 0.45 },
           bulbul: { size: 0.52, strength: 0.052, durationScale: 0.55 },
         },
-        bathSplash: { size: 1, strength: 0.19, durationScale: 1 },
-        washSplash: { size: 0.62, strength: 0.08, durationScale: 0.6 },
+        bathSplash: {
+          whiteEye: { size: 0.62, strength: 0.095, durationScale: 0.65 },
+          bulbul: { size: 1, strength: 0.19, durationScale: 1 },
+        },
+        washSplash: {
+          whiteEye: { size: 0.5, strength: 0.05, durationScale: 0.48 },
+          bulbul: { size: 0.62, strength: 0.08, durationScale: 0.6 },
+        },
         dropSplash: { size: 0.42, strength: 0.006, durationScale: 0.3 },
         /** Drops thrown up: radius, how many as it goes in, per second in the water and while it shakes, share that ring. */
         dropRadius: [0.006, 0.019],
-        bathDrops: 26,
-        washDrops: 70,
-        shakeDrops: 42,
+        bathDrops: { whiteEye: 11, bulbul: 26 },
+        washDrops: { whiteEye: 52, bulbul: 70 },
+        shakeDrops: { whiteEye: 16, bulbul: 42 },
         dropRings: 0.4,
+        /**
+         * Now and then (share of its trips down) a bulbul hovers beside the fountain's falling water and
+         * sips from it on the wing: how often it dips its bill in, and seconds from one dip to the next.
+         */
+        pourChance: 0.22,
+        pourSips: [2, 3],
+        pourSipTime: 0.56,
+        /** Drops its bill knocks out of the falling water, per second. */
+        pourDrops: 46,
         /** A koi at the surface or gulping this close puts them up. */
         koiReach: 0.7,
       },
+      /** A bulbul flies out after mayflies: seconds from its coming, and from one to the next, and how far off it sees them. */
+      hunt: {
+        first: [5, 12],
+        again: [13, 28],
+        reach: 4.6,
+        /** Seconds it watches its prey first. */
+        watch: [0.55, 1.1],
+        /** Its pace as it takes one (× its way there). */
+        snatch: 0.5,
+      },
+    },
+
+    /**
+     * Mayflies (kagero) that rise from the pond on mild spring days and dance in a small swarm over
+     * open water, fluttering up and sinking down again (`Mayflies`). Bulbuls take them in flight.
+     */
+    mayflies: {
+      count: 7,
+      /** Length of the body and of a wing, and of the tail threads. */
+      body: 0.05,
+      wing: 0.05,
+      tail: 0.06,
+      /** Middle of the swarm over the water, how far they stray from it, and how far one dances up and down. */
+      height: [0.95, 1.3],
+      stray: 0.34,
+      dance: 0.15,
+      /** Dances up and down per second, and share of each that goes up. */
+      beat: [0.6, 0.95],
+      rising: 0.36,
+      /** Seconds from one to the next as they rise, for the way up, that the swarm stays, and until the next one. */
+      follow: [0.4, 1.8],
+      riseTime: [3, 5],
+      stay: [70, 150],
+      away: [9, 24],
+      /** Between these hours of the sun, below this much wind and rain. */
+      hours: [7.5, 17.4],
+      windMax: 0.5,
+      rainMax: 0.04,
     },
 
     /** Pond skaters (amenbo) on calm open water; rain drives them under the banks (`WaterStriders`). */

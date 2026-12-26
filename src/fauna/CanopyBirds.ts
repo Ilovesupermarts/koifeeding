@@ -11,16 +11,20 @@ import type { FaunaLight } from './faunaShading';
 import type { FaunaShadows } from './FaunaShadows';
 import { approach, bringInside, canopyEdge, glide, randomIn, type Gliding, turnBetween, viewInsetAtHeight, type FaunaWorld } from './faunaWorld';
 import { Perches, underBadge } from './perches';
-import { isBathWater, ShoreSpots, type ShoreSpot } from './shoreSpots';
+import type { Mayflies } from './Mayflies';
+import type { StoneSurface } from './StoneSurface';
+import { isBathWater, isClearOfPads, isPool, ShoreSpots, type ShoreSpot } from './shoreSpots';
 import { WaterSpray } from './WaterSpray';
 
 const CFG = POND_CONFIG.fauna.birds;
 const WATER = CFG.water;
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 
-type State = 'away' | 'fly' | 'perch' | 'wash';
-/** What it does on its twig; at the water it also hops, drinks and shakes its feathers dry. */
-type Act = 'look' | 'sip' | 'rest' | 'hop' | 'gulp' | 'shake';
+type State = 'away' | 'fly' | 'perch' | 'wash' | 'hover';
+/** What it does on its twig (`watch`: an insect it is after); at the water it also hops, drinks and shakes its feathers dry. */
+type Act = 'look' | 'sip' | 'rest' | 'hop' | 'gulp' | 'shake' | 'watch';
+/** Where its flight ends if not on its feet: in the water, or in the air beside the fountain. */
+type Errand = 'bath' | 'pour';
 
 /** The birds of one kind that come and go together. */
 interface Flock {
@@ -33,8 +37,9 @@ interface Flock {
   /** Seconds until it comes or goes, and until it moves on to another bough. */
   left: number;
   shift: number;
-  /** Seconds until some of them are thirsty. */
+  /** Seconds until some of them are thirsty, and until one goes after an insect. */
   thirst: number;
+  hunt: number;
   /** The place in the boughs it is busy at. */
   readonly focus: THREE.Vector3;
   /** Blossom clusters one of them can sit at, for the boughs as they were laid out last. */
@@ -96,6 +101,8 @@ interface Bird extends BirdFigure {
   thirst: number;
   wish: ShoreSpot | null;
   spot: ShoreSpot | null;
+  /** It has a mind to sip from the fountain. */
+  fancy: boolean;
   /** Its way leads down to the water; `low` follows once it is clear of the boughs. */
   down: boolean;
   low: boolean;
@@ -104,9 +111,23 @@ interface Bird extends BirdFigure {
   baths: number;
   /** How often it still waits for open water to bathe in. */
   waits: number;
-  /** On its way into the water, and wet from it. */
-  bathing: boolean;
+  errand: Errand | null;
   wet: boolean;
+  /** Where its feet come down on the stone. */
+  readonly foothold: THREE.Vector3;
+  /** The mayfly it is after (-1: none), the leg of its way that ends there, and how much of it is still in its throat. */
+  prey: number;
+  strike: number;
+  strikeYaw: number;
+  /** Once it comes in to land on a stone: the heading it takes there. */
+  comingIn: boolean;
+  landYaw: number;
+  /** The mayfly in its bill (-1: none). */
+  holds: number;
+  morsel: number;
+  pouring: boolean;
+  /** How quickly it turns in the air (1/s): slower as it drops out of a hover. */
+  nimble: number;
   /** One hop on the stone. */
   readonly hopFrom: THREE.Vector3;
   readonly hopTo: THREE.Vector3;
@@ -132,6 +153,8 @@ interface Bird extends BirdFigure {
   /** How far it has moved over for others in the air. */
   asideX: number;
   asideZ: number;
+  swerveX: number;
+  swerveZ: number;
   phase: number;
   vigour: number;
   flare: number;
@@ -189,6 +212,21 @@ const WINGS_SHUT = 0.96;
 /** Tip of the tail behind the middle of the body, and the tail's own length (× length). */
 const TAIL_TIP = 0.46;
 const TAIL_LENGTH = 0.28;
+/** How quickly a bird turns in the air (1/s), and one that leaves its hover, at first. */
+const NIMBLE = 21;
+const WHEELING = 8;
+/** Nose up as it takes an insect, and as it hangs in the air beside the fountain (radians). */
+const STRIKE_PITCH = 0.3;
+const NO_STRIKE = -9;
+/** It goes after an insect only if its way there bends no sharper than this (radians per unit of length). */
+const CLEAR_RUN = 1.1;
+/** Nor if on its way home it had to turn faster than this (rad/s, `sharpestTurn()`). */
+const SHARPEST = 13;
+/** Seconds it takes to get an insect down, once it sits. */
+const SWALLOW_TIME = 1.2;
+const HOVER_PITCH = 0.74;
+/** Seconds until a hovering bird hangs steady enough to drink. */
+const HOVER_SETTLE = 0.24;
 /** Drops fly over the stones and what sits on them, and in front of a bird on the water. */
 const SPRAY_ORDER = 22.5;
 /** Where in the beat the wings open from closed: on their way up (radians). */
@@ -200,8 +238,10 @@ const WINGS_RISING = 0;
  * the flowers, now and then two resting side by side) and moves on. Bulbuls come alone or in
  * twos in bounding flight, drink from the larger sprays, hop on along the branches and drive the
  * small birds away. Twigs dip under them, petals come loose, and pollen gathers on their faces.
- * Now and then some come down to a boulder at the bank, low over the water, to drink; bulbuls also
- * bathe, dropping onto the water and straight up again.
+ * Now and then some come down to a boulder at the bank, low over the water, to drink or to bathe:
+ * white-eyes two or three together, hopping in from the rim and out again, bulbuls by dropping onto
+ * the water and straight up. A bulbul also darts out after mayflies over the pond, and once in a
+ * while it hovers beside the fountain and sips from the falling water.
  * They are out by day in the cherry season, in dry weather without a strong wind.
  */
 export class CanopyBirds {
@@ -223,6 +263,7 @@ export class CanopyBirds {
 
   constructor(
     private readonly perches: Perches,
+    private readonly mayflies: Mayflies,
     shading: UnderwaterShadingUniforms,
     light: FaunaLight,
     hdr: boolean,
@@ -238,6 +279,7 @@ export class CanopyBirds {
         left: 0,
         shift: 0,
         thirst: 0,
+        hunt: 0,
         focus: new THREE.Vector3(),
         perches: [],
       };
@@ -261,7 +303,7 @@ export class CanopyBirds {
   /** A splash or your finger at (x, z) on the water, or on the boughs seen there: those near it fly up. */
   public startle(world: FaunaWorld, x: number, z: number, reach: number): void {
     for (const bird of this.birds) {
-      if (bird.state !== 'perch' || bird.delay >= 0) continue;
+      if (bird.state === 'away' || bird.state === 'fly' || bird.delay >= 0) continue;
       const view = pondViewScaleAtY(world.bounds, bird.pos.y);
       const seenX = bird.pos.x / view;
       const seenZ = (bird.pos.z - pondFrustumCenterZAtY(world.bounds, bird.pos.y)) / view;
@@ -283,10 +325,10 @@ export class CanopyBirds {
     this.spray.clear();
   }
 
-  /** A koi gulps at the surface: whoever drinks right there flies up. */
+  /** A koi gulps at the surface: whoever drinks or bathes right there flies up. */
   public onKoiGulp(x: number, z: number): void {
     for (const bird of this.birds) {
-      if (!bird.spot || bird.state !== 'perch' || bird.delay >= 0) continue;
+      if (!bird.spot || bird.state === 'fly' || bird.delay >= 0) continue;
       if (Math.hypot(bird.pos.x - x, bird.pos.z - z) < WATER.koiReach * this.scale) bird.delay = 0.05 + Math.random() * 0.15;
     }
   }
@@ -302,6 +344,8 @@ export class CanopyBirds {
       if (bird.state === 'perch') this.sit(dt, world, bird);
       if ((bird.state as State) === 'fly') this.fly(dt, world, bird);
       else if ((bird.state as State) === 'wash') this.wash(dt, world, bird);
+      else if ((bird.state as State) === 'hover') this.hover(dt, world, bird);
+      if (bird.holds >= 0) this.carry(bird);
       if ((bird.state as State) === 'away') continue;
       let at = out.length;
       while (at > 0 && out[at - 1].pos.y > bird.pos.y) at--;
@@ -311,6 +355,7 @@ export class CanopyBirds {
     for (const bird of out) {
       view.add(world.bounds, bird.who, bird, this.shadeX, this.shadeZ);
       this.castShadow(world, bird, shadows);
+      if (bird.state === 'fly') this.mayflies.stir(dt, bird.pos, bird.vel, bird.size * 0.75, bird.prey);
     }
     view.end();
     this.spray.update(dt, world.events);
@@ -392,6 +437,7 @@ export class CanopyBirds {
       flock.here = true;
       flock.left = randomIn(cfg.stay);
       flock.thirst = randomIn(WATER.thirstFirst[kind]);
+      flock.hunt = randomIn(CFG.hunt.first);
       this.moveOn(world, flock);
       for (const bird of birds) bird.delay = bird.nth < this.strength(flock) ? bird.nth * randomIn(cfg.follow) : -1;
       this.chooseWay();
@@ -401,6 +447,7 @@ export class CanopyBirds {
     flock.left -= dt;
     flock.shift -= dt;
     flock.thirst -= dt;
+    flock.hunt -= dt;
     if (busy <= 0 || flock.left <= 0) {
       flock.here = false;
       flock.left = randomIn(cfg.away);
@@ -482,12 +529,13 @@ export class CanopyBirds {
     bird.size = this.sizeOf(bird, bird.pos.y);
     bird.yaw = bird.yawGoal = Math.atan2(bird.to.x - bird.pos.x, bird.to.z - bird.pos.z);
     bird.turning.speed = bird.nodding.speed = bird.banking.speed = bird.leaning.speed = 0;
-    bird.crestUp = bird.tailRise = 0;
+    bird.crestUp = bird.tailRise = bird.morsel = 0;
+    bird.nimble = NIMBLE;
     return true;
   }
 
-  /** Flies to the next perch, if there is one. */
-  private setOff(world: FaunaWorld, bird: Bird, far = 0): boolean {
+  /** Flies to the next perch, if there is one; on its way it may take an insect (`prey`). */
+  private setOff(world: FaunaWorld, bird: Bird, far = 0, prey = -1): boolean {
     const cluster = this.choosePerch(world, bird, far);
     if (cluster < 0) return false;
     this.leavePerch(world, bird);
@@ -498,8 +546,9 @@ export class CanopyBirds {
     if (bird.visited.length > REMEMBERED) bird.visited.shift();
     this.seatOf(world, bird, bird.to);
     bird.legs = 0;
-    if (bird.low) this.planUp(world.bounds, bird);
-    bird.down = false;
+    const hunting = prey >= 0 && this.planCatch(world, bird, prey);
+    if (!hunting && bird.low) this.planUp(world.bounds, bird);
+    bird.down = hunting;
     this.launch(world, bird, far > 0 ? 1.25 : 1);
     return true;
   }
@@ -509,7 +558,7 @@ export class CanopyBirds {
     this.leavePerch(world, bird);
     bird.leaving = true;
     bird.cluster = -1;
-    bird.bathing = false;
+    bird.errand = null;
     bird.legs = 0;
     bird.down = bird.low || (bird.state === 'perch' && bird.kind === 'bulbul' && Math.random() < WATER.lowPassChance);
     if (bird.down) this.planLowExit(world.bounds, bird);
@@ -521,7 +570,8 @@ export class CanopyBirds {
     const { cfg } = bird.flock;
     const { from, fromVel, to, toVel, pos, route, goal } = bird;
     from.copy(pos);
-    bird.asideX = bird.asideZ = 0;
+    bird.asideX = bird.asideZ = bird.swerveX = bird.swerveZ = 0;
+    bird.comingIn = false;
     bird.air = bird.leg = 0;
     bird.spin = -1;
     goal.copy(to);
@@ -529,6 +579,7 @@ export class CanopyBirds {
     // A first point right beside it is none.
     if (bird.legs > 0 && Math.hypot(route[0].x - pos.x, route[0].z - pos.z) < 0.6 * bird.size) {
       bird.legs--;
+      if (--bird.strike < 0) this.forget(bird);
       for (let i = 0; i < bird.legs; i++) route[i].copy(route[i + 1]);
     }
     const direct = bird.legs === 0;
@@ -542,8 +593,8 @@ export class CanopyBirds {
     bird.until = 0.12 + dist / pace;
     // Up from the twig, and up to the next one from a little below.
     if (bird.state === 'away') fromVel.copy(D).multiplyScalar(pace);
-    else if (bird.state === 'fly') fromVel.copy(bird.vel);
-    else if (bird.state === 'wash') fromVel.copy(bird.vel).addScaledVector(D, pace * 0.2).setY(1.6);
+    else if (bird.state === 'fly' || bird.state === 'hover') fromVel.copy(bird.vel);
+    else if (bird.state === 'wash') fromVel.copy(bird.vel).addScaledVector(D, pace * 0.2).setY(bird.kind === 'bulbul' ? 1.6 : 1.25);
     else {
       // It leaps the way it faces: with its goal behind it mostly up, and turns in the air.
       const ahead = Math.max(0.15, Math.cos(turnBetween(bird.yaw, Math.atan2(D.x, D.z))));
@@ -551,7 +602,7 @@ export class CanopyBirds {
       fromVel.y += (0.6 + 0.35 * (1 - ahead)) * this.scale;
     }
     if (!direct) this.passBy(bird);
-    else if (bird.bathing) toVel.copy(D).multiplyScalar(pace * 0.75).setY(-0.9);
+    else if (bird.errand === 'bath') toVel.copy(D).multiplyScalar(pace * 0.75).setY(-0.9);
     else if (bird.leaving) toVel.copy(D).multiplyScalar(pace);
     else toVel.copy(D).multiplyScalar(pace * 0.35);
     if (bird.state === 'perch') {
@@ -561,7 +612,9 @@ export class CanopyBirds {
       bird.flare = 0;
       bird.vigour = 1;
     }
+    bird.nimble = bird.state === 'hover' ? WHEELING : NIMBLE;
     this.clearWay(world, bird);
+    bird.pouring = false;
     bird.state = 'fly';
     bird.age = 0;
     bird.mate = null;
@@ -672,6 +725,12 @@ export class CanopyBirds {
       toVel.z -= U.x * 0.5;
       flat = Math.hypot(toVel.x, toVel.z);
     }
+    if (leg === bird.strike) {
+      // It brakes and takes its prey from a little below.
+      toVel.set(Math.sin(bird.strikeYaw), 0.45, Math.cos(bird.strikeYaw));
+      toVel.setLength(Math.max(pace * CFG.hunt.snatch, 1e-3));
+      return;
+    }
     toVel.y = to.y < SKIMMING * this.scale ? 0 : clamp(toVel.y, -flat, flat);
     toVel.setLength(Math.max(pace * 0.9, 1e-3));
   }
@@ -681,7 +740,22 @@ export class CanopyBirds {
     const { route, legs, from, fromVel, to, toVel, goal, pace } = bird;
     from.copy(to);
     fromVel.copy(toVel);
+    let slow = 0;
+    if (bird.leg === bird.strike) {
+      slow = 0.12;
+      if (bird.prey >= 0) {
+        this.mayflies.take(bird.prey);
+        bird.holds = bird.prey;
+        bird.morsel = 1;
+      }
+      bird.prey = -1;
+      bird.down = false;
+    }
     bird.leg++;
+    if (bird.prey >= 0 && bird.leg === bird.strike) {
+      slow = 0.1;
+      this.track(bird);
+    }
     const last = bird.leg >= legs;
     to.copy(last ? goal : route[bird.leg]);
     const dist = Math.max(from.distanceTo(to), 1e-3);
@@ -689,7 +763,7 @@ export class CanopyBirds {
     else this.passBy(bird);
     // The rest of this frame already belongs to the new leg.
     bird.age -= bird.until;
-    bird.until = (last ? 0.12 : 0) + dist / pace;
+    bird.until = (last ? 0.12 : 0) + slow + dist / pace;
     this.clearWay(world, bird);
   }
 
@@ -701,6 +775,8 @@ export class CanopyBirds {
       bird.mate = null;
     }
     bird.delay = -1;
+    bird.errand = null;
+    this.forget(bird);
     this.leaveShore(bird);
     if (bird.state !== 'perch' || bird.cluster < 0 || world.foliage.clusterCount === 0) return;
     this.kickTwig(world, bird, -0.6, 0.5);
@@ -727,7 +803,10 @@ export class CanopyBirds {
     bird.cluster = -1;
     bird.mate = null;
     bird.legs = 0;
-    bird.low = bird.down = bird.bathing = bird.wet = false;
+    bird.low = bird.down = bird.wet = bird.pouring = false;
+    bird.errand = null;
+    this.forget(bird);
+    this.swallow(bird);
     if (bird.flock.birds.every((other) => other.state === 'away') && bird.flock.here) {
       bird.flock.here = false;
       bird.flock.left = randomIn(CFG.firstAfter[bird.kind]);
@@ -740,12 +819,16 @@ export class CanopyBirds {
     if (!bird.leaving) {
       if (!flock.here || world.foliage.clusterCount === 0) this.flyAway(world, bird);
       // The twig is moving too.
-      else if (!bird.spot && bird.leg >= bird.legs) this.seatOf(world, bird, to);
+      else if (!bird.spot && !bird.errand && bird.leg >= bird.legs) this.seatOf(world, bird, to);
     }
+    if (bird.prey >= 0 && !this.mayflies.isOut(bird.prey)) bird.prey = -1;
+    if (bird.prey >= 0 && bird.leg <= bird.strike) this.track(bird);
     bird.air += dt;
     if (bird.leg < bird.legs && bird.age >= bird.until) this.nextLeg(world, bird);
     const direct = bird.legs === 0;
-    const landing = !bird.leaving && !bird.bathing && bird.leg >= bird.legs;
+    const landing = !bird.leaving && bird.errand !== 'bath' && bird.leg >= bird.legs;
+    const pouring = bird.errand === 'pour';
+    const striking = bird.prey >= 0 && bird.leg === bird.strike;
     const s = Math.min(1, bird.age / bird.until);
     const T = bird.until;
     const dist = from.distanceTo(to);
@@ -757,8 +840,10 @@ export class CanopyBirds {
     N.z += stray * wander(world.time * 1.7, bird.lane + 1);
 
     this.makeRoom(dt, bird);
-    // Counted in seconds: on the shortest hops there is no time to swerve.
-    const free = smoothstep(bird.age, 0, 0.3) * (bird.leaving ? 1 : smoothstep(T - bird.age, 0, 0.3));
+    // Counted in seconds: on the shortest hops there is no time to swerve. Only where it starts, arrives or takes its prey it has to be in its place.
+    const caught = bird.leg > 0 && bird.leg === bird.strike + 1;
+    const placed = striking || (bird.leg >= bird.legs && !bird.leaving);
+    const free = (bird.leg === 0 || caught ? smoothstep(bird.age, 0, 0.3) : 1) * (placed ? smoothstep(T - bird.age, 0, clamp(T * 0.6, 0.3, 0.6)) : 1);
     N.x += bird.asideX * free;
     N.z += bird.asideZ * free;
 
@@ -767,7 +852,7 @@ export class CanopyBirds {
     // It brakes and turns to its perch in the last moment, however long the way was.
     const braking = Math.max(0.72, 1 - 0.36 / T);
     const beat = (bird.air / cfg.bound + bird.lane * 0.37) % 1;
-    const closed = bounding > 0.5 && beat > 1 - cfg.boundClosed && (s > 0.14 || bird.leg > 0) && (!landing || s < braking) && !bird.bathing ? 1 : 0;
+    const closed = bounding > 0.5 && beat > 1 - cfg.boundClosed && (s > 0.14 || bird.leg > 0) && (!landing || s < braking) && (!striking || s < 0.4) && bird.errand !== 'bath' ? 1 : 0;
     N.y += bounding * (direct ? middle : middle * middle) * 0.06 * this.scale * Math.sin((beat + cfg.boundClosed * 0.5) * Math.PI * 2);
 
     if (dt > 0) {
@@ -776,35 +861,72 @@ export class CanopyBirds {
       bird.size = this.sizeOf(bird, pos.y);
       // It faces where it is going, and its perch as it comes in.
       const flat = Math.hypot(vel.x, vel.z);
-      if (flat > 0.15 * this.scale) bird.yawGoal = Math.atan2(vel.x, vel.z);
-      if (landing && !bird.spot && s > braking) bird.yawGoal = this.facing(bird);
-      this.turnTo(bird, 21, dt);
+      // Climbing or dropping steeply it turns early and calmly to where this leg ends, whichever way it drifts meanwhile.
+      const onward = flat / Math.max(vel.length(), 1e-3);
+      let steady = bird.air < 0.4 ? 1 : lerp(0.5, 1, smoothstep(onward, 0.3, 0.7));
+      if (flat > 0.15 * this.scale) {
+        const drift = bird.air < 0.4 ? 1 : smoothstep(onward, 0.25, 0.65);
+        const toX = to.x - pos.x;
+        const toZ = to.z - pos.z;
+        const far = Math.hypot(toX, toZ);
+        const ahead = far > 0.35 * this.scale ? (1 - drift) / far : 0;
+        if (ahead > 0 || onward > 0.3) bird.yawGoal = Math.atan2((vel.x / flat) * drift + toX * ahead, (vel.z / flat) * drift + toZ * ahead);
+      }
+      if (landing && !bird.spot && s > braking) {
+        bird.yawGoal = pouring && this.shore.pour ? this.shore.pour.heading : this.facing(bird);
+        steady = 1;
+      } else if (landing && bird.spot && bird.errand !== 'bath' && s > braking) {
+        // Onto a stone: not with its head into the rock.
+        if (!bird.comingIn) {
+          bird.comingIn = true;
+          bird.landYaw = this.clearHeading(bird, bird.spot.surface);
+        }
+        bird.yawGoal = bird.landYaw;
+        steady = 1;
+      } else if (striking && s > 0.5) {
+        bird.yawGoal = bird.strikeYaw;
+        steady = 1;
+      }
+      bird.nimble = approach(bird.nimble, NIMBLE, 2.2, dt);
+      this.turnTo(bird, bird.nimble * steady, dt);
       const settling = landing ? smoothstep(s, braking, 1) : 0;
+      // It throws itself up and spreads its tail as it takes an insect, and gets under way again.
+      const snatching = striking ? smoothstep(s, 1 - 0.3 / T, 1) : caught ? 1 - smoothstep(bird.age, 0, 0.26) : 0;
       // Breast and feet first into the water.
-      const reaching = bird.bathing ? smoothstep(s, 0.55, 1) : settling;
+      const reaching = bird.errand === 'bath' ? smoothstep(s, 0.55, 1) : pouring ? 0.45 * settling : settling;
       const climb = Math.atan2(vel.y, Math.max(flat, 0.5));
-      this.nod(bird, lerp(clamp(0.08 + climb * 0.6, -0.35, 0.6), 0.62, settling), 20, dt);
+      const nose = lerp(clamp(0.08 + climb * 0.6, -0.35, 0.6), 0.62, settling);
+      this.nod(bird, lerp(nose, STRIKE_PITCH + 0.12, snatching), 20, dt);
       this.bank(bird, clamp(-bird.turning.speed * 0.1, -0.75, 0.75) * (1 - smoothstep(s, braking - 0.15, 0.85) * (landing ? 1 : 0)), 18, dt);
 
       // Wings: strongest at the start and while it brakes. The beat itself is never smoothed, or it goes flat.
       const { cruise, exposure } = CFG.stroke;
-      bird.vigour = approach(bird.vigour, lerp(cruise, 1, Math.max(settling, 1 - smoothstep(bird.leg > 0 ? 1 : s, 0, 0.35))), 12, dt);
-      bird.flare = approach(bird.flare, settling, 24, dt);
+      bird.vigour = approach(bird.vigour, lerp(cruise, 1, Math.max(settling, snatching, 1 - smoothstep(bird.leg > 0 ? 1 : s, 0, 0.35))), 12, dt);
+      bird.flare = approach(bird.flare, Math.max(settling, 0.6 * snatching), 24, dt);
       bird.furl = approach(bird.furl, closed ? 0.95 : 0, closed ? 24 : 32, dt);
       const pace = closed ? 0 : cfg.beat * Math.PI * 2 * (1 + 0.12 * settling);
       bird.phase = closed && bird.furl > 0.85 ? WINGS_RISING : (bird.phase + dt * pace) % (Math.PI * 2);
       bird.swing = pace * exposure;
       beatWings(bird, bird);
-      bird.tailFan = approach(bird.tailFan, 0.12 + 0.88 * settling, 16, dt);
-      bird.tailPitch = approach(bird.tailPitch, -0.35 * settling - 0.05, 12, dt);
+      bird.tailFan = approach(bird.tailFan, 0.12 + 0.88 * Math.max(settling, snatching), 16, dt);
+      bird.tailPitch = approach(bird.tailPitch, -0.35 * Math.max(settling, 0.8 * snatching) - 0.05, 12, dt);
       // Its legs push it off before they fold, and reach out as it comes down.
       const pushing = bird.leg === 0 && bird.seated > 0.1 ? 1 - smoothstep(bird.air, 0.04, 0.13) : 0;
       bird.stand = approach(bird.stand, Math.max(pushing, smoothstep(reaching, 0.2, 0.8)), 20, dt);
-      bird.gazeYaw = approach(bird.gazeYaw, clamp(turnBetween(bird.yaw, bird.yawGoal), -0.6, 0.6), 12, dt);
-      bird.gazePitch = approach(bird.gazePitch, 0.04, 12, dt);
+      if (striking) {
+        // Its eyes stay on the insect, and its bill is there as it arrives.
+        this.aim(bird, this.mayflies.at(bird.prey, F));
+        const near = smoothstep(s, 0.3, 0.75);
+        bird.gazeYaw = approach(bird.gazeYaw, AIM.yaw * near, 26, dt);
+        bird.gazePitch = approach(bird.gazePitch, AIM.pitch * near, 26, dt);
+        bird.reach = approach(bird.reach, lerp(0, AIM.reach, smoothstep(s, 1 - 0.16 / T, 1 - 0.02 / T)), 30, dt);
+      } else {
+        bird.gazeYaw = approach(bird.gazeYaw, clamp(turnBetween(bird.yaw, bird.yawGoal), -0.6, 0.6), 12, dt);
+        bird.gazePitch = approach(bird.gazePitch, 0.04 + 0.35 * snatching, 12, dt);
+      }
       bird.gazeRoll = approach(bird.gazeRoll, -bird.roll * 0.6, 14, dt);
     }
-    bird.reach = approach(bird.reach, 0.2, 10, dt);
+    if (!striking) bird.reach = approach(bird.reach, 0.2, 10, dt);
     this.leanOut(bird, 0, 18, dt);
     bird.tailRise = approach(bird.tailRise, 0, 12, dt);
     this.raiseCrest(bird, 0, 5, dt);
@@ -815,13 +937,26 @@ export class CanopyBirds {
     if (bird.low !== bird.down && ((!bird.down && landing) || this.besideBoughs(world.bounds, bird))) bird.low = bird.down;
 
     // White-eyes get out of a bulbul's way before it is there.
-    if (bird.kind === 'bulbul' && landing && s > 0.5) this.bully(bird);
+    if (bird.kind === 'bulbul' && landing && !pouring && s > 0.5) this.bully(bird);
     if (s < 1) return;
     if (bird.leg < bird.legs) return;
-    if (bird.bathing) this.splashDown(world, bird);
+    if (bird.errand === 'bath') this.splashDown(world, bird);
     else if (bird.leaving) this.vanish(bird);
+    else if (pouring) this.startHover(bird);
     else if (bird.spot) this.landAtWater(bird);
     else this.land(world, bird);
+  }
+
+  /** The heading nearest to its own with which its head is clear of the stone it lands on. */
+  private clearHeading({ yaw, to, size }: Bird, surface: StoneSurface): number {
+    for (let i = 0; i < 24; i++) {
+      const heading = yaw + (i % 2 === 0 ? 1 : -1) * Math.ceil(i / 2) * 0.26;
+      const x = Math.sin(heading) * size;
+      const z = Math.cos(heading) * size;
+      const rock = Math.max(surface.heightAt(to.x + 0.26 * x, to.z + 0.26 * z), surface.heightAt(to.x + 0.47 * x, to.z + 0.47 * z) - 0.05 * size);
+      if (rock < to.y - 0.04 * size) return heading;
+    }
+    return yaw;
   }
 
   /** Birds in the air ease apart before they fly through each other, as seen from above. */
@@ -836,8 +971,7 @@ export class CanopyBirds {
       let want = apart * 0.5 * (bird.size + other.size);
       if (other.state !== 'fly') {
         // One that sits takes less room, and none at all well below.
-        if (Math.abs(bird.pos.y - other.pos.y) > want) continue;
-        want *= 0.75;
+        want *= 0.75 * (1 - smoothstep(Math.abs(bird.pos.y - other.pos.y), 0.55 * want, want));
       }
       const dist = Math.hypot(dx, dz);
       if (dist >= want) continue;
@@ -846,9 +980,11 @@ export class CanopyBirds {
       z += dz * push;
     }
     const fade = Math.exp(-dt * 0.9);
-    const step = dt * Math.min(briskness, (speed * this.scale) / Math.max(Math.hypot(x, z), 1e-3));
-    bird.asideX = bird.asideX * fade + x * step;
-    bird.asideZ = bird.asideZ * fade + z * step;
+    const step = Math.min(briskness, (speed * this.scale) / Math.max(Math.hypot(x, z), 1e-3));
+    bird.swerveX = approach(bird.swerveX, x * step, 16, dt);
+    bird.swerveZ = approach(bird.swerveZ, z * step, 16, dt);
+    bird.asideX = bird.asideX * fade + bird.swerveX * dt;
+    bird.asideZ = bird.asideZ * fade + bird.swerveZ * dt;
     const limit = (most * bird.size) / Math.max(Math.hypot(bird.asideX, bird.asideZ), most * bird.size);
     bird.asideX *= limit;
     bird.asideZ *= limit;
@@ -873,6 +1009,7 @@ export class CanopyBirds {
     bird.hang = Math.random() < cfg.hangChance ? randomIn(cfg.hang) * (Math.random() < 0.5 ? -1 : 1) : 0;
     bird.flowers = Math.round(randomIn(cfg.flowers));
     this.lookAbout(bird);
+    if (bird.morsel > 0) bird.until = Math.max(bird.until, SWALLOW_TIME);
   }
 
   // ----------------------------------------------------------------------------------------------
@@ -907,6 +1044,7 @@ export class CanopyBirds {
       bird.delay = Math.min(bird.delay < 0 ? 0.03 : bird.delay, 0.03);
       return;
     }
+    if (bird.fancy) return this.goToPour(world, bird);
     if (bird.wish && (bird.thirst -= dt) <= 0) return this.goDown(world, bird);
     if (bird.age > bird.until) this.next(world, bird);
     if (bird.state !== 'perch') return;
@@ -927,6 +1065,7 @@ export class CanopyBirds {
     this.bank(bird, hanging, 17, dt);
 
     if (bird.act === 'sip') this.drink(dt, world, bird);
+    else if (bird.act === 'watch') this.watch(dt, bird);
     else this.lookRound(dt, bird);
     const spinning = bird.spin >= 0;
     const hop = this.turnOnFeet(dt, bird);
@@ -984,7 +1123,10 @@ export class CanopyBirds {
   private turnTo(bird: Bird, rate: number, dt: number): void {
     const { turning } = bird;
     turning.at = bird.yaw;
-    bird.yaw = glide(turning, bird.yaw + turnBetween(bird.yaw, bird.yawGoal), rate, dt);
+    let by = turnBetween(bird.yaw, bird.yawGoal);
+    // Nearly right round, it stays with the way it has begun to turn.
+    if (Math.abs(by) > 2 && by * turning.speed < 0 && Math.abs(turning.speed) > 1) by -= Math.sign(by) * Math.PI * 2;
+    bird.yaw = glide(turning, bird.yaw + by, rate, dt);
   }
 
   private nod(bird: Bird, goal: number, rate: number, dt: number): void {
@@ -1045,6 +1187,8 @@ export class CanopyBirds {
   private next(world: FaunaWorld, bird: Bird): void {
     if (!bird.flock.here) return this.flyAway(world, bird);
     if (bird.spot) return this.nextAtWater(world, bird, bird.spot);
+    if (bird.act === 'watch') return this.pounce(world, bird) ? undefined : this.lookAbout(bird);
+    if (bird.act === 'look' && this.spy(world, bird)) return;
     if (bird.act === 'look' && bird.flowers > 0 && this.findFlower(world, bird)) {
       bird.flowers--;
       bird.act = 'sip';
@@ -1168,6 +1312,238 @@ export class CanopyBirds {
     if (Math.random() < sipPetals) world.foliage.knockPetal(bird.cluster);
   }
 
+  // ----------------------------------------------------------------------------------------------
+  // After insects
+  // ----------------------------------------------------------------------------------------------
+
+  /** A bulbul has seen a mayfly dance over the pond, and fixes its eyes on it. */
+  private spy(world: FaunaWorld, bird: Bird): boolean {
+    const { flock, pos } = bird;
+    if (bird.kind !== 'bulbul' || flock.hunt > 0 || bird.wish || bird.mate) return false;
+    if (flock.birds.some((other) => other.prey >= 0)) return false;
+    const prey = this.mayflies.pick(world.bounds, pos.x, pos.z, 1.3 * this.scale, CFG.hunt.reach * this.scale);
+    let clear = prey >= 0;
+    if (clear && !bird.low) {
+      this.mayflies.at(prey, F);
+      bird.legs = 0;
+      clear = this.wayOut(world.bounds, bird) < CLEAR_RUN;
+      bird.legs = 0;
+    }
+    if (!clear) {
+      flock.hunt = 0.5 + Math.random();
+      return false;
+    }
+    bird.prey = prey;
+    bird.act = 'watch';
+    bird.age = 0;
+    bird.until = randomIn(CFG.hunt.watch);
+    bird.hang = 0;
+    bird.hidden = false;
+    return true;
+  }
+
+  /** Off after it; false if it is gone, or there is no twig to come back to. */
+  private pounce(world: FaunaWorld, bird: Bird): boolean {
+    const { prey, flock } = bird;
+    this.forget(bird);
+    if (prey < 0 || !this.mayflies.isOut(prey) || !this.setOff(world, bird, 0, prey)) return false;
+    flock.hunt = randomIn(CFG.hunt.again);
+    return true;
+  }
+
+  private forget(bird: Bird): void {
+    bird.prey = -1;
+    bird.strike = NO_STRIKE;
+  }
+
+  /** Turns to its prey, follows it with its eyes and crouches to leap. */
+  private watch(dt: number, bird: Bird): void {
+    const { kind, until } = bird;
+    if (!this.mayflies.isOut(bird.prey)) bird.age = Math.max(bird.age, until);
+    this.mayflies.at(bird.prey, F);
+    bird.yawGoal = Math.atan2(F.x - bird.pos.x, F.z - bird.pos.z);
+    if (this.isTurning(bird)) bird.age = Math.min(bird.age, 0.1);
+    const crouch = smoothstep(bird.age, until - 0.3, until);
+    this.nod(bird, lerp(POSTURE[kind] * 0.7, -0.12, crouch), 16, dt);
+    this.leanOut(bird, 0.5 * leanReach(kind) * crouch, 16, dt);
+    this.aim(bird, F);
+    bird.gazeYaw = approach(bird.gazeYaw, clamp(AIM.yaw, -1.1, 1.1), 14, dt);
+    bird.gazePitch = approach(bird.gazePitch, AIM.pitch, 14, dt);
+    bird.gazeRoll = approach(bird.gazeRoll, 0.3 * wander(bird.age * 1.6, bird.lane + 6), 10, dt);
+    bird.reach = approach(bird.reach, 0.35 + 0.4 * crouch, 9, dt);
+    bird.crestUp = Math.max(bird.crestUp, 0.55);
+  }
+
+  /**
+   * From where it sits out over the pond to a mayfly, round in a curve or a loop and back up beside
+   * the boughs, to the seat in `bird.to`: of all ways it tries, the one with the gentlest turns.
+   * False if there is no good one.
+   */
+  private planCatch(world: FaunaWorld, bird: Bird, prey: number): boolean {
+    const { bounds } = world;
+    const { pos, route } = bird;
+    const k = this.scale;
+    this.mayflies.at(prey, F);
+    if (!bird.low) this.wayOut(bounds, bird);
+    bird.prey = prey;
+    bird.strike = bird.legs++;
+    const before = bird.strike > 0 ? route[bird.strike - 1] : pos;
+    const straight = Math.atan2(F.x - before.x, F.z - before.z);
+    const there = (F.z - pondFrustumCenterZAtY(bounds, F.y)) / pondViewScaleAtY(bounds, F.y);
+    route[bird.strike].copy(F);
+    let best = Infinity;
+    let side = 1;
+    let home = there;
+    let points = 1;
+    let reach = 0.85;
+    for (let i = 0; i <= 56; i++) {
+      // The last time round it is the best of them again.
+      const again = i === 56;
+      const turn = again ? side : i % 2 === 0 ? 1 : -1;
+      const seenZ = again ? home : there + ((i >> 3) - 3) * 0.7 * k;
+      const round = again ? points : 1 + ((i >> 1) % 2);
+      const wide = again ? reach : (i >> 2) % 2 === 0 ? 0.85 : 1.25;
+      bird.legs = bird.strike + 1;
+      SPOT.x = F.x;
+      SPOT.z = F.z;
+      for (let j = 0; j < round; j++) {
+        const yaw = straight + turn * (round === 1 ? 1.25 : 0.75 + j * 1.25);
+        SPOT.x += Math.sin(yaw) * wide * k;
+        SPOT.z += Math.cos(yaw) * wide * k;
+        bringInside(bounds, SPOT, 0.5 * bird.size);
+        const point = route[bird.legs++].set(SPOT.x, F.y + (0.4 + j * 0.5) * k, SPOT.z);
+        this.keepClear(world, point, bird.size);
+        SPOT.x = point.x;
+        SPOT.z = point.z;
+      }
+      this.passBoughs(bounds, bird, WATER.passUp, seenZ);
+      bird.strikeYaw = straight + turn * 0.3;
+      const cost = this.sharpestTurn(world, bird);
+      if (cost >= best) continue;
+      best = cost;
+      side = turn;
+      home = seenZ;
+      points = round;
+      reach = wide;
+    }
+    if (best > SHARPEST) {
+      this.forget(bird);
+      bird.legs = 0;
+      return false;
+    }
+    this.track(bird);
+    return true;
+  }
+
+  /** How fast it would have to turn on its way home from its prey (rad/s), and more if the fountain is in the way. */
+  private sharpestTurn({ fountain }: FaunaWorld, bird: Bird): number {
+    const { route, strike, legs, strikeYaw, size, to } = bird;
+    const pace = bird.flock.cfg.travelSpeed * this.scale;
+    let most = 0;
+    D.set(Math.sin(strikeYaw), 0, Math.cos(strikeYaw)).multiplyScalar(pace * CFG.hunt.snatch);
+    for (let i = strike; i < legs; i++) {
+      const a = route[i];
+      const b = i + 1 < legs ? route[i + 1] : to;
+      const c = i + 2 < legs ? route[i + 2] : to;
+      const dist = Math.max(a.distanceTo(b), 1e-3);
+      const T = dist / pace + 0.1;
+      // Nor may it have to climb on the spot.
+      most += 4 * clamp(Math.abs(b.y - a.y) / Math.max(Math.hypot(b.x - a.x, b.z - a.z), 0.01) - 1.3, 0, 4);
+      if (i + 1 < legs) U.subVectors(b, a).normalize().add(N.subVectors(c, b).normalize()).setLength(pace * 0.9);
+      else U.subVectors(b, a).multiplyScalar((0.35 * pace) / dist);
+      for (let j = 0; j <= 8; j++) {
+        // Velocity and acceleration on the curve it will fly (`wayAt`), seen from above.
+        const s = j / 8;
+        const [v0, v1, v2] = [(6 * s - 6 * s * s) / T, 3 * s * s - 4 * s + 1, 3 * s * s - 2 * s];
+        const [a0, a1, a2] = [(6 - 12 * s) / (T * T), (6 * s - 4) / T, (6 * s - 2) / T];
+        const vx = (b.x - a.x) * v0 + D.x * v1 + U.x * v2;
+        const vz = (b.z - a.z) * v0 + D.z * v1 + U.z * v2;
+        const ax = (b.x - a.x) * a0 + D.x * a1 + U.x * a2;
+        const az = (b.z - a.z) * a0 + D.z * a1 + U.z * a2;
+        most = Math.max(most, Math.abs(vx * az - vz * ax) / (vx * vx + vz * vz + 0.04 * pace * pace));
+        const share = 3 * s * s - 2 * s * s * s;
+        if (!fountain || lerp(a.y, b.y, share) > OBSTACLES_BELOW + 0.3) continue;
+        const [p1, p2] = [(s - 2 * s * s + s * s * s) * T, (s * s * s - s * s) * T];
+        const x = lerp(a.x, b.x, share) + D.x * p1 + U.x * p2;
+        const z = lerp(a.z, b.z, share) + D.z * p1 + U.z * p2;
+        most += (12 * pourLack(fountain, x, z, size)) / size;
+      }
+      D.copy(U);
+    }
+    return most;
+  }
+
+  /**
+   * From its twig past the edge of the boughs towards the prey in `F`: adds that point to its way, and
+   * says how bad the way is (how sharp its bend, and how steep the plunge from there).
+   */
+  private wayOut(bounds: PondBounds, bird: Bird): number {
+    const { pos, route, legs } = bird;
+    const k = this.scale;
+    const there = (F.z - pondFrustumCenterZAtY(bounds, F.y)) / pondViewScaleAtY(bounds, F.y);
+    const gate = route[legs];
+    let best = Infinity;
+    let out = there;
+    for (let i = -4; i <= 5; i++) {
+      const z = i === 5 ? out : there + i * 0.4 * k;
+      this.passBoughs(bounds, bird, WATER.passDown, z);
+      bird.legs = legs;
+      const run = Math.hypot(F.x - gate.x, F.z - gate.z) / k;
+      const cost = bend(pos, gate, F) * k + 2.5 * Math.max(0, 1.15 - run);
+      if (cost >= best) continue;
+      best = cost;
+      out = z;
+    }
+    bird.legs++;
+    return best;
+  }
+
+  /** Where its body has to be for its bill to meet its prey: as it will hold itself there, and in the end as it does. */
+  private track(bird: Bird): void {
+    const { strike, strikeYaw, size, kind } = bird;
+    this.mayflies.at(bird.prey, F);
+    const reach = billReach(kind) * size;
+    const flat = reach * Math.cos(STRIKE_PITCH);
+    const at = bird.route[strike];
+    at.set(F.x - Math.sin(strikeYaw) * flat, F.y - Math.sin(STRIKE_PITCH) * reach, F.z - Math.cos(strikeYaw) * flat);
+    if (bird.state !== 'fly' || bird.leg !== strike) return;
+    this.billOf(bird, N);
+    N.subVectors(F, N.sub(bird.pos)).sub(at).clampLength(0, 0.16 * size);
+    bird.to.copy(at.addScaledVector(N, smoothstep(bird.age / bird.until, 0.5, 0.9)));
+  }
+
+  /** The mayfly in its bill goes where it goes, and is gone with the first toss of its head. */
+  private carry(bird: Bird): void {
+    const gone = 1 - smoothstep(bird.morsel, 0.62, 0.86);
+    if (gone >= 1) return this.swallow(bird);
+    // Crosswise at the tip, and up along the bill as it is swallowed.
+    this.billOf(bird, F, 1 - gone * 0.5);
+    this.mayflies.carry(bird.holds, F, bird.yaw + bird.gazeYaw + 1.25, 1 - gone, !bird.low && bird.pos.y > WATER.passUp);
+  }
+
+  private swallow(bird: Bird): void {
+    if (bird.holds >= 0) this.mayflies.letGo(bird.holds);
+    bird.holds = -1;
+  }
+
+  /** Where the tip of its bill is (`share` < 1: farther back along its head). */
+  private billOf(bird: Bird, out: THREE.Vector3, share = 1): THREE.Vector3 {
+    const { kind, size, pitch, reach } = bird;
+    // As `poseBird()` holds the neck and the head on it.
+    POSE.set(pitch - bird.gazePitch, bird.gazeYaw, bird.gazeRoll);
+    TURN.setFromEuler(POSE);
+    HALF.identity().slerp(TURN, 0.5);
+    out.set(0, 0, reach * NECK_STRETCH).applyQuaternion(HALF);
+    const [x, y, z] = neckBase(kind);
+    U.set(0, 0, headLength(kind) * share).applyQuaternion(TURN);
+    out.add(U);
+    out.x += x;
+    out.y += y;
+    out.z += z;
+    POSE.set(-pitch, bird.yaw, bird.roll);
+    return out.applyQuaternion(TURN.setFromEuler(POSE)).multiplyScalar(size).add(bird.pos);
+  }
+
   /** How it has to hold head and neck for its bill to reach `at`: written to `AIM`. */
   private aim(bird: Bird, at: Readonly<THREE.Vector3>): void {
     const { size, kind } = bird;
@@ -1186,6 +1562,14 @@ export class CanopyBirds {
   private lookRound(dt: number, bird: Bird): void {
     const { act, kind } = bird;
     bird.glance -= dt;
+    if (bird.morsel > 0) {
+      // It tosses its head up twice to get the insect down.
+      bird.morsel = Math.max(0, bird.morsel - dt / SWALLOW_TIME);
+      const toss = Math.sin(Math.PI * 2 * bird.morsel);
+      bird.glance = 0.1;
+      bird.glanceYaw = bird.glanceRoll = 0;
+      bird.glancePitch = 0.8 * toss * toss;
+    }
     if (bird.glance <= 0) {
       const dice = Math.random();
       if (act === 'rest' && dice < 0.4) {
@@ -1225,22 +1609,27 @@ export class CanopyBirds {
       shore.find(world, this.perches, { whiteEye: CFG.whiteEye.size[1], bulbul: CFG.bulbul.size[1] });
     }
     const { kind } = flock;
+    if (kind === 'whiteEye' && Math.random() < WATER.bathChance[kind] && this.callToBathe(world, flock)) return true;
+    if (kind === 'bulbul' && shore.pour && Math.random() < WATER.pourChance) {
+      const bird = flock.birds.find(isIdle);
+      if (bird) return (bird.fancy = true);
+    }
     let left = Math.round(randomIn(WATER.party[kind]));
     let wait = 0;
     let first: ShoreSpot | null = null;
     for (const bird of flock.birds) {
       if (left === 0) break;
-      if (bird.state === 'away' || bird.leaving || bird.spot || bird.wish || bird.mate || bird.delay >= 0) continue;
-      bird.baths = kind === 'bulbul' && Math.random() < WATER.bathChance ? Math.round(randomIn(WATER.baths)) : 0;
+      if (!isIdle(bird)) continue;
+      bird.baths = kind === 'bulbul' && Math.random() < WATER.bathChance[kind] ? Math.round(randomIn(WATER.baths[kind])) : 0;
       let best = Infinity;
       let pick: ShoreSpot | null = null;
       for (const spot of shore.spots) {
-        if (spot.kind !== kind || (bird.baths > 0 && !spot.bath) || !shore.isFree(spot, bird, CFG[kind].size[1])) continue;
+        if (spot.kind !== kind || !spot.drink || (bird.baths > 0 && !spot.bath) || !shore.isFree(spot, bird, CFG[kind].size[1])) continue;
         if (first && spot.stand.distanceTo(first.stand) > WATER.partyReach) continue;
         // Near ones more often than far ones, and for a party best where there is room for all.
         let room = 1;
         for (const other of shore.spots) {
-          if (left > 1 && other !== spot && other.kind === kind && !other.taken && other.stand.distanceTo(spot.stand) < WATER.partyReach) room++;
+          if (left > 1 && other !== spot && other.kind === kind && other.drink && !other.taken && other.stand.distanceTo(spot.stand) < WATER.partyReach) room++;
         }
         const cost = ((1.2 + spot.stand.distanceTo(bird.pos) / this.scale) * (0.3 + Math.random())) / Math.min(room, left);
         if (cost >= best) continue;
@@ -1258,11 +1647,57 @@ export class CanopyBirds {
     return first !== null;
   }
 
+  /** Two or three white-eyes go to bathe side by side, at the rim of one boulder. False if there is no such place now. */
+  private callToBathe(world: FaunaWorld, flock: Flock): boolean {
+    const { shore, perches } = this;
+    const size = CFG[flock.kind].size[1];
+    const birds = flock.birds.filter(isIdle);
+    let party = Math.min(Math.round(randomIn(WATER.party[flock.kind])), birds.length);
+    if (party < 2) return false;
+    let best = Infinity;
+    let rim: ShoreSpot[] = [];
+    for (const surface of perches.surfaces) {
+      const places = shore.spots.filter(
+        (spot) => !spot.drink && spot.surface === surface && shore.isFree(spot, flock, size) && isClearOfPads(world, spot.water.x, spot.water.z, 0.5 * size),
+      );
+      if (places.length < 2) continue;
+      const cost = ((1.2 + places[0].stand.distanceTo(birds[0].pos) / this.scale) * (0.3 + Math.random())) / Math.min(places.length, party);
+      if (cost >= best) continue;
+      best = cost;
+      rim = places;
+    }
+    if (rim.length === 0) return false;
+    party = Math.min(party, rim.length);
+    let wait = 0;
+    for (let i = 0; i < party; i++) {
+      const bird = birds[i];
+      shore.take(rim[i], bird, size);
+      bird.wish = rim[i];
+      bird.thirst = wait;
+      bird.baths = Math.round(randomIn(WATER.baths[flock.kind]));
+      wait += randomIn(WATER.follow);
+    }
+    return true;
+  }
+
+  /** Whether those who come to bathe with it are there, or one of them is in already. */
+  private partyIsThere(bird: Bird): boolean {
+    let missing = false;
+    for (const other of bird.flock.birds) {
+      const place = other.wish ?? other.spot;
+      if (other === bird || !place || place.drink || other.baths === 0) continue;
+      if (other.state === 'wash' || other.errand === 'bath' || other.wet) return true;
+      if (other.wish || other.state === 'fly') missing = true;
+    }
+    return !missing;
+  }
+
   /** Gives up its place at the water, or the one it had in mind. */
   private leaveShore(bird: Bird): void {
     if (bird.wish) this.shore.leave(bird.wish);
     if (bird.spot) this.shore.leave(bird.spot);
     bird.wish = bird.spot = null;
+    bird.fancy = false;
     bird.thirst = -1;
   }
 
@@ -1279,8 +1714,9 @@ export class CanopyBirds {
     bird.cluster = -1;
     bird.down = true;
     bird.atEdge = bird.wet = false;
-    bird.gulps = Math.round(randomIn(WATER.gulps[kind]));
-    bird.waits = WATER.bathWaits;
+    bird.gulps = spot.drink ? Math.round(randomIn(WATER.gulps[kind])) : 0;
+    bird.waits = spot.drink ? WATER.bathWaits : WATER.partyWaits;
+    bird.foothold.copy(spot.alight);
     to.copy(spot.alight);
     to.y += standHeight(kind) * size;
 
@@ -1297,6 +1733,97 @@ export class CanopyBirds {
     this.skimAcross(bounds, bird, from, SPOT.x, SPOT.z, skim);
     bird.route[bird.legs++].set(SPOT.x, skim, SPOT.z);
     this.launch(world, bird, 1);
+  }
+
+  /** Down beside the boughs to the fountain, and up to its falling water the way it will face there. */
+  private goToPour(world: FaunaWorld, bird: Bird): void {
+    const { bounds } = world;
+    const { pour } = this.shore;
+    bird.fancy = false;
+    if (!pour) return;
+    this.leavePerch(world, bird);
+    bird.cluster = -1;
+    bird.errand = 'pour';
+    bird.down = true;
+    bird.wet = false;
+    bird.to.copy(pour.at);
+    bird.legs = 0;
+    const seenZ = (bird.pos.z - pondFrustumCenterZAtY(bounds, bird.pos.y)) / pondViewScaleAtY(bounds, bird.pos.y);
+    this.passBoughs(bounds, bird, WATER.passDown, lerp(seenZ, pour.at.z, 0.4));
+    const run = 1.15 * this.scale;
+    SPOT.x = pour.at.x - Math.sin(pour.heading) * run;
+    SPOT.z = pour.at.z - Math.cos(pour.heading) * run;
+    bringInside(bounds, SPOT, 0.5 * this.sizeOf(bird, 0));
+    this.skimAcross(bounds, bird, bird.route[0], SPOT.x, SPOT.z, WATER.skim[bird.kind] * this.scale);
+    bird.route[bird.legs++].set(SPOT.x, pour.at.y + 0.1, SPOT.z);
+    this.launch(world, bird, 1);
+  }
+
+  private startHover(bird: Bird): void {
+    bird.state = 'hover';
+    bird.pouring = true;
+    bird.age = 0;
+    bird.gulps = Math.round(randomIn(WATER.pourSips));
+    bird.until = HOVER_SETTLE + bird.gulps * WATER.pourSipTime + 0.1;
+  }
+
+  /** Hangs in the air beside the falling water, body upright and tail spread, and dips its bill in. */
+  private hover(dt: number, world: FaunaWorld, bird: Bird): void {
+    const { pour } = this.shore;
+    const { pos, vel, to, size, lane, age, flock } = bird;
+    const { time, fountain } = world;
+    const frightened = bird.delay >= 0 && (bird.delay -= dt) <= 0;
+    if (!flock.here || !pour || !fountain) return this.flyAway(world, bird);
+    if (frightened || age > bird.until) {
+      if (this.setOff(world, bird, frightened ? 0.9 : 0)) return;
+      if (frightened) return this.flyAway(world, bird);
+      bird.until = age + 0.4;
+    }
+    if (dt <= 0) return;
+    // Never quite still: it holds its place against its own wings.
+    N.set(
+      to.x + 0.05 * size * wander(time * 2.3, lane + 8),
+      to.y + 0.05 * size * wander(time * 1.9, lane + 9),
+      to.z + 0.05 * size * wander(time * 2.3, lane + 10),
+    );
+    const pull = 9;
+    vel.addScaledVector(D.subVectors(N, pos), pull * pull * dt).multiplyScalar(1 / (1 + 2 * pull * dt));
+    pos.addScaledVector(vel, dt);
+    bird.size = this.sizeOf(bird, pos.y);
+    bird.yawGoal = pour.heading;
+    this.turnTo(bird, 12, dt);
+    this.nod(bird, HOVER_PITCH + 0.05 * wander(time * 2.1, lane + 11), 11, dt);
+    this.bank(bird, 0.09 * wander(time * 2.4, lane + 12), 12, dt);
+    this.leanOut(bird, 0, 18, dt);
+
+    bird.vigour = approach(bird.vigour, 1, 12, dt);
+    bird.flare = approach(bird.flare, 0.8, 14, dt);
+    bird.furl = approach(bird.furl, 0, 32, dt);
+    const pace = flock.cfg.beat * 1.2 * Math.PI * 2;
+    bird.phase = (bird.phase + dt * pace) % (Math.PI * 2);
+    bird.swing = pace * CFG.stroke.exposure;
+    beatWings(bird, bird);
+    // The spread tail pumps along with them.
+    bird.tailFan = approach(bird.tailFan, 0.92, 14, dt);
+    bird.tailPitch = approach(bird.tailPitch, -0.45 + 0.14 * Math.sin(bird.phase), 24, dt);
+    bird.stand = approach(bird.stand, 0.35, 12, dt);
+
+    const turn = (age - HOVER_SETTLE) / WATER.pourSipTime;
+    const u = turn - Math.floor(turn);
+    const inside = turn < 0 || turn >= bird.gulps ? 0 : smoothstep(u, 0.04, 0.3) * (1 - smoothstep(u, 0.6, 0.86));
+    this.aim(bird, pour.bill);
+    bird.reach = approach(bird.reach, lerp(-0.45, AIM.reach, inside), 22, dt);
+    bird.gazeYaw = approach(bird.gazeYaw, AIM.yaw, 18, dt);
+    bird.gazePitch = approach(bird.gazePitch, AIM.pitch + 0.4 * (1 - inside), 18, dt);
+    bird.gazeRoll = approach(bird.gazeRoll, -bird.roll * 0.8, 14, dt);
+    if (inside > 0.7 && Math.random() < WATER.pourDrops * dt) {
+      this.spray.throwUp(pour.bill, 0.03, 0.5, 0.7, fountain.flowDirX * 0.5, fountain.flowDirZ * 0.5, 0.75);
+    }
+    this.raiseCrest(bird, 0.1, 3, dt);
+    bird.fluff = approach(bird.fluff, 1, 8, dt);
+    bird.seated = approach(bird.seated, 0, 16, dt);
+    bird.tailRise = approach(bird.tailRise, 0, 12, dt);
+    this.cover(dt, world, bird, 1);
   }
 
   /** On a long way it goes low halfway, too, a little off the straight line. */
@@ -1345,8 +1872,9 @@ export class CanopyBirds {
       this.passBoughs(bounds, bird, WATER.passUp, seenZ);
       return;
     }
-    // Off the stone the way it faces, out over the water.
-    this.runOut(bounds, bird);
+    // Off the stone the way it faces, out over the water; out of a hover it drops away to the side where the boughs are.
+    if (bird.state === 'hover') this.veerOff(bounds, bird);
+    else this.runOut(bounds, bird);
     const out = bird.route[0];
     this.passBoughs(bounds, bird, WATER.passUp, seenZ);
     const gate = bird.route[--bird.legs];
@@ -1361,6 +1889,24 @@ export class CanopyBirds {
     SPOT.z = bird.pos.z + Math.cos(bird.yaw) * ahead;
     bringInside(bounds, SPOT, 0.6 * bird.size);
     bird.route[bird.legs++].set(SPOT.x, bird.pos.y + 0.3 * this.scale, SPOT.z);
+  }
+
+  /** The first point after a hover: to that side of the falling water where the open pond is. */
+  private veerOff(bounds: PondBounds, bird: Bird): void {
+    const { pos, yaw } = bird;
+    const run = 1.1 * this.scale;
+    let best = Infinity;
+    let turn = 0;
+    for (const side of [-1.9, 1.9]) {
+      const dist = Math.hypot(pos.x + Math.sin(yaw + side) * run, pos.z + Math.cos(yaw + side) * run);
+      if (dist >= best) continue;
+      best = dist;
+      turn = side;
+    }
+    SPOT.x = pos.x + Math.sin(yaw + turn) * run;
+    SPOT.z = pos.z + Math.cos(yaw + turn) * run;
+    bringInside(bounds, SPOT, 0.6 * bird.size);
+    bird.route[bird.legs++].set(SPOT.x, pos.y + 0.15 * this.scale, SPOT.z);
   }
 
   /** Out of the view low over the water, on the side where no boughs are. */
@@ -1405,12 +1951,16 @@ export class CanopyBirds {
     bird.tailClock = 0;
     bird.hang = 0;
     bird.unrest = 0;
-    bird.hidden = bird.atEdge = false;
+    bird.hidden = false;
+    bird.atEdge = bird.foothold.distanceToSquared(bird.spot!.stand) < 1e-6;
+    bird.errand = null;
     bird.glance = 0;
     // Out of its bath it turns round to the water before it shakes itself.
-    bird.yawGoal = bird.wet ? bird.spot!.outward + (Math.random() - 0.5) * 1.2 : bird.yaw;
+    if (!bird.spot!.drink) bird.yawGoal = bird.spot!.outward + (Math.random() - 0.5) * 0.5;
+    else if (bird.wet) bird.yawGoal = bird.spot!.outward + (Math.random() - 0.5) * 1.2;
+    else bird.yawGoal = bird.atEdge ? bird.spot!.outward : bird.yaw;
     bird.until = bird.wet ? 0.34 : randomIn(WATER.waryTime);
-    bird.lastFoot.copy(bird.spot!.alight);
+    bird.lastFoot.copy(bird.foothold);
   }
 
   /** The next thing on its stone: on to the water's edge, a gulp, a look round, a bath, dry its feathers, back to the boughs. */
@@ -1420,7 +1970,7 @@ export class CanopyBirds {
       bird.wet = false;
       bird.act = 'shake';
       bird.age = 0;
-      bird.until = randomIn(WATER.shakeTime);
+      bird.until = randomIn(!spot.drink && bird.baths > 0 ? WATER.shakeBetween : WATER.shakeTime);
       return;
     }
     if (act === 'shake' && bird.baths === 0) return this.rest(bird, randomIn(WATER.preenTime));
@@ -1434,16 +1984,28 @@ export class CanopyBirds {
       }
       bird.gulps--;
       bird.act = 'gulp';
+      bird.yawGoal = spot.outward;
       bird.age = 0;
       bird.until = randomIn(WATER.gulpTime[kind]);
       return;
     }
     if (bird.baths > 0) {
+      if (!spot.drink) {
+        if (!bird.atEdge) return this.hopOn(bird, spot);
+        // Never at ease: a look round before it goes in again, and nobody goes first alone.
+        if (act === 'shake' && Math.random() < 0.7) return this.lookAbout(bird);
+        if (bird.waits > 0 && !this.partyIsThere(bird)) {
+          bird.waits--;
+          return this.lookAbout(bird);
+        }
+      }
       if (this.bathe(world, bird, spot)) return;
       // Not now: something is in the way.
       if (bird.waits-- > 0) return this.lookAbout(bird);
       bird.baths = 0;
     }
+    if (act === 'watch' && this.pounce(world, bird)) return;
+    if (act !== 'watch' && this.spy(world, bird)) return;
     if (!this.setOff(world, bird)) this.lookAbout(bird);
   }
 
@@ -1483,6 +2045,7 @@ export class CanopyBirds {
       flutter = hop * TURN_HOP.wings;
     }
     if (act === 'gulp') this.gulp(dt, world, bird, spot);
+    else if (act === 'watch') this.watch(dt, bird);
     else this.lookRound(dt, bird);
     if (act === 'shake') {
       // Feathers on end, it whirls the water off.
@@ -1490,7 +2053,7 @@ export class CanopyBirds {
       flutter = shiver * (0.4 + 0.15 * Math.sin(age * 70));
       bird.fluff = approach(bird.fluff, 1.16, 14, dt);
       bird.crestUp = 1;
-      this.shed(bird, WATER.shakeDrops * shiver * dt, 0.9, 1);
+      this.shed(bird, WATER.shakeDrops[kind] * shiver * dt, 0.9, 1);
     }
     bird.roll = approach(bird.roll, 0.3 * shiver * Math.sin(age * 78), 60, dt);
     bird.banking.speed = 0;
@@ -1544,6 +2107,7 @@ export class CanopyBirds {
   /** Off the stone and down onto open water; false if there is none in reach now. */
   private bathe(world: FaunaWorld, bird: Bird, spot: ShoreSpot): boolean {
     const { size, to } = bird;
+    if (!spot.drink) return this.hopIn(world, bird, spot);
     // Where koi are farthest. Only after waiting a while does it put up with one deep down.
     const deepest = bird.waits > WATER.bathWaits / 2 ? -Infinity : WATER.koiDepth;
     let best = 0.4 * size;
@@ -1562,9 +2126,33 @@ export class CanopyBirds {
     }
     if (!found) return false;
     bird.legs = 0;
-    bird.bathing = true;
+    bird.errand = 'bath';
     this.launch(world, bird, 1);
     return true;
+  }
+
+  /** From the rim into the water right in front of it, if nobody is in its way there. */
+  private hopIn(world: FaunaWorld, bird: Bird, { surface, stand, water }: ShoreSpot): boolean {
+    const { size, to } = bird;
+    for (let i = 0; i < 8; i++) {
+      const x = water.x + (Math.random() - 0.5) * 0.3 * size;
+      const z = water.z + (Math.random() - 0.5) * 0.3 * size;
+      const heading = Math.atan2(x - stand.x, z - stand.z);
+      if (!isPool(world, surface, x, z, heading, size) || !isClearOfPads(world, x, z, 0.4 * size)) continue;
+      if (this.roomFromKoi(world, x, z, WATER.koiDepth) < 0.3 * size) continue;
+      const crowded = this.birds.some((other) => {
+        if (other === bird || (other.state !== 'wash' && other.errand !== 'bath')) return false;
+        const place = other.state === 'wash' ? other.pos : other.to;
+        return Math.hypot(place.x - x, place.z - z) < 0.68 * size;
+      });
+      if (crowded) continue;
+      to.set(x, 0.07 * size, z);
+      bird.legs = 0;
+      bird.errand = 'bath';
+      this.launch(world, bird, 1);
+      return true;
+    }
+    return false;
   }
 
   /** How far (x, z) is from every koi above `deepest`, tail to where its head will be while the bird is in the water. */
@@ -1587,67 +2175,91 @@ export class CanopyBirds {
 
   /** Into the water, breast and feet first. */
   private splashDown(world: FaunaWorld, bird: Bird): void {
-    const { pos, vel, size } = bird;
+    const { pos, vel, size, kind } = bird;
     const { events } = world;
     bird.state = 'wash';
     bird.age = 0;
-    bird.until = randomIn(WATER.washTime);
-    bird.bathing = false;
+    bird.until = randomIn(WATER.washTime[kind]);
+    bird.waits = Math.max(bird.waits, 4);
+    bird.errand = null;
     bird.wet = true;
     bird.baths--;
     vel.y *= 0.4;
-    events.onSplash(pos.x, pos.z, WATER.bathSplash, 0.3, false);
-    events.onBubbles(pos.x, pos.z, 1.2);
-    events.onPlop(pos.x, pos.z, 0.5);
-    for (let i = 0; i < WATER.bathDrops; i++) {
-      this.spray.throwUp(pos, 0.2 * size, 1.1, 2.3, vel.x * 0.35, vel.z * 0.35);
+    const heavy = kind === 'bulbul' ? 1 : 0.3;
+    events.onSplash(pos.x, pos.z, WATER.bathSplash[kind], 0.3 * heavy, false);
+    events.onBubbles(pos.x, pos.z, 1.2 * heavy);
+    events.onPlop(pos.x, pos.z, 0.5 * heavy);
+    const up = kind === 'bulbul' ? 2.3 : 1.5;
+    for (let i = 0; i < WATER.bathDrops[kind]; i++) {
+      this.spray.throwUp(pos, 0.2 * size, 0.48 * up, up, vel.x * 0.35, vel.z * 0.35, 0.6 + 0.4 * heavy);
     }
   }
 
-  /** Half under, it slides on a little, beats the water with its wings and is out again. */
+  /**
+   * Half under, it slides on a little, beats the water with its wings and is out again. A white-eye
+   * stays a moment longer: it ducks its head and breast and throws the water over its back, wings
+   * half open and trembling, and turns to the rim before it hops out.
+   */
   private wash(dt: number, world: FaunaWorld, bird: Bird): void {
-    const { pos, vel, size, age } = bird;
+    const { pos, vel, size, age, kind, foothold } = bird;
+    const small = kind === 'whiteEye';
+    if (bird.delay >= 0 && (bird.delay -= dt) <= 0) {
+      // Frightened, it goes straight up out of the water and back to the boughs.
+      if (!bird.flock.here || !this.setOff(world, bird, 0.9)) this.flyAway(world, bird);
+      return;
+    }
     if (dt > 0) {
-      vel.multiplyScalar(Math.exp(-dt * WATER.washDrag));
+      // How far its head is under; up again before it leaves.
+      const leaving = small ? smoothstep(age, bird.until - 0.22, bird.until) : 0;
+      const duck = small ? (0.5 - 0.5 * Math.cos(age * WATER.ducks * Math.PI * 2)) * (1 - leaving) : 0;
+      vel.multiplyScalar(Math.exp(-dt * WATER.washDrag[kind]));
       pos.x += vel.x * dt;
       pos.z += vel.z * dt;
-      pos.y = approach(pos.y + vel.y * dt, 0.015 * size, 16, dt);
-      this.nod(bird, 0.16, 20, dt);
-      this.bank(bird, 0.3 * Math.sin(age * 34), 45, dt);
+      pos.y = approach(pos.y + vel.y * dt, (small ? lerp(-0.045 - 0.04 * duck, 0.03, leaving) : 0.015) * size, 16, dt);
+      this.nod(bird, small ? lerp(0.24, -0.26, duck) : 0.16, 20, dt);
+      this.bank(bird, (small ? 0.16 : 0.3) * Math.sin(age * 34), 45, dt);
+      if (small && age > bird.until - 0.32 && age - dt <= bird.until - 0.32) {
+        // It turns half to the stone, and the rest of the way in the air.
+        const home = turnBetween(bird.yaw, Math.atan2(foothold.x - pos.x, foothold.z - pos.z));
+        bird.yawGoal = bird.yaw + Math.sign(home) * Math.max(Math.abs(home) - 1.15, 0);
+      }
       this.turnTo(bird, 14, dt);
-      const pace = bird.flock.cfg.beat * 1.35 * Math.PI * 2;
-      bird.vigour = approach(bird.vigour, 0.62, 14, dt);
-      bird.flare = approach(bird.flare, 1, 18, dt);
-      bird.furl = approach(bird.furl, 0.22, 18, dt);
+      const pace = bird.flock.cfg.beat * (small ? 1.25 : 1.35) * Math.PI * 2;
+      // Half open and trembling in the water, spread only as it lifts off.
+      bird.vigour = approach(bird.vigour, small ? lerp(lerp(0.42, 0.3, duck), 0.9, leaving) : 0.62, 14, dt);
+      bird.flare = approach(bird.flare, small ? lerp(0.15, 0.5, leaving) : 1, 18, dt);
+      bird.furl = approach(bird.furl, small ? lerp(lerp(0.6, 0.7, duck), 0.15, leaving) : 0.22, 18, dt);
       bird.phase = (bird.phase + dt * pace) % (Math.PI * 2);
       bird.swing = pace * CFG.stroke.exposure;
       beatWings(bird, bird);
       bird.tailFan = approach(bird.tailFan, 0.8, 14, dt);
       bird.tailPitch = approach(bird.tailPitch, 0.1, 12, dt);
-      bird.gazePitch = approach(bird.gazePitch, 0.3, 14, dt);
+      bird.gazePitch = approach(bird.gazePitch, small ? lerp(0.42, -0.8, duck) : 0.3, small ? 22 : 14, dt);
       bird.gazeYaw = approach(bird.gazeYaw, 0, 12, dt);
       bird.gazeRoll = approach(bird.gazeRoll, 0, 12, dt);
       bird.crestUp = 0.8;
       this.raiseCrest(bird, 0, 9, dt);
-      bird.fluff = approach(bird.fluff, 1.08, 10, dt);
+      bird.fluff = approach(bird.fluff, small ? 1.12 : 1.08, 10, dt);
       bird.stand = approach(bird.stand, 0.6, 12, dt);
-      this.shed(bird, WATER.washDrops * dt, 1.3, 2);
+      // Most of the water flies as the head comes up again.
+      this.shed(bird, WATER.washDrops[kind] * (small ? 0.4 + 1.2 * (1 - duck) : 1) * dt, small ? 0.9 : 1.3, small ? 1.5 : 2, small ? 0.75 : 0.85);
       if (Math.floor(age / 0.15) !== Math.floor((age - dt) / 0.15) && age < bird.until - 0.05) {
-        world.events.onSplash(pos.x + (Math.random() - 0.5) * 0.3 * size, pos.z + (Math.random() - 0.5) * 0.3 * size, WATER.washSplash, 0, false);
+        world.events.onSplash(pos.x + (Math.random() - 0.5) * 0.3 * size, pos.z + (Math.random() - 0.5) * 0.3 * size, WATER.washSplash[kind], 0, false);
       }
     }
     if (age < bird.until) return;
     if (!bird.flock.here || !bird.spot) return this.flyAway(world, bird);
-    bird.to.copy(bird.spot.alight);
-    bird.to.y += standHeight(bird.kind) * size;
+    foothold.copy(bird.spot.drink ? bird.spot.alight : bird.spot.stand);
+    bird.to.copy(foothold);
+    bird.to.y += standHeight(kind) * size;
     bird.legs = 0;
     this.launch(world, bird, 0.95);
   }
 
   /** Drops flung off its feathers: on average `count`. */
-  private shed(bird: Bird, count: number, out: number, up: number): void {
+  private shed(bird: Bird, count: number, out: number, up: number, size = 0.85): void {
     const whole = Math.floor(count + Math.random());
-    for (let i = 0; i < whole; i++) this.spray.throwUp(bird.pos, 0.3 * bird.size, out, up, 0, 0, 0.85);
+    for (let i = 0; i < whole; i++) this.spray.throwUp(bird.pos, 0.3 * bird.size, out, up, 0, 0, size);
   }
 
   // ----------------------------------------------------------------------------------------------
@@ -1742,6 +2354,17 @@ export class CanopyBirds {
   }
 }
 
+/** How sharply the way from `a` past `b` to `c` bends, as seen from above: the angle over the length of its shorter part. */
+function bend(a: Readonly<THREE.Vector3>, b: Readonly<THREE.Vector3>, c: Readonly<THREE.Vector3>): number {
+  const [inX, inZ, outX, outZ] = [b.x - a.x, b.z - a.z, c.x - b.x, c.z - b.z];
+  const angle = Math.abs(turnBetween(Math.atan2(inX, inZ), Math.atan2(outX, outZ)));
+  return angle / Math.max(Math.min(Math.hypot(inX, inZ), Math.hypot(outX, outZ)), 0.05);
+}
+
+/** Busy with nothing that keeps it from going down to the water. */
+const isIdle = (bird: Bird): boolean =>
+  bird.state !== 'away' && !bird.leaving && !bird.spot && !bird.wish && !bird.fancy && !bird.errand && !bird.mate && bird.prey < 0 && bird.morsel <= 0 && bird.delay < 0;
+
 function createBird(who: number, nth: number, flock: Flock): Bird {
   const vector = (): THREE.Vector3 => new THREE.Vector3();
   const build = (nth * 0.618 + 0.4) % 1;
@@ -1777,7 +2400,7 @@ function createBird(who: number, nth: number, flock: Flock): Bird {
     to: vector(),
     toVel: vector(),
     vel: vector(),
-    route: [vector(), vector(), vector(), vector()],
+    route: [vector(), vector(), vector(), vector(), vector()],
     legs: 0,
     leg: 0,
     goal: vector(),
@@ -1786,14 +2409,25 @@ function createBird(who: number, nth: number, flock: Flock): Bird {
     thirst: -1,
     wish: null,
     spot: null,
+    fancy: false,
     down: false,
     low: false,
     atEdge: false,
     gulps: 0,
     baths: 0,
     waits: 0,
-    bathing: false,
+    errand: null,
     wet: false,
+    foothold: vector(),
+    prey: -1,
+    strike: NO_STRIKE,
+    strikeYaw: 0,
+    comingIn: false,
+    landYaw: 0,
+    holds: -1,
+    morsel: 0,
+    pouring: false,
+    nimble: NIMBLE,
     hopFrom: vector(),
     hopTo: vector(),
     detour: vector(),
@@ -1812,6 +2446,8 @@ function createBird(who: number, nth: number, flock: Flock): Bird {
     tailRise: 0,
     asideX: 0,
     asideZ: 0,
+    swerveX: 0,
+    swerveZ: 0,
     phase: who,
     vigour: 1,
     flare: 0,
@@ -1885,6 +2521,7 @@ const OUTWARD = { x: 0, z: 0 };
 const U = new THREE.Vector3();
 const F = new THREE.Vector3();
 const TURN = new THREE.Quaternion();
+const HALF = new THREE.Quaternion();
 const POSE = new THREE.Euler(0, 0, 0, 'YZX');
 const SPOT = { x: 0, z: 0 };
 const AIM = { yaw: 0, pitch: 0, reach: 0 };
