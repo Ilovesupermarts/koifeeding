@@ -42,7 +42,7 @@ function underBoughs(bounds: PondBounds, x: number, z: number): boolean {
 }
 
 /** The location badge lies over the top-left of the picture: nobody sits down behind it. */
-function underBadge(bounds: PondBounds, x: number, y: number, z: number, r: number): boolean {
+export function underBadge(bounds: PondBounds, x: number, y: number, z: number, r: number): boolean {
   const scale = pondViewScaleAtY(bounds, y);
   const shown = (z - pondFrustumCenterZAtY(bounds, y)) / scale;
   const portrait = bounds.halfHeight > bounds.halfWidth;

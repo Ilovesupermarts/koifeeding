@@ -293,34 +293,10 @@ export class CreatureSkin {
 
   /** Puts one animal where its bones are. */
   public pose(who: number, bones: readonly THREE.Matrix4[]): void {
-    const { positions, normals, bones: boneOf } = this.model;
-    const outP = this.position.array as Float32Array;
-    const outN = this.normal.array as Float32Array;
-    const n = boneOf.length;
-    let low = Infinity;
-    let high = -Infinity;
-    for (let i = 0; i < n; i++) {
-      const m = bones[boneOf[i]].elements;
-      const at = (who * n + i) * 3;
-      const x = positions[i * 3];
-      const y = positions[i * 3 + 1];
-      const z = positions[i * 3 + 2];
-      const wy = m[1] * x + m[5] * y + m[9] * z + m[13];
-      outP[at] = m[0] * x + m[4] * y + m[8] * z + m[12];
-      outP[at + 1] = wy;
-      outP[at + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
-      if (wy < low) low = wy;
-      if (wy > high) high = wy;
-      const nx = normals[i * 3];
-      const ny = normals[i * 3 + 1];
-      const nz = normals[i * 3 + 2];
-      // Bones are only ever scaled evenly (the shader normalizes).
-      outN[at] = m[0] * nx + m[4] * ny + m[8] * nz;
-      outN[at + 1] = m[1] * nx + m[5] * ny + m[9] * nz;
-      outN[at + 2] = m[2] * nx + m[6] * ny + m[10] * nz;
-    }
-    this.low[who] = low;
-    this.high[who] = high;
+    const first = who * this.model.bones.length;
+    poseCreature(this.model, bones, this.position.array as Float32Array, this.normal.array as Float32Array, first, SPAN);
+    this.low[who] = SPAN[0];
+    this.high[who] = SPAN[1];
   }
 
   public hide(who: number): void {
@@ -347,6 +323,46 @@ export class CreatureSkin {
     (this.surfaceMesh.material as THREE.Material).dispose();
     (this.sunkenMesh.material as THREE.Material).dispose();
   }
+}
+
+/** Lowest and highest point of the animal posed last. */
+const SPAN: [number, number] = [0, 0];
+
+/** Writes a model's vertices as its bones hold them, from vertex `first` on, and its height span. */
+export function poseCreature(
+  model: CreatureModel,
+  bones: readonly THREE.Matrix4[],
+  outP: Float32Array,
+  outN: Float32Array,
+  first: number,
+  span?: [number, number],
+): void {
+  const { positions, normals, bones: boneOf } = model;
+  let low = Infinity;
+  let high = -Infinity;
+  for (let i = 0; i < boneOf.length; i++) {
+    const m = bones[boneOf[i]].elements;
+    const at = (first + i) * 3;
+    const x = positions[i * 3];
+    const y = positions[i * 3 + 1];
+    const z = positions[i * 3 + 2];
+    const wy = m[1] * x + m[5] * y + m[9] * z + m[13];
+    outP[at] = m[0] * x + m[4] * y + m[8] * z + m[12];
+    outP[at + 1] = wy;
+    outP[at + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+    if (wy < low) low = wy;
+    if (wy > high) high = wy;
+    const nx = normals[i * 3];
+    const ny = normals[i * 3 + 1];
+    const nz = normals[i * 3 + 2];
+    // Bones are only ever scaled evenly (the shader normalizes).
+    outN[at] = m[0] * nx + m[4] * ny + m[8] * nz;
+    outN[at + 1] = m[1] * nx + m[5] * ny + m[9] * nz;
+    outN[at + 2] = m[2] * nx + m[6] * ny + m[10] * nz;
+  }
+  if (!span) return;
+  span[0] = low;
+  span[1] = high;
 }
 
 const AXIS_X = new THREE.Vector3();

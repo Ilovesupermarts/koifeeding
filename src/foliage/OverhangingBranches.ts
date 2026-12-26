@@ -675,6 +675,8 @@ export class OverhangingBranches {
   private heartX = 0;
   private heartZ = 0;
   private time = 0;
+  /** Goes up whenever the boughs are laid out anew: everything that sits on them must look again. */
+  public version = 0;
   /** Clock of the turbulence: runs faster the harder it blows. */
   private eddyTime = 0;
   private lastDt = 1 / 60;
@@ -912,6 +914,7 @@ export class OverhangingBranches {
   /** Re-anchors every bough to the new left edge. Counts stay the same, so no GPU buffer is rebuilt. */
   public resize(bounds: PondBounds): void {
     this.bounds = bounds;
+    this.version++;
     this.layOut();
     this.writeStrandAttributes();
     this.pose();
@@ -1040,11 +1043,7 @@ export class OverhangingBranches {
     return out;
   }
 
-  /**
-   * The wind tears a petal (rarely a whole blossom) off one of the outer flowers of a cluster in
-   * view, likeliest where the bough is blown about most. The cluster stays, a little thinner; once
-   * it has given all its petals it rests and blooms anew.
-   */
+  /** The wind tears a petal off a cluster in view, likeliest where the bough is blown about most. */
   private shedPetal(): Readonly<BranchLeafDetachment> | null {
     let chosen: CanopyLeaf | null = null;
     let weights = 0;
@@ -1054,8 +1053,14 @@ export class OverhangingBranches {
       weights += weight;
       if (Math.random() * weights < weight) chosen = leaf;
     }
-    if (!chosen) return null;
+    return chosen && this.shedPetalOf(chosen);
+  }
 
+  /**
+   * One petal (rarely a whole blossom) off one of a cluster's outer flowers. The cluster stays, a
+   * little thinner; once it has given all its petals it rests and blooms anew.
+   */
+  private shedPetalOf(chosen: CanopyLeaf): Readonly<BranchLeafDetachment> {
     const out = this.detachment;
     const { bough } = chosen.twig;
     const whole = Math.random() < POND_CONFIG.foliage.sakuraFalling.blossomFallShare;
@@ -1087,6 +1092,66 @@ export class OverhangingBranches {
     chosen.twig.velX -= this.windDirX * SHEDDING.recoil;
     chosen.twig.velZ -= this.windDirZ * SHEDDING.recoil;
     return out;
+  }
+
+  // --------------------------------------------------------------------------------------------
+  // Birds among the blossoms (`BlossomHost`)
+  // --------------------------------------------------------------------------------------------
+
+  /** Blossom clusters on the boughs; none in autumn. */
+  public get clusterCount(): number {
+    return this.look === LOOKS.sakura ? this.leaves.length : 0;
+  }
+
+  /** On a corner sprig close to the lens: too near the viewer for anyone to sit there. */
+  public isSprig(cluster: number): boolean {
+    return this.leaves[cluster].twig.bough.spec.foreground === true;
+  }
+
+  /** Spot on the wood `along` (units, toward the twig's tip) from where a cluster grows, and the wood's direction. */
+  public woodAt(cluster: number, along: number, out: THREE.Vector3, direction?: THREE.Vector3): THREE.Vector3 {
+    const { twig, t } = this.leaves[cluster];
+    const at = THREE.MathUtils.clamp(t + along / twig.length, 0, 1);
+    if (direction) this.nodeTangent(twig.live, TWIG_NODES, at, direction);
+    return this.sampleNodes(twig.live, TWIG_NODES, at, out);
+  }
+
+  /** Spot on a cluster's flowers, `x` and `z` from its middle (shares of its size). */
+  public flowerAt(cluster: number, x: number, z: number, out: THREE.Vector3): THREE.Vector3 {
+    const leaf = this.leaves[cluster];
+    const size = LEAF_PLANE_SIZE * leaf.scale * growth(leaf);
+    return out.set(x * size, 0, z * size).applyQuaternion(leaf.quat).add(leaf.pos);
+  }
+
+  /**
+   * How much a corner sprig lies between the viewer and something of radius `r` (as seen on the
+   * water, like `x` and `z`): 0 not at all .. 1.
+   */
+  public sprigCover(x: number, z: number, r: number): number {
+    let cover = 0;
+    for (const leaf of this.leaves) {
+      if (!leaf.twig.bough.spec.foreground) continue;
+      const view = pondViewScaleAtY(this.bounds, leaf.pos.y);
+      const dist = Math.hypot(leaf.pos.x / view - x, (leaf.pos.z - pondFrustumCenterZAtY(this.bounds, leaf.pos.y)) / view - z);
+      const reach = r + (LEAF_PLANE_SIZE * leaf.scale * BLADE_HALF) / view;
+      cover = Math.max(cover, THREE.MathUtils.smoothstep(reach - dist, 0, 0.25));
+    }
+    return cover;
+  }
+
+  /** Something lands on a twig or pushes off it: a kick (units/s) for the twig, `weight` of it for its bough. */
+  public shakeTwig(cluster: number, x: number, z: number, weight: number): void {
+    const { twig } = this.leaves[cluster];
+    twig.velX += x;
+    twig.velZ += z;
+    twig.bough.velX += x * weight;
+    twig.bough.velZ += z * weight;
+  }
+
+  /** Something knocks a petal off this cluster; `null` while it has none to give. */
+  public knockPetal(cluster: number): Readonly<BranchLeafDetachment> | null {
+    const leaf = this.leaves[cluster];
+    return this.look === LOOKS.sakura && leaf.bareFor < 0 ? this.shedPetalOf(leaf) : null;
   }
 
   public dispose(): void {

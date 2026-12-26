@@ -44,11 +44,31 @@ export interface PadHost {
   pressPad(index: number, x: number, z: number, kick: number): void;
 }
 
+/** The blossoming boughs as the birds see them; all places are where the wind holds them now. */
+export interface BlossomHost {
+  /** Goes up whenever the boughs are laid out anew. */
+  readonly boughsVersion: number;
+  /** Blossom clusters on the boughs (0 in autumn). */
+  readonly clusterCount: number;
+  /** On a corner sprig close to the lens, where nobody can sit. */
+  isSprig(cluster: number): boolean;
+  /** Spot on the wood `along` (units) from where a cluster grows, and the wood's direction. */
+  woodAt(cluster: number, along: number, out: THREE.Vector3, direction?: THREE.Vector3): THREE.Vector3;
+  /** Spot on a cluster's flowers, off its middle by shares of its size. */
+  flowerAt(cluster: number, x: number, z: number, out: THREE.Vector3): THREE.Vector3;
+  /** How much a corner sprig hides something of radius `r` seen at (x, z) on the water (0..1). */
+  sprigCover(x: number, z: number, r: number): number;
+  /** A kick (units/s) for the twig, `weight` of it for its bough. */
+  shakeTwig(cluster: number, x: number, z: number, weight: number): void;
+  /** Knocks a petal off a cluster. */
+  knockPetal(cluster: number): void;
+}
+
 /** Everything around the animals, refreshed by `PondFauna` once a frame. */
 export interface FaunaWorld {
   bounds: PondBounds;
   readonly habitat: PondHabitat;
-  readonly foliage: PadHost;
+  readonly foliage: PadHost & BlossomHost;
   readonly events: PondFaunaEvents;
   fountain: Readonly<FountainDisturbance> | null;
   /** Koi heads and bodies: xyz and radius (0 = unused), two per koi, and how fast each koi swims. */
@@ -57,6 +77,8 @@ export interface FaunaWorld {
   /** Terrapins in the water (xyz, radius 0: on land): koi and small fish make room for them. */
   readonly swimmers: THREE.Vector4[];
   time: number;
+  /** Hour of the day by the local sun (6 = sunrise, 18 = sunset). */
+  solarHour: number;
   sunElevation: number;
   night: number;
   rain: number;

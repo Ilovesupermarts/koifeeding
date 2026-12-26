@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { PondBounds } from '../types/pond';
-import { airborneOrder, LENS_DISC_GLSL, lensBlurAt, lensFadeAt } from '../utils/lens';
+import { airborneOrder, lensBlurAt } from '../utils/lens';
 import { createPaintedTexture } from '../utils/paintedTexture';
 import type { UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import { CreatureBuilder } from './creatureMesh';
 import { FAUNA_LIGHT_GLSL, faunaUniforms, type FaunaLight } from './faunaShading';
+import { LensPictures, type LensLayer } from './lensPictures';
 
 const CFG = POND_CONFIG.fauna.dragonflies;
 const COUNT = Math.max(...CFG.count);
@@ -16,7 +17,6 @@ const COLORS = CFG.colors.autumn.map((hex, i) => [new THREE.Color(hex), new THRE
 const REACH = 0.95;
 /** Pixels across that picture. */
 const PICTURE = 256;
-const BLUR_TAPS = 20;
 
 /** The model, drawn into its square of the strip instead of onto the screen. */
 const VERTEX = /* glsl */ `
@@ -93,64 +93,6 @@ const FRAGMENT = /* glsl */ `
   }
 `;
 
-/** Draws the pictures over the pond, each on a level quad with room for its blur. */
-const SPRITE_VERTEX = /* glsl */ `
-  attribute vec4 aSpot; // middle, blur disc radius
-  attribute vec3 aShot; // which picture, half its width (world units), opacity
-  varying vec2 vAt;
-  varying vec3 vShot;
-  flat varying float vBlur;
-  flat varying vec4 vDisc;
-  ${LENS_DISC_GLSL}
-  void main() {
-    vBlur = aSpot.w;
-    vDisc = lensDisc(normalize(aSpot.xyz - cameraPosition), vBlur);
-    vAt = position.xz * (aShot.y + lensReach(vDisc));
-    vShot = aShot;
-    gl_Position = projectionMatrix * viewMatrix * vec4(aSpot.xyz + vec3(vAt.x, 0.0, vAt.y), 1.0);
-  }
-`;
-
-/** Gathers the picture over the lens' blur disc, like the falling leaves' shader. */
-const SPRITE_FRAGMENT = /* glsl */ `
-  precision highp float;
-  uniform sampler2D uPictures; // premultiplied
-  varying vec2 vAt;
-  varying vec3 vShot;
-  flat varying float vBlur;
-  flat varying vec4 vDisc;
-
-  vec4 tap(vec2 at, float lod) {
-    vec2 uv = vec2(at.x, -at.y) / vShot.y * 0.5 + 0.5;
-    vec2 inside = step(vec2(0.0), uv) * step(uv, vec2(1.0));
-    return textureLod(uPictures, vec2((floor(vShot.x + 0.5) + uv.x) / ${COUNT.toFixed(1)}, uv.y), lod) * inside.x * inside.y;
-  }
-
-  void main() {
-    float texels = ${(PICTURE / 2).toFixed(1)} / vShot.y;
-    vec2 gx = dFdx(vAt) * texels;
-    vec2 gy = dFdy(vAt) * texels;
-    // A little on the sharp side: the picture is already smooth.
-    float pixelLod = max(0.5 * log2(max(max(dot(gx, gx), dot(gy, gy)), 1.0)) - 0.6, 0.0);
-    vec4 sum = vec4(0.0);
-    if (vBlur < 0.0008) {
-      sum = tap(vAt, pixelLod);
-    } else {
-      // Each tap covers its share of the disc through a matching mip level.
-      float lod = max(pixelLod, log2(max(vBlur * 0.5 * texels, 1.0)));
-      for (int i = 0; i < ${BLUR_TAPS}; i++) {
-        float r = sqrt((float(i) + 0.5) / float(${BLUR_TAPS}));
-        float a = float(i) * 2.39996323;
-        sum += tap(vAt + r * (cos(a) * vDisc.xy + sin(a) * vDisc.zw), lod);
-      }
-      sum /= float(${BLUR_TAPS});
-    }
-    sum *= vShot.z;
-    if (sum.a < 0.003) discard;
-    gl_FragColor = sum;
-  }
-`;
-
 /** How one dragonfly is held and where, for a frame. */
 export interface DragonflyPose {
   readonly pos: THREE.Vector3;
@@ -166,36 +108,26 @@ export interface DragonflyPose {
   readonly curl: number;
 }
 
-/** The one draw call of quads. */
-interface Layer {
-  readonly mesh: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.ShaderMaterial>;
-  readonly spot: THREE.InstancedBufferAttribute;
-  readonly shot: THREE.InstancedBufferAttribute;
-}
-
 /**
- * Draws the dragonflies through the same lens as the falling leaves. The lens needs a flat picture
- * to blur, so `render()` first draws the models (body and beating wings, lit where they fly) into a
- * small off-screen strip, one square each. The quads in `group` then show those pictures, sharp at
- * the water and softer the closer they come to the camera.
+ * Draws the dragonflies through the same lens as the falling leaves (`LensPictures`): the models,
+ * body and beating wings, go into a small off-screen strip, one square each, and the quads in
+ * `group` show those pictures, softer the closer they come to the camera.
  */
 export class DragonflyView {
   public readonly group = new THREE.Group();
   private readonly studio = new THREE.Scene();
   private readonly models: THREE.InstancedMesh;
   private readonly modelMaterial: THREE.ShaderMaterial;
-  private readonly spriteMaterial: THREE.ShaderMaterial;
   private readonly wing = paintWing();
-  private readonly pictures: THREE.WebGLRenderTarget;
+  private readonly pictures: LensPictures;
   private readonly held: THREE.InstancedBufferAttribute;
   private readonly tint: THREE.InstancedBufferAttribute;
-  private readonly layer: Layer;
+  private readonly layer: LensLayer;
   private readonly colors = COLORS.map(([autumn]) => autumn.clone());
   private readonly matrix = new THREE.Matrix4();
   private readonly quaternion = new THREE.Quaternion();
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly scale = new THREE.Vector3();
-  private readonly clear = new THREE.Color();
   private compiled = false;
 
   constructor(shading: UnderwaterShadingUniforms, light: FaunaLight, hdr: boolean, samples: number) {
@@ -220,35 +152,10 @@ export class DragonflyView {
     this.models.frustumCulled = false;
     this.studio.add(this.models);
 
-    this.pictures = new THREE.WebGLRenderTarget(PICTURE * COUNT, PICTURE, {
-      type: hdr ? THREE.HalfFloatType : THREE.UnsignedByteType,
-      minFilter: THREE.LinearMipmapLinearFilter,
-      magFilter: THREE.LinearFilter,
-      generateMipmaps: true,
-      depthBuffer: false,
-      samples,
-    });
-    this.spriteMaterial = new THREE.ShaderMaterial({
-      vertexShader: SPRITE_VERTEX,
-      fragmentShader: SPRITE_FRAGMENT,
-      uniforms: { uPictures: { value: this.pictures.texture } },
-      transparent: true,
-      premultipliedAlpha: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const quad = new THREE.InstancedBufferGeometry();
-    quad.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0, 1], 3));
-    quad.setIndex([0, 1, 2, 2, 1, 3]);
-    const spot = dynamic(4);
-    const shot = dynamic(3);
-    quad.setAttribute('aSpot', spot);
-    quad.setAttribute('aShot', shot);
-    quad.instanceCount = 0;
-    const mesh = new THREE.Mesh(quad, this.spriteMaterial);
-    mesh.frustumCulled = false;
-    this.group.add(mesh);
-    this.layer = { mesh, spot, shot };
+    const squares = Array.from({ length: COUNT }, (_, i) => [i * PICTURE, 0, PICTURE] as const);
+    this.pictures = new LensPictures(PICTURE * COUNT, PICTURE, squares, hdr, samples, false);
+    this.layer = this.pictures.addLayer(COUNT);
+    this.group.add(this.layer.mesh);
   }
 
   /** Colours for the season (`spring`: 0 red autumn darters .. 1 azure and emerald). */
@@ -259,7 +166,7 @@ export class DragonflyView {
   /** Before the first `add()` of a frame. */
   public begin(): void {
     this.models.count = 0;
-    this.layer.mesh.geometry.instanceCount = 0;
+    this.layer.begin();
   }
 
   /** Lowest first: later ones are drawn over earlier ones. `who` picks the colour. */
@@ -271,43 +178,28 @@ export class DragonflyView {
     this.held.setXYZW(at, fly.phase, fly.beat, fly.still, fly.curl);
     const color = this.colors[who % this.colors.length];
     this.tint.setXYZ(at, color.r, color.g, color.b);
-
-    const { mesh, spot, shot } = this.layer;
-    mesh.geometry.instanceCount++;
-    spot.setXYZW(at, pos.x, pos.y, pos.z, lensBlurAt(bounds, pos.y, pos.z) * CFG.lensShare);
-    shot.setXYZ(at, at, REACH * size, lensFadeAt(bounds, pos.x, pos.y, pos.z));
-    mesh.renderOrder = airborneOrder(pos.y);
+    this.layer.add(bounds, at, pos.x, pos.y, pos.z, REACH * size, lensBlurAt(bounds, pos.y, pos.z) * CFG.lensShare);
+    this.layer.mesh.renderOrder = airborneOrder(pos.y);
   }
 
   /** After the last `add()` of a frame. */
   public end(): void {
-    // The first frame draws everything once, so that the shaders are compiled at start-up.
-    const { mesh, spot, shot } = this.layer;
-    mesh.visible = mesh.geometry.instanceCount > 0 || !this.compiled;
-    spot.needsUpdate = shot.needsUpdate = mesh.visible;
+    this.layer.end();
     if (this.models.count > 0) this.models.instanceMatrix.needsUpdate = this.held.needsUpdate = this.tint.needsUpdate = true;
   }
 
   /** Takes the pictures; once a frame, before the surface pass. */
   public render(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+    // The first frame takes them even of nobody, so that the shader is compiled at start-up.
     if (this.models.count === 0 && this.compiled) return;
     this.compiled = true;
-    const target = renderer.getRenderTarget();
-    const alpha = renderer.getClearAlpha();
-    renderer.getClearColor(this.clear);
-    renderer.setClearColor(0x000000, 0);
-    renderer.setRenderTarget(this.pictures);
-    renderer.render(this.studio, camera);
-    renderer.setRenderTarget(target);
-    renderer.setClearColor(this.clear, alpha);
+    this.pictures.render(renderer, camera, this.studio);
   }
 
   public dispose(): void {
     this.models.dispose();
     this.models.geometry.dispose();
-    this.layer.mesh.geometry.dispose();
     this.modelMaterial.dispose();
-    this.spriteMaterial.dispose();
     this.pictures.dispose();
     this.wing.dispose();
   }

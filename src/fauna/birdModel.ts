@@ -1,0 +1,692 @@
+import * as THREE from 'three';
+import { createRng } from '../pond/rockGeometry';
+import { createPaintedTexture } from '../utils/paintedTexture';
+import { CreatureBuilder, placeBone, type CreatureModel, type PartLook, type Ring } from './creatureMesh';
+
+/** The two birds of the cherry blossom: Japanese white-eye (mejiro) and brown-eared bulbul (hiyodori). */
+export type BirdKind = 'whiteEye' | 'bulbul';
+
+/**
+ * Measures of a bird of length 1 (tip of the bill to tip of the tail) along +z, the middle of its
+ * body at the origin. In a wing's own plane `out` runs from the shoulder to the wing's tip, `back`
+ * toward the tail.
+ */
+interface BirdShape {
+  readonly body: readonly Ring[];
+  /** Where the neck leaves the body, middle of the head from there, and its radii. */
+  readonly neck: readonly [number, number, number];
+  readonly head: readonly [number, number, number];
+  readonly headSize: readonly [number, number, number];
+  /** The bill: length, thickness, and how far its tip bends down. */
+  readonly bill: readonly [number, number, number];
+  /** Middle of the eye from the neck, its radius, and the ring of white feathers round it (0: none). */
+  readonly eye: readonly [number, number, number];
+  readonly eyeSize: number;
+  readonly eyeRing: number;
+  /** Shaggy feathers on the nape (0: none). */
+  readonly crest: number;
+  readonly shoulder: readonly [number, number, number];
+  /** Arm (shoulder to wrist) and hand; longest primary and secondary, and the width of a feather. */
+  readonly arm: number;
+  readonly hand: number;
+  readonly primary: number;
+  readonly secondary: number;
+  readonly vane: number;
+  /** The tail: root, length, width of a feather. */
+  readonly tailRoot: readonly [number, number];
+  readonly tail: number;
+  readonly tailVane: number;
+  readonly hip: readonly [number, number, number];
+  readonly leg: number;
+}
+
+const SHAPES: Readonly<Record<BirdKind, BirdShape>> = {
+  // Round, with hardly any neck, a short square tail and a needle of a bill.
+  whiteEye: {
+    body: [
+      { z: -0.25, w: 0.03, top: 0.024, y: 0.012 },
+      { z: -0.18, w: 0.07, top: 0.052, bottom: 0.058, y: 0.004 },
+      { z: -0.09, w: 0.112, top: 0.086, bottom: 0.1 },
+      { z: 0.0, w: 0.134, top: 0.104, bottom: 0.122 },
+      { z: 0.09, w: 0.138, top: 0.106, bottom: 0.124 },
+      { z: 0.17, w: 0.122, top: 0.098, bottom: 0.106, y: 0.006 },
+      { z: 0.24, w: 0.094, top: 0.08, bottom: 0.08, y: 0.014 },
+      { z: 0.29, w: 0.05, top: 0.045, y: 0.02 },
+    ],
+    neck: [0, 0.02, 0.225],
+    head: [0, 0.018, 0.098],
+    headSize: [0.084, 0.082, 0.098],
+    bill: [0.088, 0.0145, 0.012],
+    eye: [0.066, 0.04, 0.128],
+    eyeSize: 0.021,
+    eyeRing: 0.041,
+    crest: 0,
+    shoulder: [0.082, 0.05, 0.15],
+    arm: 0.17,
+    hand: 0.07,
+    primary: 0.4,
+    secondary: 0.285,
+    vane: 0.072,
+    tailRoot: [0.012, -0.2],
+    tail: 0.31,
+    tailVane: 0.058,
+    hip: [0.045, -0.075, -0.015],
+    leg: 0.12,
+  },
+  // Long and slender, with a long tail, a strong bill and an untidy crown.
+  bulbul: {
+    body: [
+      { z: -0.18, w: 0.026, top: 0.02, y: 0.006 },
+      { z: -0.13, w: 0.05, top: 0.038, bottom: 0.042, y: 0.002 },
+      { z: -0.06, w: 0.078, top: 0.06, bottom: 0.07 },
+      { z: 0.02, w: 0.091, top: 0.072, bottom: 0.086 },
+      { z: 0.1, w: 0.092, top: 0.074, bottom: 0.086 },
+      { z: 0.17, w: 0.08, top: 0.067, bottom: 0.072, y: 0.004 },
+      { z: 0.23, w: 0.061, top: 0.054, bottom: 0.054, y: 0.01 },
+      { z: 0.27, w: 0.034, top: 0.032, y: 0.014 },
+    ],
+    neck: [0, 0.014, 0.23],
+    head: [0, 0.012, 0.08],
+    headSize: [0.053, 0.052, 0.076],
+    bill: [0.092, 0.0135, 0.014],
+    eye: [0.045, 0.026, 0.104],
+    eyeSize: 0.0125,
+    eyeRing: 0,
+    crest: 0.062,
+    shoulder: [0.058, 0.034, 0.145],
+    arm: 0.15,
+    hand: 0.06,
+    primary: 0.37,
+    secondary: 0.27,
+    vane: 0.062,
+    tailRoot: [0.006, -0.13],
+    tail: 0.42,
+    tailVane: 0.05,
+    hip: [0.034, -0.052, -0.01],
+    leg: 0.085,
+  },
+};
+
+const PRIMARIES = 7;
+const SECONDARIES = 5;
+const HAND_COVERTS = 4;
+const ARM_COVERTS = 4;
+const WING_FEATHERS = PRIMARIES + SECONDARIES + HAND_COVERTS + ARM_COVERTS;
+const TAIL_FEATHERS = 7;
+
+const BODY = 0;
+const NECK = 1;
+const HEAD = 2;
+const CREST = 3;
+const TAIL = 4;
+const LEGS = [TAIL + TAIL_FEATHERS, TAIL + TAIL_FEATHERS + 2] as const;
+/** Per wing: arm, hand, then its feathers. */
+const WINGS = [LEGS[1] + 2, LEGS[1] + 4 + WING_FEATHERS] as const;
+export const BIRD_BONES = WINGS[1] + 2 + WING_FEATHERS;
+
+/** One feather of a wing: where its quill starts and points, spread and folded. */
+interface WingFeather {
+  readonly length: number;
+  readonly width: number;
+  /** On the hand, which bends at the wrist; the others are on the arm. */
+  readonly onHand: boolean;
+  readonly out: readonly [number, number];
+  readonly back: readonly [number, number];
+  /** Radians from straight out toward the tail. */
+  readonly turn: readonly [number, number];
+  /** Height in the stack: inner feathers lie over outer ones, coverts over all. */
+  readonly over: number;
+  readonly cell: number;
+}
+
+/** Texture cells of the feathers and plain colours (`paintPlumage()`). */
+const CELL = { primary: 0, secondary: 1, covert: 2, tail: 3 } as const;
+const PLAIN = { bill: 0, leg: 1, eye: 2, ring: 3 } as const;
+
+const { lerp, clamp, degToRad } = THREE.MathUtils;
+
+function wingFeathers(s: BirdShape): readonly WingFeather[] {
+  const feathers: WingFeather[] = [];
+  const row = (
+    count: number,
+    onHand: boolean,
+    cell: number,
+    over: number,
+    make: (t: number, i: number) => Pick<WingFeather, 'length' | 'width' | 'out' | 'back' | 'turn'>,
+  ): void => {
+    for (let i = 0; i < count; i++) feathers.push({ ...make(i / (count - 1), i), onHand, cell, over: over + i * 0.0021 });
+  };
+  const wrist = s.arm;
+  const tip = s.arm + s.hand;
+  // From the wing's tip inward: the wingtip is round, its third feather the longest.
+  row(PRIMARIES, true, CELL.primary, 0, (t, i) => ({
+    length: s.primary * [0.84, 0.95, 1, 0.98, 0.92, 0.85, 0.79][i],
+    width: s.vane * lerp(1.12, 1.4, t),
+    out: [lerp(tip, wrist, t), lerp(0.056, 0.05, t) * (s.arm / 0.17)],
+    back: [lerp(-0.014, 0.012, t), lerp(0.03, 0.055, t)],
+    turn: [degToRad(lerp(5, 68, t ** 0.92)), degToRad(lerp(109, 104, t))],
+  }));
+  row(SECONDARIES, false, CELL.secondary, 0.0155, (t, i) => ({
+    length: s.secondary * [1, 1, 0.97, 0.88, 0.74][i],
+    width: s.vane * 1.3,
+    out: [lerp(wrist - 0.012, 0.012, t), lerp(0.046, 0.004, t) * (s.arm / 0.17)],
+    back: [lerp(0.014, 0.024, t), lerp(0.055, 0.075, t)],
+    turn: [degToRad(lerp(76, 98, t)), degToRad(lerp(105, 98, t))],
+  }));
+  row(HAND_COVERTS, true, CELL.covert, 0.0275, (t) => ({
+    length: s.primary * lerp(0.3, 0.36, t),
+    width: s.vane * 0.95,
+    out: [lerp(tip - 0.006, wrist + 0.006, t), lerp(0.058, 0.05, t) * (s.arm / 0.17)],
+    back: [lerp(-0.012, 0.004, t), lerp(0.005, 0.022, t)],
+    turn: [degToRad(lerp(16, 70, t)), degToRad(lerp(105, 102, t))],
+  }));
+  row(ARM_COVERTS, false, CELL.covert, 0.0365, (t) => ({
+    length: s.secondary * lerp(0.5, 0.56, t),
+    width: s.vane * 1.3,
+    out: [lerp(wrist - 0.012, 0.022, t), lerp(0.046, 0.008, t) * (s.arm / 0.17)],
+    back: [0.002, lerp(0.012, 0.03, t)],
+    turn: [degToRad(lerp(76, 96, t)), degToRad(lerp(103, 97, t))],
+  }));
+  return feathers;
+}
+
+const FEATHERS: Readonly<Record<BirdKind, readonly WingFeather[]>> = {
+  whiteEye: wingFeathers(SHAPES.whiteEye),
+  bulbul: wingFeathers(SHAPES.bulbul),
+};
+
+/** A feather lying flat along +z, its vanes sloping a little to both sides of the shaft. */
+function addFeather(b: CreatureBuilder, bone: number, length: number, width: number, cell: number, pointed: number): void {
+  const rows = [0, 0.14, 0.42, 0.72, 0.89, 1] as const;
+  const wide = [0.4, 0.78, 1, 0.97, 0.76 - pointed * 0.2, 0.26 - pointed * 0.12] as const;
+  b.grid(
+    rows.length,
+    3,
+    false,
+    (r, c) => [(c - 1) * 0.5 * width * wide[r], c === 1 ? 0.05 * width : 0, rows[r] * length],
+    {
+      bone,
+      uv: (x, _y, z) => [(cell + 0.5 + clamp(x / width, -0.5, 0.5) * 0.86) * 0.1875, 0.14 + (z / length) * 0.34],
+      gloss: 0.16,
+    },
+  );
+}
+
+export function createBirdModel(kind: BirdKind): CreatureModel {
+  const s = SHAPES[kind];
+  const b = new CreatureBuilder();
+  const plain = (bone: number, swatch: number, gloss: number): PartLook => ({
+    bone,
+    uv: () => [0.8125 + ((swatch % 2) * 0.5) * 0.1875, 0.4 - Math.floor(swatch / 2) * 0.17],
+    gloss,
+  });
+
+  const tailEnd = s.body[0].z;
+  const chest = s.body[s.body.length - 1].z;
+  b.loft(s.body, 16, {
+    bone: BODY,
+    uv: (_x, _y, z, around) => [0.02 + around * 0.46, 0.52 + ((z - tailEnd) / (chest - tailEnd)) * 0.46],
+    gloss: 0.1,
+  });
+
+  // The neck: hidden under the feathers until the bird stretches.
+  const [hx, hy, hz] = s.head;
+  const [rx, ry, rz] = s.headSize;
+  const headUv = (_x: number, _y: number, z: number, around: number): readonly [number, number] => [
+    0.52 + around * 0.46,
+    0.52 + clamp((z - hz + rz) / (2 * rz), 0, 1) * 0.46,
+  ];
+  b.ball(0, hy * 0.4, 0.02, rx * 0.97, ry * 0.95, rz * 0.95, 12, { bone: NECK, uv: (_x, _y, _z, around) => [0.52 + around * 0.46, 0.55], gloss: 0.1 });
+  b.ball(hx, hy, hz, rx, ry, rz, 16, { bone: HEAD, uv: headUv, gloss: 0.12 });
+
+  // Slightly curved, slim to its tip.
+  const [billLength, thick, bend] = s.bill;
+  const from = hz + rz * 0.84;
+  b.loft(
+    [0, 0.35, 0.75, 1].map((t) => ({
+      z: from + t * (billLength + rz * 0.16),
+      y: hy * 0.7 - bend * t * t,
+      w: lerp(thick * 1.25, 0.002, t ** 1.25),
+      top: lerp(thick * 1.1, 0.002, t ** 1.4),
+    })),
+    7,
+    plain(HEAD, PLAIN.bill, 0.7),
+  );
+  for (const side of [-1, 1]) {
+    const [ex, ey, ez] = s.eye;
+    // The ring is a flat rosette on the cheek, the eye stands out of it.
+    if (s.eyeRing > 0) {
+      b.ball(side * (ex - 0.006), ey, ez, s.eyeRing * 0.58, s.eyeRing * 0.92, s.eyeRing, 12, plain(HEAD, PLAIN.ring, 0.15));
+    }
+    b.ball(side * ex, ey, ez, s.eyeSize, s.eyeSize, s.eyeSize, 9, plain(HEAD, PLAIN.eye, 1));
+  }
+  if (s.crest > 0) {
+    // Loose feathers standing off the back of the crown.
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 4 - 0.5) * 1.7;
+      const x = Math.sin(a) * rx * 0.72;
+      const width = s.crest * 0.3;
+      b.grid(
+        3,
+        3,
+        false,
+        (r, c) => {
+          const along = r / 2;
+          const across = (c - 1) * 0.5 * width * (1 - 0.82 * along);
+          return [
+            x * (1 + 0.3 * along) + across,
+            ry * 0.55 * Math.cos(a) + (0.1 + 0.05 * (i % 2)) * s.crest * along + (c === 1 ? 0.004 : 0),
+            -along * s.crest * (i % 2 ? 1 : 0.82),
+          ];
+        },
+        { bone: CREST, uv: (_x, _y, z) => [0.56 + i * 0.02, 0.62 - clamp(-z / s.crest, 0, 1) * 0.06], gloss: 0.1 },
+      );
+    }
+  }
+
+  for (let i = 0; i < TAIL_FEATHERS; i++) addFeather(b, TAIL + i, s.tail, s.tailVane, CELL.tail, 0);
+
+  LEGS.forEach((bone) => {
+    const look = plain(bone, PLAIN.leg, 0.5);
+    b.loft([{ z: -0.02, w: 0.02, top: 0.02 }, { z: 0.03, w: 0.009, top: 0.009 }, { z: s.leg, w: 0.0065, top: 0.0065 }], 5, look);
+    // Three toes ahead and one behind, closed round the twig.
+    const toe = { ...look, bone: bone + 1 };
+    for (const [x, z] of [[0, 0.05], [0.021, 0.04], [-0.021, 0.04], [0, -0.034]]) {
+      b.loft(
+        [0, 0.6, 1].map((t) => ({ x: x * t, y: 0.006 - 0.02 * t * t, z: z * t, w: 0.006 * (1.1 - t * 0.6), top: 0.006 * (1.1 - t * 0.6) })),
+        4,
+        toe,
+      );
+    }
+  });
+
+  WINGS.forEach((first) => {
+    const coat: PartLook = { bone: first, uv: (x, _y, z) => [0.06 + Math.abs(x) * 0.9, 0.84 + z * 0.3], gloss: 0.1 };
+    const middle = s.arm * 0.5;
+    b.ball(0, 0, middle, s.arm * 0.27, 0.019, s.arm * 0.66, 9, coat);
+    b.ball(0, 0, s.hand * 0.5, s.hand * 0.3, 0.012, s.hand * 0.8, 8, { ...coat, bone: first + 1 });
+    FEATHERS[kind].forEach((f, i) => addFeather(b, first + 2 + i, f.length, f.width, f.cell, f.cell === CELL.primary ? 1 : 0));
+  });
+  return b.build();
+}
+
+/** How far the feathers round the bill, and its base, take up pollen: 0..1. */
+export function dustMask(kind: BirdKind, model: CreatureModel): Float32Array {
+  const { headSize, head, bill } = SHAPES[kind];
+  const face = head[2] + headSize[2];
+  const { smoothstep } = THREE.MathUtils;
+  return Float32Array.from(model.bones, (bone, i) => {
+    const z = model.positions[i * 3 + 2];
+    return bone === HEAD ? smoothstep(z, face - headSize[2] * 0.8, face - headSize[2] * 0.05) * (1 - 0.85 * smoothstep(z, face, face + bill[0] * 0.5)) : 0;
+  });
+}
+
+/** How a bird holds itself. Angles in radians; everything glides except what is quick in life too. */
+export interface BirdPose {
+  /** Wings: 0 spread .. 1 folded, angle above level, twist (+ leading edge up), bend at the wrist. */
+  fold: number;
+  lift: number;
+  twist: number;
+  wrist: number;
+  /** Nose up; the head keeps its own direction. */
+  pitch: number;
+  /** Where it looks, from straight ahead: to the side, up, and cocked. */
+  gazeYaw: number;
+  gazePitch: number;
+  gazeRoll: number;
+  /** Neck: -1 drawn in .. 1 stretched. */
+  reach: number;
+  tailPitch: number;
+  /** Tail: 0 closed .. 1 fanned out. */
+  tailFan: number;
+  /** Raised crown feathers, 0 .. 1. */
+  crest: number;
+  /** Legs: 0 drawn up in flight .. 1 standing. */
+  stand: number;
+  /** Fluffed-up feathers (1 = sleek). */
+  fluff: number;
+}
+
+const AT = new THREE.Vector3();
+const FOOT = new THREE.Vector3();
+const OUT = new THREE.Vector3();
+const UP = new THREE.Vector3();
+const BACK = new THREE.Vector3();
+const ALONG = new THREE.Vector3();
+const ACROSS = new THREE.Vector3();
+const TURN = new THREE.Quaternion();
+const HALF = new THREE.Quaternion();
+const POSE = new THREE.Euler(0, 0, 0, 'YXZ');
+const ONE = new THREE.Vector3(1, 1, 1);
+const SIZE = new THREE.Vector3();
+
+/** Middle of the body above its feet while it stands, for a bird of length 1. */
+export const standHeight = (kind: BirdKind): number => -SHAPES[kind].hip[1] + SHAPES[kind].leg * 0.72;
+/** How far ahead of its body's middle a level bird has the tip of its bill. */
+export const billReach = (kind: BirdKind): number => {
+  const { neck, head, headSize, bill } = SHAPES[kind];
+  return neck[2] + head[2] + headSize[2] + bill[0];
+};
+/** Where the neck starts, and from there to the tip of the bill. */
+export const neckBase = (kind: BirdKind): readonly [number, number, number] => SHAPES[kind].neck;
+export const headLength = (kind: BirdKind): number => billReach(kind) - SHAPES[kind].neck[2];
+/** How far a fully stretched neck moves the head. */
+export const NECK_STRETCH = 0.07;
+
+/** Sets the bones of a bird whose body (scaled to its length, nose up by `pose.pitch`) is `frame`. */
+export function poseBird(kind: BirdKind, bones: readonly THREE.Matrix4[], frame: THREE.Matrix4, pose: Readonly<BirdPose>): void {
+  const s = SHAPES[kind];
+  bones[BODY].copy(frame).scale(SIZE.setScalar(pose.fluff));
+
+  // The head looks where it wants while the body leans.
+  POSE.set(-(pose.gazePitch - pose.pitch), pose.gazeYaw, pose.gazeRoll);
+  TURN.setFromEuler(POSE);
+  HALF.identity().slerp(TURN, 0.5);
+  const stretch = pose.reach * NECK_STRETCH;
+  AT.set(...s.neck);
+  ALONG.set(0, 0, 1).applyQuaternion(HALF);
+  bones[NECK].compose(OUT.copy(AT).addScaledVector(ALONG, stretch * 0.5), HALF, ONE).premultiply(frame);
+  AT.addScaledVector(ALONG, stretch);
+  bones[HEAD].compose(AT, TURN, ONE).premultiply(frame);
+  if (s.crest > 0) {
+    FOOT.set(0, s.head[1] + s.headSize[1] * 0.42, s.head[2] - s.headSize[2] * 0.25).applyQuaternion(TURN).add(AT);
+    HALF.setFromAxisAngle(ACROSS.set(1, 0, 0), 0.12 + pose.crest * 0.75).premultiply(TURN);
+    bones[CREST].compose(FOOT, HALF, ONE).premultiply(frame);
+  } else bones[CREST].copy(bones[HEAD]);
+
+  const dip = Math.sin(pose.tailPitch);
+  const level = Math.cos(pose.tailPitch);
+  for (let i = 0; i < TAIL_FEATHERS; i++) {
+    const k = i - (TAIL_FEATHERS - 1) / 2;
+    const a = k * lerp(0.022, 0.17, pose.tailFan);
+    // The middle pair lies on top.
+    AT.set(k * 0.007, s.tailRoot[0] - Math.abs(k) * 0.0028, s.tailRoot[1]);
+    ALONG.set(Math.sin(a), Math.cos(a) * dip, -Math.cos(a) * level);
+    UP.set(0, level, dip);
+    basis(bones[TAIL + i], frame, AT);
+  }
+
+  // The feet stay under the body however it leans.
+  const cos = Math.cos(pose.pitch);
+  const sin = Math.sin(pose.pitch);
+  LEGS.forEach((bone, i) => {
+    const side = i === 0 ? 1 : -1;
+    AT.set(side * s.hip[0], s.hip[1], s.hip[2]);
+    const height = standHeight(kind);
+    FOOT.set(side * s.hip[0] * 0.9, -height * cos, -height * sin).sub(AT);
+    FOOT.lerp(OUT.set(0, -0.25 * s.leg, -s.leg), 1 - pose.stand);
+    placeBone(bones[bone], frame, AT, FOOT.x, FOOT.y, FOOT.z, s.leg * 0.96);
+    placeBone(bones[bone + 1], frame, AT, 0, -sin * pose.stand - (1 - pose.stand) * 0.4, cos, 0);
+  });
+
+  const { fold } = pose;
+  const twist = pose.twist * (1 - fold);
+  for (let w = 0; w < 2; w++) {
+    const side = w === 0 ? 1 : -1;
+    const first = WINGS[w];
+    // Folded, the wing lies on the back and slopes down over the flank.
+    const arm = lerp(pose.lift, -0.62, fold);
+    const hand = arm + pose.wrist * (1 - fold);
+    for (let onHand = 0; onHand < 2; onHand++) {
+      plane(side, onHand ? hand : arm, twist);
+      const { x, y, z } = AT.set(side * s.shoulder[0], s.shoulder[1], s.shoulder[2]);
+      if (onHand) {
+        // The hand starts at the wrist, wherever the arm has taken it.
+        const reach = s.arm * (1 - fold);
+        AT.x += side * Math.cos(arm) * reach;
+        AT.y += Math.sin(arm) * reach;
+      }
+      const { x: ox, y: oy, z: oz } = AT;
+      const patch = lerp(onHand ? 0.12 : 0.05, onHand ? 1.62 : 1.5, fold);
+      ALONG.copy(OUT).multiplyScalar(Math.cos(patch)).addScaledVector(BACK, Math.sin(patch));
+      AT.addScaledVector(UP, 0.03 + (onHand ? -0.012 : 0)).addScaledVector(BACK, lerp(0.006, -0.012, fold)).addScaledVector(OUT, fold * (onHand ? 0.045 : 0.026) * (s.arm / 0.17));
+      basis(bones[first + onHand], frame, AT);
+      const feathers = FEATHERS[kind];
+      for (let i = 0; i < feathers.length; i++) {
+        const f = feathers[i];
+        if (f.onHand !== (onHand === 1)) continue;
+        const out = lerp(f.out[0] - (onHand ? s.arm : 0), f.out[1], fold);
+        const back = lerp(f.back[0], f.back[1], fold);
+        const turn = lerp(f.turn[0], f.turn[1], fold);
+        ALONG.copy(OUT).multiplyScalar(Math.cos(turn)).addScaledVector(BACK, Math.sin(turn));
+        AT.set(ox, oy, oz).addScaledVector(OUT, out).addScaledVector(BACK, back).addScaledVector(UP, f.over);
+        basis(bones[first + 2 + i], frame, AT);
+      }
+      AT.set(x, y, z);
+    }
+  }
+}
+
+/** Axes of a wing (or its hand) `angle` above level and twisted about its length. */
+function plane(side: number, angle: number, twist: number): void {
+  OUT.set(side * Math.cos(angle), Math.sin(angle), 0);
+  UP.set(-side * Math.sin(angle), Math.cos(angle), 0);
+  const c = Math.cos(twist);
+  const s = Math.sin(twist);
+  BACK.set(0, 0, -c).addScaledVector(UP, -s);
+  UP.multiplyScalar(c).addScaledVector(ALONG.set(0, 0, -1), s);
+}
+
+/** Bone at `at` along `ALONG`, its back toward `UP`. */
+function basis(out: THREE.Matrix4, frame: THREE.Matrix4, at: THREE.Vector3): void {
+  ACROSS.crossVectors(UP, ALONG).normalize();
+  out.makeBasis(ACROSS, UP, ALONG).setPosition(at).premultiply(frame);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Plumage
+// ------------------------------------------------------------------------------------------------
+
+interface Plumage {
+  /** Along the body's side from back to belly: [share, colour]. */
+  readonly body: ReadonlyArray<readonly [number, string]>;
+  /** Laid over the breast end of the body, fading toward the tail: [share round, colour], and its strength. */
+  readonly bib: ReadonlyArray<readonly [number, string]>;
+  readonly head: ReadonlyArray<readonly [number, string]>;
+  /** A flight feather: ground, the pale edge of its outer vane, shaft. */
+  readonly quill: readonly [string, string, string];
+  readonly covert: readonly [string, string, string];
+  readonly tail: readonly [string, string, string];
+  /** Light and dark strokes of single feathers, and how plainly they show. */
+  readonly strokes: readonly [string, string, number];
+  readonly plain: readonly [string, string, string, string];
+}
+
+const PLUMAGES: Readonly<Record<BirdKind, Plumage>> = {
+  whiteEye: {
+    body: [[0, '#87884a'], [0.34, '#959552'], [0.5, '#b0a47a'], [0.66, '#c9b49c'], [1, '#ebe4d6']],
+    bib: [[0, 'rgba(150,146,66,0)'], [0.38, 'rgba(176,168,70,0.5)'], [0.6, '#dccb58'], [1, '#e8d75e']],
+    head: [[0, '#98974c'], [0.42, '#a8a34f'], [0.62, '#cdbf54'], [1, '#e8d65c']],
+    quill: ['#3f3d30', '#8d8a4c', '#25241c'],
+    covert: ['#7b7b46', '#99985f', '#595831'],
+    tail: ['#454234', '#86834a', '#25241c'],
+    strokes: ['#c9c580', '#5a5527', 0.36],
+    plain: ['#26272b', '#5c6670', '#0b0907', '#fbfaf4'],
+  },
+  bulbul: {
+    body: [[0, '#877d78'], [0.36, '#918781'], [0.55, '#9a8d84'], [0.75, '#aba098'], [1, '#ddd7cf']],
+    bib: [[0, 'rgba(176,171,169,0.95)'], [0.5, 'rgba(160,155,152,0.95)'], [1, '#aeaaa7']],
+    head: [[0, '#b9b6b5'], [0.4, '#aba8a7'], [0.7, '#999593'], [1, '#aeaaa7']],
+    quill: ['#62564e', '#97897d', '#362d28'],
+    covert: ['#776e68', '#9f958d', '#544c47'],
+    tail: ['#62564e', '#83766b', '#362d28'],
+    strokes: ['#d2d1cf', '#3a3634', 0.42],
+    plain: ['#2b2a2b', '#5a3d36', '#1c0f0a', '#c9c5bf'],
+  },
+};
+
+/** Side of one bird's half of the plumage texture (pixels). */
+const HALF_SHEET = 512;
+/** Where each bird's plumage lies (shift of the texture's u). */
+export const PLUMAGE_SHIFT: Readonly<Record<BirdKind, number>> = { whiteEye: 0, bulbul: 0.5 };
+
+/** Both plumages side by side; the texture coordinates of a model span one half (`u` × 0.5). */
+export function paintPlumage(): THREE.Texture {
+  const canvas = document.createElement('canvas');
+  canvas.width = HALF_SHEET * 2;
+  canvas.height = HALF_SHEET;
+  const ctx = canvas.getContext('2d')!;
+  const rng = createRng(2207);
+  (Object.keys(PLUMAGES) as BirdKind[]).forEach((kind) => {
+    ctx.save();
+    ctx.translate(PLUMAGE_SHIFT[kind] * HALF_SHEET * 2, 0);
+    paintBird(ctx, kind, rng);
+    ctx.restore();
+  });
+  const texture = createPaintedTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+function paintBird(ctx: CanvasRenderingContext2D, kind: BirdKind, rng: () => number): void {
+  const p = PLUMAGES[kind];
+  const wrap = HALF_SHEET / 2;
+  // Back at the left of each square, belly at the right; the head's end at the top.
+  const across = (stops: ReadonlyArray<readonly [number, string]>): CanvasGradient => {
+    const g = ctx.createLinearGradient(0, 0, wrap, 0);
+    for (const [at, color] of stops) g.addColorStop(at, color);
+    return g;
+  };
+  const strokes = (x0: number, count: number, size: number, from = 0): void => {
+    const [pale, dark, strength] = p.strokes;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < count; i++) {
+      const x = x0 + rng() * wrap;
+      const y = from + rng() * (wrap - from);
+      ctx.strokeStyle = rng() < 0.5 ? pale : dark;
+      ctx.globalAlpha = strength * (0.35 + rng() * 0.65);
+      ctx.lineWidth = size * (0.5 + rng() * 0.6);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (rng() - 0.5) * size * 2, y + size * (2.5 + rng() * 3));
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  };
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, wrap, wrap);
+  ctx.clip();
+  ctx.fillStyle = across(p.body);
+  ctx.fillRect(0, 0, wrap, wrap);
+  // Throat and breast fade into the belly.
+  for (let y = 0; y < wrap * 0.6; y += 4) {
+    ctx.globalAlpha = (1 - y / (wrap * 0.6)) ** (kind === 'whiteEye' ? 1.4 : 0.8);
+    ctx.fillStyle = across(p.bib);
+    ctx.fillRect(0, y, wrap, 4);
+  }
+  // The feathers under a white-eye's tail are yellow like its throat.
+  if (kind === 'whiteEye') {
+    for (let y = wrap * 0.72; y < wrap; y += 4) {
+      ctx.globalAlpha = 0.85 * ((y - wrap * 0.72) / (wrap * 0.28));
+      ctx.fillStyle = across([[0, 'rgba(127,145,50,0)'], [0.55, 'rgba(214,204,84,0)'], [0.75, '#dccf56'], [1, '#e2d65c']]);
+      ctx.fillRect(0, y, wrap, 4);
+    }
+  }
+  ctx.globalAlpha = 1;
+  strokes(0, 620, kind === 'whiteEye' ? 2.2 : 3.2);
+  if (kind === 'bulbul') {
+    // Pale spots on the breast.
+    ctx.fillStyle = '#e8e4de';
+    for (let i = 0; i < 90; i++) {
+      ctx.globalAlpha = 0.25 + rng() * 0.4;
+      ctx.beginPath();
+      ctx.ellipse(wrap * (0.62 + rng() * 0.36), rng() * wrap * 0.75, 3, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(wrap, 0, wrap, wrap);
+  ctx.clip();
+  ctx.translate(wrap, 0);
+  ctx.fillStyle = across(p.head);
+  ctx.fillRect(0, 0, wrap, wrap);
+  strokes(0, kind === 'whiteEye' ? 260 : 420, kind === 'whiteEye' ? 2 : 4);
+  const patch = (x: number, y: number, rx: number, ry: number, color: string, alpha: number): void => {
+    const g = ctx.createRadialGradient(0, 0, 0.35, 0, 0, 1);
+    g.addColorStop(0, color);
+    g.addColorStop(1, `${color}00`);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(wrap * x, wrap * y);
+    ctx.scale(wrap * rx, wrap * ry);
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, 1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+  if (kind === 'whiteEye') {
+    // Black lores between bill and eye.
+    patch(0.44, 0.16, 0.1, 0.13, '#1f1f14', 0.95);
+  } else {
+    // The chestnut patch behind the eye that gives it its name, and dark lores.
+    patch(0.46, 0.6, 0.23, 0.29, '#8f4522', 1);
+    patch(0.44, 0.63, 0.17, 0.23, '#9c5029', 1);
+    patch(0.46, 0.18, 0.1, 0.12, '#3b3735', 0.8);
+  }
+  ctx.restore();
+
+  // Single feathers: the quill's foot at the bottom of its cell, its tip at the top.
+  const cell = HALF_SHEET * 0.1875;
+  const top = HALF_SHEET * 0.5;
+  [p.quill, p.quill, p.covert, p.tail].forEach(([ground, edge, shaft], i) => {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(i * cell, top, cell, HALF_SHEET - top);
+    ctx.clip();
+    ctx.translate(i * cell, top);
+    const height = HALF_SHEET - top;
+    ctx.fillStyle = ground;
+    ctx.fillRect(0, 0, cell, height);
+    // Fine barbs slanting off the shaft.
+    ctx.lineWidth = 1.2;
+    for (let y = -20; y < height + 20; y += 3) {
+      ctx.strokeStyle = rng() < 0.5 ? shaft : edge;
+      ctx.globalAlpha = 0.1 + rng() * 0.12;
+      ctx.beginPath();
+      ctx.moveTo(0, y - 14);
+      ctx.lineTo(cell / 2, y);
+      ctx.lineTo(cell, y - 14);
+      ctx.stroke();
+    }
+    // Pale fringes; the outer vane's is the broad one, and a covert has one round its tip.
+    ctx.globalAlpha = 1;
+    const fringe = i === 2 ? 0.2 : 0.3;
+    const g = ctx.createLinearGradient(0, 0, cell, 0);
+    g.addColorStop(0, edge);
+    g.addColorStop(0.09 + fringe * 0.3, edge);
+    g.addColorStop(0.09 + fringe, `${edge}00`);
+    g.addColorStop(0.82, `${edge}00`);
+    g.addColorStop(0.95, `${edge}aa`);
+    g.addColorStop(1, edge);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, cell, height);
+    if (i === 2) {
+      const tip = ctx.createLinearGradient(0, 0, 0, height * 0.24);
+      tip.addColorStop(0, edge);
+      tip.addColorStop(0.35, `${edge}cc`);
+      tip.addColorStop(1, `${edge}00`);
+      ctx.fillStyle = tip;
+      ctx.fillRect(0, 0, cell, height * 0.24);
+    }
+    ctx.strokeStyle = shaft;
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(cell / 2, 0);
+    ctx.lineTo(cell / 2, height);
+    ctx.stroke();
+    ctx.restore();
+  });
+  p.plain.forEach((color, i) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(HALF_SHEET * 0.75 + (i % 2) * HALF_SHEET * 0.125, top + Math.floor(i / 2) * (HALF_SHEET * 0.25), HALF_SHEET * 0.125, HALF_SHEET * 0.25);
+  });
+}

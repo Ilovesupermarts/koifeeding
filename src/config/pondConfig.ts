@@ -1508,6 +1508,113 @@ export const POND_CONFIG = {
       colors: { autumn: [0xb8341a, 0x6f8fa6, 0xc24a1e], sakura: [0x7fb0c8, 0x3f8f6a, 0x8fb4d6] },
     },
 
+    /**
+     * Birds that come for the nectar of the cherry blossom (`CanopyBirds`), only in the cherry
+     * season: a small flock of Japanese white-eyes (mejiro) and brown-eared bulbuls (hiyodori).
+     * Lengths are world units up in the boughs, some 3.5 cm of real blossom to 0.14.
+     */
+    birds: {
+      whiteEye: {
+        count: [4, 5],
+        /** Tip of the bill to tip of the tail (11.5 cm). */
+        size: [0.39, 0.42],
+        /** Seconds a flock works through the blossoms, and is gone in between (at the busiest hour). */
+        stay: [50, 110],
+        away: [12, 34],
+        rainMax: 0.12,
+        windMax: 0.62,
+        /** Speeds (units/s): from twig to twig, and coming or going. */
+        flitSpeed: 1.75,
+        travelSpeed: 2.25,
+        /** Usual way from perch to perch, and room each keeps to the next bird's perch. */
+        hop: [0.25, 0.8],
+        room: 0.28,
+        /** Flowers it drinks from at one perch, seconds at each, and of looking about in between. */
+        flowers: [1, 3],
+        sipTime: [0.45, 1.1],
+        lookTime: [0.15, 0.6],
+        /** Chance that it hangs from the twig to reach a flower, and how far over (radians). */
+        hangChance: 0.45,
+        hang: [0.9, 1.65],
+        /** Chance that it slips in among the flowers, behind the blossoms. */
+        hideChance: 0.18,
+        /** Wing beats per second; in longer flights it closes its wings for this share of every bound (s). */
+        beat: 12.5,
+        bound: 0.42,
+        boundClosed: 0.28,
+        /** Kick for the twig it lands on (units/s), the share its bough takes, and petals shaken loose. */
+        twigKick: 0.2,
+        boughShare: 0.05,
+        landingPetals: 0.08,
+        sipPetals: 0.03,
+      },
+      bulbul: {
+        count: [1, 2],
+        /** 27.5 cm. */
+        size: [0.82, 0.88],
+        stay: [30, 75],
+        away: [26, 80],
+        /** Drizzle does not trouble it. */
+        rainMax: 0.36,
+        windMax: 0.75,
+        flitSpeed: 1.9,
+        travelSpeed: 2.4,
+        hop: [0.5, 1.5],
+        room: 0.62,
+        flowers: [1, 4],
+        sipTime: [0.6, 1.3],
+        lookTime: [0.5, 1.7],
+        hangChance: 0.12,
+        hang: [0.45, 0.85],
+        hideChance: 0.06,
+        beat: 7.5,
+        bound: 0.74,
+        boundClosed: 0.42,
+        twigKick: 0.5,
+        boughShare: 0.16,
+        landingPetals: 0.55,
+        sipPetals: 0.12,
+      },
+      /** Sizes, distances and speeds on wide screens, where the blossoms are drawn larger too. */
+      landscapeScale: 1.35,
+      /** How busy they are over the day: [solar hour, 0..1]; nobody is out before or after. */
+      activity: [
+        [5.8, 0],
+        [6.6, 1],
+        [10, 1],
+        [12.5, 0.5],
+        [14.5, 0.6],
+        [16, 0.85],
+        [17.6, 0],
+      ],
+      nightMax: 0.3,
+      /** Seconds until the first of a kind comes after the start or when the weather clears. */
+      firstAfter: { whiteEye: [3, 6], bulbul: [14, 28] },
+      /** Height over the water at which they come and go. */
+      travelHeight: [4.5, 5],
+      /** Seconds after which the flock moves on to another bough. */
+      shiftEvery: [9, 20],
+      /** White-eyes resting side by side on one twig (mejiro-oshi): chance per move, seconds, distance (× length). */
+      huddleChance: 0.09,
+      huddleTime: [5, 11],
+      huddleGap: 0.27,
+      /** A bulbul drives white-eyes off this near its perch, and often picks theirs. */
+      bullyReach: 0.75,
+      bullyChance: 0.22,
+      /** A tap or splash this close (as seen on the water) puts them up. */
+      startleReach: 0.6,
+      /** Side of the picture each is drawn into (pixels). */
+      pictureSize: { whiteEye: 256, bulbul: 512 },
+      /** Their brightness beside the blossoms, and the light the canopy takes from one that sits in it. */
+      lightGain: 1.25,
+      canopyShade: 0.24,
+      /** Shade of a sitting bird on the blossoms under it: strength, and softness (× length). */
+      shadeOnBlossoms: 0.55,
+      shadeSoftness: 0.05,
+      /** Shadow of a flying bird on the pond floor. */
+      floorShadow: 0.16,
+    },
+
     /** Pond skaters (amenbo) on calm open water; rain drives them under the banks (`WaterStriders`). */
     striders: {
       count: [6, 9],
