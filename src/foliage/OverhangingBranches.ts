@@ -29,6 +29,8 @@ import { LEAF_SCALES, looseSize, SEASON_LEAVES, type LeafKind } from './seasonLe
 const CFG = POND_CONFIG.foliage.branches;
 const SAKURA = POND_CONFIG.foliage.sakuraBranches;
 const SHEDDING = POND_CONFIG.foliage.sakuraShedding;
+const BOUNCE = SAKURA.bounce;
+const KICK = new THREE.Vector3();
 
 /** What hangs on the boughs: single leaves in autumn, whole clusters of blossoms in spring. */
 export type CanopyKind = 'ginkgo' | 'momiji' | 'sakura';
@@ -241,6 +243,20 @@ const BOUGHS_SAKURA: readonly BoughSpec[] = [
   },
 ];
 
+/** How thick the wood is. */
+interface WoodLook {
+  /** Limbs (× `BoughSpec.radius`). */
+  readonly limb: number;
+  /** A twig at its foot (share of its limb there, and at most), and every tip. */
+  readonly twig: number;
+  readonly twigMax: number;
+  readonly tip: number;
+  /** How soon a twig thins out on its way to the tip (1: evenly). */
+  readonly taper: number;
+  /** All of it on wide screens (portrait = 1). */
+  readonly landscape: number;
+}
+
 /** Everything in which the canopies of the seasons differ. */
 interface CanopyLook {
   readonly boughs: readonly BoughSpec[];
@@ -268,6 +284,7 @@ interface CanopyLook {
   readonly backlightTint: readonly [number, number, number];
   /** Glow of the lit-up foliage at night. */
   readonly leafGlow: number;
+  readonly wood: WoodLook;
   readonly barkDark: readonly [number, number, number];
   readonly barkLight: readonly [number, number, number];
   readonly lenticelTint: readonly [number, number, number];
@@ -293,6 +310,14 @@ const LOOKS: Readonly<Record<PondSeason, CanopyLook>> = {
     backlight: CFG.backlitTranslucency,
     backlightTint: AUTUMN_CANOPY_TINT,
     leafGlow: POND_CONFIG.overheadLight.leafGlow,
+    wood: {
+      limb: 1,
+      twig: CFG.twigThickness,
+      twigMax: CFG.twigRadiusMax,
+      tip: CFG.twigTipRadius,
+      taper: 0.7,
+      landscape: 1,
+    },
     barkDark: [0.03, 0.019, 0.014],
     barkLight: [0.112, 0.076, 0.054],
     lenticelTint: [0, 0, 0],
@@ -316,6 +341,7 @@ const LOOKS: Readonly<Record<PondSeason, CanopyLook>> = {
     backlight: SAKURA.backlitTranslucency,
     backlightTint: SAKURA.backlightTint,
     leafGlow: POND_CONFIG.overheadLight.sakura.leafGlow,
+    wood: SAKURA.wood,
     barkDark: SAKURA.barkDark,
     barkLight: SAKURA.barkLight,
     lenticelTint: SAKURA.lenticelTint,
@@ -371,7 +397,7 @@ const MAX_GUSTS = 8;
 /** How far outside the view the wind is still asked for (lily pads floating back in). */
 const GUST_MARGIN = 1.5;
 
-interface Bough {
+interface Bough extends Springy {
   readonly spec: BoughSpec;
   /** Resting and live node positions (xyz). */
   readonly rest: Float32Array;
@@ -392,7 +418,17 @@ interface Bough {
   force: number;
 }
 
-interface Twig {
+/** What birds do to a bough or twig: it gives under their weight and springs, on top of its sway in the wind. */
+interface Springy {
+  readonly omega: number;
+  /** How far its tip is off its place because of them (`y`: down), and how fast that changes. */
+  readonly give: THREE.Vector3;
+  readonly giveVel: THREE.Vector3;
+  /** Weight on it since the last frame, less the nearer its foot it sits. */
+  load: number;
+}
+
+interface Twig extends Springy {
   readonly bough: Bough;
   /** Position along the bough (0..1). */
   readonly s: number;
@@ -411,6 +447,9 @@ interface Twig {
   velX: number;
   velZ: number;
   yaw: number;
+  /** How steeply its bough goes down under it because of birds: rise over run along +X and +Z. */
+  tiltX: number;
+  tiltZ: number;
 }
 
 /** One leaf, or one cluster of blossoms: it hangs, shades and moves the same. */
@@ -973,8 +1012,14 @@ export class OverhangingBranches {
     this.lastDt = dt;
     this.eddyTime += dt * (CFG.eddyRateCalm + CFG.eddyRateWind * this.windStrength);
     this.updateGusts(dt);
-    for (const bough of this.boughs) this.swingBough(bough, dt);
-    for (const twig of this.twigs) this.swingTwig(twig, dt);
+    for (const bough of this.boughs) {
+      this.swingBough(bough, dt);
+      spring(bough, BOUNCE.boughPace, BOUNCE.boughGive, dt);
+    }
+    for (const twig of this.twigs) {
+      this.swingTwig(twig, dt);
+      spring(twig, BOUNCE.twigPace, BOUNCE.twigGive, dt);
+    }
     for (const leaf of this.leaves) {
       leaf.prev.copy(leaf.pos);
       if (leaf.bareFor >= 0) {
@@ -1145,13 +1190,25 @@ export class OverhangingBranches {
     return cover;
   }
 
-  /** Something lands on a twig or pushes off it: a kick (units/s) for the twig, `weight` of it for its bough. */
-  public shakeTwig(cluster: number, x: number, z: number, weight: number): void {
+  /** Something lands on a twig or pushes off it: a kick (units/s) for the twig, `share` of it for its bough. */
+  public shakeTwig(cluster: number, x: number, down: number, z: number, share: number): void {
     const { twig } = this.leaves[cluster];
-    twig.velX += x;
-    twig.velZ += z;
-    twig.bough.velX += x * weight;
-    twig.bough.velZ += z * weight;
+    KICK.set(x, down, z);
+    twig.giveVel.add(KICK);
+    twig.bough.giveVel.addScaledVector(KICK, share);
+  }
+
+  /** Something sits on a twig; asked for again every frame it does. */
+  public bearWeight(cluster: number, along: number, weight: number): void {
+    const { twig, t } = this.leaves[cluster];
+    twig.load += weight * Math.sqrt(sag(THREE.MathUtils.clamp(t + along / twig.length, 0, 1)));
+    twig.bough.load += weight * Math.sqrt(sag(twig.s));
+  }
+
+  /** Radius of the wood there. */
+  public girthAt(cluster: number, along: number): number {
+    const { twig, t } = this.leaves[cluster];
+    return this.twigRadius(twig, THREE.MathUtils.clamp(t + along / twig.length, 0, 1));
   }
 
   /** Something knocks a petal off this cluster; `null` while it has none to give. */
@@ -1196,6 +1253,9 @@ export class OverhangingBranches {
         velX: 0,
         velZ: 0,
         force: 0,
+        give: new THREE.Vector3(),
+        giveVel: new THREE.Vector3(),
+        load: 0,
       };
       this.boughs.push(bough);
 
@@ -1223,6 +1283,11 @@ export class OverhangingBranches {
           velX: 0,
           velZ: 0,
           yaw: 0,
+          tiltX: 0,
+          tiltZ: 0,
+          give: new THREE.Vector3(),
+          giveVel: new THREE.Vector3(),
+          load: 0,
         });
       }
 
@@ -1786,48 +1851,61 @@ export class OverhangingBranches {
     const { tmpA: a, tmpB: b } = this;
     const room = this.swayRoom();
     for (const bough of this.boughs) {
-      const dip = (0.5 * (bough.swayX ** 2 + bough.swayZ ** 2)) / bough.length;
+      const { give } = bough;
+      const swayX = bough.swayX + give.x;
+      const swayZ = bough.swayZ + give.z;
+      const dip = (0.5 * (swayX ** 2 + swayZ ** 2)) / bough.length;
       for (let i = 0; i < BOUGH_NODES; i++) {
         const s = i / (BOUGH_NODES - 1);
         const bend = s * s;
-        bough.live[i * 3] = bough.rest[i * 3] + easeInward(bough.swayX * bend, room);
-        bough.live[i * 3 + 1] = bough.rest[i * 3 + 1] - dip * bend;
-        bough.live[i * 3 + 2] = bough.rest[i * 3 + 2] + bough.swayZ * bend;
+        bough.live[i * 3] = bough.rest[i * 3] + easeInward(swayX * bend, room);
+        bough.live[i * 3 + 1] = bough.rest[i * 3 + 1] - dip * bend - give.y * sag(s);
+        bough.live[i * 3 + 2] = bough.rest[i * 3 + 2] + swayZ * bend;
       }
     }
     for (const twig of this.twigs) {
-      const { bough } = twig;
+      const { bough, give } = twig;
+      const swayX = bough.swayX + bough.give.x;
+      const swayZ = bough.swayZ + bough.give.z;
       this.sampleNodes(bough.live, BOUGH_NODES, twig.s, a);
       const restX = this.sampleNodes(bough.rest, BOUGH_NODES, twig.s, b).x;
-      const carried = bough.swayX * twig.s * twig.s;
+      const carried = swayX * twig.s * twig.s;
       // The bough's bend turns everything growing on it.
       this.nodeTangent(bough.rest, BOUGH_NODES, twig.s, b);
       const slope = (2 * twig.s) / bough.length;
-      const turn = b.x * bough.swayZ * slope - b.z * bough.swayX * slope;
+      const turn = b.x * swayZ * slope - b.z * swayX * slope;
       twig.yaw = THREE.MathUtils.clamp(turn, -0.3, 0.3);
+      // Where the bough goes down under a bird, all that grows on it tilts along.
+      const steep = (bough.give.y * sagSlope(twig.s)) / bough.length;
+      twig.tiltX = b.x * steep;
+      twig.tiltZ = b.z * steep;
       // The wind across the twig bends it, ever more toward its tip; wind along it does nothing. It
       // keeps its length: wood shifted instead of bent is squashed until it folds.
       const { rest, live } = twig;
       const tip = (TWIG_NODES - 1) * 3;
       const chord = Math.max(Math.hypot(rest[tip], rest[tip + 2]), 1e-3);
-      const across = (rest[tip] * twig.swayZ - rest[tip + 2] * twig.swayX) / chord;
+      const across = (rest[tip] * (twig.swayZ + give.z) - rest[tip + 2] * (twig.swayX + give.x)) / chord;
       const curl = (2 * across) / twig.length;
       let x = 0;
       let z = 0;
       for (let i = 0; i < TWIG_NODES; i++) {
         const at = i * 3;
+        const t = i / (TWIG_NODES - 1);
         if (i > 0) {
           const angle = twig.yaw + (curl * (i - 0.5)) / (TWIG_NODES - 1);
           const cos = Math.cos(angle);
           const sin = Math.sin(angle);
-          const dx = rest[at] - rest[at - 3];
-          const dz = rest[at + 2] - rest[at - 1];
+          // Seen from above, a twig bent down gets shorter.
+          const steepness = (give.y * sagSlope(t - 0.5 / (TWIG_NODES - 1))) / twig.length;
+          const level = 1 / Math.sqrt(1 + steepness * steepness);
+          const dx = (rest[at] - rest[at - 3]) * level;
+          const dz = (rest[at + 2] - rest[at - 1]) * level;
           x += dx * cos - dz * sin;
           z += dx * sin + dz * cos;
         }
         // Offset from rest, bough included, so the reach limit holds for the whole branch.
         live[at] = restX + rest[at] + easeInward(carried + x - rest[at], room);
-        live[at + 1] = a.y + rest[at + 1];
+        live[at + 1] = a.y + rest[at + 1] - give.y * sag(t) - rest[at] * twig.tiltX - rest[at + 2] * twig.tiltZ;
         live[at + 2] = a.z + z;
       }
       if (!twig.leader) continue;
@@ -1864,6 +1942,7 @@ export class OverhangingBranches {
         .multiply(this.tmpTurn)
         .multiply(leaf.restQuat)
         .multiply(this.tmpQuat.setFromEuler(this.tmpEuler));
+      if (twig.give.y !== 0 || twig.bough.give.y !== 0) this.tipOver(leaf);
       const { pos } = leaf;
       this.sampleNodes(twig.live, TWIG_NODES, leaf.t, pos);
       if (leaf.backing) {
@@ -1875,6 +1954,19 @@ export class OverhangingBranches {
       a.set(0, 0, -STEM_END * LEAF_PLANE_SIZE * leaf.scale * growth(leaf)).applyQuaternion(leaf.quat);
       pos.add(a);
     }
+  }
+
+  /** Under birds, blossoms go over with the wood they grow on; on their long stalks they lag a little behind it. */
+  private tipOver({ twig, t, quat }: CanopyLeaf): void {
+    const { rest, give, giveVel } = twig;
+    const tip = (TWIG_NODES - 1) * 3;
+    const chord = Math.max(Math.hypot(rest[tip], rest[tip + 2]), 1e-3);
+    const down = (give.y * sagSlope(t)) / twig.length - BOUNCE.stalkLag * giveVel.y * sag(t);
+    const x = (rest[tip] / chord) * down + twig.tiltX;
+    const z = (rest[tip + 2] / chord) * down + twig.tiltZ;
+    const steep = Math.hypot(x, z);
+    if (steep < 1e-5) return;
+    quat.premultiply(this.tmpQuat.setFromAxisAngle(this.tmpA.set(z / steep, 0, -x / steep), Math.atan(steep)));
   }
 
   private writeInstances(): void {
@@ -1972,23 +2064,35 @@ export class OverhangingBranches {
         const along = onLeader > 0
           ? THREE.MathUtils.lerp(length, limbLength, onLeader)
           : (i / (BOUGH_NODES - 1)) * length;
-        write(along, limbLength, limbRadius(bough, along), limbRest[i * 3 + 1], limbRest[i * 3 + 2]);
+        write(along, limbLength, this.woodScale() * limbRadius(bough, along, this.look.wood), limbRest[i * 3 + 1], limbRest[i * 3 + 2]);
       }
     }
-    for (const { leader, bough, rest, length, radius, s } of this.twigs) {
-      if (leader) continue;
-      this.sampleNodes(bough.rest, BOUGH_NODES, s, base);
-      // Thicker where it leaves a thick part of the limb, but never as thick as the limb itself.
-      const limb = limbRadius(bough, s * bough.length);
-      const foot = THREE.MathUtils.clamp(limb * CFG.twigThickness, Math.min(radius, limb * 0.8), CFG.twigRadiusMax);
+    for (const twig of this.twigs) {
+      const { bough, rest, length } = twig;
+      if (twig.leader) continue;
+      this.sampleNodes(bough.rest, BOUGH_NODES, twig.s, base);
       for (let i = 0; i < TWIG_NODES; i++) {
         const t = i / (TWIG_NODES - 1);
-        const thick = THREE.MathUtils.lerp(foot, CFG.twigTipRadius, t ** 0.7);
-        write(t * length, length, thick, base.y + rest[i * 3 + 1], base.z + rest[i * 3 + 2]);
+        write(t * length, length, this.twigRadius(twig, t), base.y + rest[i * 3 + 1], base.z + rest[i * 3 + 2]);
       }
     }
     this.woodStrand.needsUpdate = true;
     this.woodTip.needsUpdate = true;
+  }
+
+  /** Radius of a twig at `t` (0 its foot .. 1 its tip). */
+  private twigRadius({ leader, bough, s, length, radius }: Twig, t: number): number {
+    const { wood } = this.look;
+    const scale = this.woodScale();
+    if (leader) return scale * limbRadius(bough, bough.length + t * length, wood);
+    // Thicker where it leaves a thick part of the limb, but never as thick as the limb itself.
+    const limb = limbRadius(bough, s * bough.length, wood);
+    const foot = THREE.MathUtils.clamp(limb * wood.twig, Math.min(radius, limb * 0.8), wood.twigMax);
+    return scale * THREE.MathUtils.lerp(foot, wood.tip, t ** wood.taper);
+  }
+
+  private woodScale(): number {
+    return this.isPortrait() ? 1 : this.look.wood.landscape;
   }
 
   private syncSun(): void {
@@ -2035,8 +2139,8 @@ function pathLength(a: THREE.Vector3, c: THREE.Vector3, b: THREE.Vector3): numbe
 }
 
 /** Radius of a limb this far from its root: it tapers evenly to the tip of its leader. */
-function limbRadius(bough: Bough, along: number): number {
-  return THREE.MathUtils.lerp(bough.spec.radius, CFG.twigTipRadius, (along / bough.limbLength) ** 0.85);
+function limbRadius(bough: Bough, along: number, wood: WoodLook): number {
+  return THREE.MathUtils.lerp(bough.spec.radius * wood.limb, wood.tip, (along / bough.limbLength) ** 0.85);
 }
 
 /** Fractional index into `blurRadiusPx` for a blur radius (pixels of a `BOKEH_BLUR_UNIT` texture). */
@@ -2078,6 +2182,35 @@ function regrowth(bareFor: number): number {
  */
 function easeInward(sway: number, room: number): number {
   return sway > 0 ? room * (1 - Math.exp(-sway / room)) : sway;
+}
+
+/** How far wood goes down at `s` (0 foot .. 1 tip) when its tip goes down by 1, and how steeply. */
+const sag = (s: number): number => (s * s * (3 - s)) / 2;
+const sagSlope = (s: number): number => s * (3 - 1.5 * s);
+
+/**
+ * Wood under a bird: it gives, springs a few times and settles, slower the more weighs on it. The
+ * only motion of the boughs that rebounds; what the wind does to them is `follow()`.
+ */
+function spring(part: Springy, pace: number, perWeight: number, dt: number): void {
+  const { give, giveVel, load } = part;
+  part.load = 0;
+  if (load === 0 && give.lengthSq() < 1e-9 && giveVel.lengthSq() < 1e-7) {
+    give.set(0, 0, 0);
+    giveVel.set(0, 0, 0);
+    return;
+  }
+  const omega = (part.omega * pace) / Math.sqrt(1 + BOUNCE.slowedBy * load);
+  const k = omega * omega * dt;
+  const kept = Math.exp(-2 * BOUNCE.damping * omega * dt);
+  // Several birds bend it further, but ever less.
+  const goal = BOUNCE.giveMax * (1 - Math.exp((-load * perWeight) / BOUNCE.giveMax));
+  giveVel.set(
+    (giveVel.x - k * give.x) * kept,
+    (giveVel.y - k * (give.y - goal)) * kept,
+    (giveVel.z - k * give.z) * kept,
+  );
+  give.addScaledVector(giveVel, dt);
 }
 
 /** Bends a limb toward the pose the wind asks for (shares of its length), easing in and out. */

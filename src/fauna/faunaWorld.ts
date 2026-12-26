@@ -60,8 +60,12 @@ export interface BlossomHost {
   flowerAt(cluster: number, x: number, z: number, out: THREE.Vector3): THREE.Vector3;
   /** How much a corner sprig hides something of radius `r` seen at (x, z) on the water (0..1). */
   sprigCover(x: number, z: number, r: number): number;
-  /** A kick (units/s) for the twig, `weight` of it for its bough. */
-  shakeTwig(cluster: number, x: number, z: number, weight: number): void;
+  /** Radius of the wood there. */
+  girthAt(cluster: number, along: number): number;
+  /** Weight resting there: to be told again every frame. */
+  bearWeight(cluster: number, along: number, weight: number): void;
+  /** A kick (units/s) for the twig, `share` of it for its bough. */
+  shakeTwig(cluster: number, x: number, down: number, z: number, share: number): void;
   /** Knocks a petal off a cluster. */
   knockPetal(cluster: number): void;
 }

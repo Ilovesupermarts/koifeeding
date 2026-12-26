@@ -743,8 +743,16 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     return this.branches.sprigCover(x, z, r);
   }
 
-  public shakeTwig(cluster: number, x: number, z: number, weight: number): void {
-    this.branches.shakeTwig(cluster, x, z, weight);
+  public girthAt(cluster: number, along: number): number {
+    return this.branches.girthAt(cluster, along);
+  }
+
+  public bearWeight(cluster: number, along: number, weight: number): void {
+    this.branches.bearWeight(cluster, along, weight);
+  }
+
+  public shakeTwig(cluster: number, x: number, down: number, z: number, share: number): void {
+    this.branches.shakeTwig(cluster, x, down, z, share);
   }
 
   /** A bird knocks a petal off a cluster: it falls like one the wind has torn off. */
