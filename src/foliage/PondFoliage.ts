@@ -729,6 +729,10 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     return this.branches.woodAt(cluster, along, out, direction);
   }
 
+  public footing(cluster: number, along: number, farthest: number): number {
+    return this.branches.footing(cluster, along, farthest);
+  }
+
   public flowerAt(cluster: number, x: number, z: number, out: THREE.Vector3): THREE.Vector3 {
     return this.branches.flowerAt(cluster, x, z, out);
   }

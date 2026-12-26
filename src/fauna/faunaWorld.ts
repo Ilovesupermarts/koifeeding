@@ -54,6 +54,8 @@ export interface BlossomHost {
   isSprig(cluster: number): boolean;
   /** Spot on the wood `along` (units) from where a cluster grows, and the wood's direction. */
   woodAt(cluster: number, along: number, out: THREE.Vector3, direction?: THREE.Vector3): THREE.Vector3;
+  /** The place nearest to `along` that is no farther out than this share of the twig, where the wood is firm. */
+  footing(cluster: number, along: number, farthest: number): number;
   /** Spot on a cluster's flowers, off its middle by shares of its size. */
   flowerAt(cluster: number, x: number, z: number, out: THREE.Vector3): THREE.Vector3;
   /** How much a corner sprig hides something of radius `r` seen at (x, z) on the water (0..1). */

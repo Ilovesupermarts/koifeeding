@@ -1116,6 +1116,12 @@ export class OverhangingBranches {
     return this.sampleNodes(twig.live, TWIG_NODES, at, out);
   }
 
+  /** `along` for `woodAt()`, but no farther out than the share `farthest` of the twig: its tip is too thin to sit on. */
+  public footing(cluster: number, along: number, farthest: number): number {
+    const { twig, t } = this.leaves[cluster];
+    return (THREE.MathUtils.clamp(t + along / twig.length, 0.06, farthest) - t) * twig.length;
+  }
+
   /** Spot on a cluster's flowers, `x` and `z` from its middle (shares of its size). */
   public flowerAt(cluster: number, x: number, z: number, out: THREE.Vector3): THREE.Vector3 {
     const leaf = this.leaves[cluster];

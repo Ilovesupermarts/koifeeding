@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { POND_CONFIG } from '../config/pondConfig';
 import { createRng } from '../pond/rockGeometry';
 import { createPaintedTexture } from '../utils/paintedTexture';
 import { CreatureBuilder, placeBone, type CreatureModel, type PartLook, type Ring } from './creatureMesh';
@@ -107,6 +108,7 @@ const SHAPES: Readonly<Record<BirdKind, BirdShape>> = {
   },
 };
 
+const STROKE = POND_CONFIG.fauna.birds.stroke;
 const PRIMARIES = 7;
 const SECONDARIES = 5;
 const HAND_COVERTS = 4;
@@ -120,8 +122,10 @@ const HEAD = 2;
 const CREST = 3;
 const TAIL = 4;
 const LEGS = [TAIL + TAIL_FEATHERS, TAIL + TAIL_FEATHERS + 2] as const;
-/** Per wing: arm, hand, then its feathers. */
+/** Per wing: arm, hand, then its feathers. The wings' bones come last. */
 const WINGS = [LEGS[1] + 2, LEGS[1] + 4 + WING_FEATHERS] as const;
+export const FIRST_WING_BONE = WINGS[0];
+export const isTailBone = (bone: number): boolean => bone >= TAIL && bone < LEGS[0];
 export const BIRD_BONES = WINGS[1] + 2 + WING_FEATHERS;
 
 /** One feather of a wing: where its quill starts and points, spread and folded. */
@@ -355,13 +359,37 @@ export function dustMask(kind: BirdKind, model: CreatureModel): Float32Array {
   });
 }
 
-/** How a bird holds itself. Angles in radians; everything glides except what is quick in life too. */
-export interface BirdPose {
-  /** Wings: 0 spread .. 1 folded, angle above level, twist (+ leading edge up), bend at the wrist. */
+/** Wings: 0 spread .. 1 folded, angle above level, twist (+ leading edge up), bend at the wrist (radians). */
+export interface WingPose {
   fold: number;
   lift: number;
   twist: number;
   wrist: number;
+}
+
+/** Beating wings: where in the beat they are (radians; a quarter turn: highest), 0 .. 1 how strong, braking, held closed. */
+export interface WingBeat {
+  readonly phase: number;
+  readonly vigour: number;
+  readonly flare: number;
+  readonly furl: number;
+}
+
+/** Holds the wings as they are `ahead` (radians of the beat) of now. */
+export function beatWings(out: WingPose, beat: WingBeat, ahead = 0): void {
+  const { vigour, flare, furl } = beat;
+  const { middle, sweep, flex, droop, twist } = STROKE;
+  const rising = Math.cos(beat.phase + ahead);
+  const up = Math.max(0, rising);
+  out.lift = middle + 0.12 * flare + sweep * vigour * Math.sin(beat.phase + ahead);
+  // Spread and pushing on the way down, half drawn in on the way up.
+  out.fold = lerp(flex * up * (1 - 0.5 * flare), 1, furl);
+  out.wrist = vigour * (0.18 * (up - rising) - droop * up);
+  out.twist = twist * vigour * rising + 0.35 * flare;
+}
+
+/** How a bird holds itself. Angles in radians; everything glides except what is quick in life too. */
+export interface BirdPose extends WingPose {
   /** Nose up; the head keeps its own direction. */
   pitch: number;
   /** Where it looks, from straight ahead: to the side, up, and cocked. */
@@ -375,8 +403,9 @@ export interface BirdPose {
   tailFan: number;
   /** Raised crown feathers, 0 .. 1. */
   crest: number;
-  /** Legs: 0 drawn up in flight .. 1 standing. */
+  /** Legs: 0 drawn up in flight .. 1 standing; how far the body leans out ahead of the feet (× its length). */
   stand: number;
+  lean: number;
   /** Fluffed-up feathers (1 = sleek). */
   fluff: number;
 }
@@ -396,6 +425,8 @@ const SIZE = new THREE.Vector3();
 
 /** Middle of the body above its feet while it stands, for a bird of length 1. */
 export const standHeight = (kind: BirdKind): number => -SHAPES[kind].hip[1] + SHAPES[kind].leg * 0.72;
+/** How far a bird can lean out from its feet (× its length). */
+export const leanReach = (kind: BirdKind): number => SHAPES[kind].leg;
 /** How far ahead of its body's middle a level bird has the tip of its bill. */
 export const billReach = (kind: BirdKind): number => {
   const { neck, head, headSize, bill } = SHAPES[kind];
@@ -440,19 +471,28 @@ export function poseBird(kind: BirdKind, bones: readonly THREE.Matrix4[], frame:
     basis(bones[TAIL + i], frame, AT);
   }
 
-  // The feet stay under the body however it leans.
+  // The feet stay on the twig however the body stands or leans.
   const cos = Math.cos(pose.pitch);
   const sin = Math.sin(pose.pitch);
   LEGS.forEach((bone, i) => {
     const side = i === 0 ? 1 : -1;
     AT.set(side * s.hip[0], s.hip[1], s.hip[2]);
     const height = standHeight(kind);
-    FOOT.set(side * s.hip[0] * 0.9, -height * cos, -height * sin).sub(AT);
+    FOOT.set(side * s.hip[0] * 0.9, -height * cos + pose.lean * sin, -height * sin - pose.lean * cos).sub(AT);
     FOOT.lerp(OUT.set(0, -0.25 * s.leg, -s.leg), 1 - pose.stand);
-    placeBone(bones[bone], frame, AT, FOOT.x, FOOT.y, FOOT.z, s.leg * 0.96);
+    // Leaning out, it straightens its legs: more of them comes out of the feathers.
+    const length = FOOT.length();
+    placeBone(bones[bone], frame, AT, FOOT.x, FOOT.y, FOOT.z, length);
+    bones[bone].scale(SIZE.set(1, 1, length / s.leg));
     placeBone(bones[bone + 1], frame, AT, 0, -sin * pose.stand - (1 - pose.stand) * 0.4, cos, 0);
   });
 
+  poseWings(kind, bones, frame, pose);
+}
+
+/** Sets the bones of the wings alone. */
+export function poseWings(kind: BirdKind, bones: readonly THREE.Matrix4[], frame: THREE.Matrix4, pose: Readonly<WingPose>): void {
+  const s = SHAPES[kind];
   const { fold } = pose;
   const twist = pose.twist * (1 - fold);
   for (let w = 0; w < 2; w++) {

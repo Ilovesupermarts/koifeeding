@@ -1526,6 +1526,8 @@ export const POND_CONFIG = {
         /** Speeds (units/s): from twig to twig, and coming or going. */
         flitSpeed: 1.75,
         travelSpeed: 2.25,
+        /** Seconds between one bird and the next when they arrive. */
+        follow: [0.18, 0.58],
         /** Usual way from perch to perch, and room each keeps to the next bird's perch. */
         hop: [0.25, 0.8],
         room: 0.28,
@@ -1533,6 +1535,9 @@ export const POND_CONFIG = {
         flowers: [1, 3],
         sipTime: [0.45, 1.1],
         lookTime: [0.15, 0.6],
+        /** Farthest out on a twig it sits (0 fork .. 1 tip), and room it needs to the edge of the view. */
+        foothold: 0.74,
+        margin: 0.2,
         /** Chance that it hangs from the twig to reach a flower, and how far over (radians). */
         hangChance: 0.45,
         hang: [0.9, 1.65],
@@ -1559,11 +1564,15 @@ export const POND_CONFIG = {
         windMax: 0.75,
         flitSpeed: 1.9,
         travelSpeed: 2.4,
+        follow: [1.1, 2.4],
         hop: [0.5, 1.5],
         room: 0.62,
         flowers: [1, 4],
         sipTime: [0.6, 1.3],
         lookTime: [0.5, 1.7],
+        /** So heavy a bird keeps to the thicker wood. */
+        foothold: 0.42,
+        margin: 0.3,
         hangChance: 0.12,
         hang: [0.45, 0.85],
         hideChance: 0.06,
@@ -1575,6 +1584,13 @@ export const POND_CONFIG = {
         landingPetals: 0.55,
         sipPetals: 0.12,
       },
+      /**
+       * A wing beat (radians): the wings swing `sweep` up and down from `middle`, are drawn in (`flex`,
+       * 0..1) and droop at the wrist on their way up, and `twist` leading edge down on their way down.
+       * `cruise`: strength of the beats between take-off and landing. `exposure`: seconds one picture
+       * takes in, over which the wings are smeared, as the eye sees them.
+       */
+      stroke: { middle: 0.22, sweep: 0.98, flex: 0.44, droop: 0.55, twist: 0.26, cruise: 0.8, exposure: 0.013 },
       /** Sizes, distances and speeds on wide screens, where the blossoms are drawn larger too. */
       landscapeScale: 1.35,
       /** How busy they are over the day: [solar hour, 0..1]; nobody is out before or after. */
@@ -1590,6 +1606,8 @@ export const POND_CONFIG = {
       nightMax: 0.3,
       /** Seconds until the first of a kind comes after the start or when the weather clears. */
       firstAfter: { whiteEye: [3, 6], bulbul: [14, 28] },
+      /** Room they give each other in the air (× their length), how briskly, and how far off their way at most. */
+      flightRoom: { apart: 0.85, briskness: 11, most: 0.7 },
       /** Height over the water at which they come and go. */
       travelHeight: [4.5, 5],
       /** Seconds after which the flock moves on to another bough. */

@@ -5,7 +5,7 @@ import { hourCurve } from '../utils/hourCurve';
 import { pondFrustumCenterZAtY, pondViewScaleAtY, pondXZFromNorm } from '../utils/pondFrustum';
 import type { UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import { wander } from '../utils/wander';
-import { billReach, headLength, NECK_STRETCH, neckBase, standHeight, type BirdKind } from './birdModel';
+import { beatWings, billReach, headLength, leanReach, NECK_STRETCH, neckBase, standHeight, type BirdKind } from './birdModel';
 import { BirdView, type BirdFigure } from './BirdView';
 import type { FaunaLight } from './faunaShading';
 import type { FaunaShadows } from './FaunaShadows';
@@ -31,6 +31,8 @@ interface Flock {
   shift: number;
   /** The place in the boughs it is busy at. */
   readonly focus: THREE.Vector3;
+  /** Blossom clusters one of them can sit at, for the boughs as they were laid out last. */
+  readonly perches: number[];
 }
 
 interface Bird extends BirdFigure {
@@ -73,7 +75,14 @@ interface Bird extends BirdFigure {
   readonly to: THREE.Vector3;
   readonly toVel: THREE.Vector3;
   readonly vel: THREE.Vector3;
+  /** How far it has moved over for others in the air. */
+  asideX: number;
+  asideZ: number;
   phase: number;
+  vigour: number;
+  flare: number;
+  furl: number;
+  swing: number;
   /** Heading it turns to, and what its head is up to. */
   yawGoal: number;
   glance: number;
@@ -112,6 +121,8 @@ interface Bird extends BirdFigure {
 /** How each kind holds its body on a perch (radians, nose up). */
 const POSTURE: Readonly<Record<BirdKind, number>> = { whiteEye: 0.24, bulbul: 0.4 };
 const REMEMBERED = 5;
+/** Where in the beat the wings open from closed: on their way up (radians). */
+const WINGS_RISING = 0;
 
 /**
  * Birds in the cherry boughs. A flock of white-eyes comes over the pond, works through the blossoms
@@ -127,8 +138,6 @@ export class CanopyBirds {
   private readonly birds: Bird[] = [];
   /** The ones in view, lowest first. */
   private readonly out: Bird[] = [];
-  /** Blossom clusters one can sit at, for the boughs as they were laid out last. */
-  private readonly perches: number[] = [];
   private boughs = -1;
   private wide = false;
   /** Where a bird's shade falls on the blossoms under it (× its length). */
@@ -148,6 +157,7 @@ export class CanopyBirds {
         left: 0,
         shift: 0,
         focus: new THREE.Vector3(),
+        perches: [],
       };
       for (let nth = 0; nth < Math.max(...flock.cfg.count); nth++) {
         const bird = createBird(this.birds.length, nth, flock);
@@ -216,27 +226,29 @@ export class CanopyBirds {
     if (this.boughs === foliage.boughsVersion) return;
     this.boughs = foliage.boughsVersion;
     this.wide = bounds.halfWidth > bounds.halfHeight;
-    const { perches } = this;
-    perches.length = 0;
-    const room = 0.2 * this.scale;
-    for (let i = 0; i < foliage.clusterCount; i++) {
-      if (foliage.isSprig(i)) continue;
-      const { x, y, z } = foliage.woodAt(i, 0, P);
-      const view = pondViewScaleAtY(bounds, y);
-      const seenX = x / view;
-      const seenZ = (z - pondFrustumCenterZAtY(bounds, y)) / view;
-      if (viewInsetAtHeight(bounds, x, y, z) * view < room || underBadge(bounds, x, y, z, room)) continue;
-      if (foliage.sprigCover(seenX, seenZ, (0.14 * this.scale) / view) === 0) perches.push(i);
+    for (const { perches, cfg } of this.flocks) {
+      perches.length = 0;
+      const room = cfg.margin * this.scale;
+      for (let i = 0; i < foliage.clusterCount; i++) {
+        if (foliage.isSprig(i)) continue;
+        const { x, y, z } = foliage.woodAt(i, foliage.footing(i, 0, cfg.foothold), P);
+        const view = pondViewScaleAtY(bounds, y);
+        const seenX = x / view;
+        const seenZ = (z - pondFrustumCenterZAtY(bounds, y)) / view;
+        if (viewInsetAtHeight(bounds, x, y, z) * view < room || underBadge(bounds, x, y, z, room)) continue;
+        if (foliage.sprigCover(seenX, seenZ, (0.14 * this.scale) / view) === 0) perches.push(i);
+      }
     }
     for (const bird of this.birds) {
       bird.size = this.sizeOf(bird);
       if (bird.state === 'away' || foliage.clusterCount === 0) continue;
       // The phone was turned: those whose twig is still in view stay on it, the others are gone.
-      if (bird.state === 'fly' || bird.nth >= this.strength(bird.flock) || !perches.includes(bird.cluster)) {
+      if (bird.state === 'fly' || bird.nth >= this.strength(bird.flock) || !bird.flock.perches.includes(bird.cluster)) {
         this.vanish(bird);
         // Unless there is no more room for so many, it is soon back.
         if (bird.flock.here && bird.nth < this.strength(bird.flock)) bird.delay = 0.5 + Math.random() * 3;
       } else {
+        bird.along = foliage.footing(bird.cluster, bird.along, bird.flock.cfg.foothold);
         this.seatOf(world, bird, bird.pos);
         foliage.woodAt(bird.cluster, bird.along, bird.lastFoot);
       }
@@ -257,8 +269,8 @@ export class CanopyBirds {
   }
 
   /** Whether they are out in this season, weather and light, and how busily (0..1). */
-  private activity(world: FaunaWorld, { cfg }: Flock): number {
-    if (world.spring < 0.5 || this.perches.length === 0 || world.night > CFG.nightMax) return 0;
+  private activity(world: FaunaWorld, { cfg, perches }: Flock): number {
+    if (world.spring < 0.5 || perches.length === 0 || world.night > CFG.nightMax) return 0;
     if (world.rain > cfg.rainMax || world.wind > cfg.windMax) return 0;
     return hourCurve(CFG.activity, world.solarHour);
   }
@@ -276,7 +288,7 @@ export class CanopyBirds {
       flock.here = true;
       flock.left = randomIn(cfg.stay);
       this.moveOn(world, flock);
-      for (const bird of birds) bird.delay = bird.nth < this.strength(flock) ? bird.nth * (0.18 + Math.random() * 0.4) : -1;
+      for (const bird of birds) bird.delay = bird.nth < this.strength(flock) ? bird.nth * randomIn(cfg.follow) : -1;
       this.chooseWay();
       return;
     }
@@ -301,7 +313,7 @@ export class CanopyBirds {
 
   /** Picks another part of the boughs. */
   private moveOn(world: FaunaWorld, flock: Flock): void {
-    const { perches } = this;
+    const { perches } = flock;
     flock.shift = randomIn(CFG.shiftEvery);
     let farthest = -1;
     for (let i = 0; i < 4; i++) {
@@ -352,7 +364,7 @@ export class CanopyBirds {
     bird.over = 1;
     bird.seated = 0;
     bird.stand = 0;
-    bird.fold = 0;
+    bird.fold = bird.furl = bird.flare = 0;
     bird.roll = 0;
     bird.vel.set(0, 0, 0);
     bird.cluster = -1;
@@ -367,7 +379,8 @@ export class CanopyBirds {
     if (cluster < 0) return false;
     this.leavePerch(world, bird);
     bird.cluster = cluster;
-    bird.along = (Math.random() < 0.5 ? -1 : 1) * (0.06 + Math.random() * 0.1) * this.scale;
+    const along = (Math.random() < 0.5 ? -1 : 1) * (0.06 + Math.random() * 0.1) * this.scale;
+    bird.along = world.foliage.footing(cluster, along, bird.flock.cfg.foothold * (0.75 + Math.random() * 0.25));
     bird.visited.push(cluster);
     if (bird.visited.length > REMEMBERED) bird.visited.shift();
     this.seatOf(world, bird, bird.to);
@@ -388,6 +401,7 @@ export class CanopyBirds {
     const { cfg } = bird.flock;
     const { from, fromVel, to, toVel, pos } = bird;
     from.copy(pos);
+    bird.asideX = bird.asideZ = 0;
     D.subVectors(to, from);
     const dist = Math.max(D.length(), 1e-3);
     D.divideScalar(dist);
@@ -400,6 +414,13 @@ export class CanopyBirds {
     else fromVel.copy(D).multiplyScalar(pace * 0.55).setY(D.y * pace * 0.55 + 0.6 * this.scale);
     if (bird.leaving) toVel.copy(D).multiplyScalar(pace);
     else toVel.copy(D).multiplyScalar(pace * 0.35);
+    if (bird.state === 'perch') {
+      // The wings open upward for the first strong beat.
+      bird.phase = WINGS_RISING;
+      bird.furl = bird.fold;
+      bird.flare = 0;
+      bird.vigour = 1;
+    }
     bird.state = 'fly';
     bird.age = 0;
     bird.mate = null;
@@ -455,6 +476,11 @@ export class CanopyBirds {
     N.z += stray * wander(world.time * 1.7, bird.lane + 1);
     N.y += 4 * s * (1 - s) * Math.min(0.05 + dist * 0.14, 0.24) * this.scale;
 
+    this.makeRoom(dt, bird);
+    const free = smoothstep(s, 0, 0.2) * (bird.leaving ? 1 : 1 - smoothstep(s, 0.7, 1));
+    N.x += bird.asideX * free;
+    N.z += bird.asideZ * free;
+
     // Long flights go in bounds: a burst of wing beats, then a glide with closed wings.
     const bounding = !bird.leaving || bird.age > 0.35 ? smoothstep(bird.until, 0.55, 0.9) : 0;
     const beat = (bird.age / cfg.bound + bird.lane * 0.37) % 1;
@@ -475,14 +501,15 @@ export class CanopyBirds {
       bird.pitch = approach(bird.pitch, lerp(clamp(0.08 + climb * 0.6, -0.35, 0.6), 0.62, settling), 11, dt);
       bird.roll = approach(bird.roll, clamp((-turn / dt) * 0.1, -0.75, 0.75) * (1 - settling), 9, dt);
 
-      // Wings: full strokes at the start and while it brakes, half drawn in on every upstroke.
-      bird.phase = (bird.phase + dt * cfg.beat * Math.PI * 2 * (1 + 0.25 * settling)) % (Math.PI * 2);
-      const stroke = 0.55 + 0.45 * Math.max(settling, 1 - smoothstep(s, 0, 0.35));
-      const up = Math.max(0, Math.cos(bird.phase));
-      bird.fold = approach(bird.fold, closed ? 0.93 : 0.24 * up * (1 - settling), closed ? 24 : 34, dt);
-      bird.lift = approach(bird.lift, closed ? 0.05 : 0.2 + 0.2 * settling + stroke * Math.sin(bird.phase), 48, dt);
-      bird.twist = approach(bird.twist, closed ? 0 : (0.3 * Math.cos(bird.phase) + 0.35 * settling) * stroke, 40, dt);
-      bird.wrist = approach(bird.wrist, closed ? 0 : -0.5 * stroke * Math.cos(bird.phase), 40, dt);
+      // Wings: strongest at the start and while it brakes. The beat itself is never smoothed, or it goes flat.
+      const { cruise, exposure } = CFG.stroke;
+      bird.vigour = approach(bird.vigour, lerp(cruise, 1, Math.max(settling, 1 - smoothstep(s, 0, 0.35))), 12, dt);
+      bird.flare = approach(bird.flare, settling, 24, dt);
+      bird.furl = approach(bird.furl, closed ? 0.95 : 0, closed ? 24 : 32, dt);
+      const pace = closed ? 0 : cfg.beat * Math.PI * 2 * (1 + 0.12 * settling);
+      bird.phase = closed && bird.furl > 0.85 ? WINGS_RISING : (bird.phase + dt * pace) % (Math.PI * 2);
+      bird.swing = pace * exposure;
+      beatWings(bird, bird);
       bird.tailFan = approach(bird.tailFan, 0.12 + 0.88 * settling, 16, dt);
       bird.tailPitch = approach(bird.tailPitch, -0.35 * settling - 0.05, 12, dt);
       bird.stand = approach(bird.stand, smoothstep(settling, 0.2, 0.8), 18, dt);
@@ -502,6 +529,30 @@ export class CanopyBirds {
     if (s < 1) return;
     if (bird.leaving) this.vanish(bird);
     else this.land(world, bird);
+  }
+
+  /** Birds in the air ease apart before they fly through each other, as seen from above. */
+  private makeRoom(dt: number, bird: Bird): void {
+    const { apart, briskness, most } = CFG.flightRoom;
+    let x = 0;
+    let z = 0;
+    for (const other of this.birds) {
+      if (other === bird || other.state !== 'fly') continue;
+      const dx = bird.pos.x - other.pos.x;
+      const dz = bird.pos.z - other.pos.z;
+      const want = apart * 0.5 * (bird.size + other.size);
+      const dist = Math.hypot(dx, dz);
+      if (dist >= want) continue;
+      const push = (want - dist) / Math.max(dist, 0.02);
+      x += dx * push;
+      z += dz * push;
+    }
+    const fade = Math.exp(-dt * 0.9);
+    bird.asideX = bird.asideX * fade + x * briskness * dt;
+    bird.asideZ = bird.asideZ * fade + z * briskness * dt;
+    const limit = (most * bird.size) / Math.max(Math.hypot(bird.asideX, bird.asideZ), most * bird.size);
+    bird.asideX *= limit;
+    bird.asideZ *= limit;
   }
 
   private land(world: FaunaWorld, bird: Bird): void {
@@ -595,6 +646,7 @@ export class CanopyBirds {
     bird.tailPitch = approach(bird.tailPitch, swing - 0.08 - 0.25 * bird.unrest, 26, dt);
     bird.tailFan = approach(bird.tailFan, 0.1 + 0.4 * bird.unrest + Math.abs(swing) * 0.5, 9, dt);
     const flutter = bird.unrest * (0.35 + 0.3 * wander(world.time * 6, bird.lane + 4));
+    bird.swing = 0;
     bird.fold = approach(bird.fold, 1 - clamp(flutter, 0, 0.55), 15, dt);
     bird.lift = approach(bird.lift, 0.35, 12, dt);
     bird.twist = approach(bird.twist, 0, 12, dt);
@@ -659,13 +711,14 @@ export class CanopyBirds {
     const { foliage } = world;
     for (const side of [gap, -gap]) {
       foliage.woodAt(bird.cluster, bird.along, P);
-      foliage.woodAt(bird.cluster, bird.along + side, Q);
+      const beside = foliage.footing(bird.cluster, bird.along + side, 0.88);
+      foliage.woodAt(bird.cluster, beside, Q);
       if (P.distanceTo(Q) < gap * 0.9 || Math.abs(P.y - Q.y) > gap * 0.5) continue;
       if (!this.isFree(Q, mate, bird, 0.2 * this.scale)) continue;
       const seconds = randomIn(CFG.huddleTime);
       this.leavePerch(world, mate);
       mate.cluster = bird.cluster;
-      mate.along = bird.along + side;
+      mate.along = beside;
       this.rest(bird, seconds);
       bird.yawGoal = this.facing(bird);
       this.seatOf(world, mate, mate.to);
@@ -710,7 +763,7 @@ export class CanopyBirds {
     bird.yawGoal = Math.atan2(D.x, D.z);
     const down = Math.atan2(D.y, Math.max(flat, 0.02));
     bird.pitch = approach(bird.pitch, clamp(down * 0.7, -0.7, 0.35), 9, dt);
-    bird.lean = approach(bird.lean, clamp(D.length() / size - billReach(kind) + 0.02, -0.16, 0.16), 9, dt);
+    bird.lean = approach(bird.lean, clamp(D.length() / size - billReach(kind) + 0.02, -leanReach(kind), leanReach(kind)), 9, dt);
 
     // The head finds the flower however the body stands or hangs.
     POSE.set(-bird.pitch, bird.yaw, bird.roll);
@@ -797,9 +850,9 @@ export class CanopyBirds {
     }
     let best = Infinity;
     let chosen = -1;
-    for (const i of this.perches) {
+    for (const i of flock.perches) {
       if (i === bird.cluster) continue;
-      foliage.woodAt(i, 0, P);
+      foliage.woodAt(i, foliage.footing(i, 0, cfg.foothold), P);
       const dist = Math.hypot(P.x - bird.pos.x, P.z - bird.pos.z);
       if (!arriving && dist < (far > 0 ? far : 0.12) * k) continue;
       const goal = prey ? prey.pos : focus;
@@ -886,7 +939,13 @@ function createBird(who: number, nth: number, flock: Flock): Bird {
     to: vector(),
     toVel: vector(),
     vel: vector(),
+    asideX: 0,
+    asideZ: 0,
     phase: who,
+    vigour: 1,
+    flare: 0,
+    furl: 0,
+    swing: 0,
     yawGoal: 0,
     glance: 0,
     glanceYaw: 0,
