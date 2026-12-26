@@ -43,8 +43,13 @@ const TAIL_ROOM = 0.33;
 const GRID = 71;
 /** Rims to bathe from (× length): highest over the water, farthest from it, how far beyond the edge it goes in, and room side by side. */
 const RIM = { grid: 45, high: 0.7, far: 0.4, beyond: 0.58, apart: 0.86, most: 4 } as const;
-/** A hovering bulbul's body: how far beside the falling water, and how far below where its bill goes in (× length). */
-const HOVER = { beside: 0.47, below: 0.1 } as const;
+/**
+ * A hovering bulbul's body: how far beside the falling water and how far below where its bill goes in
+ * (× length), and how far downstream it keeps from what the viewer sees behind it.
+ */
+const HOVER = { beside: 0.47, below: 0.1, downstream: 0.7 } as const;
+/** From wing tip to wing tip (× length). */
+const WING_SPOTS = [-0.62, -0.3, 0, 0.3, 0.62] as const;
 /** So many of one kind find room round one boulder. */
 const PER_STONE = { whiteEye: 4, bulbul: 2 } as const;
 
@@ -235,10 +240,15 @@ export class ShoreSpots {
   private findPour(world: FaunaWorld, perches: Perches, size: number): PourSpot | null {
     const { fountain, bounds } = world;
     if (!fountain) return null;
-    const { pourX, pourY, pourZ, flowDirX, flowDirZ, impactX, impactZ } = fountain;
+    const { pourX, pourY, pourZ, flowDirX, flowDirZ, impactX, impactZ, stoneCenterX, stoneCenterZ, stoneRadius } = fountain;
     const y = pourY - HOVER.below * size;
-    const clear = (x: number, z: number, room: number): boolean =>
-      viewInsetAtHeight(bounds, x, y, z) > 0.1 && perches.surfaces.every((surface) => surface.heightAt(x, z) < y - room);
+    // Clear of the boulders, and of so much (`share`) of the fountain's own stones.
+    const clear = (x: number, z: number, room: number, share = 1): boolean =>
+      viewInsetAtHeight(bounds, x, y, z) > 0.1 &&
+      Math.hypot(x - stoneCenterX, z - stoneCenterZ) > stoneRadius * share &&
+      perches.surfaces.every((surface) => surface.heightAt(x, z) < y - room);
+    // The viewer sees it farther back than it is, over the stones the spout rests on: by so much it rather hangs downstream.
+    const behind = ((bounds.cameraZ - pourZ) * flowDirZ - pourX * flowDirX) * (y / (bounds.cameraY - y));
     let best = -Infinity;
     let spot: PourSpot | null = null;
     for (let i = 0; i < 48; i++) {
@@ -247,16 +257,18 @@ export class ShoreSpots {
       const fz = Math.cos(heading);
       const x = pourX - fx * HOVER.beside * size;
       const z = pourZ - fz * HOVER.beside * size;
-      // From the side: neither in the spout's way nor right over the splash.
-      const across = Math.abs(fx * flowDirX + fz * flowDirZ);
-      if (across > 0.62 || Math.hypot(x - impactX, z - impactZ) < 0.36 * size) continue;
+      // From the side or a little against the stream: neither behind the spout nor right over the splash.
+      const along = fx * flowDirX + fz * flowDirZ;
+      if (along > 0.1 || along < -0.62 || Math.hypot(x - impactX, z - impactZ) < 0.36 * size) continue;
       if (viewInsetAtHeight(bounds, x, y, z) < 0.62 * size || underBadge(bounds, x, y, z, 0.6 * size) || underBoughs(bounds, x, z)) continue;
-      if (![-0.62, -0.3, 0, 0.3, 0.62].every((side) => clear(x + fz * side * size, z - fx * side * size, 0.1))) continue;
+      // Only the tips of its wings may reach over the outer stones, which lie under water.
+      if (!WING_SPOTS.every((side) => clear(x + fz * side * size, z - fx * side * size, 0.1, Math.abs(side) > 0.5 ? 0.75 : 1))) continue;
       if (!clear(x - fx * 0.45 * size, z - fz * 0.45 * size, 0.3 * size)) continue;
-      // Rather where it can come from over open water.
+      // Rather where it can come from over open water, and on the side of the pond's middle: the bank's pale stones lie on the other.
       let open = 0;
       for (const back of [0.6, 1, 1.4]) if (clear(x - fx * back * size, z - fz * back * size, 0.2 * size)) open++;
-      const score = open * 0.5 - across + 0.3 * Math.min(viewInsetAtHeight(bounds, x, y, z), size);
+      const inset = Math.min(viewInsetAtHeight(bounds, x, y, z), size);
+      const score = open * 0.5 - Math.abs(along + HOVER.downstream * behind) + 0.3 * inset - 0.3 * Math.abs(x);
       if (score <= best) continue;
       best = score;
       spot = { at: new THREE.Vector3(x, y, z), heading, bill: new THREE.Vector3(pourX, pourY, pourZ) };

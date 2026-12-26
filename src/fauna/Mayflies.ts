@@ -49,7 +49,8 @@ const FRAGMENT = /* glsl */ `
     return (1.0 - smoothstep(-soft, soft, d)) * (r.x / wide.x) * (r.y / wide.y);
   }
   void main() {
-    float soft = max(vHold.z, length(vec2(dFdx(vAt.x), dFdy(vAt.x))) * 0.75);
+    // Never 0: smoothstep() between two equal edges may be anything, even no number.
+    float soft = max(max(vHold.z, length(vec2(dFdx(vAt.x), dFdy(vAt.x))) * 0.75), 1e-4);
     vec2 p = vec2(abs(vAt.x), vAt.y);
     float body = covers(p, vec2(0.0062, ${(CFG.body * 0.5).toFixed(4)}), soft);
     // Three threads for a tail.
@@ -160,14 +161,17 @@ export class Mayflies {
   public pick(bounds: PondBounds, x: number, z: number, near: number, far: number): number {
     let chosen = -1;
     let best = 0;
-    this.flies.forEach((fly, i) => {
+    for (let i = 0; i < this.flies.length; i++) {
+      const fly = this.flies[i];
       const { pos } = fly;
-      if (!this.isOut(i) || fly.age < fly.riseTime || viewInset(bounds, pos.x, pos.z) < 0.4) return;
+      if (!this.isOut(i) || fly.age < fly.riseTime || viewInset(bounds, pos.x, pos.z) < 0.4) continue;
       const dist = Math.hypot(pos.x - x, pos.z - z);
-      if (dist < near || dist > far) return;
+      if (dist < near || dist > far) continue;
       const luck = 0.2 + Math.random();
-      if (luck > best) [best, chosen] = [luck, i];
-    });
+      if (luck <= best) continue;
+      best = luck;
+      chosen = i;
+    }
     return chosen;
   }
 
