@@ -1623,6 +1623,8 @@ export const POND_CONFIG = {
       stroke: { middle: 0.22, sweep: 0.98, flex: 0.44, droop: 0.55, twist: 0.26, cruise: 0.8, exposure: 0.013 },
       /** Sizes, distances and speeds on wide screens, where the blossoms are drawn larger too. */
       landscapeScale: 1.35,
+      /** Down at the water nothing is drawn larger: between these heights a bird takes on its size in the boughs. */
+      growBetween: [0.8, 3.4],
       /** How busy they are over the day: [solar hour, 0..1]; nobody is out before or after. */
       activity: [
         [5.8, 0],
@@ -1659,8 +1661,76 @@ export const POND_CONFIG = {
       /** Shade of a sitting bird on the blossoms under it: strength, and softness (× length). */
       shadeOnBlossoms: 0.55,
       shadeSoftness: 0.05,
-      /** Shadow of a flying bird on the pond floor. */
+      /** Shadow of a flying bird on the pond floor, and of one that skims the water. */
       floorShadow: 0.16,
+      lowShadow: 0.7,
+      /**
+       * Down at the water: white-eyes come two or three together to a boulder at the bank, bulbuls
+       * alone. They fly low over the water, come down on the stone, look round, hop to the edge and
+       * drink: bill in, head up, swallow. Bulbuls also bathe: from the stone onto the water, breast
+       * and feet first, and straight up again.
+       */
+      water: {
+        /** Seconds until one of a flock is thirsty: after it came, and after the last time. */
+        thirstFirst: { whiteEye: [9, 20], bulbul: [8, 17] },
+        thirstAgain: { whiteEye: [32, 60], bulbul: [24, 44] },
+        /** They keep to the trees in heavier rain than this. */
+        rainMax: 0.14,
+        /** How many go down together, and seconds from one to the next. */
+        party: { whiteEye: [2, 3], bulbul: [1, 1] },
+        follow: [0.25, 0.9],
+        /** They drink within this of each other, at one stone or the next. */
+        partyReach: 1.7,
+        /** Heights: skimming the water, and where they pass the edge of the boughs, down and up. */
+        skim: { whiteEye: 0.32, bulbul: 0.36 },
+        passDown: 2.3,
+        passUp: 3.3,
+        /** Clear way they keep beside the boughs. */
+        besideBoughs: 0.8,
+        /** Seconds of looking round on the stone before they trust the place, and between two gulps. */
+        waryTime: [0.6, 1.5],
+        lookTime: [0.25, 0.9],
+        /** Gulps, and seconds each takes: bending down, bill in the water, head up to swallow. */
+        gulps: { whiteEye: [3, 5], bulbul: [2, 4] },
+        gulpTime: { whiteEye: [1.15, 1.5], bulbul: [1.5, 2] },
+        /** Hops on the stone (× length): how far, how high, and seconds each takes. */
+        hop: { reach: 0.38, height: 0.13, time: 0.17 },
+        /** A bulbul bathes at this share of its visits, so many times over, this far out from the stone. */
+        bathChance: 0.6,
+        baths: [2, 3],
+        bathReach: [0.8, 1.6],
+        /**
+         * It keeps clear of koi, and of where they will be so many seconds on. It waits for them to pass,
+         * looking round so many times at most; from half of that on it minds only those above this depth.
+         */
+        koiAhead: 0.7,
+        koiDepth: -0.4,
+        bathWaits: 6,
+        /** Seconds it is in the water, and how fast the water slows it (1/s). */
+        washTime: [0.32, 0.5],
+        washDrag: 6.5,
+        /** Seconds of shaking its feathers dry, and of preening after the last bath. */
+        shakeTime: [0.6, 1],
+        preenTime: [2.5, 5.5],
+        /** Chance that a bulbul comes or goes low over the water. */
+        lowPassChance: 0.45,
+        /** Rings: a bill dipping in, a bird dropping into the water and beating it, a drop falling back. */
+        sipSplash: {
+          whiteEye: { size: 0.44, strength: 0.03, durationScale: 0.45 },
+          bulbul: { size: 0.52, strength: 0.052, durationScale: 0.55 },
+        },
+        bathSplash: { size: 1, strength: 0.19, durationScale: 1 },
+        washSplash: { size: 0.62, strength: 0.08, durationScale: 0.6 },
+        dropSplash: { size: 0.42, strength: 0.006, durationScale: 0.3 },
+        /** Drops thrown up: radius, how many as it goes in, per second in the water and while it shakes, share that ring. */
+        dropRadius: [0.006, 0.019],
+        bathDrops: 26,
+        washDrops: 70,
+        shakeDrops: 42,
+        dropRings: 0.4,
+        /** A koi at the surface or gulping this close puts them up. */
+        koiReach: 0.7,
+      },
     },
 
     /** Pond skaters (amenbo) on calm open water; rain drives them under the banks (`WaterStriders`). */

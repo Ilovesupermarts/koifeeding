@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { POND_CONFIG } from '../config/pondConfig';
 import { PondHabitat } from '../pond/PondHabitat';
 import type { FountainDisturbance, PondBounds } from '../types/pond';
 import { pondHalfWidthAtZ } from '../utils/pondFrustum';
@@ -115,6 +116,12 @@ export const turnBetween = (from: number, to: number): number =>
 /** How far inside the visible water a point is (world units, negative outside). */
 export function viewInset(bounds: PondBounds, x: number, z: number): number {
   return Math.min(pondHalfWidthAtZ(bounds, z) - Math.abs(x), z - bounds.topZ, bounds.bottomZ - z);
+}
+
+/** Left of this (±1 at the edges) the overhanging boughs may be in the way. */
+export function canopyEdge(bounds: PondBounds): number {
+  const { landscapeReachFrac, portraitReachFrac } = POND_CONFIG.foliage.branches;
+  return (bounds.halfWidth > bounds.halfHeight ? landscapeReachFrac : portraitReachFrac) * 2 - 1;
 }
 
 /** Moves a point on the water plane at least `room` inside the view. */

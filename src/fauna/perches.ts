@@ -34,7 +34,7 @@ const BASK_FOOTPRINT = 0.17;
 const DIRECTIONS = 24;
 
 /** Overhanging boughs cover the left bank here: an animal below them would hardly be seen. */
-function underBoughs(bounds: PondBounds, x: number, z: number): boolean {
+export function underBoughs(bounds: PondBounds, x: number, z: number): boolean {
   const portrait = bounds.halfHeight > bounds.halfWidth;
   const u = x / bounds.halfWidth;
   const v = z < 0 ? -z / bounds.topZ : z / bounds.bottomZ;
@@ -56,6 +56,8 @@ const BADGE_SHARE = [0.18, 0.27] as const;
 /** The boulders and lily pads the pond's animals sit on; laid out anew with the habitat. */
 export class Perches {
   public readonly boulders: Boulder[] = [];
+  /** Every boulder in the shoreline, also those too small or too steep to sit on. */
+  public readonly surfaces: StoneSurface[] = [];
   public readonly padSitters: Sitter[] = [];
   private readonly normal = new THREE.Vector3();
   private version = -1;
@@ -67,9 +69,11 @@ export class Perches {
     this.version = world.habitat.version;
     this.padSitters.fill(null);
     this.boulders.length = 0;
+    this.surfaces.length = 0;
     for (const stone of world.habitat.rocks) {
       if (stone.rock.kind !== 'shoreline') continue;
       const surface = new StoneSurface(stone, -0.7);
+      this.surfaces.push(surface);
       const frog = this.findSpot(world, surface, FROG_FOOTPRINT, 0.075, 0.14, 0.72);
       const bask = this.findSpot(world, surface, BASK_FOOTPRINT, 0.16, 0.05, 0.8);
       if (frog || bask) this.boulders.push({ stone, surface, frog, bask, sitter: null });

@@ -108,6 +108,11 @@ export class LensLayer {
     this.mesh.geometry.instanceCount = 0;
   }
 
+  /** Pictures added so far this frame. */
+  public get count(): number {
+    return this.mesh.geometry.instanceCount;
+  }
+
   /**
    * Shows picture `cell`, taken `half` its width round (x, y, z), spread over a disc of radius `blur`
    * (`lensBlurAt()`). `shade`: only its silhouette, as the soft shadow it casts on what lies under it.

@@ -6,7 +6,7 @@ import { wander } from '../utils/wander';
 import { DragonflyView, type DragonflyPose } from './DragonflyView';
 import type { FaunaLight } from './faunaShading';
 import type { FaunaShadows } from './FaunaShadows';
-import { approach, randomIn, turnBetween, viewInsetAtHeight, type FaunaWorld } from './faunaWorld';
+import { approach, canopyEdge, randomIn, turnBetween, viewInsetAtHeight, type FaunaWorld } from './faunaWorld';
 import { Perches } from './perches';
 
 const CFG = POND_CONFIG.fauna.dragonflies;
@@ -588,8 +588,3 @@ export class Dragonflies {
 
 /** Speed and acceleration in world units shrink with the view, so nothing whizzes past the lens. */
 const nearPace = (scale: number): number => Math.max(0.2, scale ** 0.75);
-
-/** Left of this (±1 at the edges) the overhanging boughs may be in the way. */
-function canopyEdge(bounds: FaunaWorld['bounds']): number {
-  return (bounds.halfWidth > bounds.halfHeight ? BRANCHES.landscapeReachFrac : BRANCHES.portraitReachFrac) * 2 - 1;
-}
