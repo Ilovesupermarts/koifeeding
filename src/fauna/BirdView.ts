@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { PondBounds } from '../types/pond';
-import { airborneOrder, lensBlurAt } from '../utils/lens';
+import { airborneOrder, CANOPY_ORDER, lensBlurAt } from '../utils/lens';
 import { glslFloat as f } from '../utils/overheadLightGlsl';
 import type { UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import {
@@ -27,11 +27,6 @@ import { LensPictures, type LensLayer } from './lensPictures';
 const CFG = POND_CONFIG.fauna.birds;
 /** Half the width of a bird's picture (body lengths): spread wings and a clear rim for the blur. */
 const REACH = 0.82;
-/** From its tail to its bill: this share of the picture, to both sides of its middle. */
-const TUCKED = 0.8;
-/** Between the limbs (28) and the blossoms (29) of the boughs, and over the blossoms. */
-const AMONG_BLOSSOMS = 28.5;
-const OVER_BLOSSOMS = 30;
 /** Behind the fountain's falling water (16) and over its stones. */
 const BEHIND_POUR = 15.9;
 /**
@@ -117,9 +112,6 @@ export interface BirdFigure extends BirdPose, WingBeat {
   readonly swing: number;
   /** Pollen on its face, 0..1. */
   readonly pollen: number;
-  /** 0 behind the blossoms, on the wood .. 1 in front of them; it goes in and comes out (`emerging`) head first. */
-  readonly over: number;
-  readonly emerging: boolean;
   /** How firmly it sits (its shade falls on the blossoms right below), 0..1. */
   readonly seated: number;
   /** Down over the water or on a stone: under all of the boughs. */
@@ -131,9 +123,9 @@ export interface BirdFigure extends BirdPose, WingBeat {
 /**
  * Draws the birds of the cherry boughs through the lens everything above the water is seen through
  * (`LensPictures`): the models, posed on the CPU, go onto an off-screen sheet, one square each;
- * layers of quads show those pictures, one between the limbs and the blossoms, one over the
- * blossoms, so that a bird can slip in among the flowers, and one under the boughs for those that
- * are down at the water.
+ * two layers of quads show those pictures: one over the blossoms of the boughs and under the corner
+ * sprigs, where every bird up there really is, and one under the boughs for those that are down at
+ * the water.
  */
 export class BirdView {
   public readonly group = new THREE.Group();
@@ -147,7 +139,6 @@ export class BirdView {
   private readonly material: THREE.ShaderMaterial;
   private readonly plumage = paintPlumage();
   private readonly pictures: LensPictures;
-  private readonly among: LensLayer;
   private readonly above: LensLayer;
   private readonly below: LensLayer;
   private readonly shots: THREE.Vector4[];
@@ -224,12 +215,10 @@ export class BirdView {
       .map(({ square }) => square);
     const width = Math.max(...squares.map(([left, , side]) => left + side));
     this.pictures = new LensPictures(width, large, squares, hdr, samples, true);
-    this.among = this.pictures.addLayer(kinds.length);
     this.above = this.pictures.addLayer(kinds.length * 2);
     this.below = this.pictures.addLayer(kinds.length);
-    this.among.mesh.renderOrder = AMONG_BLOSSOMS;
-    this.above.mesh.renderOrder = OVER_BLOSSOMS;
-    this.group.add(this.below.mesh, this.among.mesh, this.above.mesh);
+    this.above.mesh.renderOrder = CANOPY_ORDER.birds;
+    this.group.add(this.below.mesh, this.above.mesh);
 
     this.shots = kinds.map(() => new THREE.Vector4(0, 0, 0, 1));
     this.looks = kinds.map(() => new THREE.Vector4());
@@ -257,7 +246,6 @@ export class BirdView {
   public begin(): void {
     this.out = 0;
     this.posed.fill(false);
-    this.among.begin();
     this.above.begin();
     this.below.begin();
   }
@@ -266,7 +254,7 @@ export class BirdView {
   public add(bounds: PondBounds, who: number, bird: BirdFigure, shadeX: number, shadeZ: number): void {
     this.out++;
     this.posed[who] = this.shown[who] = true;
-    const { kind, pos, size, over } = bird;
+    const { kind, pos, size } = bird;
     this.quaternion.setFromEuler(this.euler.set(-bird.pitch, bird.yaw, bird.roll));
     this.frame.compose(pos, this.quaternion, this.scale.setScalar(size));
     poseBird(kind, this.bones, this.frame, bird);
@@ -274,7 +262,7 @@ export class BirdView {
     this.smearWings(who, bird);
     const half = REACH * size;
     this.shots[who].set(pos.x, pos.y, pos.z, half);
-    this.looks[who].set(bird.pollen, bird.low ? 0 : CFG.canopyShade * bird.seated * (1 - 0.6 * over), this.smeared[who] ? 1 : 0, 1 - bird.fold);
+    this.looks[who].set(bird.pollen, bird.low ? 0 : CFG.canopyShade * bird.seated, this.smeared[who] ? 1 : 0, 1 - bird.fold);
 
     // Nearly in focus nothing would dissolve the weave of beating wings: a disc as wide as the weave does.
     const weave = this.smeared[who] ? (WEAVE_DISC * half * 2) / CFG.pictureSize[kind] : 0;
@@ -286,18 +274,12 @@ export class BirdView {
       this.below.add(bounds, who, pos.x, pos.y, pos.z, half, blur);
       return;
     }
-    // Seen through a gap it is behind the blossoms, all of it or in part.
-    if (over < 0.99) this.among.add(bounds, who, pos.x, pos.y, pos.z, half, blur);
-    if (over > 0.01) {
-      const shade = CFG.shadeOnBlossoms * bird.seated * over;
-      if (shade > 0.01) {
-        const spread = blur + CFG.shadeSoftness * size;
-        this.above.add(bounds, who, pos.x + shadeX * size, pos.y, pos.z + shadeZ * size, half, spread, shade, 1);
-      }
-      const way = bird.emerging ? -1 : 1;
-      const edge = over < 0.99 ? THREE.MathUtils.lerp(-TUCKED, TUCKED, over) : 1;
-      this.above.add(bounds, who, pos.x, pos.y, pos.z, half, blur, 1, 0, way * Math.sin(bird.yaw), way * Math.cos(bird.yaw), edge);
+    const shade = CFG.shadeOnBlossoms * bird.seated;
+    if (shade > 0.01) {
+      const spread = blur + CFG.shadeSoftness * size;
+      this.above.add(bounds, who, pos.x + shadeX * size, pos.y, pos.z + shadeZ * size, half, spread, shade, 1);
     }
+    this.above.add(bounds, who, pos.x, pos.y, pos.z, half, blur);
   }
 
   /** The other moments of beating wings: the same beat a little earlier and later. */
@@ -325,7 +307,6 @@ export class BirdView {
 
   /** After the last `add()` of a frame. */
   public end(): void {
-    this.among.end();
     this.above.end();
     this.below.end();
     const { shown, posed, position } = this;

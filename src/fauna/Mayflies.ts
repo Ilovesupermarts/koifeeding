@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { PondBounds } from '../types/pond';
-import { airborneOrder, lensBlurAt } from '../utils/lens';
+import { airborneOrder, CANOPY_ORDER, lensBlurAt } from '../utils/lens';
 import { pondHalfWidthAtZ } from '../utils/pondFrustum';
 import type { UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import { wander } from '../utils/wander';
@@ -258,7 +258,7 @@ export class Mayflies {
     }
     this.fly.needsUpdate = this.hold.needsUpdate = count > 0;
     // One that a bird has brought home lies over the blossoms, as its bill does.
-    mesh.renderOrder = this.inBoughs ? 30.5 : airborneOrder(CFG.height[0]);
+    mesh.renderOrder = this.inBoughs ? CANOPY_ORDER.held : airborneOrder(CFG.height[0]);
     mesh.geometry.instanceCount = count;
     // The first frame draws it even empty, so that its shader compiles at start-up.
     mesh.visible = count > 0 || !this.shown;

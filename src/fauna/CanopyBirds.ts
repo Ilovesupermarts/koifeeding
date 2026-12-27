@@ -72,9 +72,8 @@ interface Bird extends BirdFigure {
   flowerX: number;
   flowerZ: number;
   sipped: boolean;
-  /** Lean it hangs at, and whether it has slipped in behind the blossoms. */
+  /** Lean it hangs at. */
   hang: number;
-  hidden: boolean;
   /** Which bird it rests beside, or flies to for that. */
   mate: Bird | null;
   /** Direction of its twig, and where its feet were last. */
@@ -176,8 +175,6 @@ interface Bird extends BirdFigure {
   yaw: number;
   roll: number;
   pollen: number;
-  over: number;
-  emerging: boolean;
   seated: number;
   fold: number;
   lift: number;
@@ -518,7 +515,6 @@ export class CanopyBirds {
     this.beyondView(world.bounds, bird, bird.pos);
     bird.leaving = false;
     bird.pollen = 0;
-    bird.over = 1;
     bird.seated = 0;
     bird.stand = 0;
     bird.fold = bird.furl = bird.flare = 0;
@@ -924,7 +920,6 @@ export class CanopyBirds {
     this.raiseCrest(bird, 0, 5, dt);
     bird.fluff = approach(bird.fluff, 1, 8, dt);
     bird.seated = approach(bird.seated, 0, 16, dt);
-    this.cover(dt, world, bird, 1);
     // Under or over the boughs: that changes only where they do not reach.
     if (bird.low !== bird.down && ((!bird.down && landing) || this.besideBoughs(world.bounds, bird))) bird.low = bird.down;
 
@@ -997,8 +992,6 @@ export class CanopyBirds {
     }
     foliage.woodAt(bird.cluster, bird.along, bird.lastFoot);
     if (bird.mate) return this.rest(bird, bird.mate.until - bird.mate.age);
-    // With an insect in its bill it stays in sight.
-    bird.hidden = bird.morsel <= 0 && Math.random() < cfg.hideChance;
     bird.hang = Math.random() < cfg.hangChance ? randomIn(cfg.hang) * (Math.random() < 0.5 ? -1 : 1) : 0;
     bird.flowers = Math.round(randomIn(cfg.flowers));
     this.lookAbout(bird);
@@ -1077,7 +1070,6 @@ export class CanopyBirds {
     bird.pos.lerp(N, 1 - Math.exp(-dt * lerp(18, 60, bird.landed = Math.min(1, bird.landed + dt / 0.3))));
     bird.vel.set(0, 0, 0);
     this.hold(dt, bird, hop * TURN_HOP.wings + bird.unrest * (0.35 + 0.3 * wander(world.time * 6, bird.lane + 4)));
-    this.cover(dt, world, bird, bird.hidden && bird.age > 0.25 ? 0 : 1);
   }
 
   /** Tail, wings, legs and feathers of a bird on its feet; `flutter`: how far the wings are open. */
@@ -1212,7 +1204,6 @@ export class CanopyBirds {
     bird.age = 0;
     bird.until = seconds;
     bird.hang = 0;
-    bird.hidden = false;
     bird.glance = 0;
     bird.flowers = 0;
   }
@@ -1336,7 +1327,6 @@ export class CanopyBirds {
     bird.age = 0;
     bird.until = randomIn(CFG.hunt.watch);
     bird.hang = 0;
-    bird.hidden = false;
     return true;
   }
 
@@ -1533,7 +1523,7 @@ export class CanopyBirds {
     if (gone >= 1) return this.swallow(bird);
     // Crosswise at the tip, and up along the bill as it is swallowed.
     this.billOf(bird, F, 1 - gone * 0.5);
-    this.mayflies.carry(bird.holds, F, bird.yaw + bird.gazeYaw + 1.25, 1 - gone, !bird.low && bird.pos.y > WATER.passUp && bird.over > 0.5);
+    this.mayflies.carry(bird.holds, F, bird.yaw + bird.gazeYaw + 1.25, 1 - gone, !bird.low && bird.pos.y > WATER.passUp);
   }
 
   private swallow(bird: Bird): void {
@@ -1838,7 +1828,6 @@ export class CanopyBirds {
     bird.fluff = approach(bird.fluff, 1, 8, dt);
     bird.seated = approach(bird.seated, 0, 16, dt);
     bird.tailRise = approach(bird.tailRise, 0, 12, dt);
-    this.cover(dt, world, bird, 1);
   }
 
   /** On a long way it goes low halfway, too, a little off the straight line. */
@@ -1967,7 +1956,6 @@ export class CanopyBirds {
     bird.tailClock = 0;
     bird.hang = 0;
     bird.unrest = 0;
-    bird.hidden = false;
     bird.atEdge = bird.foothold.distanceToSquared(bird.spot!.stand) < 1e-6;
     bird.errand = null;
     bird.glance = 0;
@@ -2081,7 +2069,6 @@ export class CanopyBirds {
     bird.pos.lerp(N, 1 - Math.exp(-dt * lerp(18, 60, bird.landed = Math.min(1, bird.landed + dt / 0.3))));
     bird.vel.set(0, 0, 0);
     this.hold(dt, bird, flutter);
-    this.cover(dt, world, bird, 1);
   }
 
   /** Where the stone rises behind it, it holds its tail up. */
@@ -2339,21 +2326,6 @@ export class CanopyBirds {
   // Seen from above
   // ----------------------------------------------------------------------------------------------
 
-  /** In front of the blossoms or among them, and always behind the sprigs right under the lens. */
-  private cover(dt: number, world: FaunaWorld, bird: Bird, over: number): void {
-    const { bounds, foliage } = world;
-    const { pos } = bird;
-    let goal = over;
-    if (goal > 0 && foliage.clusterCount > 0) {
-      const view = pondViewScaleAtY(bounds, pos.y);
-      const seenZ = (pos.z - pondFrustumCenterZAtY(bounds, pos.y)) / view;
-      goal *= 1 - foliage.sprigCover(pos.x / view, seenZ, (0.3 * bird.size) / view);
-    }
-    if (bird.over >= 1) bird.emerging = false;
-    else if (bird.over <= 0) bird.emerging = true;
-    bird.over += clamp(goal - bird.over, -5 * dt, 5 * dt);
-  }
-
   private castShadow(world: FaunaWorld, bird: Bird, shadows: FaunaShadows): void {
     const { pos, size } = bird;
     if (bird.spot && bird.state === 'perch') {
@@ -2432,7 +2404,6 @@ function createBird(who: number, nth: number, flock: Flock): Bird {
     flowerZ: 0,
     sipped: false,
     hang: 0,
-    hidden: false,
     mate: null,
     pos: vector(),
     twig: vector(),
@@ -2509,8 +2480,6 @@ function createBird(who: number, nth: number, flock: Flock): Bird {
     yaw: 0,
     roll: 0,
     pollen: 0,
-    over: 1,
-    emerging: false,
     seated: 0,
     fold: 0,
     lift: 0,
