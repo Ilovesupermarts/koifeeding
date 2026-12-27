@@ -40,6 +40,7 @@ export class RainOnGlass extends Pass {
   private readonly spot: THREE.InstancedBufferAttribute;
   private readonly shape: THREE.InstancedBufferAttribute;
   private readonly lean: THREE.InstancedBufferAttribute;
+  private readonly perDrop: readonly THREE.InstancedBufferAttribute[];
   private readonly dropMaterial: THREE.ShaderMaterial;
   private readonly viewMaterial: THREE.ShaderMaterial;
   private readonly paneMaterial: THREE.RawShaderMaterial;
@@ -50,12 +51,13 @@ export class RainOnGlass extends Pass {
   private windTime = 0;
   private readonly spotOnPond = { x: 0, z: 0 };
   private readonly tmpColor = new THREE.Color();
+  private readonly clearColor = new THREE.Color();
   private compiled = false;
 
   private readonly weather: PaneWeather = {
     rainRate: 0,
     catchShare: 0,
-    damp: 0,
+    drySec: CFG.drySec,
     windAt: (x, y, out) => {
       const u = THREE.MathUtils.clamp(x / this.water.width, 0, 1) * (WIND_COLS - 1);
       const v = THREE.MathUtils.clamp(y / this.water.height, 0, 1) * (WIND_ROWS - 1);
@@ -108,6 +110,7 @@ export class RainOnGlass extends Pass {
     this.spot = perDrop(4);
     this.shape = perDrop(4);
     this.lean = perDrop(2);
+    this.perDrop = [this.spot, this.shape, this.lean];
     this.quad.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3));
     this.quad.setIndex([0, 1, 2, 2, 1, 3]);
     this.quad.setAttribute('aSpot', this.spot);
@@ -170,7 +173,10 @@ export class RainOnGlass extends Pass {
     const { look, rain } = CFG;
     this.weather.rainRate = atm.rainStrength > 0.004 ? rain.rateMax * atm.rainStrength ** rain.rateExponent : 0;
     this.weather.catchShare = rain.catchCalm + rain.catchWind * atm.windStrength;
-    this.weather.damp = THREE.MathUtils.smoothstep(atm.rainStrength, 0.02, 0.16);
+    // Dry air, drizzle (strength 0.28), rain (0.62) and more.
+    const { lerp, smoothstep } = THREE.MathUtils;
+    const drizzle = lerp(CFG.drySec, CFG.drySecInDrizzle, smoothstep(atm.rainStrength, 0.02, 0.16));
+    this.weather.drySec = lerp(drizzle, CFG.drySecInRain, smoothstep(atm.rainStrength, 0.3, 0.6));
 
     // Above the far bank the sky, at night the lit-up garden; toward the viewer it is dark.
     const { uLampColor, uLampLevel, uNight } = this.overheadLight;
@@ -200,7 +206,7 @@ export class RainOnGlass extends Pass {
     atm: Readonly<AtmosphereState>,
     windAt: (x: number, z: number) => number,
   ): void {
-    const { metresPerSecond, upDownShare, eddies, eddyPace } = CFG.wind;
+    const { metresPerSecond, limit, upDownShare, eddies, eddyPace } = CFG.wind;
     this.windTime += dt * eddyPace;
     for (let row = 0; row < WIND_ROWS; row++) {
       for (let col = 0; col < WIND_COLS; col++) {
@@ -211,8 +217,11 @@ export class RainOnGlass extends Pass {
         // It slides along the glass; what blows at it is thrown aside in puffs.
         const puff = eddies * wander(this.windTime + u * 0.35 - v * 0.5, 5);
         const i = row * WIND_COLS + col;
-        this.windX[i] = speed * (atm.windDirX + puff);
-        this.windY[i] = speed * upDownShare * (atm.windDirZ + eddies * wander(this.windTime * 1.3 + v * 0.4, 6));
+        const x = speed * (atm.windDirX + puff);
+        const y = speed * upDownShare * (atm.windDirZ + eddies * wander(this.windTime * 1.3 + v * 0.4, 6));
+        const slowed = 1 / Math.sqrt(1 + (x * x + y * y) / (limit * limit));
+        this.windX[i] = x * slowed;
+        this.windY[i] = y * slowed;
       }
     }
   }
@@ -256,9 +265,16 @@ export class RainOnGlass extends Pass {
   ): void {
     this.compiled = true;
     this.writeDrops();
+    // The drops add up from nothing, whatever colour the pond is cleared to.
+    renderer.getClearColor(this.clearColor);
+    const clearAlpha = renderer.getClearAlpha();
+    const autoClear = renderer.autoClear;
+    renderer.setClearColor(0x000000, 0);
+    renderer.autoClear = true;
     renderer.setRenderTarget(this.dropTarget);
-    renderer.clear(true, false, false);
     renderer.render(this.dropScene, this.dropCamera);
+    renderer.autoClear = autoClear;
+    renderer.setClearColor(this.clearColor, clearAlpha);
 
     this.viewMaterial.uniforms.tDiffuse.value = readBuffer.texture;
     this.fullScreen.material = this.viewMaterial;
@@ -300,7 +316,7 @@ export class RainOnGlass extends Pass {
     }
     this.quad.instanceCount = n;
     if (n === 0) return;
-    for (const attribute of [this.spot, this.shape, this.lean]) {
+    for (const attribute of this.perDrop) {
       attribute.clearUpdateRanges();
       attribute.addUpdateRange(0, n * attribute.itemSize);
       attribute.needsUpdate = true;

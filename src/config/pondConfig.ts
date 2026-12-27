@@ -2368,13 +2368,29 @@ export const POND_CONFIG = {
       filmGain: 1.25,
       /** Seconds a track stays wet. */
       wetSec: 7,
+      /**
+       * Shape of a running drop: how far its tail is drawn out at most (times its half length), and
+       * how much longer it gets the more water it holds. Kept short: a drop is drawn in one straight
+       * piece, and a long one looks like a glass needle.
+       */
+      tailMax: 1.1,
+      tongue: 0.55,
+      /** Longest thread of a track (logarithm of length over width) before it draws together into a bead. */
+      threadStretch: 1.05,
     },
     /** Wind along the pane. */
     wind: {
       /** Metres per second per unit of wind felt in the garden (storm gusts reach about 1.2). */
       metresPerSecond: 14.5,
-      /** Share of its pressure that is left in the slow air close to the glass. */
+      /** The faster it blows, the more of it is lost in the slow air close to the glass: never faster than this (m/s). */
+      limit: 13.5,
+      /**
+       * Share of its pressure felt by a drop of `gripFrom` mm radius or more. Smaller drops are lower
+       * and lie deeper in the slow air: they feel less, in proportion, so they slant like large ones
+       * instead of shooting sideways.
+       */
       grip: 0.42,
+      gripFrom: 2,
       /**
        * Share of the wind that blows up or down the pane. Low: on a window water runs down and to the
        * side; more than this drives small drops upward, as on the windscreen of a car.
@@ -2385,10 +2401,12 @@ export const POND_CONFIG = {
       eddyPace: 0.45,
     },
     /**
-     * Seconds in which a drop of 1 mm radius dries up once the rain is over (one of half the size in
-     * a quarter of that), and while it rains.
+     * Seconds in which a drop of 1 mm radius dries up (one of half the size in a quarter of that) once
+     * the rain is over, in a drizzle, and in rain. In a drizzle hardly a drop runs off: they would
+     * pile up until the pane is as full as in a storm if they did not dry sooner.
      */
     drySec: 24,
+    drySecInDrizzle: 90,
     drySecInRain: 420,
     /** How the drops look. */
     look: {
@@ -2407,8 +2425,17 @@ export const POND_CONFIG = {
       soften: 0.7,
       /** Share of what lies right behind a drop in what it shows, large and tiny, and how blurred (mip level). */
       behindLarge: 0.1,
-      behindTiny: 0.68,
+      behindTiny: 0.74,
       behindBlur: 1.6,
+      /**
+       * Curvature (1/mm; 0.85 over the radius in mm) from which a drop starts to count as tiny, and
+       * from which it fully does; and how much of the dark in its upper rim is left in a tiny one.
+       * `clearOnDark`: share of all this in front of dark water, where drops need not be so clear.
+       */
+      tinyFrom: 0.2,
+      tinyFull: 0.95,
+      darkTiny: 0.12,
+      clearOnDark: 0.2,
     },
   },
 } as const;

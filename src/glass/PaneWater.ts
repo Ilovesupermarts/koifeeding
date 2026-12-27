@@ -15,7 +15,7 @@ export const DROP_HEIGHT = CAP;
 const DENSITY = 0.001;
 /** Pressure of the wind on a drop (µN/mm²) = PRESSURE × (m/s)². */
 const PRESSURE = 0.6 * CFG.wind.grip;
-/** Longest step of a running drop (s), and share of its radius it may travel in one. */
+/** Longest step of a running drop (s), and share of its radius it may travel before it looks for others. */
 const STEP_MAX = 1 / 90;
 const TRAVEL_MAX = 0.45;
 /** Radius (mm) up to which a running drop stays round. */
@@ -64,8 +64,8 @@ export interface PaneWeather {
   /** Rain rate (mm/h), and the share of it that meets the pane. */
   rainRate: number;
   catchShare: number;
-  /** 0 dry air .. 1 rain: how much longer drops take to dry up. */
-  damp: number;
+  /** Seconds in which a drop of 1 mm radius dries up. */
+  drySec: number;
   /** Wind along the pane (m/s; right and down) at a point, written to `out`. */
   windAt(x: number, y: number, out: { x: number; y: number }): void;
 }
@@ -140,6 +140,7 @@ export class PaneWater {
   private alive = 0;
   private lowestFree = 0;
   private readonly wind = { x: 0, y: 0 };
+  private readonly force = { x: 0, y: 0 };
 
   constructor(private readonly capacity: number = CFG.maxDrops) {
     const floats = (): Float32Array => new Float32Array(capacity);
@@ -185,7 +186,7 @@ export class PaneWater {
     return Math.cbrt(volume / VOLUME);
   }
 
-  /** New size of the pane (mm). Drops keep their place on the screen. */
+  /** New size of the pane (mm). Drops keep their place on the screen; those left far outside it go. */
   public resize(width: number, height: number): void {
     const kx = width / this.width;
     const ky = height / this.height;
@@ -196,6 +197,7 @@ export class PaneWater {
     }
     this.width = width;
     this.height = height;
+    for (let i = 0; i < this.used; i++) if (this.isOutside(i)) this.remove(i);
     const w = width + CFG.marginMm * 2;
     const h = height + CFG.marginMm * 2;
     this.cols = Math.ceil(w / CELL);
@@ -211,8 +213,7 @@ export class PaneWater {
     this.sortIntoCells();
     this.rainOn(dt, weather);
 
-    const drySec = CFG.drySec + (CFG.drySecInRain - CFG.drySec) * weather.damp;
-    const drying = ((1.5 * VOLUME) / drySec) * dt;
+    const drying = ((1.5 * VOLUME) / weather.drySec) * dt;
     const pour = 1 - Math.exp(-dt / POUR);
     // Beads and splashes added on the way have their first step in the next frame.
     const end = this.used;
@@ -326,12 +327,10 @@ export class PaneWater {
     }
     this.stepWobble(i, r, dt);
 
-    // Weight and wind, both along the glass.
     weather.windAt(x[i], y[i], this.wind);
-    const speed = Math.hypot(this.wind.x, this.wind.y);
-    const face = PRESSURE * speed * r * r * 1.33 * DROP_HEIGHT;
-    const forceX = face * this.wind.x;
-    const forceY = face * this.wind.y + WATER.weight * volume[i];
+    this.pull(volume[i], r);
+    const forceX = this.force.x;
+    const forceY = this.force.y;
     const force = Math.hypot(forceX, forceY);
     const holds = this.holdAt(x[i], y[i]) * r;
 
@@ -348,10 +347,20 @@ export class PaneWater {
         this.beadIn[i] = r * (1 + Math.random());
       }
     }
-    if (this.running[i]) this.run(i, dt, forceX, forceY);
+    if (this.running[i]) this.run(i, dt);
     else this.settle(i, dt);
 
-    if (this.restless[i] && this.state[i] === ALIVE && this.thread[i] <= 0) this.touch(i);
+    const whole = this.state[i] === ALIVE && this.into[i] < 0;
+    if (whole && this.restless[i] && this.thread[i] <= 0) this.touch(i);
+  }
+
+  /** Weight and wind (`wind`) on a drop, both along the glass, written to `force` (µN). */
+  private pull(volume: number, r: number): void {
+    const { wind, force } = this;
+    const felt = PRESSURE * Math.min(r / CFG.wind.gripFrom, 1);
+    const face = felt * Math.hypot(wind.x, wind.y) * r * r * 1.33 * DROP_HEIGHT;
+    force.x = face * wind.x;
+    force.y = face * wind.y + WATER.weight * volume;
   }
 
   /** What holds a drop of 1 mm radius here (µN): surface tension × width × hysteresis × dirt. */
@@ -361,9 +370,8 @@ export class PaneWater {
     return WATER.surfaceTension * 2 * WATER.hysteresis * dirt * wet;
   }
 
-  private run(i: number, dt: number, forceX: number, forceY: number): void {
-    const { x, y, vx, vy, volume, dirX, dirY } = this;
-    const m = CFG.marginMm;
+  private run(i: number, dt: number): void {
+    const { x, y, vx, vy, volume, dirX, dirY, force } = this;
     let left = dt;
     while (left > 1e-6) {
       const r = PaneWater.radiusOf(volume[i]);
@@ -378,8 +386,9 @@ export class PaneWater {
       const holdLeft = this.holdAt(x[i] + (uy + ux * 0.6) * r, y[i] + (uy * 0.6 - ux) * r);
       const holdRight = this.holdAt(x[i] + (ux * 0.6 - uy) * r, y[i] + (uy * 0.6 + ux) * r);
       const side = (holdLeft - holdRight) * r * 0.5;
-      const pushX = forceX - uy * side;
-      const pushY = forceY + ux * side;
+      this.pull(volume[i], r);
+      const pushX = force.x - uy * side;
+      const pushY = force.y + ux * side;
 
       // Implicit in both kinds of friction: stable however light the drop is, and it really stops.
       const kick = h / (DENSITY * volume[i]);
@@ -395,6 +404,9 @@ export class PaneWater {
         vx[i] = 0;
         vy[i] = 0;
         this.running[i] = 0;
+        // What it had not yet left behind stays in it.
+        volume[i] += this.owed[i];
+        this.owed[i] = 0;
         break;
       }
 
@@ -406,17 +418,20 @@ export class PaneWater {
       this.point(i, dirX[i] + (vx[i] / v - dirX[i]) * turn, dirY[i] + (vy[i] / v - dirY[i]) * turn);
       this.leaveTrack(i, r, v, step);
 
-      if (x[i] < -m || x[i] > this.width + m || y[i] > this.height + m || y[i] < -m * 1.5) {
+      if (this.isOutside(i)) {
         this.remove(i);
         return;
       }
+      // Takes in what lies on its way, however far it runs in one frame, or is taken in itself.
+      this.touch(i);
+      if (this.into[i] >= 0) return;
     }
     // The faster it runs, the longer the tail it draws.
     const v = Math.hypot(vx[i], vy[i]);
-    const wanted = Math.min(v / 38, 2.6);
+    const wanted = Math.min(v / 45, WATER.tailMax);
     this.tail[i] += (wanted - this.tail[i]) * (1 - Math.exp(-dt / 0.12));
     // Surface tension cannot hold much water together in the round: it runs in a long tongue.
-    const tongue = 0.1 + 1.5 * Math.log(Math.max(PaneWater.radiusOf(volume[i]) / ROUND_MAX, 1));
+    const tongue = 0.1 + WATER.tongue * Math.log(Math.max(PaneWater.radiusOf(volume[i]) / ROUND_MAX, 1));
     this.stretch[i] += (tongue - this.stretch[i]) * (1 - Math.exp(-dt / 0.14));
   }
 
@@ -441,15 +456,20 @@ export class PaneWater {
     const px = this.x[i] - this.dirX[i] * back + (Math.random() - 0.5) * r * 0.3;
     const py = this.y[i] - this.dirY[i] * back;
     const bead = this.add(px, py, water);
-    if (bead < 0) return;
     this.owed[i] = 0;
+    if (bead < 0) {
+      // No room for another drop: the water stays where it was.
+      this.volume[i] += water;
+      return;
+    }
     // It starts as a thread along the track and draws together a moment later (Plateau-Rayleigh).
     this.shown[bead] = water;
     this.dirX[bead] = this.dirX[i];
     this.dirY[bead] = this.dirY[i];
-    const round = PaneWater.radiusOf(water);
-    this.stretch[bead] = Math.min(1.5 * Math.log(Math.max((spacing * 0.8) / round, 1)), 2.6);
-    this.thread[bead] = 0.1 + Math.random() * 0.22;
+    // Its half length, radius × length over width^(2/3), leaves a gap to the next one.
+    const longest = (spacing * 0.42) / PaneWater.radiusOf(water);
+    this.stretch[bead] = Math.min(1.5 * Math.log(Math.max(longest, 1)), WATER.threadStretch);
+    this.thread[bead] = 0.05 + Math.random() * 0.12;
   }
 
   private settle(i: number, dt: number): void {
@@ -539,6 +559,7 @@ export class PaneWater {
     this.vy[a] += (this.vy[b] - this.vy[a]) * share;
     if (this.running[b]) this.running[a] = 1;
     this.owed[a] += this.owed[b];
+    this.owed[b] = 0;
     this.volume[a] = sum;
     this.quiver(a, -0.3 * share);
     this.restless[a] = 1;
@@ -568,19 +589,16 @@ export class PaneWater {
   /** The smaller of two joined drops flows into the larger one. */
   private pourOver(i: number, pour: number): void {
     let to = this.into[i];
-    if (this.state[to] !== ALIVE || this.serial[to] !== this.intoSerial[i]) {
-      this.remove(i);
-      return;
-    }
-    // That one may have been swallowed in its turn.
-    if (this.into[to] >= 0) {
+    // That one may have been swallowed in its turn, and so on; a slot that has been emptied since
+    // still knows where its water went, until it is used anew.
+    for (let hops = 0; hops < 64 && this.serial[to] === this.intoSerial[i] && this.into[to] >= 0; hops++) {
       this.intoSerial[i] = this.intoSerial[to];
       to = this.into[to];
       this.into[i] = to;
-      if (this.state[to] !== ALIVE || this.serial[to] !== this.intoSerial[i]) {
-        this.remove(i);
-        return;
-      }
+    }
+    if (this.state[to] !== ALIVE || this.serial[to] !== this.intoSerial[i]) {
+      this.remove(i);
+      return;
     }
     this.x[i] += (this.x[to] - this.x[i]) * pour;
     this.y[i] += (this.y[to] - this.y[i]) * pour;
@@ -637,8 +655,15 @@ export class PaneWater {
     this.alive--;
     this.volume[i] = 0;
     this.shown[i] = 0;
-    this.into[i] = -1;
     this.running[i] = 0;
+  }
+
+  /** Has left the window, margin included. */
+  private isOutside(i: number): boolean {
+    const m = CFG.marginMm;
+    const x = this.x[i];
+    const y = this.y[i];
+    return x < -m || x > this.width + m || y < -m * 1.5 || y > this.height + m;
   }
 
   private sortIntoCells(): void {
