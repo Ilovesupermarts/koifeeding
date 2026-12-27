@@ -4,6 +4,7 @@ import { createRng } from '../pond/rockGeometry';
 const CFG = POND_CONFIG.glass;
 const WATER = CFG.water;
 const RAIN = CFG.rain;
+const WIPE = CFG.wipe;
 
 /** Volume of a resting drop = VOLUME × radius³ (spherical cap with the contact angle of water). */
 const CAP = Math.tan((WATER.contactAngle * Math.PI) / 360);
@@ -57,6 +58,20 @@ function dirtAt(x: number, y: number): number {
   const a = DIRT[y0 + x0] + (DIRT[y0 + x1] - DIRT[y0 + x0]) * fx;
   const b = DIRT[y1 + x0] + (DIRT[y1 + x1] - DIRT[y1 + x0]) * fx;
   return a + (b - a) * fy;
+}
+
+/** A fingertip pressed to the glass. */
+export interface Fingertip {
+  /** It touches the glass. */
+  down: boolean;
+  /** Its way since the last time (mm). */
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  /** Water smeared but not yet laid down (mm³), and mm until the next streak of it. */
+  smear: number;
+  streakIn: number;
 }
 
 /** Weather on the pane. */
@@ -141,6 +156,9 @@ export class PaneWater {
   private lowestFree = 0;
   private readonly wind = { x: 0, y: 0 };
   private readonly force = { x: 0, y: 0 };
+  /** Drops within reach of the fingers, and those one of them is pushing. */
+  private readonly near: Int16Array;
+  private readonly pushed: Int16Array;
 
   constructor(private readonly capacity: number = CFG.maxDrops) {
     const floats = (): Float32Array => new Float32Array(capacity);
@@ -170,6 +188,8 @@ export class PaneWater {
     this.intoSerial = new Int32Array(capacity);
     this.serial = new Int32Array(capacity);
     this.next = new Int16Array(capacity);
+    this.near = new Int16Array(capacity);
+    this.pushed = new Int16Array(capacity);
   }
 
   /** Drops on the pane now. */
@@ -229,6 +249,200 @@ export class PaneWater {
       else this.remove(i);
     }
     while (this.used > 0 && this.state[this.used - 1] !== ALIVE) this.used--;
+  }
+
+  // ---- A hand on the glass -------------------------------------------------------------------
+
+  /**
+   * Fingertips of this radius (mm) slide over the glass. They are solid: water cannot stay under
+   * them. It piles up in front, slips off along both sides, and what is too heavy runs down as ever,
+   * round the finger or away from it. Behind them stays a thin smear that draws together into tiny
+   * beads. Call it before `step()`, also for fingers that lie still: water runs round those too.
+   */
+  public wipe(tips: readonly Fingertip[], radius: number): void {
+    let farthest = 0;
+    let near = 0;
+    for (const tip of tips) {
+      if (tip.down) farthest = Math.max(farthest, Math.hypot(tip.toX - tip.fromX, tip.toY - tip.fromY));
+    }
+    for (let i = 0; i < this.used; i++) {
+      if (this.state[i] !== ALIVE) continue;
+      const reach = radius * 1.5 + PaneWater.radiusOf(this.volume[i]);
+      for (const tip of tips) {
+        if (!tip.down || distanceToWay(tip, this.x[i], this.y[i]) > reach) continue;
+        this.near[near++] = i;
+        break;
+      }
+    }
+    // All fingers move on together, in steps much shorter than a fingertip.
+    const steps = Math.max(Math.ceil(farthest / (radius * 0.18)), 1);
+    for (let step = 1; step <= steps; step++) {
+      for (const tip of tips) if (tip.down) this.slide(tip, step / steps, 1 / steps, radius, near);
+    }
+    for (let a = 0; a < tips.length; a++) {
+      for (let b = a + 1; b < tips.length; b++) {
+        if (tips[a].down && tips[b].down) this.seep(tips[a], tips[b], radius, near);
+      }
+    }
+  }
+
+  /** What is more than two fingers can hold between them comes out on the other side of the gap. */
+  private seep(a: Fingertip, b: Fingertip, radius: number, near: number): void {
+    const apart = Math.hypot(b.toX - a.toX, b.toY - a.toY);
+    const most = VOLUME * WIPE.gapHolds ** 3;
+    if (apart < 1e-3) return;
+    const midX = (a.toX + b.toX) / 2;
+    const midY = (a.toY + b.toY) / 2;
+    // Across the line between the fingers.
+    const nx = -(b.toY - a.toY) / apart;
+    const ny = (b.toX - a.toX) / apart;
+    for (let n = 0; n < near; n++) {
+      const i = this.near[n];
+      if (this.state[i] !== ALIVE || this.into[i] >= 0 || this.volume[i] < most * 1.2) continue;
+      const reach = radius + PaneWater.radiusOf(this.volume[i]);
+      if (Math.hypot(this.x[i] - a.toX, this.y[i] - a.toY) > reach) continue;
+      if (Math.hypot(this.x[i] - b.toX, this.y[i] - b.toY) > reach) continue;
+      const water = Math.min(this.volume[i] - most, most / 2);
+      const clear = radius + PaneWater.radiusOf(water) * 0.7;
+      const out = Math.sqrt(Math.max(clear * clear - (apart * apart) / 4, 0));
+      const side = (this.x[i] - midX) * nx + (this.y[i] - midY) * ny > 0 ? -1 : 1;
+      if (this.add(midX + nx * out * side, midY + ny * out * side, water) < 0) return;
+      const left = 1 - water / this.volume[i];
+      this.volume[i] *= left;
+      this.shown[i] *= left;
+    }
+  }
+
+  /** One step of one finger, `share` of its way long, up to `at` (0..1). */
+  private slide(tip: Fingertip, at: number, share: number, radius: number, near: number): void {
+    const { x, y, volume } = this;
+    const stepX = (tip.toX - tip.fromX) * share;
+    const stepY = (tip.toY - tip.fromY) * share;
+    const step = Math.hypot(stepX, stepY);
+    const cx = tip.fromX + (tip.toX - tip.fromX) * at;
+    const cy = tip.fromY + (tip.toY - tip.fromY) * at;
+    let pushed = 0;
+    for (let n = 0; n < near; n++) {
+      const i = this.near[n];
+      if (this.state[i] !== ALIVE) continue;
+      const reach = radius + PaneWater.radiusOf(volume[i]) * 0.7;
+      let dx = x[i] - cx;
+      let dy = y[i] - cy;
+      if (dx * dx + dy * dy >= reach * reach) continue;
+      if (this.into[i] >= 0) {
+        // The last of a drop that has already joined another one: its water is counted there.
+        this.remove(i);
+        continue;
+      }
+      // Dragged along a little, and pushed out from under the finger by the shortest way.
+      dx += stepX * WIPE.carry;
+      dy += stepY * WIPE.carry;
+      let d = Math.hypot(dx, dy);
+      if (d < 1e-3) {
+        dx = step > 0 ? stepX : 0;
+        dy = step > 0 ? stepY : 1;
+        d = Math.hypot(dx, dy);
+      }
+      x[i] = cx + (dx / d) * reach;
+      y[i] = cy + (dy / d) * reach;
+      this.hold(i, dx / d, dy / d, step);
+      if (this.isOutside(i)) this.remove(i);
+      else this.pushed[pushed++] = i;
+    }
+    this.heap(pushed);
+    this.smear(tip, cx, cy, stepX, stepY, radius, pushed);
+    this.wetUnder(cx, cy, radius);
+  }
+
+  /** A drop pressed against a finger, which lies in direction (-nx, -ny) from it: it can only run round it. */
+  private hold(i: number, nx: number, ny: number, step: number): void {
+    this.restless[i] = 1;
+    this.thread[i] = 0;
+    const inward = Math.min(this.vx[i] * nx + this.vy[i] * ny, 0);
+    this.vx[i] -= inward * nx;
+    this.vy[i] -= inward * ny;
+    this.shiftX[i] = 0;
+    this.shiftY[i] = 0;
+    // It is pressed flat along the fingertip.
+    const turn = Math.min(step / 2, 1);
+    const sign = this.dirY[i] * nx - this.dirX[i] * ny < 0 ? -1 : 1;
+    this.point(i, this.dirX[i] + (-ny * sign - this.dirX[i]) * turn, this.dirY[i] + (nx * sign - this.dirY[i]) * turn);
+    this.stretch[i] += (WIPE.ridge - this.stretch[i]) * turn;
+    this.tail[i] -= this.tail[i] * turn;
+  }
+
+  /** Drops pushed into each other become one at once: they are pressed together, not just touching. */
+  private heap(pushed: number): void {
+    const { x, y, volume } = this;
+    for (let p = 0; p < pushed; p++) {
+      for (let q = p + 1; q < pushed; q++) {
+        let a = this.pushed[p];
+        let b = this.pushed[q];
+        if (this.state[a] !== ALIVE) break;
+        if (this.state[b] !== ALIVE) continue;
+        const room = PaneWater.radiusOf(volume[a]) + PaneWater.radiusOf(volume[b]);
+        if ((x[a] - x[b]) ** 2 + (y[a] - y[b]) ** 2 > room * room * 0.8) continue;
+        if (volume[b] > volume[a]) [a, b] = [b, a];
+        const share = volume[b] / (volume[a] + volume[b]);
+        x[a] += (x[b] - x[a]) * share;
+        y[a] += (y[b] - y[a]) * share;
+        volume[a] += volume[b];
+        this.shown[a] += this.shown[b];
+        this.owed[a] += this.owed[b];
+        this.owed[b] = 0;
+        // What was still flowing into the smaller one finds its way to the larger one.
+        this.into[b] = a;
+        this.intoSerial[b] = this.serial[a];
+        this.remove(b);
+      }
+    }
+  }
+
+  /** The film a finger leaves behind it, taken from the water it pushes, in streaks along its way. */
+  private smear(
+    tip: Fingertip,
+    cx: number,
+    cy: number,
+    stepX: number,
+    stepY: number,
+    radius: number,
+    pushed: number,
+  ): void {
+    const step = Math.hypot(stepX, stepY);
+    if (step < 1e-4) return;
+    let film = WIPE.smear * step;
+    for (let p = 0; p < pushed && film > 0; p++) {
+      const i = this.pushed[p];
+      if (this.state[i] !== ALIVE) continue;
+      const share = Math.min(film / this.volume[i], 0.1);
+      film -= this.volume[i] * share;
+      tip.smear += this.volume[i] * share;
+      this.volume[i] -= this.volume[i] * share;
+      this.shown[i] -= this.shown[i] * share;
+    }
+    tip.streakIn -= step;
+    if (tip.streakIn > 0 || tip.smear < TRACE * 3) return;
+    const aside = (Math.random() * 2 - 1) * 0.92 * radius;
+    const back = Math.sqrt(radius * radius - aside * aside) + 0.4;
+    const ux = stepX / step;
+    const uy = stepY / step;
+    const streak = this.add(cx - ux * back - uy * aside, cy - uy * back + ux * aside, tip.smear);
+    if (streak < 0) return;
+    this.shown[streak] = tip.smear;
+    this.dirX[streak] = ux;
+    this.dirY[streak] = uy;
+    this.stretch[streak] = WATER.threadStretch;
+    this.thread[streak] = 0.08 + Math.random() * 0.3;
+    tip.smear = 0;
+    tip.streakIn = WIPE.streakEvery * (0.4 + Math.random() * 1.2);
+  }
+
+  /** The glass is wet where a finger has wiped: water runs there more easily for a while. */
+  private wetUnder(cx: number, cy: number, radius: number): void {
+    for (let dy = -radius; dy <= radius; dy += TRACK_CELL) {
+      const half = Math.sqrt(radius * radius - dy * dy);
+      for (let dx = -half; dx <= half; dx += TRACK_CELL) this.markTrack(cx + dx, cy + dy);
+    }
   }
 
   // ---- Rain ----------------------------------------------------------------------------------
@@ -722,6 +936,16 @@ export class PaneWater {
     this.trackTime[at] = this.time;
     return wet;
   }
+}
+
+/** Distance (mm) from a point to the way of a fingertip. */
+function distanceToWay(tip: Fingertip, x: number, y: number): number {
+  const wx = tip.toX - tip.fromX;
+  const wy = tip.toY - tip.fromY;
+  const length2 = wx * wx + wy * wy;
+  const at = length2 > 0 ? ((x - tip.fromX) * wx + (y - tip.fromY) * wy) / length2 : 0;
+  const near = Math.min(Math.max(at, 0), 1);
+  return Math.hypot(x - tip.fromX - wx * near, y - tip.fromY - wy * near);
 }
 
 /** How fast a drop of this radius (mm) quivers (rad/s): the smaller, the stiffer. */

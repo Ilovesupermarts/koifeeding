@@ -2408,6 +2408,27 @@ export const POND_CONFIG = {
     drySec: 24,
     drySecInDrizzle: 90,
     drySecInRain: 420,
+    /** Two fingers sliding over the screen wipe the pane (`WipingHand`, `PaneWater.wipe()`). */
+    wipe: {
+      /** Radius of a fingertip pressed to the glass (CSS px; about 6 mm on a phone). */
+      fingerPx: 32,
+      /** Both fingers must have slid this far (CSS px) before they count as a hand on the glass. */
+      swipePx: 8,
+      /**
+       * Share of its way on which a finger drags the water in front of it along; the rest of the
+       * way that water slips aside. More: a thicker pile in front, less along the edges.
+       */
+      carry: 0.6,
+      /** The pile in front lies along the fingertip: logarithm of its length over its width. */
+      ridge: 0.6,
+      /** Water a finger smears over the glass behind it (mm³ per mm), in streaks about this far apart (mm). */
+      smear: 0.012,
+      streakEvery: 1.5,
+      /** The largest drop (radius, mm) two fingers side by side hold between them: more seeps through the gap. */
+      gapHolds: 2.4,
+      /** A touch reaches the pond's animals this much later (ms): it may still turn out to be a wipe. */
+      handDelayMs: 120,
+    },
     /** How the drops look. */
     look: {
       /** Texels of the drop map per CSS pixel (never more than the screen has). */

@@ -13,7 +13,8 @@ import {
   PANE_VERTEX,
   VIEW_FRAGMENT,
 } from './paneShaders';
-import { PaneWater, type PaneWeather } from './PaneWater';
+import { PaneWater, type Fingertip, type PaneWeather } from './PaneWater';
+import type { WipingHand } from './WipingHand';
 
 const CFG = POND_CONFIG.glass;
 
@@ -53,6 +54,9 @@ export class RainOnGlass extends Pass {
   private readonly tmpColor = new THREE.Color();
   private readonly clearColor = new THREE.Color();
   private compiled = false;
+  /** Millimetres of the pane per CSS px, and the fingers on it, in millimetres. */
+  private mmPerPx = 1;
+  private readonly tips: Fingertip[] = [];
 
   private readonly weather: PaneWeather = {
     rainRate: 0,
@@ -187,16 +191,39 @@ export class RainOnGlass extends Pass {
     (uniforms.uBank.value as THREE.Color).copy(sky).multiplyScalar(look.bank);
   }
 
-  /** `windAt`: the wind of the garden (`PondFoliage.windAt()`), whose gusts also shake the boughs. */
+  /**
+   * `windAt`: the wind of the garden (`PondFoliage.windAt()`), whose gusts also shake the boughs.
+   * `hand`: fingers that may be wiping the glass.
+   */
   public update(
     dt: number,
     bounds: PondBounds,
     atm: Readonly<AtmosphereState>,
     windAt: (x: number, z: number) => number,
+    hand: WipingHand,
   ): void {
-    if (!this.supported || (this.weather.rainRate === 0 && this.water.count === 0)) return;
+    if (!this.supported || (this.weather.rainRate === 0 && this.water.count === 0)) {
+      hand.arrive();
+      return;
+    }
     this.blow(dt, bounds, atm, windAt);
+    if (hand.wiping) this.wipe(hand);
+    hand.arrive();
     this.water.step(dt, this.weather);
+  }
+
+  private wipe(hand: WipingHand): void {
+    for (let k = 0; k < hand.fingers.length; k++) {
+      const finger = hand.fingers[k];
+      const tip = (this.tips[k] ??= { down: false, fromX: 0, fromY: 0, toX: 0, toY: 0, smear: 0, streakIn: 0 });
+      tip.down = finger.id >= 0;
+      if (!tip.down) continue;
+      tip.fromX = finger.fromX * this.mmPerPx;
+      tip.fromY = finger.fromY * this.mmPerPx;
+      tip.toX = finger.toX * this.mmPerPx;
+      tip.toY = finger.toY * this.mmPerPx;
+    }
+    this.water.wipe(this.tips, CFG.wipe.fingerPx * this.mmPerPx);
   }
 
   /** Reads the wind over the part of the garden that is seen through each part of the pane. */
@@ -236,6 +263,7 @@ export class RainOnGlass extends Pass {
     const pixelsPerMm = (short * pixelRatio) / shortMm;
     const paneW = width / pixelsPerMm;
     const paneH = height / pixelsPerMm;
+    this.mmPerPx = pixelRatio / pixelsPerMm;
     if (Math.abs(paneW - this.water.width) + Math.abs(paneH - this.water.height) > 0.5) {
       this.water.resize(paneW, paneH);
     }
