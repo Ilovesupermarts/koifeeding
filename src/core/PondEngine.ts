@@ -13,6 +13,7 @@ import type { PondFaunaEvents } from '../fauna/faunaWorld';
 import { PondFoliage, type PondFoliageEvents } from '../foliage/PondFoliage';
 import { PelletSystem } from '../food/PelletSystem';
 import { JapaneseFountain } from '../fountain/JapaneseFountain';
+import { RainOnGlass } from '../glass/RainOnGlass';
 import { KoiSystem } from '../koi/KoiSystem';
 import { PondBed } from '../pond/PondBed';
 import { PondHabitat } from '../pond/PondHabitat';
@@ -123,6 +124,8 @@ export class PondEngine {
   private readonly composer: EffectComposer;
   private readonly bloomPass: UnrealBloomPass;
   private readonly outputPass: OutputPass;
+  /** Rain on the window (the screen): stands in for `outputPass` while there is water on it. */
+  private readonly rainOnGlass: RainOnGlass;
 
   private readonly surfaceAmbient: THREE.AmbientLight;
   private readonly surfaceSun: THREE.DirectionalLight;
@@ -512,9 +515,13 @@ export class PondEngine {
     // it the composer's second (cloned) buffer is never used, so it is never allocated.
     this.outputPass.needsSwap = false;
 
+    this.rainOnGlass = new RainOnGlass(this.camera, this.overheadLight, this.noiseTexture, supportsHalfFloat);
+    this.rainOnGlass.pixelRatio = dpr;
+
     this.composer.addPass(renderPass);
     this.composer.addPass(this.bloomPass);
     this.composer.addPass(this.outputPass);
+    this.composer.addPass(this.rainOnGlass);
 
     this.lastResizeKey = this.resizeKey();
 
@@ -722,6 +729,7 @@ export class PondEngine {
     this.audio.dispose();
     this.bloomPass.dispose();
     this.outputPass.dispose();
+    this.rainOnGlass.dispose();
     this.composer.dispose();
     this.underwaterTarget.dispose();
     this.renderer.dispose();
@@ -1036,6 +1044,7 @@ export class PondEngine {
       Math.max(1, Math.floor(width * dpr)),
       Math.max(1, Math.floor(height * dpr)),
     );
+    this.rainOnGlass.pixelRatio = dpr;
     this.composer.setPixelRatio(dpr);
     this.composer.setSize(width, height);
     // Keep soft bloom halos at CSS resolution (4x fewer blur pixels at DPR 2.0).
@@ -1289,6 +1298,7 @@ export class PondEngine {
       this.pellets.setWind(atm.windStrength, atm.windDirX, atm.windDirZ);
       this.weatherEffects.applyAtmosphere(atm, 1);
       this.fauna.applyMood(atm);
+      this.rainOnGlass.applyAtmosphere(atm);
     }
 
     if (this.underwaterScene.background instanceof THREE.Color) {
@@ -1404,6 +1414,7 @@ export class PondEngine {
     this.pondBed.current.update(dt, this.bounds, this.foliage.restingLeafCount);
     this.foliage.update(dt, this.elapsedTime, this.bounds, koiPositions, fountainState);
     this.fauna.update(dt, this.elapsedTime, this.bounds, fountainState);
+    this.rainOnGlass.update(dt, this.bounds, atm, this.windAt);
     this.bubbles.update(dt);
     this.ripples.update(this.renderer, dt);
     this.debrisPuffs.update(dt, this.pondBed.current);
@@ -1419,6 +1430,8 @@ export class PondEngine {
   }
 
   // Simulation callbacks, created once (no per-frame closure allocation).
+  private readonly windAt = (x: number, z: number): number => this.foliage.windAt(x, z);
+
   private readonly onRainImpact: RippleImpactHandler = (
     wx,
     wz,
@@ -1589,7 +1602,10 @@ export class PondEngine {
     this.renderer.setRenderTarget(this.underwaterTarget);
     this.renderer.render(this.underwaterScene, this.camera);
 
-    // Pass 2: Render surface scene -> selective HDR diamond-glitter & lamp-glow bloom -> ACES Filmic sRGB output.
+    // Pass 2: Render surface scene -> selective HDR diamond-glitter & lamp-glow bloom -> ACES Filmic sRGB output
+    // (through the wet window while it rains and until the glass has dried).
+    this.rainOnGlass.enabled = this.rainOnGlass.wet;
+    this.outputPass.enabled = !this.rainOnGlass.enabled;
     this.composer.render();
   }
 

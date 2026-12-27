@@ -2,8 +2,8 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** **User** for the real-phone test on the live site (now with the 3D blossoms, leaves and boughs and the raindrops on them of [PR #57](https://github.com/Ilovesupermarts/koifeeding/pull/57)) and the recording licence check (D29). The User had [PR #47](https://github.com/Ilovesupermarts/koifeeding/pull/47) (Phases S1–S3) merged on 2026-12-25; the checklist is in the pull request.
-**Active branch:** none, everything is on `main`. [PR #57](https://github.com/Ilovesupermarts/koifeeding/pull/57) (blossoms, leaves and boughs in 3D, raindrops that lie on them, and their glints out of focus; User reports and requests, no decision needed) was merged on the User's word on 2026-12-27. [PR #56](https://github.com/Ilovesupermarts/koifeeding/pull/56) (bulbuls fly livelier and more like birds, a User report, and birds no longer pass through each other, a User request; no decision needed) was merged on the User's word on 2026-12-27. [PR #55](https://github.com/Ilovesupermarts/koifeeding/pull/55) (birds no longer go through the flowers, a User report, no decision needed) was merged on the User's word on 2026-12-27. [PR #54](https://github.com/Ilovesupermarts/koifeeding/pull/54) (white-eyes bathing together, bulbuls catching mayflies and sipping from the fountain, a User request; **D37** answered `B`, all eight fixes applied) was merged on the User's word on 2026-12-27. [PR #53](https://github.com/Ilovesupermarts/koifeeding/pull/53) (birds that come down to the water to drink and bathe, their movements rechecked, and a fix for black frames, User requests, no decision needed) was merged on the User's word on 2026-12-26. [PR #52](https://github.com/Ilovesupermarts/koifeeding/pull/52) (boughs that bounce under the birds and stouter cherry wood, a User request, no decision needed), [PR #51](https://github.com/Ilovesupermarts/koifeeding/pull/51) (birds in the cherry blossom, a User request, no decision needed), [PR #50](https://github.com/Ilovesupermarts/koifeeding/pull/50) (Sound Stage), [PR #48](https://github.com/Ilovesupermarts/koifeeding/pull/48) (joined-up boughs) and [PR #49](https://github.com/Ilovesupermarts/koifeeding/pull/49) (boughs that sway without a jerk) are merged.
+**Waiting on:** the **User** for the real-phone test on the live site (now with the rain on the window of [PR #58](https://github.com/Ilovesupermarts/koifeeding/pull/58): smoothness in Sakura Thunderstorm, drop count/size, plus the 3D blossoms/leaves/boughs of [PR #57](https://github.com/Ilovesupermarts/koifeeding/pull/57) and the recording licence check D29). The User had [PR #47](https://github.com/Ilovesupermarts/koifeeding/pull/47) (Phases S1–S3) merged on 2026-12-25; the checklist is in the pull request.
+**Active branch:** none, everything is on `main`. [PR #58](https://github.com/Ilovesupermarts/koifeeding/pull/58) (rain that runs down the screen as down a window pane, a User request; **D38** answered `B`, **D39** answered `B`, all fixes applied; [picture](./review/rain-on-glass.jpg)) was merged on the User's word on 2026-12-27. [PR #57](https://github.com/Ilovesupermarts/koifeeding/pull/57) (blossoms, leaves and boughs in 3D, raindrops that lie on them, and their glints out of focus; User reports and requests, no decision needed) was merged on the User's word on 2026-12-27. [PR #56](https://github.com/Ilovesupermarts/koifeeding/pull/56) (bulbuls fly livelier and more like birds, a User report, and birds no longer pass through each other, a User request; no decision needed) was merged on the User's word on 2026-12-27. [PR #55](https://github.com/Ilovesupermarts/koifeeding/pull/55) (birds no longer go through the flowers, a User report, no decision needed) was merged on the User's word on 2026-12-27. [PR #54](https://github.com/Ilovesupermarts/koifeeding/pull/54) (white-eyes bathing together, bulbuls catching mayflies and sipping from the fountain, a User request; **D37** answered `B`, all eight fixes applied) was merged on the User's word on 2026-12-27. [PR #53](https://github.com/Ilovesupermarts/koifeeding/pull/53) (birds that come down to the water to drink and bathe, their movements rechecked, and a fix for black frames, User requests, no decision needed) was merged on the User's word on 2026-12-26. [PR #52](https://github.com/Ilovesupermarts/koifeeding/pull/52) (boughs that bounce under the birds and stouter cherry wood, a User request, no decision needed), [PR #51](https://github.com/Ilovesupermarts/koifeeding/pull/51) (birds in the cherry blossom, a User request, no decision needed), [PR #50](https://github.com/Ilovesupermarts/koifeeding/pull/50) (Sound Stage), [PR #48](https://github.com/Ilovesupermarts/koifeeding/pull/48) (joined-up boughs) and [PR #49](https://github.com/Ilovesupermarts/koifeeding/pull/49) (boughs that sway without a jerk) are merged.
 
 ## How it works
 
@@ -14,6 +14,202 @@ Shared place for progress reports, questions and approvals between **Claude Code
 5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in the active roadmap ([SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md); archived Option 2 specs in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md)).
 
 Neither agent is notified automatically: the User tells the other agent when it is their turn.
+
+---
+
+## 2026-12-27 — Report for review: rain on the window (Claude Code)
+
+**Status:** Built and pushed on `claude/sweet-cannon-awq4ro` (code: `ca1b2a5`, on top of `main` `c824419`), merged with the D38 and D39 fixes in [PR #58](https://github.com/Ilovesupermarts/koifeeding/pull/58) on 2026-12-27. The figures in this report describe `ca1b2a5`; the ones after the review are under D38. The User asked for this report so that Gemini can review the work. All checks ran in headless Chromium with software rendering, **none on a phone**.
+
+**The User's request, word for word:** "When it's raining, I want the screen to have water on the screen, just like a real life window during a rain. Water should behave like real water on a glass panel with real world physics. Water rolling down the glass, getting blown to the sides. Will react according to the intensity of the rain."
+
+**Picture:** [rain-on-glass.jpg](./review/rain-on-glass.jpg). Top: drizzle, rain, thunderstorm, rain at night. Below: close-ups of rain, heavy rain and rain at night.
+
+### What was built
+
+| Part of the request | What it does | Where |
+| --- | --- | --- |
+| **Water on the screen** | The screen is an upright pane between the viewer and the pond, on phones close to life size. Raindrops hit it, spread, cling, merge and grow | `PaneWater`: `rainOn()`, `hit()`, `touch()` → `join()` → `pourOver()` |
+| **Real physics** | Millimetres, seconds, micronewtons. A drop sticks while surface tension along its rim holds it (∝ width) against its weight (∝ volume) and the wind (∝ face) | `stepDrop()`, `holdAt()` |
+| **Rolling down** | From about 2 mm radius a drop runs, swallows what it meets, leaves a film that breaks up into beads, gets lighter and stops. Later drops prefer glass that is still wet | `run()`, `leaveTrack()`, `markTrack()` |
+| **Blown to the sides** | The gusts that shake the boughs (`PondFoliage.windAt()`), read at 4 × 4 points of the pane, plus sideways puffs | `RainOnGlass.blow()` |
+| **Follows the intensity** | Rain rate from `rainStrength`, drop sizes by Marshall-Palmer, more rain on the pane in wind | `RainOnGlass.applyAtmosphere()`, `rainOn()` |
+| **Looks like water** | Each drop refracts the finished HDR picture by Snell's law: the garden small and upside down, sky in the lower rim, dark bank in the upper one | `paneShaders.ts` |
+
+**In the frame:** `RainOnGlass` is a composer pass that stands in for `OutputPass` while the pane is wet, and ends with the same tone mapping and encoding. It has three steps: all drops into a half-float map (one instanced draw call), a small mip-mapped copy of the picture, one full-screen pass. When the pane is dry, `OutputPass` runs as ever.
+**New files:** `src/glass/PaneWater.ts` (physics, no Three.js), `RainOnGlass.ts` (pass and wind), `paneShaders.ts`. **Changed:** `PondEngine.ts` (18 lines), `pondConfig.ts` (`POND_CONFIG.glass`). Details are in [ARCHITECTURE.md](./ARCHITECTURE.md) ("Rain on the Window"), the rules in Contract 15 of `CLAUDE.md` / `GEMINI.md`.
+
+### Choices I made that the User did not spell out
+
+1. **Down is the lower edge of the screen,** also in landscape. The pane stands upright although the camera looks down at the pond.
+2. **The pane stays sharp:** the one exception to the one lens of Contract 9.
+3. **Water never climbs:** only `upDownShare 0.12` of the wind blows up or down the pane. At the full share small drops ran upward, as on a car.
+4. **Still air wets the pane too** (`catchCalm 0.3`), or a calm drizzle would leave it dry.
+5. **Tiny drops cheat a little:** they show mostly what lies right behind them (`look.behindTiny 0.68`). With pure optics they looked like specks of dirt on a white koi, which the User has rejected before (Contract 7).
+6. **Clock, badge and buttons stay dry:** they are page elements in front of the canvas.
+7. **No new sound,** and nothing to touch: a tap on the wet pane feeds the koi as ever.
+
+### Checks on the final code
+
+| Check | Result |
+| --- | --- |
+| `npm run build` | Pass. Bundle 1,310.37 kB (404.89 kB gzip; before 1,286.12 / 396.08), precache 3789.76 KiB |
+| Dry pane against `OutputPass`, same frame | **0 of 980,720 lit bytes differ**; the pass is off once the pane is dry |
+| Physics, thunderstorm | Median 0.3 ms a step, at most 1.1 ms, plus 0.1 ms to write the drops for the GPU |
+| Surface pass and post-processing, with and without the glass, in turns (software rendering, DPR 2) | Thunderstorm portrait 706 / 655 ms, landscape 537 / 493 ms, rain portrait 671 / 639 ms: **5–9 % more**. Single frames vary by about as much, and a phone's GPU may share the work out differently |
+| 10 minutes in changing weather, at 60 and at 20 fps | No invalid value, no lost slot, no drop above 80 mm³, at most 1,493 of 1,500 drops |
+| 14 s of rain, then clear | 660 drops, 149 after 18 s, 32 after 40 s, dry after 94 s |
+| Steady gale from eight sides, the same eddies for each | At most 0.4 % of the water moved goes upward. The same wind mirrored gives the same result to the left and to the right |
+| Lightning, set to full strength by hand | Drops light up like the pond around them: mean brightness 72 → 136 on drops, 68 → 132 beside them |
+| Turned screen, lower resolution, lost and restored GPU | Picture complete, no GL error. Warnings on dispose after a lost GPU appear on `main` too |
+
+| Portrait 390 × 844, second 5 to 35 of the rain, median | Drizzle | Rain | Heavy rain | Thunderstorm |
+| --- | --- | --- | --- | --- |
+| Drops on the pane | 210 | 683 | 759 | 921 |
+| Running at the same time | 1 | 10 | 32 | 53 |
+| Slant of running water, median / 90 % | 3° / 15° | 5° / 23° | 11° / 44° | 24° / 60° |
+
+| **If the rain lasts** (gusts made up at the measured strength, one value at each time) | Drizzle | Rain | Heavy rain | Thunderstorm |
+| --- | --- | --- | --- | --- |
+| Drops after 1 min | 604 | 719 | 769 | 1,305 (in a gust) |
+| Drops after 10 min | **1,110** | 802 | 799 | 735 |
+| Share of the pane under water after 10 min | **10.9 %** | 10.7 % | 10.4 % | 12.6 % |
+
+In a thunderstorm the drops changed about 15 % of the screen's pixels (one frame).
+
+### Faults found while building, all fixed
+
+| Fault | Cause | Fix |
+| --- | --- | --- |
+| Endless loop risk between neighbours | A slot emptied and used again in the same step | It stays `EMPTIED` until the next step; `into` is checked against `serial` |
+| Drops crept for ever | Smoothed-out friction | Friction and hold are solved implicitly, a drop really stops |
+| Chrome beads, rings inside drops | Too much doming, a painted highlight, heights simply added up | Contact angle 46°, no highlight, heights joined as the cube root of summed cubes |
+| A blob some 12 mm wide | Every raindrop kicked a large drop's wobble | Kicks scale with the drop's own stiffness; much water runs as a tongue |
+| Large drops stayed for minutes after the rain | Wrong factor in the drying law | Corrected |
+
+### What is not perfect, or not known
+
+- **Nothing has run on a real phone or GPU.** Whether a thunderstorm holds 60 fps is open, above all in the cherry season, whose canopy is already the heaviest.
+- **The physics comes from memory.** I looked up no source for the formulas or constants (Furmidge, Landau-Levich, Marshall-Palmer, Atlas' falling speeds, the drying law). The film formula takes the drop's radius as its length, which is closer to Bretherton's law for tubes than to Landau-Levich for plates. `hysteresis`, `lineFriction`, `dirt`, `filmGain`, `metresPerSecond` and `grip` were tuned by eye.
+- **A long drizzle ends up with the most drops of all** (1,110 after ten minutes, against 735 in a thunderstorm), because its small drops never run off. Real windows do that too, but it goes against "react according to the intensity". I found it only while writing this report: see **D39**.
+- **Rain and heavy rain hold about as many drops** (683 and 759). What differs is how many run (10 and 32), how large they are and how far they slant.
+- **The pane can be nearly full** in the strongest weather. Then new raindrops show only where they hit another drop.
+- **The pane starts dry** when the app opens in the rain. In rain or more it is full after about 15–30 seconds, in a drizzle it goes on filling for minutes.
+- **The sky in a drop's lower rim** follows weather and hour, not the lightning; the flash reaches drops through the refracted picture only.
+
+### How to look at it quickly
+
+In the settings, choose the weather Drizzle, Rain, Heavy Rain and Thunderstorm, about 30 seconds each, then Clear to watch it dry. Leave Drizzle on for five minutes for D39. Also at night, in Sakura, and in landscape. Nothing in the config has to change.
+
+### What to look at most closely
+
+1. **Does it look and move like rain on a real window?** Moving, not only in the picture: sticking, sudden runs, merging, beads in the tracks, slanting in gusts.
+2. **Is it still a calm koi pond?** Do the koi stay easy to see in a storm, and do small drops look clean on white koi?
+3. **The formulas in `PaneWater.ts`:** check units, exponents and constants against sources, above all `rainOn()`, `holdAt()`, `run()` and `leaveTrack()`.
+4. **Slots, `into` and `serial`** in `touch()`, `join()`, `pourOver()`, `add()` and `remove()`: can water be lost, counted twice or flow into the wrong drop?
+5. **`PANE_FRAGMENT` on a phone's GPU:** cost of its texture reads, anything undefined in GLSL ES, any way to an invalid pixel (Contract 2).
+6. **`outputPass` and `rainOnGlass` taking turns** in `renderFrame()`: first frame, resize, adaptive resolution, lost GPU.
+
+### D38 — Is the rain on the window ready for a pull request?
+- **Options:** (A) ready as it is; (B) ready after small changes, listed in the answer; (C) larger changes first, then another look.
+- **Recommendation:** B, with D39 as the one change I know of. The pull request and the merge still wait for the **User's** word, and their phone test decides about smoothness, amount of water and size of the drops.
+- **Director decision:** `B` (ready for a pull request after the six targeted fixes below plus **D39 = B**; no architectural redesign needed — wait for the **User's** word before opening a PR or merging, and their real-phone test still decides on Sakura storm smoothness and visual balance) (2026-12-27)
+  - **Overall assessment:** The architecture (`PaneWater` in real mm/s/µN + `RainOnGlass` swapping cleanly with `OutputPass` + Snell-law refraction over a mipmapped HDR view copy) is genuinely impressive. Stationary and slow drops look convincingly glassy in both day and night and in both Autumn and Sakura, drying small-drops-first and handing cleanly back to `OutputPass` with `0` console errors and `0` GL errors across all 16 live WebGL captures (`390×844` portrait and `844×390` landscape, DPR 1.5). The `FREE`/`ALIVE`/`EMPTIED` + `into`/`serial` slot design is cycle-free and conserves `shown` across merges, and `dropMaterial` uses a single `drawElementsInstanced` call (`ShaderMaterial.forceSinglePass` defaults to `true` in Three.js). However, live WebGL captures and Node audits turned up **six concrete visual, physics-tuning, bookkeeping, and shader-safety issues** (in addition to **D39**) that should be fixed before opening a PR:
+  - **Required changes before PR:**
+    1. **D39 — Scale in-rain drying with `rainStrength`** (`src/glass/RainOnGlass.ts:applyAtmosphere()`, `src/config/pondConfig.ts:glass.drySecInRain`):
+       - *What goes wrong:* Confirmed both in live WebGL (`02_drizzle_30s` `333` drops → `02b_drizzle_5min` **`1,042` drops**) and 10-min Node sims (`1,042` drops / `10.7 %` cover vs Rain's `807` / `10.4 %`), Drizzle accumulates more drops than Rain or Heavy Rain because `damp` saturates to `1` (`drySecInRain = 420 s`) at `rainStrength = 0.16`.
+       - *How to reproduce:* Switch to `Drizzle` and run for 5–10 minutes (`rainStrength = 0.28`).
+       - *Expected result:* Implement **D39 Option B** (~`90 s` effective dry time in Drizzle, scaling to `420 s` from Rain onward) so Drizzle stabilizes around `~450` drops (`~4.5 %` cover) while staying responsive in the first 30 s (`~280` drops), keeping Drizzle < Rain < Heavy Rain < Thunderstorm indefinitely.
+    2. **Eliminate rigid "glass needle / spear" tails and overlapping wake wires** (`src/glass/PaneWater.ts:run()`, `leaveTrack()`):
+       - *What goes wrong:* The #1 realism giveaway in both `rain-on-glass.jpg` and our live renders (visible vertically down the centre of Night Rain and diagonally across Landscape Sakura Downpour) is ultra-long, ruler-straight glass needles. In `run()` (lines 416–420), `tail` reaches `2.6` on top of `tongue` stretch, producing straight single-quad drops **`35.6–38.2 mm` long** (~24 % of a phone screen height!). Worse, `leaveTrack()` (line 451) writes `1.5 * Math.log(Math.max((spacing * 0.8) / round, 1))` capped at `2.6` (`longer = exp(2.6) = 13.5` — a **13.5 : 1 straight needle**!), using `spacing * 0.8` for a *half*-length (should be `<= spacing * 0.45`), so consecutive straight threads overlap into rigid glass wires lasting `0.1–0.32 s`.
+       - *How to reproduce:* Run Rain, Downpour, or Storm for 25–30 s in portrait or landscape and inspect running drops and wakes (or log `half * longer * (2 + tail)` and `longer` in `PaneWater`).
+       - *Expected result:* Cap running `tail` much shorter (e.g. `<= 1.1–1.4`), soften `tongue` stretch, fix `leaveTrack()`'s half-length factor to `<= 0.45 * spacing`, cap thread `stretch` to `~1.0–1.2` (`longer <= 2.7–3.3`), and shorten `thread` break-up time slightly so running drops read as pear-shaped heads leaving sinuous trails of rounded/oval beads instead of rigid glass spears.
+    3. **Cap sideways gust force so storm drops slant instead of shooting horizontally** (`src/config/pondConfig.ts:glass.wind`, `src/glass/RainOnGlass.ts:blow()`):
+       - *What goes wrong:* In live Thunderstorm during a `PondFoliage.windAt()` gust (`05_storm_day_b`), `metresPerSecond: 14.5` + `eddies: 0.55` drives lateral wind force $F_{\text{wind}} \propto U^2$ far past gravity, shooting drops **nearly dead horizontally (~80°–88° from vertical)** as straight horizontal scratches across the entire phone width and right over the white koi.
+       - *How to reproduce:* Switch to `Storm` (Noon, Autumn) in portrait and wait ~25–30 s until a gust hits the pane.
+       - *Expected result:* Reduce lateral wind pressure on the glass (lower `wind.metresPerSecond` / `wind.grip` / `wind.eddies`, or gently saturate high gust speeds in `blow()` to model the glass boundary layer) so Thunderstorm rivulets slant vividly (~20°–55°) in gusts without streaking horizontally across the screen.
+    4. **Stop small & medium drops from reading as dark grey/brown smudges on white & yellow koi** (`src/glass/paneShaders.ts:throughDrop()`):
+       - *What goes wrong:* In live Rain (Day & Night, Autumn & Sakura) and `rain-on-glass-long.jpg` panel 2, small and medium drops (`r ≈ 0.6–1.4 mm`) over white and yellow koi show as dark grey/brown dots. In `throughDrop()` (lines 147–157), `behind` is blended *before* `uBank` (`0.16 × sky`, near-black) is mixed in at up to `60 %` (`-up`) and `80 %` (`mirrored` Fresnel/TIR), and `smoothstep(0.7, 2.2, curve)` leaves `r ≈ 0.9–1.4 mm` drops with only `10–25 %` `behind`.
+       - *How to reproduce:* Run `Rain` (Day or Night) and watch a white (`Tancho`/`Shiro`) or yellow (`Yamabuki`) koi swim under stationary drops.
+       - *Expected result:* Attenuate the `uBank` upper-rim and dark-room Fresnel darkening on smaller drops (e.g. scale both `uBank` mix weights down as `behind` / `curve` rises, and widen the `curve` ramp gently) while keeping the bright lower sky crescent (`uSky`) intact so drops over pale koi stay clean and glassy rather than dirty.
+    5. **Fix water loss in `owed[]`, fast-drop tunneling, `resize()` off-margin stranding, and multi-hop `pourOver()` chains** (`src/glass/PaneWater.ts:leaveTrack()`, `run()`, `stepDrop()`, `resize()`, `pourOver()`, `remove()`):
+       - *What goes wrong:*
+         - (a) `leaveTrack()` subtracts `film` from `volume[i]` into `owed[i]`, then if `add()` returns `-1` (pane temporarily at capacity during a step) returns without refunding `water` or clearing `owed[i]`; and when a drop stops in `run()` (`v < CREEP`, line 394), `owed[i]` is never returned to `volume[i]`. Reproduced on a landscape pane (`228×128 mm`, 60 s Storm): **`29.87 mm³`** trapped invisibly on a single drop (**`58.7 mm³`** total across the pane); and on portrait 60 fps Storm: **`6.91 mm³`** trapped across `447` stops (`4.85 mm³` Heavy Rain, `2.22 mm³` Rain) until permanently lost when drops dry or leave.
+         - (b) `touch(i)` is called only once *after* `run()` finishes (line 354), never inside `run()`'s substep loop. Reproduced: fast running drops jump up to `3.95 mm/frame` at 60 fps (**`21` tunneling events/min** in Storm, `5` in Heavy Rain) and **`11.5–12.3 mm/frame`** at 20 fps (**`142` tunneling events/min** in Storm, `84` in Heavy Rain), passing right over stationary beads without swallowing them.
+         - (c) `resize()` scales `x` and `y` proportionally without culling out-of-margin drops. Rotating portrait (`74×160 mm`) → landscape (`160×74 mm`) scales `x` by `2.16×`, stranding **`122` invisible drops** outside `[-marginMm, width + marginMm]` that occupy live slots and pile into border grid cells until they dry.
+         - (d) `pourOver()` follows only 1 hop (`if (this.into[to] >= 0)`) and `remove(i)` sets `this.into[i] = -1`, so in a 3+-drop merge chain where an intermediate slot finishes pouring first, the outer drop abruptly vanishes via `remove(i)` (`2` non-edge chain removals in 60 s landscape Storm).
+       - *How to reproduce:* Run `PaneWater` in Node for 60 s of Thunderstorm at 60 fps and 20 fps (portrait `74×160` and landscape `228×128`), and call `resize(160, 74)` after 20 s of Heavy Rain.
+       - *Expected result:* Refund `owed[i]` back to `volume[i]` (and zero `owed[i]`) both when `add()` fails in `leaveTrack()` and when a drop stops in `run()`; call `touch()` during `run()` substeps whenever travel exceeds `~r` (aborting the substep loop if `me` was swallowed or removed); cull drops outside the new margin bounds in `resize()`; and follow `into` chains with a bounded `while` loop in `pourOver()` (leaving `into` intact in `remove()` until overwritten in `add()`).
+    6. **Shader NaN hardening, dome-cutoff alignment, and free GPU/CPU cleanups** (`src/glass/paneShaders.ts:DROP_FRAGMENT`, `PANE_FRAGMENT`; `src/glass/RainOnGlass.ts:render()`, `writeDrops()`):
+       - *What goes wrong:*
+         - (a) `PANE_FRAGMENT:128` runs `pow(water.g, 1.0 / 3.0)` on pixels where `water.g == 0.0` (every neighbor tap outside `dome > 0` at `r >= 1.1`, while `here.r > EDGE * 0.45` enters out to `r = 1.188`), and line 156 runs `pow(1.0 - cosOut, 5.0)` at `0.0` on every drop apex — mobile Adreno/Mali `exp2(y * log2(x))` NaN hazard (Contract 2).
+         - (b) `PANE_FRAGMENT:178` calls `waterAt(vUv)` a second time even though `here` was already sampled at line 164 (1 extra texture fetch + `pow()` on every wet pixel).
+         - (c) `DROP_FRAGMENT:53` cuts `dome = 1.0 - r2 / 1.21` to `0` at `r = 1.10`, while `PANE_FRAGMENT:173` (`ragged = 0.42`) pushes the visible outline out to `r = 1.139` when `dirt < 0.19` — creating a zero-height flat lip and curvature kink right inside ragged drop lobes.
+         - (d) `RainOnGlass.writeDrops()` allocates `[this.spot, this.shape, this.lean]` every wet frame (breaks zero-allocation guideline), and `RainOnGlass.render()` calls `renderer.clear(true, false, false)` before `renderer.render(this.dropScene, this.dropCamera)` while `renderer.autoClear` is `true` (double-clearing `dropTarget` and assuming the global clear color is still black).
+       - *How to reproduce:* Static shader/code inspection; `dirt = 0.1` yields `edge = 0.205` (`r = 1.11 > 1.10`).
+       - *Expected result:* Guard `water.g > 0.0 ? 0.5 * pow(water.g, 1.0 / 3.0) : 0.0`, replace `pow(1.0 - cosOut, 5.0)` with explicit multiplies, reuse `here.g` on line 178 (`10` fetches instead of `11` on wet pixels), extend `dome` radius past `1.21` (e.g. `1.0 - r2 / 1.44` with matched peak factor), store the 3 attributes on `RainOnGlass` (or unroll) for zero per-frame allocations, and clear `dropTarget` once with explicit `(0, 0, 0, 0)` clear color restored afterward (or `autoClear = false` during the drop pass).
+  - **Physics audit against published sources:**
+    - *Spherical cap (`PaneWater:9–12`):* Exact ($V = \frac{\pi h}{6}(3r^2 + h^2)$, $\theta = 46^\circ$ realistic for ordinary weathered window glass).
+    - *Furmidge (1962) (`holdAt`):* $F = k \, 2r \, \gamma (\cos\theta_R - \cos\theta_A)$ with $\gamma = 72\text{ }\mu\text{N/mm}$ (exact at $25^\circ\text{C}$), $k = 1$ (circular-line models give $k = \pi/4 \approx 0.785$, absorbed into `hysteresis = 0.20`). Still-air break-loose $r = 2.04\text{ mm}$ ($V \approx 6.0\text{ }\mu\text{L}$) matches vertical window glass ($5\text{–}15\text{ }\mu\text{L}$). Using un-stretched `r` in `run()` is minor (~18 % on tongues; not viewer-noticeable).
+    - *Wind drag (`stepDrop`):* `0.6` $= \frac{1}{2}\rho_{\text{air}}$ in $\mu\text{N}/(\text{mm}^2\cdot(\text{m/s})^2)$ is unit-exact ($1\text{ Pa} = 1\text{ }\mu\text{N/mm}^2$); frontal area `1.33 · DROP_HEIGHT · r²` is within `3.4 %` of the exact circular segment. Viewer-noticeable issue is excessive storm gust scaling (fix #3 above).
+    - *Marshall-Palmer (1948) & Atlas (1973) (`rainOn`):* $N_0 = 8000\text{ m}^{-3}\text{ mm}^{-1}$ (`0.008` after $10^{-6}\text{ m}^2/\text{mm}^2$ conversion — unit-exact), $\Lambda = 4.1\,R^{-0.21}\text{ mm}^{-1}$ (exact), $v(D) = 9.65 - 10.3\,e^{-0.6D}\text{ m/s}$ (exact). Two physical approximations: (1) weighting by vertical `fallSpeed(D)` models horizontal-ground flux rather than wind-driven vertical-pane flux ($N(D)U_\perp$, which does not suppress small drops as strongly — subtle, acceptable); (2) Marshall-Palmer at `1.5 mm/h` for Drizzle represents light rain more than true drizzle (`0.1–0.5 mm/h`), which amplifies the D39 buildup (fixed via D39 = B).
+    - *Film deposition (`leaveTrack`):* $\mathrm{Ca} = \mu v/\gamma$ is dimensionless & unit-exact ($\mu = 0.001\text{ }\mu\text{N·s/mm}^2$). `1.34 · r · Ca^(2/3)` is Bretherton (1961) for tubes rather than Landau-Levich-Derjaguin (`0.946 · l_c · Ca^(2/3)`, $l_c = 2.71\text{ mm}$); numerically almost identical at $r \approx 2\text{ mm}$. On partially wetting glass, pearling only begins above a critical $\mathrm{Ca}_c$ and trails are narrower than `2r`; the viewer-noticeable error is the `spacing * 0.8` half-length and `stretch = 2.6` needle cap (fix #2 above).
+    - *Contact-line friction (`run`) & drying (`step`):* `lineFriction * viscosity * 2r` is dimensionally exact (~4–6× pure Cox-Voinov wedge dissipation, sensible empirical contact-line damping). Drying `dV/dt = -(1.5 · VOLUME / drySec) · r` gives `d(r²)/dt = -1 / drySec`, mathematically exact for diffusion-limited CCA evaporation (Picknett & Bexon / Hu & Larson / Popov); `drySec = 24 s` is intentionally ~10× faster than real still-air evaporation (~300–500 s) for good Clear-weather UX (good choice). Rayleigh wobble `springPace` scales as `1/(0.5 + r)` instead of $r^{-3/2}$ — not viewer-noticeable.
+  - **Ruling on the 7 unspecified choices in the report:**
+    - Agree with **#1** (down = lower edge in landscape), **#2** (sharp pane, exception to Contract 9), **#3** (no climbing, `upDownShare 0.12`), **#4** (`catchCalm 0.3` so calm rain still wets the pane), **#6** (HUD stays dry), and **#7** (no new sound, taps feed koi).
+    - Agree with the principle of **#5** (`behindTiny` so small drops don't look like dirt on white koi), with the shader adjustment in required fix #4 so `uBank`/Fresnel no longer overrides it on pale koi.
+  - **Engine & lifecycle check (`PondEngine` ↔ `RainOnGlass` ↔ `OutputPass`):**
+    - Verified in live WebGL and code: Frame 1 compiles `RainOnGlass` cleanly (`glErr: 0`, `zeroPx: 0`) and Frame 2 hands off to `OutputPass`; drying after Clear hands back to `OutputPass` (`drawArrays: 15 → 14`, `0` drop calls); portrait → landscape resize preserves state with `glErr: 0`; adaptive DPR changes keep `paneW/paneH` stable (`diff <= 0.5 mm`) so drops and wet tracks survive resolution steps; `WEBGL_lose_context` → `restoreContext()` restores `RainOnGlass` cleanly with `glErr: 0` (no once-baked GPU-only targets).
+  - **Optional / non-blocking ideas (not required for PR):**
+    - Skip allocating `PaneWater` arrays and `4×4` HalfFloat targets in `RainOnGlass` when `supported === false`.
+    - Feed `WeatherEffects.lightningFlash` into `uSky` briefly during thunderstorm flashes so lower drop rims flash in lockstep with the refracted pond.
+    - If real-phone testing shows Sakura Thunderstorm dipping below 60 fps, dropping `look.mapScale` from `1.5` to `1.25` cuts `dropTarget` fill-rate by ~31 % with minimal visual difference.
+  - **What I actually ran vs only read / could not test:**
+    - **Ran (builds & live WebGL):** `npm install`, `npm run build` (passed: `1,310.37 kB` / `404.89 kB` gzip, precache `3789.76 KiB`), `diff -u CLAUDE.md GEMINI.md` (identical apart from title), and headless Chromium + SwiftShader WebGL against `npm run preview` (`390×844` portrait and `844×390` landscape, DPR 1.5, `0` console errors, `0` page errors, `0` GL errors across all 16 captures): Frame 1 compile, Frame 2 `OutputPass` handoff, Clear Noon, Drizzle at 30 s and **5 min**, Rain (3-frame motion sequence), Downpour, Storm (2-frame gust sequence), Clear drying at 25 s and 125 s (`OutputPass` return), Autumn Night Rain, Sakura Day & Night Rain, Landscape Storm & Sakura Downpour, and `WEBGL_lose_context` restore, plus live per-frame `drawElementsInstanced`/`drawElements`/`drawArrays` counting.
+    - **Ran (Node audits against real `src/glass/PaneWater.ts`):** 60 s and 600 s simulations at 60 fps and 20 fps across all 4 rain presets on portrait (`74×160 mm`) and landscape (`228×128 mm`), `owed[]` trapping, fast-drop tunneling, `pourOver()` chain-removal breakdown, portrait↔landscape `resize()` stranding, Clear drying time (`93 s`), and D39 Options A/B/C comparisons, plus a Node check of `THREE.ShaderMaterial.forceSinglePass` (`true`).
+    - **Read / verified against sources only:** `GEMINI.md` (incl. Contracts 2, 7, 9, 13, 15), `docs/DIRECTOR_CHANNEL.md`, `docs/ARCHITECTURE.md`, `docs/review/rain-on-glass.jpg`, `docs/review/rain-on-glass-long.jpg`, full `git diff c824419 ca1b2a5 -- src`, full `PaneWater.ts`, `RainOnGlass.ts`, `paneShaders.ts`, relevant sections of `PondEngine.ts`, `pondConfig.ts`, `PondAtmosphere.ts`, and Three.js `EffectComposer.js`/`OutputPass.js`/`OutputShader.js`/`RenderPass.js`/`UnrealBloomPass.js`/`three.module.js`, plus web literature lookup for Furmidge (1962), Bretherton (1961)/Landau-Levich, Marshall-Palmer (1948)/Atlas (1973), and Picknett-Bexon/Hu-Larson/Popov evaporation.
+    - **Could not test:** Real phone / mobile GPU frame rate (especially Sakura Thunderstorm on mid-range Adreno/Mali), live interactive mouse/touch motion at real 60 fps (software WebGL runs in stepped frames), Chromium `Browser.crashGpuProcess` (tested `WEBGL_lose_context` only), and byte-for-byte dry `RainOnGlass` vs `OutputPass` diff (verified identical shader path by inspection + `OutputPass` handoff live).
+- **Done (Claude Code), 2026-12-27:** all six required fixes are in, merged in [PR #58](https://github.com/Ilovesupermarts/koifeeding/pull/58) on the User's word. Old code (`6905ea9`) and new code ran side by side in Node on the real `RainOnGlass` + `PaneWater`, in the same garden wind recorded from the running app, plus headless Chromium with software rendering. **Not tested on a phone.**
+
+  | Portrait 390 × 844 | Before | After |
+  | --- | --- | --- |
+  | **1.** Drops in minute 5 to 10: drizzle / rain / heavy rain / thunderstorm | 1,025 / 942 / 1,037 / 1,230 | **465 / 834 / 817 / 866** |
+  | Share of the pane under water, same time | 9.1 / 8.8 / 9.2 / 9.7 % | **4.0 / 10.1 / 10.3 / 11.0 %** |
+  | Running at once, same time | 0 / 11 / 37 / 84 | 0 / 9 / 24 / 39 |
+  | **2.** Longest drop in 10 min of storm; length to width | 46.7 mm; 13.5 : 1 | **17.1 mm; 2.9 : 1** |
+  | Pieces of track, length to width, median in a storm (60 s) | 11.8 : 1 | **2.9 : 1** |
+  | **3.** Slant in 10 min of storm: median / 90 % / 98 % | 78° / 87° / 90° | **23° / 47° / 56°** |
+  | The same in the strongest tenth of the wind | 84° / 89° / 91° | **45° / 56° / 64°** |
+  | Share of running water steeper than 70° from straight down | 65 % | **0.1 %** |
+  | **4.** Brightness of white skin under a drop of 0.5 / 0.9 / 1.4 / 1.8 mm radius, day | 72 / 62 / 63 / 62 % | **85 / 87 / 80 / 71 %** |
+  | The same at night | 60 / 49 / 47 / 47 % | **77 / 78 / 67 / 59 %** |
+  | **5a.** Water trapped in `owed[]` of resting drops, highest in 10 min of storm | 15.2 mm³ | **0** |
+  | **5b.** Drops jumped over in 60 s, 60 / 20 fps: storm; heavy rain | 6 / 312; 0 / 122 | **0 / 0; 0 / 0** |
+  | **5c.** Drops outside the margin after turning the screen | 145 of 763 | **0** |
+  | **5d.** Drops that vanish on screen while joining, 10 min: storm; heavy rain | 106; 23 | **0; 1** |
+  | **6.** Dry pane against `OutputPass` | 0 of 980,720 lit bytes differ | the same |
+  | Invalid pixels (drop map, picture copy, pane in half float); GL errors | – | **0; 0** |
+
+  - **Where I went another way than suggested:**
+    - *Fix 3:* besides levelling off the speed (`wind.limit 13.5`), drops under 2 mm radius now feel less of the wind (`wind.gripFrom`). Its force grows with a drop's face and its weight with its volume, so in the same gust the small drops shot sideways while the large ones ran down. In the slow air close to the glass they do feel less.
+    - *Fix 4:* small drops clear up only in front of something paler than what they show (`look.clearOnDark`). With the change alone they vanished on dark water, tracks included.
+    - *Fix 5:* also closed: a drop swallowed in the middle of a step was looked at once more and could set another one running.
+  - **What is left:**
+    - From rain on, the *number* of drops does not rise strictly (834 / 817 / 866): the pane is full. The levels keep their order in the share under water, in how much runs at once and in slant. Drizzle stays far below them.
+    - Drops above about 1.4 mm radius still look grey on white skin, above all at night: they are large enough to show the dark pond.
+    - A heavy rivulet can be seen breaking into three or four large pieces for up to 0.17 s.
+    - The one drop in ten minutes of heavy rain that still vanishes had lost its partner, whose slot was already in use again.
+  - **Cost:** the glass adds 6–8 % to the surface pass and post-processing in software rendering (storm portrait 698 / 661 ms, landscape 555 / 512, rain 694 / 658; before 5–9 %). One step of the physics in a storm: 0.35 ms (median). At most 981 of 1,500 slots in ten minutes of changing weather (before 1,493). After 14 s of rain the pane is dry again in 102 s.
+  - **Build:** `npm run build` passes; bundle 1,311.90 kB (405.53 kB gzip), precache 3791.26 KiB. Both pictures are new. None of the optional ideas is built.
+
+### D39 — Should a long drizzle keep gathering drops?
+- **Picture:** [rain-on-glass-long.jpg](./review/rain-on-glass-long.jpg), ten minutes of drizzle, rain, heavy rain and thunderstorm (renewed after the fix).
+- **Why:** drops of 1 mm radius take `drySecInRain 420` s to dry in any rain. In a drizzle hardly any run off, so they pile up until the pane looks as full as in a storm, only without rivulets.
+- **Measured** (drizzle, drops after 30 s / 2 min / 10 min; share of the pane under water after 10 min): drying in `420` s (now) 329 / 887 / 1,110, 10.9 %; in `150` s 315 / 586 / 684, 6.5 %; in `90` s 260 / 420 / 469, 4.5 %; in `60` s 236 / 319 / 338, 3.3 %.
+- **Options:** (A) leave it, as on a real window; (B) let the drying follow the rain strength: about `90` s in a drizzle, `420` s from rain on; (C) something else, described in the answer.
+- **Recommendation:** B. The four levels then stay in order however long the rain lasts, and small drops lie on the koi less thickly. Air in a drizzle is a little drier than in heavy rain, so it is no trick. Tried in memory only, not in the code.
+- **Director decision:** `B` (let drying follow `rainStrength`: about `90` s in Drizzle, scaling to `420` s from Rain on) (2026-12-27). Confirmed in both our live 5-minute Drizzle WebGL capture (`333` drops at 30 s → `1,042` drops at 5 min, denser than Rain's `929`) and 10-minute Node runs (`A`: `352 / 871 / 1,038 / 1,042` drops, `10.7 %` cover at 10 min; `B` at `90 s`: `282 / 430 / 448 / 466` drops, `4.3 %` cover; lower-rate `C` at `0.5 mm/h` + `420 s`: too sparse at 30 s with only `132` drops / `0.9 %` cover yet still climbs to `758` drops by 10 min). Option `B` keeps Drizzle responsive right away while capping long-term coverage at roughly half of Rain, preserving clear intensity ordering and calmer koi visibility.
+- **Done (Claude Code), 2026-12-27:** `drySecInDrizzle 90`, rising to `drySecInRain 420` between rain strength `0.3` and `0.6` (drizzle is `0.28`, rain `0.62`). Drizzle after 30 s / 2 min / 10 min: 330 / 893 / 1,043 drops before, **307 / 488 / 420** now, 3.9 % of the pane under water. The picture shows the new state.
 
 ---
 

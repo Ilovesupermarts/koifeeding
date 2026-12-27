@@ -2310,6 +2310,134 @@ export const POND_CONFIG = {
       audioTimeConstantSec: 0.65,
     },
   },
+  /**
+   * Rain on the window pane between the viewer and the pond: the screen itself (`src/glass/`).
+   * Simulated in real units (millimetres, seconds, micronewtons), so what a drop does follows from
+   * its size: it sticks while surface tension holds it and runs once its weight and the wind win.
+   */
+  glass: {
+    /** Drops on the pane at most; once full, only a drop that lands on another one is added. */
+    maxDrops: 1500,
+    /**
+     * Size of the pane: its short side is this many millimetres on a phone (`phonePx` CSS px wide),
+     * and grows with the root of a larger screen, so that drops stay drops on a tablet or monitor.
+     */
+    shortSideMm: 74,
+    phonePx: 390,
+    shortSideMaxMm: 128,
+    /** The window goes on past the screen: water also lands and runs this far outside it (mm). */
+    marginMm: 14,
+    /** Rain arriving on the pane. Drop sizes follow the rain rate (Marshall-Palmer). */
+    rain: {
+      /** Rain rate (mm/h) in a thunderstorm, and how steeply it falls off with `rainStrength`. */
+      rateMax: 60,
+      rateExponent: 2.9,
+      /** Share of the falling rain that meets the upright pane: in still air, and per unit of wind. */
+      catchCalm: 0.3,
+      catchWind: 0.34,
+      /** Drops smaller than this (diameter, mm) are left out: nobody sees them. */
+      diameterMin: 0.4,
+      diameterMax: 5.2,
+      /** Large drops running in over the top edge from the glass above, per second and 100 mm of width. */
+      fromAbove: 1.7,
+      /** From this diameter on (mm) a drop throws tiny ones around as it hits. */
+      splashFrom: 2.1,
+      splashDrops: 5,
+    },
+    /** Water on glass. */
+    water: {
+      /** Surface tension (µN/mm), weight (µN/mm³), viscosity (µN·s/mm²). */
+      surfaceTension: 72,
+      weight: 9.81,
+      viscosity: 0.001,
+      /** Contact angle (degrees): how steeply a drop meets the glass. */
+      contactAngle: 46,
+      /**
+       * Contact-angle hysteresis (cos receding - cos advancing): how firmly glass that is not quite
+       * clean holds a drop. A drop at rest breaks loose at about 2 mm radius; once moving it is
+       * held by `slidingShare` of it, and on glass still wet from another drop by `wetShare`.
+       */
+      hysteresis: 0.2,
+      slidingShare: 0.66,
+      wetShare: 0.5,
+      /** Dirt on the glass: how much the hold differs from place to place (share of the mean). */
+      dirt: 0.42,
+      /** Friction of the moving contact line (times viscosity, width and speed). */
+      lineFriction: 270,
+      /** Water a running drop leaves behind (times what a clean film would take: Landau-Levich). */
+      filmGain: 1.25,
+      /** Seconds a track stays wet. */
+      wetSec: 7,
+      /**
+       * Shape of a running drop: how far its tail is drawn out at most (times its half length), and
+       * how much longer it gets the more water it holds. Kept short: a drop is drawn in one straight
+       * piece, and a long one looks like a glass needle.
+       */
+      tailMax: 1.1,
+      tongue: 0.55,
+      /** Longest thread of a track (logarithm of length over width) before it draws together into a bead. */
+      threadStretch: 1.05,
+    },
+    /** Wind along the pane. */
+    wind: {
+      /** Metres per second per unit of wind felt in the garden (storm gusts reach about 1.2). */
+      metresPerSecond: 14.5,
+      /** The faster it blows, the more of it is lost in the slow air close to the glass: never faster than this (m/s). */
+      limit: 13.5,
+      /**
+       * Share of its pressure felt by a drop of `gripFrom` mm radius or more. Smaller drops are lower
+       * and lie deeper in the slow air: they feel less, in proportion, so they slant like large ones
+       * instead of shooting sideways.
+       */
+      grip: 0.42,
+      gripFrom: 2,
+      /**
+       * Share of the wind that blows up or down the pane. Low: on a window water runs down and to the
+       * side; more than this drives small drops upward, as on the windscreen of a car.
+       */
+      upDownShare: 0.12,
+      /** Eddies along the window: sideways puffs as a share of the wind, and how fast they change (1/s). */
+      eddies: 0.55,
+      eddyPace: 0.45,
+    },
+    /**
+     * Seconds in which a drop of 1 mm radius dries up (one of half the size in a quarter of that) once
+     * the rain is over, in a drizzle, and in rain. In a drizzle hardly a drop runs off: they would
+     * pile up until the pane is as full as in a storm if they did not dry sooner.
+     */
+    drySec: 24,
+    drySecInDrizzle: 90,
+    drySecInRain: 420,
+    /** How the drops look. */
+    look: {
+      /** Texels of the drop map per CSS pixel (never more than the screen has). */
+      mapScale: 1.5,
+      /** Height (px) of the small picture of the pond that every drop shows upside down. */
+      viewHeight: 256,
+      /** Refractive index of water. */
+      refraction: 1.333,
+      /** How ragged dirt makes a drop's outline. */
+      ragged: 0.42,
+      /** Brightness of the sky (seen in a drop's lower rim) and of the near bank (in its upper rim). */
+      sky: 1.8,
+      bank: 0.16,
+      /** How much softer than the pixels allow the little picture in a drop is (mip levels). */
+      soften: 0.7,
+      /** Share of what lies right behind a drop in what it shows, large and tiny, and how blurred (mip level). */
+      behindLarge: 0.1,
+      behindTiny: 0.74,
+      behindBlur: 1.6,
+      /**
+       * Curvature (1/mm; 0.85 over the radius in mm) from which a drop starts to count as tiny, and
+       * from which it fully does; and how much of the dark in its upper rim is left in a tiny one.
+       * `clearOnDark`: share of all this in front of dark water, where drops need not be so clear.
+       */
+      tinyFrom: 0.2,
+      tinyFull: 0.95,
+      darkTiny: 0.12,
+      clearOnDark: 0.2,
+    },
+  },
 } as const;
 
 /** Garden seasons offered in the settings panel. */
