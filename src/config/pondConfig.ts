@@ -2338,8 +2338,9 @@ export const POND_CONFIG = {
       /** Drops smaller than this (diameter, mm) are left out: nobody sees them. */
       diameterMin: 0.4,
       diameterMax: 5.2,
-      /** Large drops running in over the top edge from the glass above, per second and 100 mm of width. */
-      fromAbove: 1.7,
+      /** Drops running in over the top edge from the glass above, per second and 100 mm of width, and how large (mm³). */
+      fromAbove: 2,
+      fromAboveMm3: [3, 6],
       /** From this diameter on (mm) a drop throws tiny ones around as it hits. */
       splashFrom: 2.1,
       splashDrops: 5,
@@ -2354,28 +2355,40 @@ export const POND_CONFIG = {
       contactAngle: 46,
       /**
        * Contact-angle hysteresis (cos receding - cos advancing): how firmly glass that is not quite
-       * clean holds a drop. A drop at rest breaks loose at about 2 mm radius; once moving it is
+       * clean holds a drop. A drop at rest breaks loose at about 1.7 mm radius; once moving it is
        * held by `slidingShare` of it, and on glass still wet from another drop by `wetShare`.
        */
-      hysteresis: 0.2,
-      slidingShare: 0.66,
+      hysteresis: 0.14,
+      slidingShare: 0.5,
       wetShare: 0.5,
       /** Dirt on the glass: how much the hold differs from place to place (share of the mean). */
       dirt: 0.42,
       /** Friction of the moving contact line (times viscosity, width and speed). */
-      lineFriction: 270,
+      lineFriction: 200,
       /** Water a running drop leaves behind (times what a clean film would take: Landau-Levich). */
-      filmGain: 1.25,
+      filmGain: 0.9,
       /** Seconds a track stays wet. */
       wetSec: 7,
       /**
-       * Shape of a running drop: how far its tail is drawn out at most (times its half length), and
-       * how much longer it gets the more water it holds. Kept short: a drop is drawn in one straight
-       * piece, and a long one looks like a glass needle.
+       * Radius (mm, lying round) of the most water a running drop keeps together: the rest runs
+       * after it in its trail (`Rivulets`). So the head is hardly wider than the drops that sit still.
        */
-      tailMax: 1.1,
-      tongue: 0.55,
-      /** Longest thread of a track (logarithm of length over width) before it draws together into a bead. */
+      headMax: 1.45,
+      /**
+       * Shape of the head: how far its tail is drawn out at most (times its half length), and how much
+       * longer than wide it gets (logarithm) while it holds too much. Kept short: a drop is drawn in
+       * one straight piece, and a long one looks like a glass needle. What is long is its trail.
+       */
+      tailMax: 0.9,
+      headStretch: 0.7,
+      /** Width of the trail, times that of the drop lying round, while the drop holds too much. */
+      trailWidth: 0.33,
+      /** Contact angle (degrees) of the trail: flatter than a drop, since its water is running off. */
+      trailAngle: 38,
+      /** Seconds until a piece of trail breaks up into a bead (at least, at most), and how long it necks before. */
+      trailSec: [0.25, 0.6],
+      neckSec: 0.45,
+      /** A bead that forms from a trail or a smear starts as a thread this long (logarithm of length over width). */
       threadStretch: 1.05,
     },
     /** Wind along the pane. */
@@ -2408,6 +2421,27 @@ export const POND_CONFIG = {
     drySec: 24,
     drySecInDrizzle: 90,
     drySecInRain: 420,
+    /** Two fingers sliding over the screen wipe the pane (`WipingHand`, `PaneWater.wipe()`). */
+    wipe: {
+      /** Radius of a fingertip pressed to the glass (CSS px; about 6 mm on a phone). */
+      fingerPx: 32,
+      /** Both fingers must have slid this far (CSS px) before they count as a hand on the glass. */
+      swipePx: 8,
+      /**
+       * Share of its way on which a finger drags the water in front of it along; the rest of the
+       * way that water slips aside. More: a thicker pile in front, less along the edges.
+       */
+      carry: 0.6,
+      /** The pile in front lies along the fingertip: logarithm of its length over its width. */
+      ridge: 0.6,
+      /** Water a finger smears over the glass behind it (mm³ per mm), in streaks about this far apart (mm). */
+      smear: 0.012,
+      streakEvery: 1.5,
+      /** The largest drop (radius, mm) two fingers side by side hold between them: more seeps through the gap. */
+      gapHolds: 2.4,
+      /** A touch reaches the pond's animals this much later (ms): it may still turn out to be a wipe. */
+      handDelayMs: 120,
+    },
     /** How the drops look. */
     look: {
       /** Texels of the drop map per CSS pixel (never more than the screen has). */

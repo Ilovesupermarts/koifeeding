@@ -14,6 +14,7 @@ import { PondFoliage, type PondFoliageEvents } from '../foliage/PondFoliage';
 import { PelletSystem } from '../food/PelletSystem';
 import { JapaneseFountain } from '../fountain/JapaneseFountain';
 import { RainOnGlass } from '../glass/RainOnGlass';
+import { WipingHand } from '../glass/WipingHand';
 import { KoiSystem } from '../koi/KoiSystem';
 import { PondBed } from '../pond/PondBed';
 import { PondHabitat } from '../pond/PondHabitat';
@@ -233,6 +234,12 @@ export class PondEngine {
   private pointerRecentSpeedWorld = 0;
   private lastDragSpawnTime = 0;
   private lastDragWaveTime = 0;
+  /** Two fingers sliding over the screen wipe the rain off the window instead of feeding. */
+  private readonly hand = new WipingHand();
+  /** When the last touch reaches the pond's animals (0: it has), and where. */
+  private handDueTime = 0;
+  private handWorldX = 0;
+  private handWorldZ = 0;
   private readonly callbacks: PondEngineCallbacks;
 
   constructor(container: HTMLElement, callbacks: PondEngineCallbacks = {}) {
@@ -852,6 +859,9 @@ export class PondEngine {
       this.hasInteracted = true;
       this.callbacks.onFirstInteract?.();
     }
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.hand.down(e.pointerId, e.clientX - rect.left, e.clientY - rect.top, e.isPrimary);
+    if (this.hand.wiping) return;
     // e.g. the settings panel is open: this tap only closes it.
     if (this.callbacks.shouldIgnorePointer?.()) return;
 
@@ -879,10 +889,35 @@ export class PondEngine {
 
     this.pointerRecentSpeedPx = 0;
     this.pointerRecentSpeedWorld = 0;
-    this.fauna.onHand(hit.x, hit.z);
+    this.handDueTime = now + POND_CONFIG.glass.wipe.handDelayMs;
+    this.handWorldX = hit.x;
+    this.handWorldZ = hit.z;
   };
 
+  /** Lets the pond's animals notice a touch, once it is certain that it is meant for the pond. */
+  private feelHand(now: number): void {
+    if (this.handDueTime === 0 || now < this.handDueTime) return;
+    this.handDueTime = 0;
+    this.fauna.onHand(this.handWorldX, this.handWorldZ);
+  }
+
+  /** The finger in the water turns out to lie on the glass: it neither feeds nor stirs the pond. */
+  private takeHandOutOfWater(): void {
+    this.isPointerDown = false;
+    this.activePointerId = null;
+    this.isSlowDragging = false;
+    this.handDueTime = 0;
+  }
+
   private readonly onPointerMove = (e: PointerEvent): void => {
+    if (this.hand.holds(e.pointerId)) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.hand.move(e.pointerId, e.clientX - rect.left, e.clientY - rect.top);
+      if (this.hand.wiping) {
+        this.takeHandOutOfWater();
+        return;
+      }
+    }
     if (!this.isPointerDown || e.pointerId !== this.activePointerId) return;
     const hit = this.screenToWaterWorld(e.clientX, e.clientY);
     if (!hit) return;
@@ -907,7 +942,7 @@ export class PondEngine {
     this.pointerLastWorldZ = hit.z;
     this.pointerLastMoveTime = now;
 
-    if (this.pointerRecentSpeedWorld > POND_CONFIG.fauna.terrapins.fright.handSpeed) {
+    if (this.handDueTime === 0 && this.pointerRecentSpeedWorld > POND_CONFIG.fauna.terrapins.fright.handSpeed) {
       this.fauna.onHand(hit.x, hit.z);
     }
 
@@ -946,7 +981,9 @@ export class PondEngine {
   };
 
   private readonly onPointerUp = (e: PointerEvent): void => {
+    this.hand.up(e.pointerId);
     if (e.pointerId !== this.activePointerId) return;
+    this.feelHand(Infinity);
 
     const wasSlowDragging = this.isSlowDragging;
     this.isPointerDown = false;
@@ -1053,6 +1090,7 @@ export class PondEngine {
 
   private readonly onVisibilityChange = (): void => {
     this.paused = document.hidden;
+    if (this.paused) this.hand.letGo();
     // Silence the pond while the app is in the background (Android keeps Web Audio running).
     this.audio.setBackgrounded(document.hidden);
     if (!this.paused) {
@@ -1413,8 +1451,9 @@ export class PondEngine {
     this.foliage.setLightningFlash(flash);
     this.pondBed.current.update(dt, this.bounds, this.foliage.restingLeafCount);
     this.foliage.update(dt, this.elapsedTime, this.bounds, koiPositions, fountainState);
+    this.feelHand(performance.now());
     this.fauna.update(dt, this.elapsedTime, this.bounds, fountainState);
-    this.rainOnGlass.update(dt, this.bounds, atm, this.windAt);
+    this.rainOnGlass.update(dt, this.bounds, atm, this.windAt, this.hand);
     this.bubbles.update(dt);
     this.ripples.update(this.renderer, dt);
     this.debrisPuffs.update(dt, this.pondBed.current);
