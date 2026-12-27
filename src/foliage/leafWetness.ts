@@ -70,10 +70,11 @@ export const WET_LEAF_GLSL = /* glsl */ `
     float sky; // sky mirrored in it
     float glint;
     float shadow; // on the blade beside it
+    float melt; // how far all this runs into the blade, out of focus
   };
 
   Bead noBead() {
-    return Bead(0.0, vec2(0.0), 1.0, 0.0, 0.0, 0.0);
+    return Bead(0.0, vec2(0.0), 1.0, 0.0, 0.0, 0.0, 0.0);
   }
 
   Bead beadOn(vec2 plane, float layer, vec3 X, vec3 Z, vec3 v, float blur) {
@@ -156,11 +157,17 @@ export const WET_LEAF_GLSL = /* glsl */ `
     float sky = (0.03 + 0.97 * pow(grazing, 5.0)) * (0.3 + 0.7 * smoothstep(-0.2, 0.7, mirrored.z));
     bead.sky = mix(sky, 0.05, melt);
 
-    // Not every bead catches the light as well as the next.
+    // The light mirrored in the dome, where that faces half way to it: it lies on the bead's own curve, in focus or
+    // not. (Drawn as a lens would, a round disc, it reads as white dots on the screen.) It is brighter than a sharp
+    // glint can show, so it stays in sight while the blur spreads it.
     vec2 h = bn.xy - normalize(sun + eye).xy;
     float spot = 0.01 + 0.4 * soft * soft;
-    bead.glint = born * (0.35 + 0.65 * fract(rank * 13.7)) * exp(-dot(h, h) / spot) * min(0.022 / spot, 1.0)
-      * smoothstep(-0.05, 0.2, rim) * fade;
+    float spread = blur * blur / (radius * radius * soft * soft + 1e-9);
+    // Not every bead catches it as well as the next: out of focus only a few do.
+    float luck = fract(rank * 13.7);
+    bead.glint = born * mix(0.35 + 0.65 * luck, 0.12 + 0.88 * luck * luck, spread) * exp(-dot(h, h) / spot)
+      * min(0.022 * mix(1.0, ${f(CFG.softGlintGain)}, spread) / spot, 1.0) * smoothstep(-0.05, 0.2, rim) * fade;
+    bead.melt = melt;
     vec2 under = o / squeeze + fall * 0.5;
     bead.shadow = 0.34 * share * fade * (1.0 - smoothstep(max(0.75 - soft, 0.0), 1.15, length(under)));
     return bead;
@@ -170,9 +177,12 @@ export const WET_LEAF_GLSL = /* glsl */ `
   vec3 wetLeaf(vec3 c, Bead bead, float light) {
     c *= 1.0 - ${f(CFG.soakedDim)} * uWetness;
     // Through water the blade's own colour is deeper, never greyer.
-    vec3 deep = c * mix(vec3(1.0), c / max(max(c.r, max(c.g, c.b)), 1e-4), 0.45);
+    vec3 hue = c / max(max(c.r, max(c.g, c.b)), 1e-4);
+    vec3 deep = c * mix(vec3(1.0), hue, 0.45);
     vec3 water = deep * bead.gain + uDropSky * (light * bead.sky);
-    return mix(c * (1.0 - bead.shadow), water, bead.cover) + uDropGlint * (light * bead.glint);
+    // (Out of focus the glint runs into the light of the blade round it, and takes on some of its colour.)
+    vec3 glint = uDropGlint * mix(vec3(1.0), hue, 0.5 * bead.melt) * (light * bead.glint);
+    return mix(c * (1.0 - bead.shadow), water, bead.cover) + glint;
   }
 `;
 

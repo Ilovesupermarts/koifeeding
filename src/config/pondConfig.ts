@@ -1434,6 +1434,8 @@ export const POND_CONFIG = {
       /** Light lost by a soaked blade, and brightness of the glints. */
       soakedDim: 0.2,
       glintGain: 1.0,
+      /** How much more light than that a glint out of focus keeps while the blur spreads it. */
+      softGlintGain: 2.6,
       /** How far a pool runs toward the low side of a tilted pad (world units per radian). */
       poolSlosh: 1.1,
       /** Tilt a raindrop gives a pad (rad/s at the rim), the pad's rocking rate (Hz) and decay (1/s). */
