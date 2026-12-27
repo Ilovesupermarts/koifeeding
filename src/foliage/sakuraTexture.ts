@@ -7,6 +7,7 @@ import {
   tracePolygon,
   type Point,
 } from './leafTexture';
+import { noteRib } from './leafRibs';
 
 /** Way to the light on every painting (canvas axes): from the upper left, as on the maple leaves. */
 const LIGHT: Point = [-0.62, -0.78];
@@ -177,6 +178,9 @@ export function paintSakuraPetal(
     ctx.strokeStyle = 'rgba(255, 250, 252, 0.22)';
     strokeTapered(ctx, vein.map(([x, y]): Point => [x, y - litSide * fine]), 0.9 * fine, 0.4 * fine);
   }
+
+  // Petals with a shape of their own lean by that.
+  noteRib(ctx, [[length * 0.34, 0], [length * 0.62, 0], [length * 0.84, 0]], cupLight === null ? 0 : -0.3);
 
   // Blushing margin: keeps pale petals apart from each other, even out of focus.
   tracePolygon(ctx, outline);
@@ -484,6 +488,7 @@ export function paintYoungSakuraLeaf(ctx: Ctx, cx: number, cy: number, angle: nu
       strokeTapered(ctx, [[x, y], [x + length * 0.12, y + side * length * 0.13 * (1 - 0.6 * s)]], 1, 0.6);
     }
   }
+  noteRib(ctx, Array.from({ length: 6 }, (_, i) => rib(0.15 + i * 0.14)), -0.3);
   ctx.strokeStyle = 'rgba(232, 222, 170, 0.72)';
   strokeTapered(ctx, Array.from({ length: 10 }, (_, i) => rib((i / 9) * 0.94)), 2.2, 0.8);
   ctx.restore();

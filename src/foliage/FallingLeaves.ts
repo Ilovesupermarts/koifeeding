@@ -215,6 +215,15 @@ const MAP_FRAGMENT = /* glsl */ `
   float leafSize = vWorldX.w;
   float leafBlur = vLeaf.y;
   vec2 leafQ = leafPoint(vLeafPlane);
+  // Rain: through a bead another spot of the blade is seen.
+  Bead bead = noBead();
+  vec2 throughBead = vec2(0.0);
+  if (uWetness > 0.0) {
+    vec2 lies = bladeSlope(onBlade(leafQ, 0.5 * leafSize), vBend);
+    bead = beadOn(leafQ / leafSize, uLooseWet + vLeaf.x, vWorldX.xyz + lies.x * vWorldY.xyz,
+      vWorldZ + lies.y * vWorldY.xyz, normalize(vViewPosition * mat3(viewMatrix)), leafBlur / leafSize);
+    throughBead = bead.shift * leafSize;
+  }
   {
     float texels = float(textureSize(uLoose, 0).x) / leafSize;
     vec2 gx = dFdx(leafQ) * texels;
@@ -222,7 +231,7 @@ const MAP_FRAGMENT = /* glsl */ `
     float pixelLod = 0.5 * log2(max(max(dot(gx, gx), dot(gy, gy)), 1.0));
     vec4 sum = vec4(0.0);
     if (leafBlur < 0.0015) {
-      sum = leafTap(leafQ, pixelLod);
+      sum = leafTap(leafQ + throughBead, pixelLod);
     } else {
       // Each tap covers its share of the disc through a matching mip level.
       float taps = leafBlur < ${FEW_TAPS_BLUR} * leafSize ? ${BLUR_TAPS / 2}.0 : ${BLUR_TAPS}.0;
@@ -233,7 +242,7 @@ const MAP_FRAGMENT = /* glsl */ `
         if (float(i) >= taps) break;
         float r = sqrt((float(i) + 0.5) / taps);
         float a = float(i) * 2.39996323;
-        sum += leafTap(leafPoint(vLeafPlane + r * (cos(a) * vDisc.xy + sin(a) * vDisc.zw)), lod);
+        sum += leafTap(leafPoint(vLeafPlane + r * (cos(a) * vDisc.xy + sin(a) * vDisc.zw)) + throughBead, lod);
       }
       sum /= taps;
     }
@@ -260,11 +269,7 @@ const CANOPY_LIGHT_FRAGMENT = /* glsl */ `
     outgoingLight += vCanopy.x * canopyBacklight(diffuseColor.rgb, leafQ / leafSize, canopyN, vCanopy.y);
     outgoingLight *= mix(vec3(1.0), canopyForm(canopyN) * canopyShade(vCanopy.y), vCanopy.x);
   }
-  if (uWetness > 0.0) {
-    vec2 wetUv = vec2(leafQ.x, -leafQ.y) / leafSize + 0.5;
-    outgoingLight = wetLeaf(outgoingLight, wetUv, uLooseWet + vLeaf.x, vWorldX.xyz, vWorldZ,
-      leafBlur / leafSize, mix(1.0, vCanopy.y, vCanopy.x));
-  }
+  if (uWetness > 0.0) outgoingLight = wetLeaf(outgoingLight, bead, mix(1.0, vCanopy.y, vCanopy.x));
   // Touching down, it gets wet like the floating leaf it is about to become.
   if (vHeight < 0.2) {
     float leafHeight = vHeight + vWorldX.y * leafQ.x + vWorldZ.y * leafQ.y + vWorldY.y * bladeHeight(leafQ, vBend);

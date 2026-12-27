@@ -246,6 +246,7 @@ export const FOLIAGE_FRAGMENT = /* glsl */ `
   precision highp sampler2DArray;
   uniform sampler2DArray uLeaves;
   uniform float uLeafCount;
+  uniform float uInset;
   uniform vec3 uAmbient;
   uniform vec3 uSun;
   uniform vec3 uSunDir;
@@ -318,17 +319,24 @@ export const FOLIAGE_FRAGMENT = /* glsl */ `
       stalk();
       return;
     }
+    vec3 v = normalize(vViewDir);
+    vec2 uv = vUv;
+    // Rain: through a bead another spot of the blade is seen. (Third fetch, and two more on a bead.)
+    Bead bead = noBead();
+    if (uWetness > 0.0 && vPart < 0.5) {
+      bead = beadOn(vLeafPlane, vLayer, vAxisX + vSlope.x * vAxisY, vAxisZ + vSlope.y * vAxisY, v, vBlur);
+      uv += vec2(bead.shift.x, -bead.shift.y) * uInset;
+    }
     // Blur between the two nearest baked ones, mixed with premultiplied alpha (no halo).
     float tier = floor(vBlurTier);
-    vec4 sharper = texture(uLeaves, vec3(vUv, vLayer + tier * uLeafCount));
-    vec4 softer = texture(uLeaves, vec3(vUv, vLayer + ceil(vBlurTier) * uLeafCount));
+    vec4 sharper = texture(uLeaves, vec3(uv, vLayer + tier * uLeafCount));
+    vec4 softer = texture(uLeaves, vec3(uv, vLayer + ceil(vBlurTier) * uLeafCount));
     vec4 leaf = mix(
       vec4(sharper.rgb * sharper.a, sharper.a), vec4(softer.rgb * softer.a, softer.a), vBlurTier - tier);
     // Nothing of the blurred stamens ends at the rim of their cone.
     if (vPart > 0.5) leaf *= 1.0 - smoothstep(${f(STAMEN_RADIUS * 0.8)}, ${f(STAMEN_RADIUS * 0.95)}, length(vUv - 0.5));
     if (leaf.a < 0.01) discard;
     leaf.rgb /= leaf.a;
-    vec3 v = normalize(vViewDir);
     vec3 n = normalize(vAxisY - vSlope.x * vAxisX - vSlope.y * vAxisZ);
     vec3 albedo = leaf.rgb;
     vec3 light;
@@ -361,10 +369,7 @@ export const FOLIAGE_FRAGMENT = /* glsl */ `
     if (uLampLevel > 0.0) sheen += uLampColor * (uLampLevel * LAMP_SURFACE * 3.14159) * leafSheen(n, v, LAMP_DIR);
     vec3 glow = canopyBacklight(albedo, vLeafPlane, n, shade);
     vec3 color = (albedo * light + glow + sheen) * (form * canopyShade(shade));
-    // Third fetch, only in the rain.
-    if (uWetness > 0.0 && vPart < 0.5) {
-      color = wetLeaf(color, vec2(vLeafPlane.x, -vLeafPlane.y) + 0.5, vLayer, vAxisX, vAxisZ, vBlur, shade);
-    }
+    if (uWetness > 0.0 && vPart < 0.5) color = wetLeaf(color, bead, shade);
     gl_FragColor = vec4(color, leaf.a);
   }
 `;

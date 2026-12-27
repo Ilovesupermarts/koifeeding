@@ -1415,18 +1415,20 @@ export const POND_CONFIG = {
       poolFillTime: 11,
       poolDryTime: 55,
       /** Beads per painted leaf and pad, and their radius (leaf widths), largest and smallest. */
-      dropsPerLeaf: 20,
+      dropsPerLeaf: 26,
       dropsPerPad: 40,
-      dropRadiusMax: 0.05,
-      dropRadiusMin: 0.014,
+      dropRadiusMax: 0.04,
+      dropRadiusMin: 0.009,
+      /** Share of the beads that lie along ribs, folds and hollows, where water gathers. */
+      dropsOnRibs: 0.55,
       /** Size of the pads' beads relative to the leaves' (a pad is painted 2.5 times as large). */
-      padDropScale: 0.6,
+      padDropScale: 0.85,
       /** Petals are small: they carry fewer beads, larger in proportion. */
       dropsPerPetal: 6,
       petalDropScale: 2,
       /** The same for each blossom on the boughs. */
-      dropsPerBloom: 8,
-      bloomDropScale: 1,
+      dropsPerBloom: 9,
+      bloomDropScale: 1.75,
       /** Beads swell and run off this often per second in a storm. */
       runOffRate: 0.03,
       /** Light lost by a soaked blade, and brightness of the glints. */

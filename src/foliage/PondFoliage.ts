@@ -30,6 +30,7 @@ import {
   patchFloatingLeaf,
   type LoosePaintings,
 } from './leafTexture';
+import { noteRib } from './leafRibs';
 import { LeafWetness, type WetCanvases } from './leafWetness';
 import { LilyPadDrift, type LilyPadBody, type LilyPadHost } from './lilyPadDrift';
 import { LilyPadPools } from './lilyPadPools';
@@ -1842,7 +1843,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
       // Drawn in two passes, back faces count as front faces and lose their paler underside.
       forceSinglePass: true,
     });
-    patchFloatingLeaf(material, this.loose, this.wetness.uniforms);
+    patchFloatingLeaf(material, this.loose, this.wetness.uniforms, LEAF_CURL * LEAF_PLANE_SIZE);
     this.disposableMaterials.push(material);
     return material;
   }
@@ -2106,6 +2107,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
       ctx.moveTo(cx, cy);
       ctx.quadraticCurveTo(mx, my, ex, ey);
       ctx.stroke();
+
+      noteRib(ctx, [[cx + (mx - cx) * 0.4, cy + (my - cy) * 0.4], [mx, my], [ex, ey]], 0);
 
       // Forked secondary venation near outer margin.
       ctx.strokeStyle = 'rgba(182, 214, 134, 0.24)';
