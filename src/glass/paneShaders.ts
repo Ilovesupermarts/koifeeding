@@ -1,6 +1,7 @@
 import { glslFloat as f } from '../utils/overheadLightGlsl';
 import { POND_CONFIG } from '../config/pondConfig';
 import { DROP_HEIGHT } from './PaneWater';
+import { TRAIL_HEIGHT } from './Rivulets';
 
 const LOOK = POND_CONFIG.glass.look;
 
@@ -58,6 +59,50 @@ export const DROP_FRAGMENT = /* glsl */ `
       ? dome * ${f(DROP_HEIGHT)} * vShape.z * slim * vShape.w * (1.0 + 0.45 * dot(side, vLean))
       : 0.0;
     height *= 2.0;
+    gl_FragColor = vec4(field * field, height * height * height, 0.0, 1.0);
+  }
+`;
+
+/**
+ * A piece of the trail behind a running drop, for the same map: pieces share their ends, so their
+ * fields neither overlap nor leave a gap, and the strand bends with the way the drop has taken.
+ */
+export const TRAIL_VERTEX = /* glsl */ `
+  attribute vec4 aFrom;  // middle at its start (mm), unit vector across it
+  attribute vec4 aTo;    // and at its end
+  attribute vec4 aGirth; // half widths (mm), how far it has necked
+  attribute vec2 aPhase; // quarters of the way from one neck to the next
+  uniform vec2 uPane;    // mm
+  varying float vAcross; // mm
+  varying vec2 vGirth;
+  varying float vPhase;
+  void main() {
+    float end = position.y * 0.5 + 0.5;
+    vec4 at = mix(aFrom, aTo, end);
+    vGirth = mix(aGirth.xz, aGirth.yw, end);
+    vPhase = mix(aPhase.x, aPhase.y, end);
+    // A belly is up to 1.42 times as wide as the even strand.
+    vAcross = position.x * vGirth.x * ${f(REACH * 1.45)};
+    vec2 spot = (at.xy + at.zw * vAcross) / uPane;
+    gl_Position = vec4(spot.x * 2.0 - 1.0, 1.0 - spot.y * 2.0, 0.0, 1.0);
+  }
+`;
+
+export const TRAIL_FRAGMENT = /* glsl */ `
+  precision highp float;
+  varying float vAcross;
+  varying vec2 vGirth;
+  varying float vPhase;
+  void main() {
+    // Same water in a belly as in the even strand it draws together from.
+    float wide = vGirth.x * sqrt(max(1.0 - vGirth.y * cos(vPhase * ${f(Math.PI / 2)}), 0.0));
+    float s = vAcross / max(wide, 1.0e-3);
+    float r2 = s * s;
+    float field = max(1.0 - r2 * ${f(1 / REACH ** 2)}, 0.0);
+    // Where it is thinner than a pixel it goes, instead of flickering.
+    field *= smoothstep(0.03, 0.12, wide);
+    float dome = ${f(DOME ** 2)} - r2;
+    float height = dome > 0.0 ? 2.0 * dome * ${f(TRAIL_HEIGHT)} * wide : 0.0;
     gl_FragColor = vec4(field * field, height * height * height, 0.0, 1.0);
   }
 `;

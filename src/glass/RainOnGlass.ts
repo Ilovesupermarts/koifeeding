@@ -11,9 +11,12 @@ import {
   FULLSCREEN_VERTEX,
   PANE_FRAGMENT,
   PANE_VERTEX,
+  TRAIL_FRAGMENT,
+  TRAIL_VERTEX,
   VIEW_FRAGMENT,
 } from './paneShaders';
 import { PaneWater, type Fingertip, type PaneWeather } from './PaneWater';
+import { MAX_TRAIL_PIECES, type TrailPicture } from './Rivulets';
 import type { WipingHand } from './WipingHand';
 
 const CFG = POND_CONFIG.glass;
@@ -42,7 +45,11 @@ export class RainOnGlass extends Pass {
   private readonly shape: THREE.InstancedBufferAttribute;
   private readonly lean: THREE.InstancedBufferAttribute;
   private readonly perDrop: readonly THREE.InstancedBufferAttribute[];
+  private readonly strip = new THREE.InstancedBufferGeometry();
+  private readonly perPiece: readonly THREE.InstancedBufferAttribute[];
+  private readonly trailPicture: TrailPicture;
   private readonly dropMaterial: THREE.ShaderMaterial;
+  private readonly trailMaterial: THREE.ShaderMaterial;
   private readonly viewMaterial: THREE.ShaderMaterial;
   private readonly paneMaterial: THREE.RawShaderMaterial;
   private readonly fullScreen = new FullScreenQuad();
@@ -109,35 +116,59 @@ export class RainOnGlass extends Pass {
       depthBuffer: false,
     });
 
-    const perDrop = (size: number): THREE.InstancedBufferAttribute =>
-      new THREE.InstancedBufferAttribute(new Float32Array(CFG.maxDrops * size), size).setUsage(THREE.DynamicDrawUsage);
-    this.spot = perDrop(4);
-    this.shape = perDrop(4);
-    this.lean = perDrop(2);
+    const perInstance = (count: number, size: number): THREE.InstancedBufferAttribute =>
+      new THREE.InstancedBufferAttribute(new Float32Array(count * size), size).setUsage(THREE.DynamicDrawUsage);
+    this.spot = perInstance(CFG.maxDrops, 4);
+    this.shape = perInstance(CFG.maxDrops, 4);
+    this.lean = perInstance(CFG.maxDrops, 2);
     this.perDrop = [this.spot, this.shape, this.lean];
-    this.quad.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3));
+    const corners = new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3);
+    this.quad.setAttribute('position', corners);
     this.quad.setIndex([0, 1, 2, 2, 1, 3]);
     this.quad.setAttribute('aSpot', this.spot);
     this.quad.setAttribute('aShape', this.shape);
     this.quad.setAttribute('aLean', this.lean);
     this.quad.instanceCount = 0;
 
+    const from = perInstance(MAX_TRAIL_PIECES, 4);
+    const to = perInstance(MAX_TRAIL_PIECES, 4);
+    const girth = perInstance(MAX_TRAIL_PIECES, 4);
+    const phase = perInstance(MAX_TRAIL_PIECES, 2);
+    this.perPiece = [from, to, girth, phase];
+    this.trailPicture = {
+      from: from.array as Float32Array,
+      to: to.array as Float32Array,
+      girth: girth.array as Float32Array,
+      phase: phase.array as Float32Array,
+    };
+    this.strip.setAttribute('position', corners);
+    this.strip.setIndex([0, 1, 2, 2, 1, 3]);
+    this.strip.setAttribute('aFrom', from);
+    this.strip.setAttribute('aTo', to);
+    this.strip.setAttribute('aGirth', girth);
+    this.strip.setAttribute('aPhase', phase);
+    this.strip.instanceCount = 0;
+
     const pane = { value: new THREE.Vector2(1, 1) };
-    this.dropMaterial = new THREE.ShaderMaterial({
-      vertexShader: DROP_VERTEX,
-      fragmentShader: DROP_FRAGMENT,
-      uniforms: { uPane: pane },
-      blending: THREE.CustomBlending,
-      blendSrc: THREE.OneFactor,
-      blendDst: THREE.OneFactor,
-      side: THREE.DoubleSide,
-      depthTest: false,
-      depthWrite: false,
-      transparent: true,
-    });
-    const drops = new THREE.Mesh(this.quad, this.dropMaterial);
-    drops.frustumCulled = false;
-    this.dropScene.add(drops);
+    const adding = (vertexShader: string, fragmentShader: string): THREE.ShaderMaterial =>
+      new THREE.ShaderMaterial({
+        vertexShader,
+        fragmentShader,
+        uniforms: { uPane: pane },
+        blending: THREE.CustomBlending,
+        blendSrc: THREE.OneFactor,
+        blendDst: THREE.OneFactor,
+        side: THREE.DoubleSide,
+        depthTest: false,
+        depthWrite: false,
+        transparent: true,
+      });
+    this.dropMaterial = adding(DROP_VERTEX, DROP_FRAGMENT);
+    this.trailMaterial = adding(TRAIL_VERTEX, TRAIL_FRAGMENT);
+    for (const water of [new THREE.Mesh(this.quad, this.dropMaterial), new THREE.Mesh(this.strip, this.trailMaterial)]) {
+      water.frustumCulled = false;
+      this.dropScene.add(water);
+    }
 
     this.viewMaterial = new THREE.ShaderMaterial({
       vertexShader: FULLSCREEN_VERTEX,
@@ -170,7 +201,7 @@ export class RainOnGlass extends Pass {
 
   /** There is water on the pane, or its shaders still have to be compiled (first frame). */
   public get wet(): boolean {
-    return this.supported && (!this.compiled || this.water.count > 0);
+    return this.supported && (!this.compiled || !this.water.isDry);
   }
 
   public applyAtmosphere(atm: Readonly<AtmosphereState>): void {
@@ -202,7 +233,7 @@ export class RainOnGlass extends Pass {
     windAt: (x: number, z: number) => number,
     hand: WipingHand,
   ): void {
-    if (!this.supported || (this.weather.rainRate === 0 && this.water.count === 0)) {
+    if (!this.supported || (this.weather.rainRate === 0 && this.water.isDry)) {
       hand.arrive();
       return;
     }
@@ -343,21 +374,30 @@ export class RainOnGlass extends Pass {
       n++;
     }
     this.quad.instanceCount = n;
-    if (n === 0) return;
-    for (const attribute of this.perDrop) {
-      attribute.clearUpdateRanges();
-      attribute.addUpdateRange(0, n * attribute.itemSize);
-      attribute.needsUpdate = true;
-    }
+    send(this.perDrop, n);
+    this.strip.instanceCount = w.rivulets.draw(this.trailPicture);
+    send(this.perPiece, this.strip.instanceCount);
   }
 
   public override dispose(): void {
     this.dropTarget.dispose();
     this.viewTarget.dispose();
     this.quad.dispose();
+    this.strip.dispose();
     this.dropMaterial.dispose();
+    this.trailMaterial.dispose();
     this.viewMaterial.dispose();
     this.paneMaterial.dispose();
     this.fullScreen.dispose();
+  }
+}
+
+/** Sends the first `count` entries of each buffer to the GPU. */
+function send(attributes: readonly THREE.InstancedBufferAttribute[], count: number): void {
+  if (count === 0) return;
+  for (const attribute of attributes) {
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, count * attribute.itemSize);
+    attribute.needsUpdate = true;
   }
 }

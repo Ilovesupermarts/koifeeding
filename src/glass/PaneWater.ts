@@ -1,5 +1,6 @@
 import { POND_CONFIG } from '../config/pondConfig';
 import { createRng } from '../pond/rockGeometry';
+import { Rivulets } from './Rivulets';
 
 const CFG = POND_CONFIG.glass;
 const WATER = CFG.water;
@@ -19,8 +20,6 @@ const PRESSURE = 0.6 * CFG.wind.grip;
 /** Longest step of a running drop (s), and share of its radius it may travel before it looks for others. */
 const STEP_MAX = 1 / 90;
 const TRAVEL_MAX = 0.45;
-/** Radius (mm) up to which a running drop stays round. */
-const ROUND_MAX = 2.1;
 /** Slowest speed (mm/s) that still counts as running. */
 const CREEP = 1.5;
 /** Seconds in which a drop flows into the one it has touched. */
@@ -126,9 +125,8 @@ export class PaneWater {
   /** Way still to go to the common middle after two drops have joined. */
   private readonly shiftX: Float32Array;
   private readonly shiftY: Float32Array;
-  /** Water owed to the track, and mm until the next bead of it breaks off. */
+  /** Water it leaves behind that is not yet part of its trail. */
   private readonly owed: Float32Array;
-  private readonly beadIn: Float32Array;
   /** Seconds a thread of water holds before it draws together into a bead. */
   private readonly thread: Float32Array;
   private readonly state: Uint8Array;
@@ -154,6 +152,8 @@ export class PaneWater {
   private fromAbove = 0;
   private alive = 0;
   private lowestFree = 0;
+  /** What runs after the running drops. */
+  public readonly rivulets: Rivulets;
   private readonly wind = { x: 0, y: 0 };
   private readonly force = { x: 0, y: 0 };
   /** Drops within reach of the fingers, and those one of them is pushing. */
@@ -179,7 +179,6 @@ export class PaneWater {
     this.shiftX = floats();
     this.shiftY = floats();
     this.owed = floats();
-    this.beadIn = floats();
     this.thread = floats();
     this.state = new Uint8Array(capacity);
     this.running = new Uint8Array(capacity);
@@ -190,11 +189,29 @@ export class PaneWater {
     this.next = new Int16Array(capacity);
     this.near = new Int16Array(capacity);
     this.pushed = new Int16Array(capacity);
+    this.rivulets = new Rivulets(
+      {
+        x: this.x,
+        y: this.y,
+        isRunning: (i) => this.running[i] === 1,
+        give: (i, water) => {
+          this.volume[i] += water;
+          this.restless[i] = 1;
+        },
+        gather: (x, y, dirX, dirY, water) => this.gather(x, y, dirX, dirY, water),
+        isInside: (x, y) => !this.isBeyond(x, y),
+      },
+      capacity,
+    );
   }
 
   /** Drops on the pane now. */
   public get count(): number {
     return this.alive;
+  }
+
+  public get isDry(): boolean {
+    return this.alive === 0 && this.rivulets.isEmpty;
   }
 
   public isDrop(i: number): boolean {
@@ -215,6 +232,7 @@ export class PaneWater {
       this.y[i] *= ky;
       this.restless[i] = 1;
     }
+    this.rivulets.resize(kx, ky);
     this.width = width;
     this.height = height;
     for (let i = 0; i < this.used; i++) if (this.isOutside(i)) this.remove(i);
@@ -248,6 +266,7 @@ export class PaneWater {
       if (this.volume[i] > TRACE) this.stepDrop(i, dt, pour, weather);
       else this.remove(i);
     }
+    this.rivulets.step(dt);
     while (this.used > 0 && this.state[this.used - 1] !== ALIVE) this.used--;
   }
 
@@ -263,7 +282,9 @@ export class PaneWater {
     let farthest = 0;
     let near = 0;
     for (const tip of tips) {
-      if (tip.down) farthest = Math.max(farthest, Math.hypot(tip.toX - tip.fromX, tip.toY - tip.fromY));
+      if (!tip.down) continue;
+      farthest = Math.max(farthest, Math.hypot(tip.toX - tip.fromX, tip.toY - tip.fromY));
+      this.rivulets.wipe(tip.fromX, tip.fromY, tip.toX, tip.toY, radius);
     }
     for (let i = 0; i < this.used; i++) {
       if (this.state[i] !== ALIVE) continue;
@@ -358,6 +379,7 @@ export class PaneWater {
   private hold(i: number, nx: number, ny: number, step: number): void {
     this.restless[i] = 1;
     this.thread[i] = 0;
+    if (step > 0) this.rivulets.letGo(i);
     const inward = Math.min(this.vx[i] * nx + this.vy[i] * ny, 0);
     this.vx[i] -= inward * nx;
     this.vy[i] -= inward * ny;
@@ -393,6 +415,7 @@ export class PaneWater {
         // What was still flowing into the smaller one finds its way to the larger one.
         this.into[b] = a;
         this.intoSerial[b] = this.serial[a];
+        this.rivulets.follow(b, a);
         this.remove(b);
       }
     }
@@ -476,7 +499,7 @@ export class PaneWater {
     this.fromAbove += RAIN.fromAbove * (w / 100) * (rainRate / RAIN.rateMax) * dt;
     if (this.fromAbove >= 1) {
       this.fromAbove -= 1 + Math.random() * 0.6 - 0.3;
-      const i = this.add(Math.random() * w - m, -m * 0.6, 9 + Math.random() * 12);
+      const i = this.add(Math.random() * w - m, -m * 0.6, RAIN.fromAboveMm3[0] + Math.random() * (RAIN.fromAboveMm3[1] - RAIN.fromAboveMm3[0]));
       if (i >= 0) {
         this.running[i] = 1;
         this.vy[i] = 40;
@@ -556,10 +579,7 @@ export class PaneWater {
     if (this.thread[i] > 0) {
       this.thread[i] -= dt;
     } else if (!this.running[i]) {
-      if (force > holds) {
-        this.running[i] = 1;
-        this.beadIn[i] = r * (1 + Math.random());
-      }
+      if (force > holds) this.running[i] = 1;
     }
     if (this.running[i]) this.run(i, dt);
     else this.settle(i, dt);
@@ -586,6 +606,8 @@ export class PaneWater {
 
   private run(i: number, dt: number): void {
     const { x, y, vx, vy, volume, dirX, dirY, force } = this;
+    const fromX = x[i];
+    const fromY = y[i];
     let left = dt;
     while (left > 1e-6) {
       const r = PaneWater.radiusOf(volume[i]);
@@ -640,50 +662,47 @@ export class PaneWater {
       this.touch(i);
       if (this.into[i] >= 0) return;
     }
+    const r = PaneWater.radiusOf(volume[i]);
+    volume[i] += this.rivulets.takeUnder(i, fromX, fromY, r * 0.8);
     // The faster it runs, the longer the tail it draws.
     const v = Math.hypot(vx[i], vy[i]);
     const wanted = Math.min(v / 45, WATER.tailMax);
     this.tail[i] += (wanted - this.tail[i]) * (1 - Math.exp(-dt / 0.12));
-    // Surface tension cannot hold much water together in the round: it runs in a long tongue.
-    const tongue = 0.1 + WATER.tongue * Math.log(Math.max(PaneWater.radiusOf(volume[i]) / ROUND_MAX, 1));
-    this.stretch[i] += (tongue - this.stretch[i]) * (1 - Math.exp(-dt / 0.14));
+    // Until its trail has taken over what is too much for it, it gets longer rather than wider.
+    const longer = Math.min(0.1 + 3 * Math.log(Math.max(r / WATER.headMax, 1)), WATER.headStretch);
+    this.stretch[i] += (longer - this.stretch[i]) * (1 - Math.exp(-dt / 0.08));
   }
 
-  /** Water left behind: a film as thick as the drop is fast, which gathers in beads. */
+  /**
+   * Water left behind: a film as thick as the drop is fast, and what surface tension cannot keep
+   * together in a drop, in a rivulet about half as wide: the more it holds, the thicker.
+   */
   private leaveTrack(i: number, r: number, v: number, step: number): void {
     const wet = this.markTrack(this.x[i], this.y[i]);
     const capillary = (WATER.viscosity * v) / WATER.surfaceTension;
-    const film = Math.min(
-      1.34 * r * Math.pow(capillary, 2 / 3) * 2 * r * WATER.filmGain * (1 - 0.6 * wet) * step,
-      this.volume[i] * 0.3,
-    );
-    this.owed[i] += film;
-    this.volume[i] -= film;
-    this.beadIn[i] -= step;
-    if (this.beadIn[i] > 0) return;
+    const film = 1.34 * r * Math.pow(capillary, 2 / 3) * 2 * r * WATER.filmGain * (1 - 0.6 * wet) * step;
+    const tooMuch = Math.max(this.volume[i] - VOLUME * WATER.headMax ** 3, 0);
+    const rivulet = Math.min(tooMuch, Rivulets.areaOf(r * WATER.trailWidth) * step);
+    const water = Math.min(film + rivulet, this.volume[i] * 0.3);
+    this.owed[i] += water;
+    this.volume[i] -= water;
+    if (!this.rivulets.isDue(i)) return;
+    const left = this.rivulets.lay(i, this.owed[i], r);
+    // No room for a longer trail: the water stays where it was.
+    if (left < 0) this.volume[i] += this.owed[i];
+    this.owed[i] = Math.max(left, 0);
+  }
 
-    const spacing = r * (1.1 + 2.3 * Math.random());
-    this.beadIn[i] = spacing;
-    const water = this.owed[i];
-    if (water < TRACE * 4) return;
-    const back = r * (1 + this.tail[i]) * 0.86;
-    const px = this.x[i] - this.dirX[i] * back + (Math.random() - 0.5) * r * 0.3;
-    const py = this.y[i] - this.dirY[i] * back;
-    const bead = this.add(px, py, water);
-    this.owed[i] = 0;
-    if (bead < 0) {
-      // No room for another drop: the water stays where it was.
-      this.volume[i] += water;
-      return;
-    }
-    // It starts as a thread along the track and draws together a moment later (Plateau-Rayleigh).
+  /** A bead that has drawn together from a trail: a short thread along it at first. -1 if the pane is full. */
+  private gather(x: number, y: number, dirX: number, dirY: number, water: number): number {
+    const bead = this.add(x, y, water);
+    if (bead < 0) return -1;
     this.shown[bead] = water;
-    this.dirX[bead] = this.dirX[i];
-    this.dirY[bead] = this.dirY[i];
-    // Its half length, radius × length over width^(2/3), leaves a gap to the next one.
-    const longest = (spacing * 0.42) / PaneWater.radiusOf(water);
-    this.stretch[bead] = Math.min(1.5 * Math.log(Math.max(longest, 1)), WATER.threadStretch);
-    this.thread[bead] = 0.05 + Math.random() * 0.12;
+    this.dirX[bead] = dirX;
+    this.dirY[bead] = dirY;
+    this.stretch[bead] = WATER.threadStretch;
+    this.thread[bead] = 0.03 + Math.random() * 0.05;
+    return bead;
   }
 
   private settle(i: number, dt: number): void {
@@ -797,6 +816,7 @@ export class PaneWater {
     this.into[b] = a;
     this.intoSerial[b] = this.serial[a];
     this.running[b] = 0;
+    this.rivulets.follow(b, a);
     return a;
   }
 
@@ -851,7 +871,6 @@ export class PaneWater {
     this.shiftX[i] = 0;
     this.shiftY[i] = 0;
     this.owed[i] = 0;
-    this.beadIn[i] = 0;
     this.thread[i] = 0;
     this.running[i] = 0;
     this.restless[i] = 1;
@@ -870,13 +889,16 @@ export class PaneWater {
     this.volume[i] = 0;
     this.shown[i] = 0;
     this.running[i] = 0;
+    this.rivulets.letGo(i);
   }
 
   /** Has left the window, margin included. */
   private isOutside(i: number): boolean {
+    return this.isBeyond(this.x[i], this.y[i]);
+  }
+
+  private isBeyond(x: number, y: number): boolean {
     const m = CFG.marginMm;
-    const x = this.x[i];
-    const y = this.y[i];
     return x < -m || x > this.width + m || y < -m * 1.5 || y > this.height + m;
   }
 
