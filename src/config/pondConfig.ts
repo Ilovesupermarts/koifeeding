@@ -1549,7 +1549,16 @@ export const POND_CONFIG = {
         windMax: 0.62,
         /** Speeds (units/s): from twig to twig, and coming or going. */
         flitSpeed: 1.75,
-        travelSpeed: 2.25,
+        travelSpeed: 2.45,
+        /** Share of its speed left as its feet touch the wood. */
+        touchdown: 0.35,
+        /**
+         * How it flies: how hard it can gather speed and brake (units/s²), and lean on the air in a turn
+         * (v²/r, units/s²); how much faster it drops and slower it climbs (share of its speed on the
+         * steepest way); how far it strays from its way (units); seconds it swoops on half-closed wings
+         * on its way down (0: never), and then glides on open ones.
+         */
+        flight: { thrust: 20, brake: 15, grip: 26, fall: 0.3, stray: 0.28, swoop: 0, glide: 0 },
         /** Seconds between one bird and the next when they arrive. */
         follow: [0.18, 0.58],
         /** Usual way from perch to perch. */
@@ -1586,8 +1595,10 @@ export const POND_CONFIG = {
         /** Drizzle does not trouble it. */
         rainMax: 0.36,
         windMax: 0.75,
-        flitSpeed: 1.9,
-        travelSpeed: 2.4,
+        flitSpeed: 2.1,
+        travelSpeed: 3.3,
+        touchdown: 0.3,
+        flight: { thrust: 11, brake: 9, grip: 17, fall: 0.35, stray: 0.16, swoop: 0.5, glide: 0.24 },
         follow: [1.1, 2.4],
         hop: [0.5, 1.5],
         flowers: [1, 4],
@@ -1598,9 +1609,9 @@ export const POND_CONFIG = {
         margin: 0.3,
         hangChance: 0.12,
         hang: [0.45, 0.85],
-        beat: 7.5,
-        bound: 0.74,
-        boundClosed: 0.42,
+        beat: 8.8,
+        bound: 0.62,
+        boundClosed: 0.34,
         /** Seven times as heavy in life: the wood gives ever less the more it is bent. */
         weight: 3.2,
         twigKick: 0.8,

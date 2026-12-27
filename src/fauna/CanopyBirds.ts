@@ -25,6 +25,8 @@ type State = 'away' | 'fly' | 'perch' | 'wash' | 'hover';
 type Act = 'look' | 'sip' | 'rest' | 'hop' | 'gulp' | 'shake' | 'watch';
 /** Where its flight ends if not on its feet: in the water, or in the air beside the fountain. */
 type Errand = 'bath' | 'pour';
+/** What the wings do in the air: beat, held shut between two bursts, half drawn in as it drops, or held out still. */
+type WingWork = 'beat' | 'shut' | 'swoop' | 'glide';
 
 /** The birds of one kind that come and go together. */
 interface Flock {
@@ -105,6 +107,21 @@ interface Bird extends BirdFigure {
   pace: number;
   /** Seconds since it took off. */
   air: number;
+  /** Seconds that shape the curve of this leg, and its speed as it sets out on it and, where it matters, at the end. */
+  bow: number;
+  startSpeed: number;
+  endSpeed: number;
+  /** Along this leg, at `WAY_STEPS` + 1 points: how far it is from its beginning, the speed there, and when it is there (`timeWay()`). */
+  readonly gone: Float32Array;
+  readonly speeds: Float32Array;
+  readonly times: Float32Array;
+  /** What its wings do, for how long it has done so, and for how long it means to. */
+  work: WingWork;
+  workFor: number;
+  workTime: number;
+  /** Rise and fall of its bounds: how far above its way it is, and how fast that changes. */
+  bob: number;
+  bobSpeed: number;
 
   /** Seconds until it goes down to drink (< 0: not thirsty), the place it has picked, and the one it is at or flies to. */
   thirst: number;
@@ -278,6 +295,16 @@ const HOVER_SETTLE = 0.24;
 const SPRAY_ORDER = 22.5;
 /** Where in the beat the wings open from closed: on their way up (radians). */
 const WINGS_RISING = 0;
+/** And where they are level, on their way down. */
+const WINGS_LEVEL = Math.PI;
+/** How far they are drawn in as it swoops (`furl`). */
+const SWOOPING = 0.44;
+/** At the end of a long way it comes in to land in a straight line: how much of its last leg that shapes. */
+const STRAIGHT_IN = 0.8;
+/** How steeply it leans into a turn: the slope is its speed × its turning speed over this. */
+const BANKING = 21;
+/** Its bounds: how hard it falls with its wings shut (units/s²), and how softly it is held to its way (1/s). */
+const BOUND = { fall: 9, pull: 8, damping: 0.25 } as const;
 
 /**
  * Birds in the cherry boughs. A flock of white-eyes comes over the pond, works through the blossoms
@@ -740,7 +767,7 @@ export class CanopyBirds {
     const travel = direct ? smoothstep(dist / this.scale, 0.7, 2.2) : 1;
     const pace = lerp(cfg.flitSpeed, cfg.travelSpeed, travel) * this.scale * haste * (0.9 + Math.random() * 0.2);
     bird.pace = pace;
-    bird.until = 0.12 + dist / pace;
+    bird.bow = dist / pace;
     // Up from the twig, and up to the next one from a little below.
     if (bird.state === 'away') fromVel.copy(D).multiplyScalar(pace);
     else if (bird.state === 'fly' || bird.state === 'hover') fromVel.copy(bird.vel);
@@ -748,15 +775,18 @@ export class CanopyBirds {
     else {
       // It leaps the way it faces: with its goal behind it mostly up, and turns in the air.
       const ahead = Math.max(0.15, Math.cos(turnBetween(bird.yaw, Math.atan2(D.x, D.z))));
-      fromVel.copy(D).multiplyScalar(pace * 0.55 * ahead);
+      fromVel.copy(D).multiplyScalar(cfg.flitSpeed * this.scale * haste * 0.6 * ahead);
       fromVel.y += (0.6 + 0.35 * (1 - ahead)) * this.scale;
       this.pushOff(bird);
     }
     if (!direct) this.passBy(bird);
     else if (bird.errand === 'bath') toVel.copy(D).multiplyScalar(pace * 0.75).setY(-0.9);
     else if (bird.leaving) toVel.copy(D).multiplyScalar(pace);
-    else toVel.copy(D).multiplyScalar(pace * 0.35);
+    else toVel.copy(D).multiplyScalar(pace * cfg.touchdown);
+    bird.startSpeed = fromVel.length();
+    bird.endSpeed = toVel.length();
     this.clearWay(world, bird);
+    this.timeWay(bird);
     return this.roundOthers(world, bird, 0);
   }
 
@@ -770,7 +800,10 @@ export class CanopyBirds {
     }
     bird.nimble = bird.state === 'hover' ? WHEELING : NIMBLE;
     bird.comingIn = false;
-    bird.air = 0;
+    bird.air = bird.bob = bird.bobSpeed = 0;
+    bird.work = 'beat';
+    bird.workFor = 0;
+    bird.workTime = bird.flock.cfg.bound * (0.6 + Math.random() * 0.5);
     bird.spin = -1;
     bird.waited = 0;
     bird.pouring = false;
@@ -782,7 +815,7 @@ export class CanopyBirds {
 
   /** Where it is after the share `s` of this leg, without the small things that change on the way. */
   private wayAt(bird: Bird, s: number, out: THREE.Vector3): THREE.Vector3 {
-    const { from, fromVel, to, toVel, until: T, detour } = bird;
+    const { from, fromVel, to, toVel, bow: T, detour } = bird;
     const s2 = s * s;
     const s3 = s2 * s;
     out.copy(from).multiplyScalar(2 * s3 - 3 * s2 + 1);
@@ -798,11 +831,81 @@ export class CanopyBirds {
     return out.addScaledVector(bird.aside, bump(s, bird.asideAt));
   }
 
+  /**
+   * How fast it flies along this leg, and so how long that takes: faster as it drops, slower as it climbs
+   * and in tight turns, and it gathers speed and brakes only as hard as its wings can. It passes from one
+   * leg to the next without slowing down for it.
+   */
+  private timeWay(bird: Bird): void {
+    const { gone, speeds, times, pace } = bird;
+    const { thrust, brake, grip, fall } = bird.flock.cfg.flight;
+    const k = this.scale;
+    this.wayAt(bird, 0, N);
+    this.wayAt(bird, 1 / WAY_STEPS, D);
+    D.sub(N);
+    N.add(D);
+    let before = Math.max(D.length(), 1e-4);
+    D.divideScalar(before);
+    gone[0] = 0;
+    gone[1] = before;
+    speeds[0] = bird.startSpeed;
+    const settled = bird.leg >= bird.legs || bird.leg === bird.strike;
+    const arrives = settled && !bird.leaving;
+    let most = pace;
+    for (let i = 1; i < WAY_STEPS; i++) {
+      // From one step to the next: how much it turns there, and how steep it is.
+      this.wayAt(bird, (i + 1) / WAY_STEPS, U);
+      P.copy(U).sub(N);
+      const step = Math.max(P.length(), 1e-4);
+      P.divideScalar(step);
+      const both = before + step;
+      const bends = P.distanceTo(D) / (0.5 * both);
+      const slope = (P.y * step + D.y * before) / both;
+      most = Math.min(pace * clamp(1 - fall * slope, 0.82, 1.35), Math.max(Math.sqrt((grip * k) / Math.max(bends, 0.01)), 0.3 * pace));
+      // Once it slows down to arrive it does not speed up again.
+      const push = arrives && i > 0.55 * WAY_STEPS ? 0 : 2 * thrust * k * before;
+      speeds[i] = Math.min(most, Math.sqrt(speeds[i - 1] ** 2 + push));
+      gone[i + 1] = gone[i] + step;
+      before = step;
+      D.copy(P);
+      N.copy(U);
+    }
+    speeds[WAY_STEPS] = Math.min(settled ? bird.endSpeed : most, Math.sqrt(speeds[WAY_STEPS - 1] ** 2 + 2 * thrust * k * before));
+    for (let i = WAY_STEPS - 1; i > 0; i--) {
+      speeds[i] = Math.min(speeds[i], Math.sqrt(speeds[i + 1] ** 2 + 2 * brake * k * (gone[i + 1] - gone[i])));
+    }
+    times[0] = 0;
+    for (let i = 1; i <= WAY_STEPS; i++) {
+      times[i] = times[i - 1] + (2 * (gone[i] - gone[i - 1])) / Math.max(speeds[i - 1] + speeds[i], 0.05);
+    }
+    bird.until = times[WAY_STEPS];
+  }
+
+  /** How far along the curve of this leg it is (`wayAt()`) after `age` seconds. */
+  private shareAt({ gone, speeds, times, until }: Bird, age: number): number {
+    if (age >= until) return 1;
+    if (age <= 0) return 0;
+    let i = 0;
+    while (i < WAY_STEPS - 1 && times[i + 1] <= age) i++;
+    const f = (age - times[i]) / Math.max(times[i + 1] - times[i], 1e-6);
+    const both = Math.max(speeds[i] + speeds[i + 1], 1e-4);
+    const x = (f * (2 * speeds[i] + (speeds[i + 1] - speeds[i]) * f)) / both;
+    // The steps are not equally long: smoothly from one to the next.
+    const step = gone[i + 1] - gone[i];
+    const last = i > 0 ? gone[i] - gone[i - 1] : 2 * step - (gone[i + 2] - gone[i + 1]);
+    const next = i < WAY_STEPS - 1 ? gone[i + 2] - gone[i + 1] : 2 * step - last;
+    const a = clamp((2 * step) / Math.max(last + step, 1e-6), 0.3, 2.6);
+    const b = clamp((2 * step) / Math.max(next + step, 1e-6), 0.3, 2.6);
+    const x2 = x * x;
+    const x3 = x2 * x;
+    return (i + (x3 - 2 * x2 + x) * a + 3 * x2 - 2 * x3 + (x3 - x2) * b) / WAY_STEPS;
+  }
+
   /** The same with its wandering, never quite straight: where it really is at `time`. */
   private strayAt(bird: Bird, s: number, time: number, out: THREE.Vector3): THREE.Vector3 {
     this.wayAt(bird, s, out);
     const middle = Math.sin(Math.PI * s);
-    const stray = middle * middle * Math.min(bird.from.distanceTo(bird.to) * 0.16, 0.28 * this.scale);
+    const stray = middle * middle * Math.min(bird.from.distanceTo(bird.to) * 0.16, bird.flock.cfg.flight.stray * this.scale);
     out.x += stray * wander(time * 1.7, bird.lane);
     out.z += stray * wander(time * 1.7, bird.lane + 1);
     return out;
@@ -812,7 +915,7 @@ export class CanopyBirds {
   private foresee(world: FaunaWorld, bird: Bird, ahead: number, out: THREE.Vector3): THREE.Vector3 {
     if (bird.state !== 'fly') return out.copy(bird.pos);
     const at = bird.age + ahead;
-    if (at <= bird.until) return this.strayAt(bird, at / bird.until, world.time + ahead, out);
+    if (at <= bird.until) return this.strayAt(bird, this.shareAt(bird, at), world.time + ahead, out);
     if (bird.leg >= bird.legs) return bird.leaving ? out.copy(bird.to).addScaledVector(bird.toVel, at - bird.until) : out.copy(bird.to);
     // Past the next point of its way: on toward the one after it, in about the curve it will fly.
     const next = bird.leg + 1 < bird.legs ? bird.route[bird.leg + 1] : bird.goal;
@@ -853,7 +956,7 @@ export class CanopyBirds {
     const blocked = this.blocked(world, bird);
     let best = -1;
     for (let i = 0; i < reach.length * SIDES.length; i++) {
-      this.leanAside(bird, i, room, alongX, alongZ, plain);
+      this.leanAside(bird, i, room, alongX, alongZ);
       // No farther than it must, least of all on a short hop.
       const far = reach[Math.floor(i / SIDES.length)];
       if (far * room > sharpest) break;
@@ -865,21 +968,21 @@ export class CanopyBirds {
       left = crossed;
       best = i;
     }
-    if (best >= 0) this.leanAside(bird, best, room, alongX, alongZ, plain);
+    if (best >= 0) this.leanAside(bird, best, room, alongX, alongZ);
     else {
       aside.set(0, 0, 0);
-      bird.until = plain;
+      this.timeWay(bird);
     }
     return left;
   }
 
   /** The `i`th way round: to a side, over them, or both, and how far (× `room`). It takes that much longer. */
-  private leanAside(bird: Bird, i: number, room: number, alongX: number, alongZ: number, plain: number): void {
+  private leanAside(bird: Bird, i: number, room: number, alongX: number, alongZ: number): void {
     const [side, up] = SIDES[i % SIDES.length];
     const far = CFG.flightRoom.reach[Math.floor(i / SIDES.length)] * room;
     const above = Math.min(up * far, Math.max(0, CFG.flightRoom.ceiling - Math.max(bird.from.y, bird.to.y)));
     bird.aside.set(-alongZ * side * far, above, alongX * side * far);
-    bird.until = plain + (0.5 * far) / bird.pace;
+    this.timeWay(bird);
   }
 
   /** How long and how much this leg takes it too near to the `others` (0: clear of everybody; it stops counting at `enough`); the worst place goes to `CROSSED`. */
@@ -889,14 +992,15 @@ export class CanopyBirds {
     let most = 0;
     for (let j = 0; j < steps; j++) {
       const after = ((j + 1) / (steps + 1)) * plain;
-      this.strayAt(bird, after / bird.until, world.time + after - begun, N);
+      const s = this.shareAt(bird, after);
+      this.strayAt(bird, s, world.time + after - begun, N);
       for (let i = 0; i < this.others.length; i++) {
         const lack = tooNear(bird.size, N, this.others[i], P.fromArray(this.foreseen, (i * MOST_STEPS + j) * 3));
         sum += lack * weight;
         if (sum >= enough) return sum;
         if (lack <= most) continue;
         most = lack;
-        CROSSED.at = after / bird.until;
+        CROSSED.at = s;
         CROSSED.size = this.others[i].size;
       }
     }
@@ -968,9 +1072,7 @@ export class CanopyBirds {
     }
     const round = Math.hypot(detour.x, detour.z);
     if (round > 0) {
-      const most = Math.min(round, 0.45 * from.distanceTo(to));
-      detour.multiplyScalar(most / round);
-      bird.until += (0.8 * most) / pace;
+      detour.multiplyScalar(Math.min(round, 0.45 * from.distanceTo(to)) / round);
     }
     for (let pass = 0; pass < 3; pass++) {
       let most = 0;
@@ -979,7 +1081,7 @@ export class CanopyBirds {
         const s = i / WAY_STEPS;
         this.wayAt(bird, s, N);
         // Where it starts from or lands on a stone, its feet are on it, and it can climb only so fast.
-        const room = size * (0.2 + 0.26 * Math.min(1, (Math.min(s, 1 - s) * bird.until) / 0.4));
+        const room = size * (0.2 + 0.26 * Math.min(1, (Math.min(s, 1 - s) * bird.bow) / 0.4));
         const lack = this.stoneAt(N.x, N.z) + room - N.y;
         if (lack <= most) continue;
         most = lack;
@@ -989,7 +1091,7 @@ export class CanopyBirds {
       if (pass === 0) bird.liftAt = clamp(at, 0.2, 0.8);
       detour.y += (most * 1.1) / Math.max(bump(at, bird.liftAt), 0.4);
     }
-    detour.y = Math.min(detour.y, 0.8, 0.9 * pace * bird.until * Math.min(bird.liftAt, 1 - bird.liftAt));
+    detour.y = Math.min(detour.y, 0.8, 0.9 * pace * bird.bow * Math.min(bird.liftAt, 1 - bird.liftAt));
   }
 
   /** Moves a point it passes low over the pond off the fountain and over the stones. */
@@ -1028,9 +1130,8 @@ export class CanopyBirds {
     const { route, legs, from, fromVel, to, toVel, goal, pace } = bird;
     from.copy(to);
     fromVel.copy(toVel);
-    let slow = 0;
+    bird.startSpeed = bird.speeds[WAY_STEPS];
     if (bird.leg === bird.strike) {
-      slow = 0.12;
       if (bird.prey >= 0) {
         this.mayflies.take(bird.prey);
         bird.holds = bird.prey;
@@ -1040,19 +1141,18 @@ export class CanopyBirds {
       bird.down = false;
     }
     bird.leg++;
-    if (bird.prey >= 0 && bird.leg === bird.strike) {
-      slow = 0.1;
-      this.track(bird);
-    }
+    if (bird.prey >= 0 && bird.leg === bird.strike) this.track(bird);
     const last = bird.leg >= legs;
     to.copy(last ? goal : route[bird.leg]);
     const dist = Math.max(from.distanceTo(to), 1e-3);
-    if (last) toVel.subVectors(to, from).multiplyScalar((bird.leaving ? 1 : 0.35) * (pace / dist));
+    if (last) toVel.subVectors(to, from).multiplyScalar((bird.leaving ? 1 : STRAIGHT_IN) * (pace / dist));
     else this.passBy(bird);
+    bird.endSpeed = last && !bird.leaving ? bird.flock.cfg.touchdown * pace : toVel.length();
     // The rest of this frame already belongs to the new leg.
     bird.age -= bird.until;
-    bird.until = (last ? 0.12 : 0) + slow + dist / pace;
+    bird.bow = dist / pace;
     this.clearWay(world, bird);
+    this.timeWay(bird);
     this.roundOthers(world, bird, bird.age);
   }
 
@@ -1107,6 +1207,46 @@ export class CanopyBirds {
     }
   }
 
+  /**
+   * What its wings do in the air. They beat without a break while it is `busy` (taking off, braking,
+   * striking) or climbs; level, in bursts, shut in between. A bulbul drops with its wings half drawn in,
+   * and levels out again on open, still ones.
+   */
+  private wingWork(dt: number, bird: Bird, busy: boolean): void {
+    const { cfg } = bird.flock;
+    const { vel, work } = bird;
+    const slope = vel.y / Math.max(vel.length(), 0.1);
+    bird.workFor += dt;
+    const over = bird.workFor > bird.workTime;
+    let next: WingWork = work;
+    if (busy || slope > 0.32) next = 'beat';
+    else if (work === 'swoop') next = slope > -0.3 ? 'glide' : over ? 'beat' : 'swoop';
+    else if (cfg.flight.swoop > 0 && slope < -0.4 && (work === 'shut' || over)) next = 'swoop';
+    else if (over) next = work === 'beat' ? 'shut' : 'beat';
+    if (next === work) {
+      if (over && work === 'beat') bird.workTime = bird.workFor;
+      return;
+    }
+    bird.work = next;
+    bird.workFor = 0;
+    // On a long way down it puts in a few beats between two swoops.
+    const { swoop, glide } = cfg.flight;
+    const time = next === 'swoop' ? swoop : next === 'glide' ? glide : next === 'shut' ? cfg.bound * cfg.boundClosed : work === 'swoop' ? 0.6 * swoop : cfg.bound * (1 - cfg.boundClosed);
+    bird.workTime = time * (0.8 + Math.random() * 0.45);
+  }
+
+  /** It climbs a little on its beating wings, and falls with them shut; `level`: that dies away before it arrives. */
+  private bound(dt: number, bird: Bird, level: boolean): void {
+    const { work, flock } = bird;
+    const { boundClosed, bound } = flock.cfg;
+    const cruising = bird.air > 0.3 && !level && bird.workTime < bound;
+    const lift = !cruising || work === 'swoop' || work === 'glide' ? 0 : work === 'shut' ? -BOUND.fall : (BOUND.fall * boundClosed) / (1 - boundClosed);
+    const pull = level ? 16 : BOUND.pull;
+    const damping = level ? 1 : BOUND.damping;
+    bird.bobSpeed = (bird.bobSpeed + dt * (lift * this.scale - pull * pull * bird.bob)) / (1 + 2 * damping * pull * dt);
+    bird.bob += bird.bobSpeed * dt;
+  }
+
   private fly(dt: number, world: FaunaWorld, bird: Bird): void {
     const { pos, vel, to, flock } = bird;
     const { cfg } = flock;
@@ -1125,17 +1265,14 @@ export class CanopyBirds {
     const striking = bird.prey >= 0 && bird.leg === bird.strike;
     const s = Math.min(1, bird.age / bird.until);
     const T = bird.until;
-    this.strayAt(bird, s, world.time, N);
-    const middle = Math.sin(Math.PI * s);
+    this.strayAt(bird, this.shareAt(bird, bird.age), world.time, N);
     const caught = bird.leg > 0 && bird.leg === bird.strike + 1;
-
-    // Long flights go in bounds: a burst of wing beats, then a glide with closed wings.
-    const bounding = !bird.leaving || bird.age > 0.35 ? smoothstep(bird.until, 0.55, 0.9) : 0;
     // It brakes and turns to its perch in the last moment, however long the way was.
     const braking = Math.max(0.72, 1 - 0.36 / T);
-    const beat = (bird.air / cfg.bound + bird.lane * 0.37) % 1;
-    const closed = bounding > 0.5 && beat > 1 - cfg.boundClosed && (s > 0.14 || bird.leg > 0) && (!landing || s < braking) && (!striking || s < 0.4) && bird.errand !== 'bath' ? 1 : 0;
-    N.y += bounding * (direct ? middle : middle * middle) * 0.06 * this.scale * Math.sin((beat + cfg.boundClosed * 0.5) * Math.PI * 2);
+    const arriving = !bird.leaving && bird.leg >= bird.legs;
+    this.wingWork(dt, bird, bird.air < 0.3 || (direct && T < 0.72) || (arriving && (s > braking || bird.errand === 'bath')) || (striking && s > 0.4) || (caught && bird.age < 0.2));
+    this.bound(dt, bird, (arriving || striking) && T - bird.age < 0.4);
+    N.y += bird.bob;
 
     if (dt > 0) {
       vel.subVectors(N, pos).divideScalar(dt);
@@ -1182,21 +1319,28 @@ export class CanopyBirds {
       // Breast and feet first into the water.
       const reaching = bird.errand === 'bath' ? smoothstep(s, 0.55, 1) : pouring ? 0.45 * settling : settling;
       const climb = Math.atan2(vel.y, Math.max(flat, 0.5));
-      const nose = lerp(clamp(0.08 + climb * 0.6, -0.35, 0.6), 0.62, settling);
+      const nose = lerp(clamp(0.08 + climb * 0.6, bird.work === 'swoop' ? -0.6 : -0.35, 0.6), 0.62, settling);
       this.nod(bird, lerp(nose, STRIKE_PITCH + 0.12, snatching), 20, dt);
-      this.bank(bird, clamp(-bird.turning.speed * 0.1, -0.75, 0.75) * (1 - smoothstep(s, braking - 0.15, 0.85) * (landing ? 1 : 0)), 18, dt);
+      this.bank(bird, clamp(-Math.atan((flat * bird.turning.speed) / (BANKING * this.scale)), -0.85, 0.85) * (1 - smoothstep(s, braking - 0.15, 0.85) * (landing ? 1 : 0)), 18, dt);
 
       // Wings: strongest at the start and while it brakes. The beat itself is never smoothed, or it goes flat.
       const { cruise, exposure } = CFG.stroke;
-      bird.vigour = approach(bird.vigour, lerp(cruise, 1, Math.max(settling, snatching, 1 - smoothstep(bird.leg > 0 ? 1 : s, 0, 0.35))), 12, dt);
+      const { work } = bird;
+      const sailing = work === 'swoop' || work === 'glide';
+      const effort = Math.max(settling, snatching, 1 - smoothstep(bird.air, 0.12, 0.45), smoothstep(climb, 0.12, 0.5));
+      bird.vigour = approach(bird.vigour, sailing ? 0.06 : lerp(cruise, 1, effort), sailing ? 16 : 12, dt);
       bird.flare = approach(bird.flare, Math.max(settling, 0.6 * snatching), 24, dt);
       const tucked = landing && bird.mate ? 0.8 * bird.tight * smoothstep(bird.age, T - 0.2, T - 0.08) : 0;
-      bird.furl = approach(bird.furl, closed ? 0.95 : tucked, closed ? 24 : 32, dt);
-      const pace = closed ? 0 : cfg.beat * Math.PI * 2 * (1 + 0.12 * settling);
-      bird.phase = closed && bird.furl > 0.85 ? WINGS_RISING : (bird.phase + dt * pace) % (Math.PI * 2);
-      bird.swing = pace * exposure;
+      bird.furl = approach(bird.furl, work === 'shut' ? 0.95 : work === 'swoop' ? SWOOPING : tucked, work === 'beat' ? 32 : work === 'shut' ? 24 : 15, dt);
+      let turned = work === 'shut' ? 0 : dt * cfg.beat * Math.PI * 2 * (0.96 + 0.16 * effort);
+      // To sail it finishes its beat, and holds its wings out level.
+      if (sailing) turned = Math.min(turned, (WINGS_LEVEL - bird.phase + Math.PI * 2) % (Math.PI * 2));
+      bird.phase = work === 'shut' && bird.furl > 0.85 ? WINGS_RISING : (bird.phase + turned) % (Math.PI * 2);
+      bird.swing = (turned / dt) * exposure;
       beatWings(bird, bird);
-      bird.tailFan = approach(bird.tailFan, 0.12 + 0.88 * Math.max(settling, snatching), 16, dt);
+      // Its tail steers: a little fan in a turn, more as it levels out.
+      const steering = Math.max(work === 'glide' ? 0.32 : 0, 0.4 * smoothstep(Math.abs(bird.roll), 0.2, 0.7));
+      bird.tailFan = approach(bird.tailFan, 0.12 + 0.88 * Math.max(settling, snatching, steering), 16, dt);
       bird.tailPitch = approach(bird.tailPitch, -0.35 * Math.max(settling, 0.8 * snatching) - 0.05, 12, dt);
       // Its legs push it off before they fold, and reach out as it comes down.
       const pushing = bird.leg === 0 && bird.seated > 0.1 ? 1 - smoothstep(bird.air, 0.04, 0.13) : 0;
@@ -1613,10 +1757,18 @@ export class CanopyBirds {
       this.leavePerch(world, mate);
       mate.cluster = bird.cluster;
       mate.along = mate.partAt = clear;
-      mate.nestleAt = bird.along + side * gap;
       bird.nestleAt = bird.partAt = bird.along;
       this.rest(bird, seconds);
       bird.yawGoal = this.facing(bird);
+      // Side by side however they sit across the twig, and however it bends there.
+      let apart = gap;
+      foliage.woodAt(bird.cluster, bird.along, P);
+      for (let j = 0; j < 2; j++) {
+        foliage.woodAt(bird.cluster, bird.along + side * apart, Q).sub(P);
+        const beside = Math.abs(Q.x * Math.cos(bird.yawGoal) - Q.z * Math.sin(bird.yawGoal));
+        apart = clamp((apart * gap) / Math.max(beside, 0.3 * gap), gap, 1.7 * gap);
+      }
+      mate.nestleAt = bird.along + side * Math.min(apart, room * mate.size);
       this.takeWing(mate);
       mate.mate = bird;
       mate.tight = 1 - smoothstep(room, closest, roomy);
@@ -1821,7 +1973,11 @@ export class CanopyBirds {
    */
   private sharpestTurn({ fountain }: FaunaWorld, bird: Bird, enough = Infinity): number {
     const { route, strike, legs, strikeYaw, size, to } = bird;
-    const pace = bird.flock.cfg.travelSpeed * this.scale;
+    const { travelSpeed, flight } = bird.flock.cfg;
+    const pace = travelSpeed * this.scale;
+    const thrust = 2 * flight.thrust * this.scale;
+    const grip = flight.grip * this.scale;
+    let from = pace * CFG.hunt.snatch;
     let peak = 0;
     let penalty = 0;
     D.set(Math.sin(strikeYaw), STRIKE_CLIMB, Math.cos(strikeYaw)).setLength(pace * CFG.hunt.snatch);
@@ -1831,10 +1987,10 @@ export class CanopyBirds {
       const wayX = b.x - a.x;
       const wayZ = b.z - a.z;
       const dist = Math.max(a.distanceTo(b), 1e-3);
-      const T = dist / pace + 0.1;
+      const T = dist / pace;
       penalty += 4 * clamp(Math.abs(b.y - a.y) / Math.max(Math.hypot(wayX, wayZ), 0.01) - 1.3, 0, 4);
       if (i + 1 < legs) passing(a, b, i + 2 < legs ? route[i + 2] : to, pace * 0.9, SKIMMING * this.scale, U);
-      else U.subVectors(b, a).multiplyScalar((0.35 * pace) / dist);
+      else U.subVectors(b, a).multiplyScalar((STRAIGHT_IN * pace) / dist);
       for (let j = 0; j <= 8; j++) {
         // Velocity and acceleration on the curve it will fly (`wayAt`), seen from above.
         const s = j / 8;
@@ -1848,7 +2004,10 @@ export class CanopyBirds {
         const vz = wayZ * v0 + D.z * v1 + U.z * v2;
         const ax = wayX * a0 + D.x * a1 + U.x * a2;
         const az = wayZ * a0 + D.z * a1 + U.z * a2;
-        peak = Math.max(peak, Math.abs(vx * az - vz * ax) / (vx * vx + vz * vz + 0.04 * pace * pace));
+        // How much it turns there on its way, and how fast it flies then (`timeWay()`).
+        const flat = vx * vx + vz * vz + 0.04 * pace * pace;
+        const bends = Math.abs(vx * az - vz * ax) / (flat * Math.sqrt(flat));
+        peak = Math.max(peak, bends * Math.min(pace, Math.sqrt(from * from + thrust * s * dist), Math.sqrt(grip / Math.max(bends, 0.01))));
         const share = 3 * s * s - 2 * s * s * s;
         if (fountain && lerp(a.y, b.y, share) <= OBSTACLES_BELOW + 0.3) {
           const p1 = (s - 2 * s * s + s * s * s) * T;
@@ -1857,6 +2016,7 @@ export class CanopyBirds {
         }
         if (peak + penalty >= enough) return peak + penalty;
       }
+      from = Math.min(pace, Math.sqrt(from * from + thrust * dist));
       D.copy(U);
     }
     return peak + penalty;
@@ -2898,6 +3058,17 @@ function createBird(who: number, nth: number, flock: Flock): Bird {
     goal: vector(),
     pace: 0,
     air: 0,
+    bow: 0,
+    startSpeed: 0,
+    endSpeed: 0,
+    gone: new Float32Array(WAY_STEPS + 1),
+    speeds: new Float32Array(WAY_STEPS + 1),
+    times: new Float32Array(WAY_STEPS + 1),
+    work: 'beat',
+    workFor: 0,
+    workTime: 0,
+    bob: 0,
+    bobSpeed: 0,
     thirst: -1,
     wish: null,
     spot: null,
