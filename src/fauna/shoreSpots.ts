@@ -50,6 +50,8 @@ const RIM = { grid: 45, high: 0.7, far: 0.4, beyond: 0.58, apart: 0.86, most: 4 
 const HOVER = { beside: 0.47, below: 0.1, downstream: 0.7 } as const;
 /** From wing tip to wing tip (× length). */
 const WING_SPOTS = [-0.62, -0.3, 0, 0.3, 0.62] as const;
+/** Room between two birds that stand at the water's edge, bill to tail (× length): round a small boulder their tails meet first. */
+const SIDE_BY_SIDE = 0.2;
 /** So many of one kind find room round one boulder. */
 const PER_STONE = { whiteEye: 4, bulbul: 2 } as const;
 
@@ -74,6 +76,19 @@ export function isPool(world: FaunaWorld, surface: StoneSurface, x: number, z: n
 /** No lily pad has drifted within `room` of (x, z). */
 export const isClearOfPads = ({ foliage }: FaunaWorld, x: number, z: number, room: number): boolean =>
   foliage.pads.every((pad) => Math.hypot(x - pad.x, z - pad.z) > pad.radius + room);
+
+/** How near two birds of length `size` come to each other as they stand at `a` and `b`, facing the water. */
+function between(a: ShoreSpot, b: ShoreSpot, size: number): number {
+  let least = Infinity;
+  for (let i = -2; i <= 2; i++) {
+    const x = a.stand.x + Math.sin(a.outward) * 0.21 * i * size;
+    const z = a.stand.z + Math.cos(a.outward) * 0.21 * i * size;
+    for (let j = -2; j <= 2; j++) {
+      least = Math.min(least, Math.hypot(x - b.stand.x - Math.sin(b.outward) * 0.21 * j * size, z - b.stand.z - Math.cos(b.outward) * 0.21 * j * size));
+    }
+  }
+  return least;
+}
 
 /** Where birds come down to the water, on every boulder of the shoreline that has room for them. */
 export class ShoreSpots {
@@ -101,7 +116,8 @@ export class ShoreSpots {
       if (other === spot || !other.taken || other.taken === bird) continue;
       const room = other.kind === spot.kind ? size * 0.5 : 0.75;
       if (Math.hypot(other.stand.x - spot.stand.x, other.stand.z - spot.stand.z) < room) return false;
-      if (other.alight.distanceTo(spot.stand) < room * 0.8) return false;
+      if (other.kind === spot.kind && between(other, spot, size) < SIDE_BY_SIDE * size) return false;
+      if (other.alight.distanceTo(spot.stand) < room * 1.2) return false;
     }
     return true;
   }
@@ -111,7 +127,7 @@ export class ShoreSpots {
     spot.taken = bird;
     const { up, stand, alight } = spot;
     const crowded = this.spots.some(
-      (other) => other !== spot && other.taken && Math.min(other.alight.distanceTo(up), other.stand.distanceTo(up)) < size * 0.5,
+      (other) => other !== spot && other.taken && Math.min(other.alight.distanceTo(up), other.stand.distanceTo(up)) < size * 0.8,
     );
     alight.copy(crowded ? stand : up);
     if (spot.boulder) spot.boulder.sitter = this;
@@ -230,7 +246,7 @@ export class ShoreSpots {
     for (const { spot } of found) {
       if (kept.length >= RIM.most) break;
       if (kept.length > 0 && kept[0].stand.distanceTo(spot.stand) > 2.6 * size) continue;
-      if (kept.some((other) => other.stand.distanceTo(spot.stand) < 0.55 * size || other.water.distanceTo(spot.water) < RIM.apart * size)) continue;
+      if (kept.some((other) => between(other, spot, size) < SIDE_BY_SIDE * size || other.water.distanceTo(spot.water) < RIM.apart * size)) continue;
       kept.push(spot);
     }
     if (kept.length > 1) this.spots.push(...kept);
