@@ -42,8 +42,8 @@ const PEDICEL_LIGHT = 'rgba(176, 132, 92, 0.5)';
 const SPUR = '#3b2226';
 
 /** Where every cluster's pedicels meet its spur (canvas pixels; `STEM_END` of the canopy). */
-const SPUR_X = LEAF_CANVAS_SIZE * 0.5;
-const SPUR_Y = LEAF_CANVAS_SIZE * 0.9;
+export const SPUR_X = LEAF_CANVAS_SIZE * 0.5;
+export const SPUR_Y = LEAF_CANVAS_SIZE * 0.9;
 
 type Ctx = CanvasRenderingContext2D;
 type Rng = () => number;
@@ -111,7 +111,8 @@ function shadeBelow(ctx: Ctx, outline: readonly Point[], reach: number, strength
 /**
  * Paints one Somei-Yoshino petal growing from (cx, cy) along `angle`: rose at its claw, clearing
  * to a porcelain rim, hollowed like a shallow boat, with fine veins fanning out to the rim.
- * `cupLight` (-1..1): how far its hollow is turned to the light.
+ * `cupLight` (-1..1): how far its hollow is turned to the light; `null` paints no light at all, for
+ * petals that have a shape of their own and are lit by it.
  */
 export function paintSakuraPetal(
   ctx: Ctx,
@@ -121,7 +122,7 @@ export function paintSakuraPetal(
   length: number,
   width: number,
   palette: SakuraPalette,
-  cupLight: number,
+  cupLight: number | null,
   rng: Rng,
   notch = 0.13,
 ): void {
@@ -145,20 +146,22 @@ export function paintSakuraPetal(
 
   // Hollow of the petal: the flank turned to the light, and the one that falls into cool rose shade.
   const litSide = Math.sign(-Math.sin(angle) * LIGHT[0] + Math.cos(angle) * LIGHT[1]) || 1;
-  const relief = ctx.createLinearGradient(0, -half * litSide, 0, half * litSide);
-  relief.addColorStop(0, `rgba(168, 92, 122, ${0.17 - 0.09 * cupLight})`);
-  relief.addColorStop(0.36, 'rgba(168, 92, 122, 0.02)');
-  relief.addColorStop(0.62, 'rgba(255, 250, 252, 0.05)');
-  relief.addColorStop(1, `rgba(255, 250, 252, ${0.34 + 0.14 * cupLight})`);
-  ctx.fillStyle = relief;
-  ctx.fillRect(0, -width, length * 1.1, width * 2);
+  if (cupLight !== null) {
+    const relief = ctx.createLinearGradient(0, -half * litSide, 0, half * litSide);
+    relief.addColorStop(0, `rgba(168, 92, 122, ${0.17 - 0.09 * cupLight})`);
+    relief.addColorStop(0.36, 'rgba(168, 92, 122, 0.02)');
+    relief.addColorStop(0.62, 'rgba(255, 250, 252, 0.05)');
+    relief.addColorStop(1, `rgba(255, 250, 252, ${0.34 + 0.14 * cupLight})`);
+    ctx.fillStyle = relief;
+    ctx.fillRect(0, -width, length * 1.1, width * 2);
+  }
   // Deepest just outside the throat, whose rim keeps the light from it.
   const bowl = ctx.createRadialGradient(length * 0.22, 0, 0, length * 0.24, 0, length * 0.38);
-  bowl.addColorStop(0, `rgba(176, 84, 122, ${0.19 - 0.12 * cupLight})`);
+  bowl.addColorStop(0, `rgba(176, 84, 122, ${0.19 - 0.12 * (cupLight ?? 0)})`);
   bowl.addColorStop(1, 'rgba(176, 84, 122, 0)');
   ctx.fillStyle = bowl;
   ctx.fillRect(0, -width, length * 1.1, width * 2);
-  if (cupLight < 0) {
+  if (cupLight !== null && cupLight < 0) {
     ctx.fillStyle = `rgba(150, 92, 134, ${-0.17 * cupLight})`;
     ctx.fillRect(0, -width, length * 1.1, width * 2);
   }
@@ -213,6 +216,12 @@ function paintCalyx(ctx: Ctx, x: number, y: number, radius: number, turn: number
  * through the canopy's soft focus.
  */
 function paintFloralCentre(ctx: Ctx, radius: number, palette: SakuraPalette, rng: Rng): void {
+  paintThroat(ctx, radius, palette, rng);
+  paintStamens(ctx, radius, rng);
+}
+
+/** The crimson bottom of the cup. */
+function paintThroat(ctx: Ctx, radius: number, palette: SakuraPalette, rng: Rng): void {
   const reach = radius * 0.31;
   const cup = ctx.createRadialGradient(0, 0, 0, 0, 0, reach);
   const deep = palette.throat ?? '#882644';
@@ -233,7 +242,9 @@ function paintFloralCentre(ctx: Ctx, radius: number, palette: SakuraPalette, rng
     const out = radius * between(rng, 0.24, 0.34);
     strokeTapered(ctx, [[0, 0], [Math.cos(a) * out, Math.sin(a) * out]], radius * 0.075, radius * 0.012);
   }
+}
 
+function paintStamens(ctx: Ctx, radius: number, rng: Rng): void {
   const count = 16;
   const dot = radius * 0.036;
   const stamens = Array.from({ length: count }, (_, i) => {
@@ -385,8 +396,19 @@ function paintBudCalyx(ctx: Ctx, cx: number, cy: number, angle: number, size: nu
   ctx.restore();
 }
 
-/** Paints a plump unopened bud (tsubomi) at (cx, cy), pointing along `angle`, in its calyx. */
-export function paintSakuraBud(ctx: Ctx, cx: number, cy: number, angle: number, size: number, rng: Rng): void {
+/**
+ * Paints a plump unopened bud (tsubomi) at (cx, cy), pointing along `angle`, in its calyx; both flanks
+ * alike if it is `lit` by its own shape.
+ */
+export function paintSakuraBud(
+  ctx: Ctx,
+  cx: number,
+  cy: number,
+  angle: number,
+  size: number,
+  rng: Rng,
+  lit = false,
+): void {
   ctx.save();
   ctx.translate(cx, cy);
   ctx.rotate(angle);
@@ -407,10 +429,10 @@ export function paintSakuraBud(ctx: Ctx, cx: number, cy: number, angle: number, 
   ctx.clip();
   const litSide = Math.sign(-Math.sin(angle) * LIGHT[0] + Math.cos(angle) * LIGHT[1]) || 1;
   const round = ctx.createLinearGradient(0, -plump * litSide, 0, plump * litSide);
-  round.addColorStop(0, 'rgba(112, 24, 62, 0.42)');
-  round.addColorStop(0.5, 'rgba(160, 50, 90, 0.04)');
-  round.addColorStop(0.8, 'rgba(255, 226, 234, 0.5)');
-  round.addColorStop(1, 'rgba(255, 226, 234, 0.16)');
+  round.addColorStop(0, lit ? 'rgba(112, 24, 62, 0.3)' : 'rgba(112, 24, 62, 0.42)');
+  round.addColorStop(0.5, lit ? 'rgba(255, 214, 226, 0.2)' : 'rgba(160, 50, 90, 0.04)');
+  round.addColorStop(0.8, lit ? 'rgba(160, 50, 90, 0.04)' : 'rgba(255, 226, 234, 0.5)');
+  round.addColorStop(1, lit ? 'rgba(112, 24, 62, 0.3)' : 'rgba(255, 226, 234, 0.16)');
   ctx.fillStyle = round;
   ctx.fillRect(0, -plump * 1.5, size, plump * 3);
   // Edges of the petals wrapped round each other.
@@ -468,7 +490,7 @@ export function paintYoungSakuraLeaf(ctx: Ctx, cx: number, cy: number, angle: nu
 }
 
 /** One blossom of a cluster: place, radius, foreshortening and the axis it leans round. */
-interface ClusterFlower {
+export interface ClusterFlower {
   readonly at: Point;
   readonly radius: number;
   readonly tilt: number;
@@ -477,7 +499,7 @@ interface ClusterFlower {
 }
 
 /** One bud (or half-open flower): foot of its calyx, the way it points and its length. */
-interface ClusterBud {
+export interface ClusterBud {
   readonly at: Point;
   readonly angle: number;
   readonly size: number;
@@ -486,7 +508,7 @@ interface ClusterBud {
 }
 
 /** An umbel (hana-busa): everything on it hangs on its own pedicel from one short spur. */
-interface ClusterSpec {
+export interface ClusterSpec {
   /** Back to front. */
   readonly flowers: readonly ClusterFlower[];
   readonly buds?: readonly ClusterBud[];
@@ -499,7 +521,8 @@ export const BACKING_SAKURA = 3;
 /** Clusters of buds and spurs, smaller than the full sprays. */
 export const SAKURA_SPURS: readonly number[] = [6];
 
-const CLUSTERS: readonly ClusterSpec[] = [
+/** What grows on each cluster (pixels of a `LEAF_CANVAS_SIZE` canvas, its spur at `SPUR_X`, `SPUR_Y`). */
+export const SAKURA_CLUSTERS: readonly ClusterSpec[] = [
   {
     // 0: hero, three open blossoms in the sun.
     flowers: [
@@ -569,11 +592,13 @@ const CLUSTERS: readonly ClusterSpec[] = [
 ];
 
 /**
- * The seven clusters of the overhanging canopy, each growing out of a spur at the bottom of its
- * canvas. Their order is fixed: `BACKING_SAKURA` and `SAKURA_SPURS` point into it.
+ * The seven clusters as flat pictures, each growing out of a spur at the bottom of its canvas: for the
+ * mirror image in the water and the shade on the floor. (The boughs themselves carry real, single
+ * flowers: `paintSakuraBloomCanvases()`.) Their order is fixed: `BACKING_SAKURA` and `SAKURA_SPURS`
+ * point into it.
  */
 export function paintSakuraClusterCanvases(): HTMLCanvasElement[] {
-  return CLUSTERS.map(({ flowers, buds = [], leaves = [] }, variant) => {
+  return SAKURA_CLUSTERS.map(({ flowers, buds = [], leaves = [] }, variant) => {
     const ctx = createLeafCanvas();
     const rng = createRng(6143 + variant * 109);
 
@@ -618,6 +643,85 @@ export function paintSakuraClusterCanvases(): HTMLCanvasElement[] {
     }
     return ctx.canvas;
   });
+}
+
+/** Radius of the blossoms `paintSakuraBloomCanvases()` paints (share of the canvas). */
+export const BLOOM_RADIUS = 0.4;
+/** Length of its buds, half-open flowers and young leaves, and where their stalks end below the middle. */
+export const BUD_LENGTH = 0.46;
+export const BUD_FOOT = 0.36;
+export const YOUNG_LEAF_LENGTH = 0.84;
+
+/** Which canvas of `paintSakuraBloomCanvases()` shows what. */
+export const BLOOM_LAYER = {
+  porcelain: 0,
+  pink: 1,
+  sunKissed: 2,
+  dusky: 3,
+  stamens: 4,
+  bud: 5,
+  opening: 6,
+  youngLeaf: 7,
+} as const;
+
+/** The painting whose colours these are (`ClusterFlower.palette`, `shaded` or not). */
+export function bloomLayerOf(palette: SakuraPalette): number {
+  if (palette.rim === SUN_KISSED.rim) return BLOOM_LAYER.sunKissed;
+  if (palette.rim === SAKURA_PINK.rim) return BLOOM_LAYER.pink;
+  return palette.rim === DUSKY_ROSE.rim ? BLOOM_LAYER.dusky : BLOOM_LAYER.porcelain;
+}
+
+/**
+ * Everything that grows on the boughs, one by one, for the canopy to shape, turn and light: open
+ * blossoms seen face on (first petal to the right), the stamens that stand up out of them, a bud, a
+ * half-open flower and a young leaf (pointing up). Pigment and creases only: no light is painted in.
+ */
+export function paintSakuraBloomCanvases(): HTMLCanvasElement[] {
+  const size = LEAF_CANVAS_SIZE;
+  const middle = size * 0.5;
+  const radius = size * BLOOM_RADIUS;
+  const blossoms = [PORCELAIN_BLUSH, SAKURA_PINK, SUN_KISSED, DUSKY_ROSE].map((palette, i) => {
+    const ctx = createLeafCanvas();
+    const rng = createRng(4027 + i * 173);
+    ctx.translate(middle, middle);
+    // Each petal lies over one neighbour and under the other, as they are folded in the bud.
+    for (const petal of [0, 2, 4, 1, 3]) {
+      paintSakuraPetal(
+        ctx,
+        0,
+        0,
+        (petal / 5) * TAU + between(rng, -0.05, 0.05),
+        radius * between(rng, 0.97, 1.06),
+        radius * between(rng, 0.74, 0.83),
+        palette,
+        null,
+        rng,
+        between(rng, 0.13, 0.18),
+      );
+    }
+    // Deep in the cup it is seen foreshortened: painted larger, it looks as large as it is.
+    paintThroat(ctx, radius * 1.24, palette, rng);
+    return ctx.canvas;
+  });
+  const paint = (draw: (ctx: Ctx, rng: Rng) => void, seed: number): HTMLCanvasElement => {
+    const ctx = createLeafCanvas();
+    draw(ctx, createRng(seed));
+    return ctx.canvas;
+  };
+  const up = -Math.PI / 2;
+  const foot = size * (0.5 + BUD_FOOT);
+  const length = size * BUD_LENGTH;
+  return [
+    ...blossoms,
+    paint((ctx, rng) => {
+      ctx.translate(middle, middle);
+      paintStamens(ctx, radius, rng);
+    }, 4817),
+    // Their calyx tubes reach down to the foot.
+    paint((ctx, rng) => paintSakuraBud(ctx, middle, foot - length * 0.42, up, length, rng, true), 4931),
+    paint((ctx, rng) => paintHalfOpenFlower(ctx, middle, foot - length * 0.36, up, length * 1.2, SAKURA_PINK, rng), 5039),
+    paint((ctx, rng) => paintYoungSakuraLeaf(ctx, middle, size * (0.5 + YOUNG_LEAF_LENGTH / 2), up, size * YOUNG_LEAF_LENGTH, rng), 5147),
+  ];
 }
 
 /** Single petals (hanabira): claw, middle, rim, and how broad and how deeply notched each is. */

@@ -833,6 +833,8 @@ export const POND_CONFIG = {
        * leaves low on wide screens (≈ 1) to the smallest ones close to the lens (≈ 14.5).
        */
       blurRadiusPx: [1.0, 2.2, 4.4, 8.4, 14.8] as readonly number[],
+      /** Share of a baked texture's side taken by the leaf: the widest blur stays inside the rest. */
+      blurLeafShare: 0.72,
       /** Furthest reach from the left edge: share of the visible width, and a world-unit cap. */
       portraitReachFrac: 0.5,
       landscapeReachFrac: 0.24,
@@ -934,6 +936,24 @@ export const POND_CONFIG = {
       shadowSunReachScale: 0.1,
       shadowClusterSize: 1.75,
       shadowBlurPx: 3.5,
+      /**
+       * Leaves are bent, not flat: how far a blade droops or curls along its stem and across it, and
+       * how far it is twisted (its height over a place, per leaf width²; least and most).
+       */
+      bendAlong: [-0.72, -0.12] as readonly [number, number],
+      bendAcross: [-0.62, 0.3] as readonly [number, number],
+      bendTwist: [-0.5, 0.5] as readonly [number, number],
+      /** The wind never turns a leaf's edge to the viewer: from this cosine on it yields ever less. */
+      softFacing: 0.62,
+      /**
+       * Skylight comes in over the pond, the trees shut it out behind the boughs: which side it is on,
+       * and how much more of it a blade gets that turns there.
+       */
+      skySide: [0.42, 0.86, -0.28] as readonly [number, number, number],
+      skyForm: 0.5,
+      /** Wood: how far knots and burrs stand out from it (× its radius), and brightness of the side turned to the sky. */
+      woodKnots: 0.9,
+      woodSkyGain: 1.15,
       /** Sunlight glowing through the leaves. */
       backlitTranslucency: 0.3,
       /** Light lost by leaves deep under others (0..1): gives the foliage its depth. */
@@ -954,6 +974,59 @@ export const POND_CONFIG = {
       spurScaleMax: 0.84,
       foregroundScale: 0.78,
       landscapeScale: 1.46,
+      /**
+       * Every blossom, bud and young leaf of a cluster grows on a stalk of its own (`blossomUmbels.ts`).
+       * They are smaller than whole leaves, so the same lens blurs them more: `blurRadiusPx` and
+       * `blurLeafShare` as in `branches`, for them.
+       */
+      blooms: {
+        blurRadiusPx: [1.5, 3, 5.5, 10, 20] as readonly number[],
+        blurLeafShare: 0.74,
+        /** Size of a blossom against its place in the cluster, and by how much that varies. */
+        size: 1.08,
+        sizeSpread: 0.1,
+        /** Height of the last (topmost) and the first blossom over the cluster's middle (cluster widths). */
+        depth: [-0.1, 0.17] as readonly [number, number],
+        /** Cup of a corolla (its rim above its throat, in radii), hollow of its petals, and their unevenness. */
+        cup: [0.28, 0.5] as readonly [number, number],
+        hollow: [0.1, 0.2] as readonly [number, number],
+        uneven: 0.07,
+        /** Share of the light on one face of a petal that comes out of the other. */
+        thin: 0.36,
+        /** The pale petals of a cup light each other up. */
+        gain: 1.27,
+        /** Least a blossom faces the viewer at rest (cosine). */
+        minFacing: 0.64,
+        /** Radius of a stalk (blossom radii), and of the woody spur they all grow from (world units), and its length. */
+        stalkRadius: 0.034,
+        spurRadius: 0.0085,
+        spurLength: 0.032,
+        /** Sap green stalks, flushed with crimson toward the blossom. */
+        stalkFoot: [0.13, 0.15, 0.045] as readonly [number, number, number],
+        stalkTip: [0.2, 0.045, 0.05] as readonly [number, number, number],
+        /** Shade of the blossoms lying over another: how dark, and how much more on the side they lie on. */
+        shade: 0.6,
+        shadeSide: 1.3,
+        /**
+         * Each sways on its own stalk (radians per unit of wind): pushed downwind, wandering, trembling
+         * in strong gusts, at most `leanMax`; the head nods by `headShare` more than its stalk bends.
+         */
+        lean: 0.3,
+        roam: 0.2,
+        tremble: 0.07,
+        leanMax: 0.34,
+        headShare: 0.6,
+        /** How much of the wind turns the cluster as a whole. */
+        together: 0.3,
+        /**
+         * Raindrops make single blossoms nod: hits per second on all of them in a storm, the push
+         * (radians/s), and the spring of a stalk (rad/s, damping ratio).
+         */
+        hitsPerSecond: 34,
+        hitKick: 1.1,
+        nodPace: 11,
+        nodDamping: 0.42,
+      },
       /** Meander of the limbs (share of their length; the autumn boughs have 0.018). */
       gnarl: 0.026,
       /** Clusters keep this share of the leaves' distance from each other: they bunch into clouds. */
@@ -1013,8 +1086,9 @@ export const POND_CONFIG = {
       thinnedScale: 0.88,
       /** How quickly it thins out (1/s). */
       thinningRate: 0.35,
-      /** Where on the cluster they come from (share of its size, from the middle), and their puff downwind (units/s). */
-      petalFrom: [0.14, 0.32] as readonly [number, number],
+      /** Where on a blossom they sit (share of its radius) and how steeply they rise (radians), and their puff downwind (units/s). */
+      petalFrom: 0.58,
+      petalRise: 0.38,
       puff: 0.25,
       /** Seconds in which a petal comes out from under the flowers around it. */
       emergeTime: 0.22,
@@ -1350,6 +1424,9 @@ export const POND_CONFIG = {
       /** Petals are small: they carry fewer beads, larger in proportion. */
       dropsPerPetal: 6,
       petalDropScale: 2,
+      /** The same for each blossom on the boughs. */
+      dropsPerBloom: 8,
+      bloomDropScale: 1,
       /** Beads swell and run off this often per second in a storm. */
       runOffRate: 0.03,
       /** Light lost by a soaked blade, and brightness of the glints. */

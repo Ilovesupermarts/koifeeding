@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { createRng } from '../pond/rockGeometry';
+import { POND_CONFIG } from '../config/pondConfig';
+import { glslFloat as f } from '../utils/overheadLightGlsl';
 import { WET_LEAF_GLSL, type WetLeafUniforms } from './leafWetness';
+
+const [SKY_X, SKY_Y, SKY_Z] = new THREE.Vector3(...POND_CONFIG.foliage.branches.skySide).normalize().toArray();
 
 /** Paler, slightly washed-out underside, shared by floating and falling leaves (they must match). */
 export const LEAF_UNDERSIDE_GLSL = /* glsl */ `
@@ -416,6 +420,12 @@ export const CANOPY_LIGHT_GLSL = /* glsl */ `
     return mix(uShadeTint, vec3(1.0), shade);
   }
 
+  // The sky is open over the pond and shut by the trees behind the boughs: even without a sun a
+  // blade that turns that way is brighter than one turned from it (1 for a level one).
+  float canopyForm(vec3 n) {
+    return 1.0 + ${f(POND_CONFIG.foliage.branches.skyForm)} * (dot(n, vec3(${f(SKY_X)}, ${f(SKY_Y)}, ${f(SKY_Z)})) - ${f(SKY_Y)});
+  }
+
   vec3 canopyBacklight(vec3 albedo, vec2 plane, vec3 n, float shade) {
     vec3 through = pow(max(albedo, vec3(0.001)), vec3(0.75)) * uCanopyTint;
     float thin = 0.65 + 0.55 * min(length(plane), 0.6);
@@ -538,8 +548,6 @@ export function patchFloatingLeaf(
   material.customProgramCacheKey = () => 'floating-leaf';
 }
 
-/** Share of a bokeh texture's side taken by the leaf; the rest is room for its blur. */
-export const BOKEH_LEAF_INSET = 0.72;
 /** Blur radii are measured in pixels of a leaf texture this wide. */
 export const BOKEH_BLUR_UNIT = 128;
 /** Side of the bokeh leaves (texels): the lowest leaves are only gently blurred. */
@@ -722,16 +730,18 @@ export function createLeafArrayTexture(leaves: readonly HTMLCanvasElement[]): TH
 /**
  * Pre-blurred leaves for the canopy: one texture layer per blur radius and leaf, ordered
  * `radius index × leaf count + leaf index`, so all canopy leaves share a single draw call and
- * each pixel costs two fetches (the nearest two blurs) however strong its blur is.
+ * each pixel costs two fetches (the nearest two blurs) however strong its blur is. `leafShare`: how
+ * much of a layer's side the painting takes; the rest is room for its widest blur.
  */
 export function createBokehLeafTexture(
   leaves: readonly HTMLCanvasElement[],
   blurRadiiPx: readonly number[],
+  leafShare: number,
 ): THREE.DataArrayTexture {
   const layerBytes = BOKEH_SIZE * BOKEH_SIZE * 4;
   const data = new Uint8Array(layerBytes * leaves.length * blurRadiiPx.length);
   const ctx = createScratchCanvas(BOKEH_SIZE);
-  const side = BOKEH_SIZE * BOKEH_LEAF_INSET;
+  const side = BOKEH_SIZE * leafShare;
   const inset = (BOKEH_SIZE - side) / 2;
   leaves.forEach((leaf, i) => {
     ctx.clearRect(0, 0, BOKEH_SIZE, BOKEH_SIZE);

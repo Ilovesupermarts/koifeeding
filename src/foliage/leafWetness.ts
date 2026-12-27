@@ -7,17 +7,20 @@ import { glslFloat as f, lampColorInto } from '../utils/overheadLightGlsl';
 const CFG = POND_CONFIG.foliage.wetness;
 /** Side of the drop map (texels). */
 const MAP_SIZE = 256;
-/** The map stores distances up to this many bead radii. */
-const MAP_REACH = 2;
+/** Everything a bead does to the blade ends this many bead radii from its middle. */
+const BEAD_REACH = 1.3;
+/** Largest bead the map can hold (leaf widths). */
+const BEAD_MAX = 0.125;
 /** Opacity of the painted leaf (0..255) a bead needs all round it. */
 const SOLID_ALPHA = 200;
+const toByte = (v: number): number => Math.round(THREE.MathUtils.clamp(v, 0, 1) * 255);
 /** Way from the water to the viewer (straight up, tilted by the camera). */
 const TO_VIEWER = new THREE.Vector3(0, 1, Math.tan(THREE.MathUtils.degToRad(POND_CONFIG.cameraTiltDeg))).normalize();
 
 /** Uniforms of `WET_LEAF_GLSL`, one set for all foliage (owned by `LeafWetness`). */
 export interface WetLeafUniforms {
   [name: string]: THREE.IUniform;
-  /** Nearest bead per texel, one layer per painted leaf and pad (see `createDropMap()`). */
+  /** Nearest bead per texel, one layer per painted leaf and pad (see `writeDrops()`). Read it with `texelFetch()`. */
   uDropMap: { value: THREE.DataArrayTexture };
   /** How wet leaves are (0 dry .. 1 soaked). */
   uWetness: { value: number };
@@ -52,7 +55,10 @@ export const WET_LEAF_GLSL = /* glsl */ `
     vec2 inside = step(vec2(0.0), uv) * step(uv, vec2(1.0));
     if (inside.x * inside.y < 0.5) return c;
 
-    vec4 drop = texture(uDropMap, vec3(uv, layer));
+    // The bead this spot belongs to, never a blend of two: where cells met, a filtered texture made
+    // up beads of its own there, hairlines that twinkled all over the leaves.
+    vec4 drop = texelFetch(uDropMap, ivec3(min(uv * ${f(MAP_SIZE)}, ${f(MAP_SIZE - 1)}), layer + 0.5), 0);
+    if (drop.a <= 0.0) return c;
     // Low ranks come first. Every bead swells, runs off and starts again on its own clock.
     float rank = drop.b;
     float born = smoothstep(rank * 0.78, rank * 0.78 + 0.22, uWetness);
@@ -61,13 +67,14 @@ export const WET_LEAF_GLSL = /* glsl */ `
       * smoothstep(0.0, 0.06, cycle) * (1.0 - smoothstep(0.96, 1.0, cycle));
     if (size < 0.08) return c;
 
-    // Place on the bead in bead radii; the stored distance stays continuous where the cells of
-    // two beads meet, the offsets do not.
-    vec2 o = (drop.rg - 0.5) * ${f(2 * MAP_REACH)} / size;
-    float d = max(length(o), drop.a * ${f(MAP_REACH)} / size);
-    float soft = max(blur, 0.7 * max(px.x, px.y)) / (${f((CFG.dropRadiusMax + CFG.dropRadiusMin) / 2)} * size);
+    // Place on the bead in bead radii.
+    float radius = drop.a * ${f(BEAD_MAX)} * size;
+    vec2 o = (uv - drop.rg) / radius;
+    float d = length(o);
+    if (d > ${f(BEAD_REACH)}) return c;
+    float soft = max(blur, 0.7 * max(px.x, px.y)) / radius;
     float share = 1.0 / (1.0 + soft * soft);
-    float edge = min(0.12 + soft, 0.9);
+    float edge = min(0.12 + soft, 0.5);
     float body = (1.0 - smoothstep(1.0 - edge, 1.0 + 0.6 * edge, d)) * share;
 
     // Where on the bead (map axes: u along ax, v against az) the light flashes back at the viewer.
@@ -75,7 +82,7 @@ export const WET_LEAF_GLSL = /* glsl */ `
     vec2 toLight = flash / max(length(flash), 0.05);
     float side = dot(o, toLight);
 
-    float shadow = (1.0 - smoothstep(0.75, 1.4, length(o + toLight * 0.3))) * (1.0 - smoothstep(1.2, 1.6, d));
+    float shadow = (1.0 - smoothstep(0.75, 1.4, length(o + toLight * 0.3))) * (1.0 - smoothstep(1.0, ${f(BEAD_REACH)}, d));
     c *= 1.0 - 0.42 * shadow * share;
     float rim = smoothstep(0.5, 1.0, d);
     float focus = smoothstep(-0.15, 0.95, -side) * (1.0 - 0.45 * smoothstep(0.85, 1.05, d));
@@ -88,14 +95,15 @@ export const WET_LEAF_GLSL = /* glsl */ `
     float spot = 0.04 + 0.45 * soft * soft;
     float catches = 0.25 + 0.75 * fract(rank * 13.7);
     return c + uDropGlint * light
-      * (born * catches * exp(-dot(g, g) / spot) * 0.04 / spot * (1.0 - smoothstep(1.2, 1.7, d)));
+      * (born * catches * exp(-dot(g, g) / spot) * 0.04 / spot * (1.0 - smoothstep(1.0, ${f(BEAD_REACH)}, d)));
   }
 `;
 
 /**
- * Lays water beads out on one painted leaf or pad and writes, per texel, where it lies on the
- * nearest bead: offset from its centre (RG) and distance (A), in bead radii, and the bead's rank
- * (B): the order in which beads appear. Beads sit where the blade is solid and never overlap.
+ * Lays water beads out on one painted leaf or pad and writes, per texel, which bead is nearest: its
+ * middle (RG), its rank (B: the order in which beads appear) and its radius (A, share of `BEAD_MAX`;
+ * 0 = no bead near). All of a bead's texels hold the same, so the shader works its shape out exactly
+ * at any size. Beads sit where the blade is solid, and none reaches into the next (`BEAD_REACH`).
  */
 function writeDrops(
   canvas: HTMLCanvasElement,
@@ -121,46 +129,43 @@ function writeDrops(
       radiusScale *
       THREE.MathUtils.lerp(CFG.dropRadiusMax, CFG.dropRadiusMin, Math.sqrt(progress)) *
       (0.85 + 0.3 * rng());
-    const x = rng();
-    const y = rng();
+    // On places the map can name exactly.
+    const x = toByte(rng()) / 255;
+    const y = toByte(rng()) / 255;
     let fits = solid(x, y);
     for (let k = 0; fits && k < 10; k++) {
       const a = (k / 10) * Math.PI * 2;
       fits = solid(x + Math.cos(a) * r * 1.1, y + Math.sin(a) * r * 1.1);
     }
-    if (fits && drops.every((d) => Math.hypot(d.x - x, d.y - y) > (d.r + r) * 1.12)) {
+    if (fits && drops.every((d) => Math.hypot(d.x - x, d.y - y) > (d.r + r) * BEAD_REACH)) {
       drops.push({ x, y, r });
     }
   }
 
-  for (let i = 0; i < out.length; i += 4) {
-    out[i] = out[i + 1] = 128;
-    out[i + 3] = 255;
-  }
   // Big and small beads appear in mixed order.
   const ranks = drops.map((_, i) => (i + 0.5) / drops.length);
   for (let i = ranks.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
     [ranks[i], ranks[j]] = [ranks[j], ranks[i]];
   }
-  const toByte = (v: number): number => Math.round(THREE.MathUtils.clamp(v, 0, 1) * 255);
+  const nearest = new Float32Array(MAP_SIZE * MAP_SIZE).fill(BEAD_REACH + 0.1);
   drops.forEach(({ x, y, r }, i) => {
     // Rows run from the bottom of the canvas up, like the leaf textures (v = 0 at the bottom).
     const cx = x * MAP_SIZE - 0.5;
     const cy = (1 - y) * MAP_SIZE - 0.5;
     const radius = r * MAP_SIZE;
-    const reach = Math.ceil(radius * MAP_REACH);
+    // A texel more than it needs, for the pixels of the texels on its edge.
+    const reach = Math.ceil(radius * BEAD_REACH) + 1;
     for (let ty = Math.max(0, Math.floor(cy - reach)); ty <= Math.min(MAP_SIZE - 1, cy + reach); ty++) {
       for (let tx = Math.max(0, Math.floor(cx - reach)); tx <= Math.min(MAP_SIZE - 1, cx + reach); tx++) {
-        const dx = (tx - cx) / radius;
-        const dy = (ty - cy) / radius;
-        const at = (ty * MAP_SIZE + tx) * 4;
-        const dist = toByte(Math.hypot(dx, dy) / MAP_REACH);
-        if (dist >= out[at + 3]) continue;
-        out[at] = toByte(0.5 + dx / (2 * MAP_REACH));
-        out[at + 1] = toByte(0.5 + dy / (2 * MAP_REACH));
-        out[at + 2] = toByte(ranks[i]);
-        out[at + 3] = dist;
+        const dist = Math.max(Math.hypot(tx - cx, ty - cy) - 1, 0) / radius;
+        const texel = ty * MAP_SIZE + tx;
+        if (dist >= nearest[texel]) continue;
+        nearest[texel] = dist;
+        out[texel * 4] = toByte(x);
+        out[texel * 4 + 1] = toByte(1 - y);
+        out[texel * 4 + 2] = toByte(ranks[i]);
+        out[texel * 4 + 3] = toByte(r / BEAD_MAX);
       }
     }
   });
@@ -168,16 +173,19 @@ function writeDrops(
 
 /** Everything the rain falls on, in the order of the drop map's layers. */
 export interface WetCanvases {
-  /** Leaves and blossom clusters. */
+  /** Single blossoms, buds and stamens on the cherry boughs. */
+  readonly blooms: readonly HTMLCanvasElement[];
+  /** Leaves. */
   readonly leaves: readonly HTMLCanvasElement[];
   /** Loose petals and blossoms: painted as large as a leaf, but small on the water. */
   readonly petals: readonly HTMLCanvasElement[];
   readonly pads: readonly HTMLCanvasElement[];
 }
 
-function createDropMap({ leaves, petals, pads }: WetCanvases): THREE.DataArrayTexture {
+function createDropMap({ blooms, leaves, petals, pads }: WetCanvases): THREE.DataArrayTexture {
   const bytes = MAP_SIZE * MAP_SIZE * 4;
   const layers = [
+    ...blooms.map((canvas) => ({ canvas, count: CFG.dropsPerBloom, scale: CFG.bloomDropScale })),
     ...leaves.map((canvas) => ({ canvas, count: CFG.dropsPerLeaf, scale: 1 })),
     ...petals.map((canvas) => ({ canvas, count: CFG.dropsPerPetal, scale: CFG.petalDropScale })),
     ...pads.map((canvas) => ({ canvas, count: CFG.dropsPerPad, scale: CFG.padDropScale })),
@@ -189,8 +197,8 @@ function createDropMap({ leaves, petals, pads }: WetCanvases): THREE.DataArrayTe
   const map = new THREE.DataArrayTexture(data, MAP_SIZE, MAP_SIZE, layers.length);
   map.format = THREE.RGBAFormat;
   map.type = THREE.UnsignedByteType;
-  map.minFilter = THREE.LinearFilter;
-  map.magFilter = THREE.LinearFilter;
+  map.minFilter = THREE.NearestFilter;
+  map.magFilter = THREE.NearestFilter;
   map.needsUpdate = true;
   return map;
 }
