@@ -1,0 +1,319 @@
+import * as THREE from 'three';
+import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js';
+import { POND_CONFIG } from '../config/pondConfig';
+import type { AtmosphereState, PondBounds } from '../types/pond';
+import type { OverheadLightUniforms } from '../utils/overheadLightGlsl';
+import { pondXZFromNorm } from '../utils/pondFrustum';
+import { wander } from '../utils/wander';
+import {
+  DROP_FRAGMENT,
+  DROP_VERTEX,
+  FULLSCREEN_VERTEX,
+  PANE_FRAGMENT,
+  PANE_VERTEX,
+  VIEW_FRAGMENT,
+} from './paneShaders';
+import { PaneWater, type PaneWeather } from './PaneWater';
+
+const CFG = POND_CONFIG.glass;
+
+/** Points across and down the pane at which the wind of the garden is read every frame. */
+const WIND_COLS = 4;
+const WIND_ROWS = 4;
+
+/**
+ * Rain on the window between the viewer and the pond. The screen is the pane, so its water is
+ * always sharp, in front of everything, and runs toward the lower edge of the screen.
+ *
+ * `PaneWater` moves the drops; this draws them into a map and shows the finished picture through
+ * them. It takes the place of the composer's `OutputPass` while there is water on the glass
+ * (`wet`); a dry pane costs nothing and leaves the picture untouched.
+ */
+export class RainOnGlass extends Pass {
+  private readonly water = new PaneWater();
+
+  private readonly dropTarget: THREE.WebGLRenderTarget;
+  private readonly viewTarget: THREE.WebGLRenderTarget;
+  private readonly dropScene = new THREE.Scene();
+  private readonly dropCamera = new THREE.Camera();
+  private readonly quad = new THREE.InstancedBufferGeometry();
+  private readonly spot: THREE.InstancedBufferAttribute;
+  private readonly shape: THREE.InstancedBufferAttribute;
+  private readonly lean: THREE.InstancedBufferAttribute;
+  private readonly dropMaterial: THREE.ShaderMaterial;
+  private readonly viewMaterial: THREE.ShaderMaterial;
+  private readonly paneMaterial: THREE.RawShaderMaterial;
+  private readonly fullScreen = new FullScreenQuad();
+
+  private readonly windX = new Float32Array(WIND_COLS * WIND_ROWS);
+  private readonly windY = new Float32Array(WIND_COLS * WIND_ROWS);
+  private windTime = 0;
+  private readonly spotOnPond = { x: 0, z: 0 };
+  private readonly tmpColor = new THREE.Color();
+  private compiled = false;
+
+  private readonly weather: PaneWeather = {
+    rainRate: 0,
+    catchShare: 0,
+    damp: 0,
+    windAt: (x, y, out) => {
+      const u = THREE.MathUtils.clamp(x / this.water.width, 0, 1) * (WIND_COLS - 1);
+      const v = THREE.MathUtils.clamp(y / this.water.height, 0, 1) * (WIND_ROWS - 1);
+      const col = Math.min(Math.floor(u), WIND_COLS - 2);
+      const row = Math.min(Math.floor(v), WIND_ROWS - 2);
+      const fu = u - col;
+      const fv = v - row;
+      const at = row * WIND_COLS + col;
+      const a = (1 - fu) * (1 - fv);
+      const b = fu * (1 - fv);
+      const c = (1 - fu) * fv;
+      const d = fu * fv;
+      out.x = this.windX[at] * a + this.windX[at + 1] * b + this.windX[at + WIND_COLS] * c + this.windX[at + WIND_COLS + 1] * d;
+      out.y = this.windY[at] * a + this.windY[at + 1] * b + this.windY[at + WIND_COLS] * c + this.windY[at + WIND_COLS + 1] * d;
+    },
+  };
+
+  /** @param supported Half-float render targets: without them the glass stays dry. */
+  constructor(
+    camera: THREE.PerspectiveCamera,
+    private readonly overheadLight: OverheadLightUniforms,
+    noiseTexture: THREE.Texture,
+    private readonly supported: boolean,
+  ) {
+    super();
+    // Draws to the canvas like `OutputPass`: the composer's second buffer is never needed.
+    this.needsSwap = false;
+
+    this.dropTarget = new THREE.WebGLRenderTarget(4, 4, {
+      type: THREE.HalfFloatType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+    });
+    this.viewTarget = new THREE.WebGLRenderTarget(4, 4, {
+      type: THREE.HalfFloatType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.LinearMipmapLinearFilter,
+      magFilter: THREE.LinearFilter,
+      // What lies beside the screen is more garden.
+      wrapS: THREE.MirroredRepeatWrapping,
+      wrapT: THREE.MirroredRepeatWrapping,
+      generateMipmaps: true,
+      depthBuffer: false,
+    });
+
+    const perDrop = (size: number): THREE.InstancedBufferAttribute =>
+      new THREE.InstancedBufferAttribute(new Float32Array(CFG.maxDrops * size), size).setUsage(THREE.DynamicDrawUsage);
+    this.spot = perDrop(4);
+    this.shape = perDrop(4);
+    this.lean = perDrop(2);
+    this.quad.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3));
+    this.quad.setIndex([0, 1, 2, 2, 1, 3]);
+    this.quad.setAttribute('aSpot', this.spot);
+    this.quad.setAttribute('aShape', this.shape);
+    this.quad.setAttribute('aLean', this.lean);
+    this.quad.instanceCount = 0;
+
+    const pane = { value: new THREE.Vector2(1, 1) };
+    this.dropMaterial = new THREE.ShaderMaterial({
+      vertexShader: DROP_VERTEX,
+      fragmentShader: DROP_FRAGMENT,
+      uniforms: { uPane: pane },
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneFactor,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+    });
+    const drops = new THREE.Mesh(this.quad, this.dropMaterial);
+    drops.frustumCulled = false;
+    this.dropScene.add(drops);
+
+    this.viewMaterial = new THREE.ShaderMaterial({
+      vertexShader: FULLSCREEN_VERTEX,
+      fragmentShader: VIEW_FRAGMENT,
+      uniforms: { tDiffuse: { value: null }, uStep: { value: new THREE.Vector2() } },
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.paneMaterial = new THREE.RawShaderMaterial({
+      glslVersion: THREE.GLSL3,
+      vertexShader: PANE_VERTEX,
+      fragmentShader: PANE_FRAGMENT,
+      uniforms: {
+        tDiffuse: { value: null },
+        uDrops: { value: this.dropTarget.texture },
+        uView: { value: this.viewTarget.texture },
+        uNoiseTex: { value: noiseTexture },
+        uTexel: { value: new THREE.Vector2(1, 1) },
+        uPane: pane,
+        uMapPerMm: { value: new THREE.Vector2(1, 1) },
+        uReach: { value: 0.5 / Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5) },
+        uSky: { value: new THREE.Color() },
+        uBank: { value: new THREE.Color() },
+        toneMappingExposure: { value: 1 },
+      },
+      depthTest: false,
+      depthWrite: false,
+    });
+  }
+
+  /** There is water on the pane, or its shaders still have to be compiled (first frame). */
+  public get wet(): boolean {
+    return this.supported && (!this.compiled || this.water.count > 0);
+  }
+
+  public applyAtmosphere(atm: Readonly<AtmosphereState>): void {
+    const { look, rain } = CFG;
+    this.weather.rainRate = atm.rainStrength > 0.004 ? rain.rateMax * atm.rainStrength ** rain.rateExponent : 0;
+    this.weather.catchShare = rain.catchCalm + rain.catchWind * atm.windStrength;
+    this.weather.damp = THREE.MathUtils.smoothstep(atm.rainStrength, 0.02, 0.16);
+
+    // Above the far bank the sky, at night the lit-up garden; toward the viewer it is dark.
+    const { uLampColor, uLampLevel, uNight } = this.overheadLight;
+    const uniforms = this.paneMaterial.uniforms;
+    const sky = (uniforms.uSky.value as THREE.Color).setHex(atm.skyReflectColor);
+    sky.multiplyScalar(look.sky * THREE.MathUtils.lerp(atm.skyLight, 0.5, uNight.value));
+    sky.add(this.tmpColor.copy(uLampColor.value).multiplyScalar(uLampLevel.value * uNight.value * 0.4));
+    (uniforms.uBank.value as THREE.Color).copy(sky).multiplyScalar(look.bank);
+  }
+
+  /** `windAt`: the wind of the garden (`PondFoliage.windAt()`), whose gusts also shake the boughs. */
+  public update(
+    dt: number,
+    bounds: PondBounds,
+    atm: Readonly<AtmosphereState>,
+    windAt: (x: number, z: number) => number,
+  ): void {
+    if (!this.supported || (this.weather.rainRate === 0 && this.water.count === 0)) return;
+    this.blow(dt, bounds, atm, windAt);
+    this.water.step(dt, this.weather);
+  }
+
+  /** Reads the wind over the part of the garden that is seen through each part of the pane. */
+  private blow(
+    dt: number,
+    bounds: PondBounds,
+    atm: Readonly<AtmosphereState>,
+    windAt: (x: number, z: number) => number,
+  ): void {
+    const { metresPerSecond, upDownShare, eddies, eddyPace } = CFG.wind;
+    this.windTime += dt * eddyPace;
+    for (let row = 0; row < WIND_ROWS; row++) {
+      for (let col = 0; col < WIND_COLS; col++) {
+        const u = (col / (WIND_COLS - 1)) * 2 - 1;
+        const v = (row / (WIND_ROWS - 1)) * 2 - 1;
+        const at = pondXZFromNorm(bounds, u, v, this.spotOnPond);
+        const speed = windAt(at.x, at.z) * metresPerSecond;
+        // It slides along the glass; what blows at it is thrown aside in puffs.
+        const puff = eddies * wander(this.windTime + u * 0.35 - v * 0.5, 5);
+        const i = row * WIND_COLS + col;
+        this.windX[i] = speed * (atm.windDirX + puff);
+        this.windY[i] = speed * upDownShare * (atm.windDirZ + eddies * wander(this.windTime * 1.3 + v * 0.4, 6));
+      }
+    }
+  }
+
+  /** Size of the picture in device pixels (called by the composer). */
+  public override setSize(width: number, height: number): void {
+    if (!this.supported) return;
+    const { look, shortSideMm, shortSideMaxMm, phonePx } = CFG;
+    const pixelRatio = this.pixelRatio;
+    const short = Math.min(width, height) / pixelRatio;
+    const shortMm = Math.min(shortSideMm * Math.sqrt(Math.max(short / phonePx, 0.7)), shortSideMaxMm);
+    const pixelsPerMm = (short * pixelRatio) / shortMm;
+    const paneW = width / pixelsPerMm;
+    const paneH = height / pixelsPerMm;
+    if (Math.abs(paneW - this.water.width) + Math.abs(paneH - this.water.height) > 0.5) {
+      this.water.resize(paneW, paneH);
+    }
+    const scale = Math.min(look.mapScale / pixelRatio, 1);
+    const mapW = Math.max(2, Math.round(width * scale));
+    const mapH = Math.max(2, Math.round(height * scale));
+    this.dropTarget.setSize(mapW, mapH);
+    this.viewTarget.setSize(Math.max(2, Math.round((look.viewHeight * width) / height)), look.viewHeight);
+
+    const uniforms = this.paneMaterial.uniforms;
+    (uniforms.uPane.value as THREE.Vector2).set(paneW, paneH);
+    (uniforms.uTexel.value as THREE.Vector2).set(1 / mapW, 1 / mapH);
+    (uniforms.uMapPerMm.value as THREE.Vector2).set(mapH / paneH, height / mapH);
+    (this.viewMaterial.uniforms.uStep.value as THREE.Vector2).set(
+      0.25 / this.viewTarget.width,
+      0.25 / this.viewTarget.height,
+    );
+  }
+
+  /** Device pixels per CSS pixel: set before the composer is resized. */
+  public pixelRatio = 1;
+
+  public override render(
+    renderer: THREE.WebGLRenderer,
+    writeBuffer: THREE.WebGLRenderTarget,
+    readBuffer: THREE.WebGLRenderTarget,
+  ): void {
+    this.compiled = true;
+    this.writeDrops();
+    renderer.setRenderTarget(this.dropTarget);
+    renderer.clear(true, false, false);
+    renderer.render(this.dropScene, this.dropCamera);
+
+    this.viewMaterial.uniforms.tDiffuse.value = readBuffer.texture;
+    this.fullScreen.material = this.viewMaterial;
+    renderer.setRenderTarget(this.viewTarget);
+    this.fullScreen.render(renderer);
+
+    const uniforms = this.paneMaterial.uniforms;
+    uniforms.tDiffuse.value = readBuffer.texture;
+    uniforms.toneMappingExposure.value = renderer.toneMappingExposure;
+    this.fullScreen.material = this.paneMaterial;
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    this.fullScreen.render(renderer);
+  }
+
+  private writeDrops(): void {
+    const w = this.water;
+    const spot = this.spot.array as Float32Array;
+    const shape = this.shape.array as Float32Array;
+    const lean = this.lean.array as Float32Array;
+    let n = 0;
+    for (let i = 0; i < w.used; i++) {
+      if (!w.isDrop(i)) continue;
+      const tail = w.tail[i];
+      const longer = Math.exp(w.stretch[i]);
+      // Same water, whatever its shape: length × width² × height over width.
+      const spread = 1 + w.wobble[i];
+      const half = PaneWater.radiusOf(w.shown[i]) / Math.cbrt(longer * (1 + tail * 0.3)) * spread;
+      spot[n * 4] = w.x[i];
+      spot[n * 4 + 1] = w.y[i];
+      spot[n * 4 + 2] = w.dirX[i];
+      spot[n * 4 + 3] = w.dirY[i];
+      shape[n * 4] = half * longer;
+      shape[n * 4 + 1] = half * longer * (1 + tail);
+      shape[n * 4 + 2] = half;
+      shape[n * 4 + 3] = 1 / (spread * spread * spread);
+      lean[n * 2] = w.leanX[i];
+      lean[n * 2 + 1] = w.leanY[i];
+      n++;
+    }
+    this.quad.instanceCount = n;
+    if (n === 0) return;
+    for (const attribute of [this.spot, this.shape, this.lean]) {
+      attribute.clearUpdateRanges();
+      attribute.addUpdateRange(0, n * attribute.itemSize);
+      attribute.needsUpdate = true;
+    }
+  }
+
+  public override dispose(): void {
+    this.dropTarget.dispose();
+    this.viewTarget.dispose();
+    this.quad.dispose();
+    this.dropMaterial.dispose();
+    this.viewMaterial.dispose();
+    this.paneMaterial.dispose();
+    this.fullScreen.dispose();
+  }
+}

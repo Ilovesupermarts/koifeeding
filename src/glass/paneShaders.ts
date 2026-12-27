@@ -1,0 +1,186 @@
+import { glslFloat as f } from '../utils/overheadLightGlsl';
+import { POND_CONFIG } from '../config/pondConfig';
+import { DROP_HEIGHT } from './PaneWater';
+
+const LOOK = POND_CONFIG.glass.look;
+
+/** A drop's field fades out at this many times its radius; its outline is where the field is EDGE. */
+const REACH = 1.5;
+const EDGE = (1 - 1 / REACH ** 2) ** 2;
+
+/**
+ * Drop map: every drop adds its field (r: drops whose fields overlap grow a neck and flow together)
+ * and the cube of its height (g, half millimetres). The cube root of that sum is the height of the
+ * water: where drops overlap the higher one shows, without a crease, and one that is being
+ * swallowed does not stand out of the other as a second dome.
+ */
+export const DROP_VERTEX = /* glsl */ `
+  attribute vec4 aSpot;  // middle (mm), unit vector toward its head
+  attribute vec4 aShape; // half length ahead and behind, half width (mm), height over a resting drop's
+  attribute vec2 aLean;  // which way the water bulges
+  uniform vec2 uPane;    // mm
+  varying vec2 vAt;      // across and along the drop (mm)
+  flat varying vec4 vShape;
+  flat varying vec2 vLean;
+  void main() {
+    vAt = vec2(position.x * aShape.z, position.y > 0.0 ? aShape.x : -aShape.y) * ${f(REACH)};
+    vShape = aShape;
+    vec2 along = aSpot.zw;
+    vec2 across = vec2(-along.y, along.x);
+    vLean = vec2(dot(aLean, across), dot(aLean, along));
+    vec2 at = (aSpot.xy + across * vAt.x + along * vAt.y) / uPane;
+    gl_Position = vec4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0);
+  }
+`;
+
+export const DROP_FRAGMENT = /* glsl */ `
+  precision highp float;
+  varying vec2 vAt;
+  flat varying vec4 vShape;
+  flat varying vec2 vLean;
+  void main() {
+    // Round head, tail drawn out to a thread. The one passes into the other without a kink, which
+    // would show as a line across the picture in the drop.
+    float behind = clamp(-vAt.y / vShape.y, 0.0, 1.0);
+    float slim = mix(1.0, clamp(vShape.x / vShape.y * 1.15, 0.3, 1.0), smoothstep(0.0, 0.9, behind));
+    float reach = mix(vShape.y, vShape.x, smoothstep(-0.9, 0.9, vAt.y / vShape.x));
+    vec2 p = vec2(vAt.x / (vShape.z * slim), vAt.y / reach);
+    vec2 side = vec2(p.x, vAt.y / vShape.x);
+    side /= 1.0 + 0.5 * abs(side);
+    float r2 = dot(p, p);
+    float field = max(1.0 - r2 * ${f(1 / REACH ** 2)}, 0.0);
+    // A dome, thicker on the side its water is pulled to.
+    float dome = 1.0 - r2 / 1.21;
+    float height = dome > 0.0
+      ? dome * ${f(DROP_HEIGHT * 1.21)} * vShape.z * slim * vShape.w * (1.0 + 0.45 * dot(side, vLean))
+      : 0.0;
+    height *= 2.0;
+    gl_FragColor = vec4(field * field, height * height * height, 0.0, 1.0);
+  }
+`;
+
+/** Small copy of the picture for the drops, which show all of the pond at once. */
+export const VIEW_FRAGMENT = /* glsl */ `
+  precision highp float;
+  uniform sampler2D tDiffuse;
+  uniform vec2 uStep;
+  varying vec2 vUv;
+  vec3 tap(vec2 at) {
+    vec3 c = texture2D(tDiffuse, vUv + at * uStep).rgb;
+    float v = c.r + c.g + c.b;
+    // Its mip levels would spread one pixel that is not a number over every drop.
+    return v >= 0.0 && v < 1.0e5 ? min(c, vec3(6.0)) : vec3(0.0);
+  }
+  void main() {
+    gl_FragColor = vec4(0.25 * (tap(vec2(-1.0)) + tap(vec2(1.0, -1.0)) + tap(vec2(-1.0, 1.0)) + tap(vec2(1.0))), 1.0);
+  }
+`;
+
+/** For `PANE_FRAGMENT`, which brings its own tone mapping (GLSL 3, raw). */
+export const PANE_VERTEX = /* glsl */ `
+  in vec3 position;
+  in vec2 uv;
+  out vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`;
+
+export const FULLSCREEN_VERTEX = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+  }
+`;
+
+/**
+ * The finished picture seen through the wet pane, with the tone mapping and colour encoding of
+ * three's `OutputPass`, which it stands in for while there is water on the glass.
+ *
+ * A drop is a lens: light leaves the water bent toward its thick middle by Snell's law, so each drop
+ * shows the whole garden small and upside down, with the sky in its lower rim and the near bank in
+ * its upper one, and mirrors like a prism where it is too steep for light to get out.
+ */
+export const PANE_FRAGMENT = /* glsl */ `
+  precision highp float;
+  precision highp sampler2D;
+  uniform sampler2D tDiffuse;
+  uniform sampler2D uDrops;
+  uniform sampler2D uView;
+  uniform sampler2D uNoiseTex;
+  uniform vec2 uTexel;       // of the drop map
+  uniform vec2 uPane;        // mm
+  uniform vec2 uMapPerMm;    // texels of the drop map per mm; pixels of the picture per texel
+  uniform float uReach;      // picture heights per tangent of the angle of view
+  uniform vec3 uSky;         // light from above the far bank, and from the near one
+  uniform vec3 uBank;
+  in vec2 vUv;
+  out vec4 outColor;
+
+  #include <tonemapping_pars_fragment>
+  #include <colorspace_pars_fragment>
+
+  // Field and height (mm) of the water.
+  vec2 waterAt(vec2 at) {
+    vec2 water = texture(uDrops, at).rg;
+    return vec2(water.r, 0.5 * pow(water.g, 1.0 / 3.0));
+  }
+
+  vec3 throughDrop(vec2 slope, float curve) {
+    float steep = length(slope);
+    vec2 toMiddle = slope / max(steep, 1.0e-4);
+    float sinIn = steep / sqrt(1.0 + steep * steep);
+    float sinOut = min(sinIn * ${f(LOOK.refraction)}, 1.0);
+    float bend = tan(min(asin(sinOut) - asin(sinIn), 0.75));
+    // Upright screens show little of the garden's width: no farther aside than one more of it.
+    vec2 seen = vUv + toMiddle * vec2(min(uPane.y / uPane.x, 1.15), 1.0) * (bend * uReach);
+
+    // All of the pond in a few pixels: take it from the matching mip level.
+    float shrink = ${f((LOOK.refraction - 1) * LOOK.viewHeight)} * uReach * curve / (uMapPerMm.x * uMapPerMm.y);
+    float lod = clamp(log2(max(shrink, 1.0)) + ${f(LOOK.soften)}, 0.0, 6.0);
+    vec3 color = textureLod(uView, seen, lod).rgb;
+    // Some of what lies right behind it comes through too, most in tiny drops: showing nothing but
+    // the whole dark pond, they would lie on a white koi like specks of dirt.
+    vec3 behind = textureLod(uView, vUv, ${f(LOOK.behindBlur)}).rgb;
+    color = mix(color, behind, mix(${f(LOOK.behindLarge)}, ${f(LOOK.behindTiny)}, smoothstep(0.7, 2.2, curve)));
+
+    // Far beyond the picture there is sky on the one side and the dark near bank on the other.
+    float up = toMiddle.y * bend;
+    color = mix(color, uSky, smoothstep(0.12, 0.42, up) * 0.75);
+    color = mix(color, uBank, smoothstep(0.16, 0.46, -up) * 0.6);
+
+    // What does not get out of the water is mirrored back toward the dark room.
+    float cosOut = sqrt(max(1.0 - sinOut * sinOut, 0.0));
+    float mirrored = 0.02 + 0.98 * pow(1.0 - cosOut, 5.0);
+    color = mix(color, uBank, mirrored * 0.8);
+    return color;
+  }
+
+  void main() {
+    vec4 color = texture(tDiffuse, vUv);
+
+    vec2 here = texture(uDrops, vUv).rg;
+    if (here.r > ${f(EDGE * 0.45)}) {
+      vec2 e = waterAt(vUv + vec2(uTexel.x, 0.0));
+      vec2 w = waterAt(vUv - vec2(uTexel.x, 0.0));
+      vec2 n = waterAt(vUv + vec2(0.0, uTexel.y));
+      vec2 s = waterAt(vUv - vec2(0.0, uTexel.y));
+      // The rim catches on dirt, which stays where it is while drops slide over it.
+      vec2 mm = vUv * uPane;
+      float dirt = texture(uNoiseTex, mm / 34.0).g * 0.6 + texture(uNoiseTex, mm / 24.0 + 0.37).b * 0.4;
+      float edge = ${f(EDGE)} * (1.0 + ${f(LOOK.ragged)} * (dirt * 2.0 - 1.0));
+      float soft = max(length(vec2(e.r - w.r, n.r - s.r)) * 0.5 / uMapPerMm.y, 0.002);
+      float wet = smoothstep(edge - soft, edge + soft, here.r);
+      if (wet > 0.0) {
+        vec2 slope = vec2(e.g - w.g, n.g - s.g) * (0.5 * uMapPerMm.x);
+        float curve = abs(e.g + w.g + n.g + s.g - 4.0 * waterAt(vUv).g) * 0.5 * uMapPerMm.x * uMapPerMm.x;
+        color.rgb = mix(color.rgb, throughDrop(slope, curve), wet);
+      }
+    }
+
+    color.rgb = ACESFilmicToneMapping(color.rgb);
+    outColor = sRGBTransferOETF(color);
+  }
+`;
