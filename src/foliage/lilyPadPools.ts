@@ -53,7 +53,13 @@ const PAD_MAP_FRAGMENT = /* glsl */ `
   float poolShore = -1.0;
   vec2 poolInward = vec2(0.0);
   vec2 poolSlope = vec2(0.0);
-  vec4 sampledDiffuseColor = texture2D(map, vMapUv);
+  // Rain: through a bead another spot of the pad is seen.
+  Bead bead = noBead();
+  if (uWetness > 0.0) {
+    bead = beadOn(vec2(vMapUv.x - 0.5, 0.5 - vMapUv.y), uWetLayer, vPadX, vPadZ,
+      normalize(vViewPosition * mat3(viewMatrix)), 0.0);
+  }
+  vec4 sampledDiffuseColor = texture2D(map, vMapUv + vec2(bead.shift.x, -bead.shift.y));
   if (uPools[0].w > 0.01) {
     float sd = poolAt(vPadPos, poolInward);
     float aa = max(fwidth(vPadPos.x) + fwidth(vPadPos.y), 1e-4) * 0.6;
@@ -84,7 +90,7 @@ const PAD_LIGHT_FRAGMENT = /* glsl */ `
     outgoingLight += uDropSky * (0.018 + 0.055 * rimCurve) * (0.35 + 0.65 * waxyGrazing);
   }
   if (uWetness > 0.0) {
-    vec3 onLeaf = wetLeaf(outgoingLight, vMapUv, uWetLayer, vPadX, vPadZ, 0.0, 1.0);
+    vec3 onLeaf = wetLeaf(outgoingLight, bead, 1.0);
     onLeaf *= 1.0 - 0.3 * exp(min(poolShore, 0.0) * 55.0) * step(0.01, uPools[0].w);
 
     vec3 poolN = normalize(cross(vPadZ, vPadX) + vPadX * poolSlope.x + vPadZ * poolSlope.y);

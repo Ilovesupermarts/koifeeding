@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { createRng } from '../pond/rockGeometry';
+import { POND_CONFIG } from '../config/pondConfig';
+import { glslFloat as f } from '../utils/overheadLightGlsl';
+import { noteRib } from './leafRibs';
 import { WET_LEAF_GLSL, type WetLeafUniforms } from './leafWetness';
+
+const [SKY_X, SKY_Y, SKY_Z] = new THREE.Vector3(...POND_CONFIG.foliage.branches.skySide).normalize().toArray();
 
 /** Paler, slightly washed-out underside, shared by floating and falling leaves (they must match). */
 export const LEAF_UNDERSIDE_GLSL = /* glsl */ `
@@ -189,6 +194,7 @@ export function paintGinkgoLeafCanvas(palette: GinkgoPalette, variant: number): 
     ctx.fillStyle = relief;
     tracePolygon(ctx, [[cx, baseY], a, b]);
     ctx.fill();
+    if (i > 0) noteRib(ctx, [place(from, radius * 0.3), place(from, rimAt(from) * 0.94)], -0.2);
   }
 
   paintMottling(ctx, rng, ['118, 82, 24', '255, 226, 150', '140, 120, 48'], 16, 0.2);
@@ -361,6 +367,7 @@ export function paintMomijiLeafCanvas(palette: MomijiPalette, variant: number): 
         strokeTapered(ctx, vein.map(([x, y]) => [x - 0.7, y - 0.7] as const), 0.8, 0.4);
       }
     }
+    noteRib(ctx, Array.from({ length: 7 }, (_, i) => along(lobe, 0.08 + 0.13 * i, 0)), 0.34);
     // Luminous midrib, fading toward the tip.
     const rib = Array.from({ length: 13 }, (_, i) => along(lobe, (i / 12) * 0.9, 0));
     ctx.strokeStyle = 'rgba(48, 2, 12, 0.24)';
@@ -414,6 +421,12 @@ export const CANOPY_LIGHT_GLSL = /* glsl */ `
   // What is left of the light on a leaf whose neighbours let through this share of it.
   vec3 canopyShade(float shade) {
     return mix(uShadeTint, vec3(1.0), shade);
+  }
+
+  // The sky is open over the pond and shut by the trees behind the boughs: even without a sun a
+  // blade that turns that way is brighter than one turned from it (1 for a level one).
+  float canopyForm(vec3 n) {
+    return 1.0 + ${f(POND_CONFIG.foliage.branches.skyForm)} * (dot(n, vec3(${f(SKY_X)}, ${f(SKY_Y)}, ${f(SKY_Z)})) - ${f(SKY_Y)});
   }
 
   vec3 canopyBacklight(vec3 albedo, vec2 plane, vec3 n, float shade) {
@@ -486,12 +499,14 @@ export const WATERLINE_GLSL = /* glsl */ `
 /**
  * Shades the floating leaves' double-sided standard material, all of them in one `InstancedMesh`
  * (`aLayer`: which painting): a paler underside, rain, and a waterline where part of a waterlogged
- * leaf lies under water: the surface pass draws only what is dry, `SinkingLeaves` the rest.
+ * leaf lies under water: the surface pass draws only what is dry, `SinkingLeaves` the rest. `curl`: height
+ * of the blade over the square of the way from its middle (leaf widths).
  */
 export function patchFloatingLeaf(
   material: THREE.MeshStandardMaterial,
   paintings: LoosePaintings,
   wet: WetLeafUniforms,
+  curl: number,
 ): void {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, wet, paintings);
@@ -516,20 +531,27 @@ export function patchFloatingLeaf(
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
-        `#include <common>\n${varyings}\nuniform sampler2DArray uLoose;\nuniform float uLooseWet;\n${LEAF_UNDERSIDE_GLSL}\n${WATERLINE_GLSL}\n${WET_LEAF_GLSL}`,
+        `#include <common>\n${varyings}\nuniform sampler2DArray uLoose;\nuniform float uLooseWet;\nconst float LEAF_DISH = ${f(curl)};\n${LEAF_UNDERSIDE_GLSL}\n${WATERLINE_GLSL}\n${WET_LEAF_GLSL}`,
       )
       .replace(
         '#include <map_fragment>',
-        /* glsl */ `diffuseColor *= texture(uLoose, vec3(vLeafUv, vLayer));
+        /* glsl */ `
+        // Rain: through a bead another spot of the blade is seen.
+        Bead bead = noBead();
+        if (uWetness > 0.0) {
+          vec2 plane = vec2(vLeafUv.x - 0.5, 0.5 - vLeafUv.y);
+          vec3 up = cross(vLeafZ, vLeafX);
+          bead = beadOn(plane, uLooseWet + vLayer, vLeafX + 2.0 * LEAF_DISH * plane.x * up,
+            vLeafZ + 2.0 * LEAF_DISH * plane.y * up, normalize(vViewPosition * mat3(viewMatrix)), 0.0);
+        }
+        diffuseColor *= texture(uLoose, vec3(vLeafUv + vec2(bead.shift.x, -bead.shift.y), vLayer));
         if (vLeafHeight < -0.002) discard;
         if (!gl_FrontFacing) diffuseColor.rgb = leafUnderside(diffuseColor.rgb);`,
       )
       .replace(
         '#include <opaque_fragment>',
         /* glsl */ `
-        if (uWetness > 0.0) {
-          outgoingLight = wetLeaf(outgoingLight, vLeafUv, uLooseWet + vLayer, vLeafX, vLeafZ, 0.0, 1.0);
-        }
+        if (uWetness > 0.0) outgoingLight = wetLeaf(outgoingLight, bead, 1.0);
         outgoingLight *= waterlineShade(vLeafHeight);
         diffuseColor.a *= waterlineCut(vLeafHeight);
         #include <opaque_fragment>`,
@@ -538,8 +560,6 @@ export function patchFloatingLeaf(
   material.customProgramCacheKey = () => 'floating-leaf';
 }
 
-/** Share of a bokeh texture's side taken by the leaf; the rest is room for its blur. */
-export const BOKEH_LEAF_INSET = 0.72;
 /** Blur radii are measured in pixels of a leaf texture this wide. */
 export const BOKEH_BLUR_UNIT = 128;
 /** Side of the bokeh leaves (texels): the lowest leaves are only gently blurred. */
@@ -722,16 +742,18 @@ export function createLeafArrayTexture(leaves: readonly HTMLCanvasElement[]): TH
 /**
  * Pre-blurred leaves for the canopy: one texture layer per blur radius and leaf, ordered
  * `radius index × leaf count + leaf index`, so all canopy leaves share a single draw call and
- * each pixel costs two fetches (the nearest two blurs) however strong its blur is.
+ * each pixel costs two fetches (the nearest two blurs) however strong its blur is. `leafShare`: how
+ * much of a layer's side the painting takes; the rest is room for its widest blur.
  */
 export function createBokehLeafTexture(
   leaves: readonly HTMLCanvasElement[],
   blurRadiiPx: readonly number[],
+  leafShare: number,
 ): THREE.DataArrayTexture {
   const layerBytes = BOKEH_SIZE * BOKEH_SIZE * 4;
   const data = new Uint8Array(layerBytes * leaves.length * blurRadiiPx.length);
   const ctx = createScratchCanvas(BOKEH_SIZE);
-  const side = BOKEH_SIZE * BOKEH_LEAF_INSET;
+  const side = BOKEH_SIZE * leafShare;
   const inset = (BOKEH_SIZE - side) / 2;
   leaves.forEach((leaf, i) => {
     ctx.clearRect(0, 0, BOKEH_SIZE, BOKEH_SIZE);

@@ -30,11 +30,12 @@ import {
   patchFloatingLeaf,
   type LoosePaintings,
 } from './leafTexture';
+import { noteRib } from './leafRibs';
 import { LeafWetness, type WetCanvases } from './leafWetness';
 import { LilyPadDrift, type LilyPadBody, type LilyPadHost } from './lilyPadDrift';
 import { LilyPadPools } from './lilyPadPools';
 import { OverhangingBranches, type BranchLeafDetachment, type CanopyCanvases } from './OverhangingBranches';
-import { paintSakuraClusterCanvases, paintSakuraLooseCanvases } from './sakuraTexture';
+import { paintSakuraBloomCanvases, paintSakuraClusterCanvases, paintSakuraLooseCanvases } from './sakuraTexture';
 import {
   LEAF_SCALES,
   looseSize,
@@ -391,7 +392,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     this.paintings = this.paintingsOf(art);
     this.loose = {
       uLoose: { value: createLooseLeafTexture(looseLeaves) },
-      uLooseWet: { value: wet.leaves.length + wet.petals.length - looseLeaves.length },
+      uLooseWet: { value: PondFoliage.firstLooseLayer(wet, looseLeaves) },
     };
     const leafGeometry = this.createLeafGeometry();
     this.leafLayer = new THREE.InstancedBufferAttribute(new Float32Array(MOST_FLOATING), 1);
@@ -453,7 +454,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     while (this.leaves.length > 0) this.removeFloatingLeaf(this.leaves.length - 1);
     this.paintings = this.paintingsOf(art);
     this.loose.uLoose.value = createLooseLeafTexture(looseLeaves);
-    this.loose.uLooseWet.value = wet.leaves.length + wet.petals.length - looseLeaves.length;
+    this.loose.uLooseWet.value = PondFoliage.firstLooseLayer(wet, looseLeaves);
     this.fallingLeaves.setPaintings(this.paintings);
     this.sinkingLeaves.setSeason(season, looseLeaves);
     for (const texture of old) texture.dispose();
@@ -1766,7 +1767,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     if (season === 'sakura') {
       const { petal, blossom } = paintSakuraLooseCanvases();
       return {
-        canopy: { ginkgo: [], momiji: [], sakura: paintSakuraClusterCanvases() },
+        canopy: { ginkgo: [], momiji: [], sakura: paintSakuraClusterCanvases(), blooms: paintSakuraBloomCanvases() },
         leaves: { ginkgo: [], momiji: [], sakuraPetal: petal, sakuraBlossom: blossom },
         pads,
       };
@@ -1774,7 +1775,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     // The same leaves hang on the boughs, fall, float and sink.
     const { ginkgo, momiji } = PondFoliage.paintLeafCanvases();
     return {
-      canopy: { ginkgo, momiji, sakura: [] },
+      canopy: { ginkgo, momiji, sakura: [], blooms: [] },
       leaves: { ginkgo, momiji, sakuraPetal: [], sakuraBlossom: [] },
       pads,
     };
@@ -1786,14 +1787,20 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
    */
   private static wetCanvases({ canopy, leaves, pads }: SeasonArt): WetCanvases {
     return {
-      leaves: [...canopy.sakura, ...leaves.ginkgo, ...leaves.momiji],
+      blooms: canopy.blooms,
+      leaves: [...leaves.ginkgo, ...leaves.momiji],
       petals: [...leaves.sakuraPetal, ...leaves.sakuraBlossom],
       pads,
     };
   }
 
-  private static firstPadLayer({ leaves, petals }: WetCanvases): number {
-    return leaves.length + petals.length;
+  private static firstPadLayer({ blooms, leaves, petals }: WetCanvases): number {
+    return blooms.length + leaves.length + petals.length;
+  }
+
+  /** The loose leaves come right before the pads. */
+  private static firstLooseLayer(wet: WetCanvases, loose: readonly HTMLCanvasElement[]): number {
+    return PondFoliage.firstPadLayer(wet) - loose.length;
   }
 
   /** Where each kind's paintings are among all loose leaves of the season. */
@@ -1836,7 +1843,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
       // Drawn in two passes, back faces count as front faces and lose their paler underside.
       forceSinglePass: true,
     });
-    patchFloatingLeaf(material, this.loose, this.wetness.uniforms);
+    patchFloatingLeaf(material, this.loose, this.wetness.uniforms, LEAF_CURL * LEAF_PLANE_SIZE);
     this.disposableMaterials.push(material);
     return material;
   }
@@ -2100,6 +2107,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
       ctx.moveTo(cx, cy);
       ctx.quadraticCurveTo(mx, my, ex, ey);
       ctx.stroke();
+
+      noteRib(ctx, [[cx + (mx - cx) * 0.4, cy + (my - cy) * 0.4], [mx, my], [ex, ey]], 0);
 
       // Forked secondary venation near outer margin.
       ctx.strokeStyle = 'rgba(182, 214, 134, 0.24)';

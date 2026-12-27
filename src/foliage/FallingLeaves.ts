@@ -9,6 +9,7 @@ import {
   pondZFromNorm,
 } from '../utils/pondFrustum';
 import { LENS_DISC_GLSL, lensBlurAt, lensFadeAt } from '../utils/lens';
+import { LEAF_BEND_GLSL } from './canopyFoliage';
 import { LeafFlight, type LeafBreeze } from './leafFlight';
 import {
   CANOPY_LIGHT_GLSL,
@@ -83,7 +84,8 @@ interface FallingLeaf {
   kind: LeafKind;
   variant: number;
   scale: number;
-  curl: number;
+  /** Shape of its blade in the air (`LEAF_BEND_GLSL`), and when it flexes. */
+  readonly bend: THREE.Vector3;
   curlPhase: number;
   /** Daylight share it left its branch with (`BranchLeafDetachment.shade`). */
   shade: number;
@@ -98,6 +100,7 @@ interface FallingLeaf {
 interface DepthBucket {
   readonly mesh: THREE.InstancedMesh;
   readonly pose: THREE.InstancedBufferAttribute;
+  readonly bend: THREE.InstancedBufferAttribute;
   readonly light: THREE.InstancedBufferAttribute;
   /** Leaves up to this height. */
   readonly below: number;
@@ -129,14 +132,16 @@ const VARYINGS = /* glsl */ `
   // What the camera sees of the axes on the level plane through the leaf: x and z, then y.
   flat varying vec4 vAxes;
   flat varying vec2 vAxisY;
-  flat varying vec4 vLeaf; // painting, curl, lens blur, opacity
+  flat varying vec3 vLeaf; // painting, lens blur, opacity
+  flat varying vec3 vBend;
   flat varying vec4 vDisc;
   flat varying vec2 vCanopy;
   flat varying float vHeight;
 `;
 
 const VERTEX_PARS = /* glsl */ `
-  attribute vec4 aPose; // painting, curl, lens blur disc (world units), opacity
+  attribute vec3 aPose; // painting, lens blur disc (world units), opacity
+  attribute vec3 aBend; // shape of the blade
   attribute vec2 aLight; // how much of the canopy's light is still on it, and its shade there
   ${VARYINGS}
   ${LENS_DISC_GLSL}
@@ -160,7 +165,8 @@ const VERTEX_MAIN = /* glsl */ `
   vAxes = vec4(leafX.xz - leafX.y * slant, leafZ.xz - leafZ.y * slant);
   vAxisY = leafY.xz - leafY.y * slant;
   vLeaf = aPose;
-  vDisc = lensDisc(sight, aPose.z);
+  vBend = aBend / leafSize;
+  vDisc = lensDisc(sight, aPose.y);
   vCanopy = aLight;
   vHeight = leafAt.y;
   vec2 extent = leafSize * 0.62 * length(vec3(1.0, slant)) + lensReach(vDisc);
@@ -176,17 +182,19 @@ const FRAGMENT_PARS = /* glsl */ `
   ${LEAF_UNDERSIDE_GLSL}
   ${WATERLINE_GLSL}
   ${WET_LEAF_GLSL}
+  ${LEAF_BEND_GLSL}
 
   // Leaf-space point (x across, z along the stem) seen at a horizontal offset from the leaf's
-  // centre: invert the projected axes, then correct once for the curled-up rim.
+  // centre: invert the projected axes, then correct for the bent blade, each time better.
   vec2 leafPoint(vec2 p) {
     float det = vAxes.x * vAxes.w - vAxes.z * vAxes.y;
     vec2 rowX = vec2(vAxes.w, -vAxes.z) / det;
     vec2 rowZ = vec2(-vAxes.y, vAxes.x) / det;
     vec2 q = vec2(dot(rowX, p), dot(rowZ, p));
-    float r2 = min(dot(q, q), 0.25 * vWorldX.w * vWorldX.w);
-    vec2 pc = p - vAxisY * (vLeaf.y * r2);
-    return vec2(dot(rowX, pc), dot(rowZ, pc));
+    vec2 lift = vec2(dot(rowX, vAxisY), dot(rowZ, vAxisY));
+    vec2 flatQ = q;
+    for (int i = 0; i < 3; i++) q = flatQ - lift * bladeHeight(onBlade(q, 0.5 * vWorldX.w), vBend);
+    return q;
   }
 
   // Leaf colour (alpha-weighted) and coverage at a leaf-space point.
@@ -205,8 +213,17 @@ const FRAGMENT_PARS = /* glsl */ `
  */
 const MAP_FRAGMENT = /* glsl */ `
   float leafSize = vWorldX.w;
-  float leafBlur = vLeaf.z;
+  float leafBlur = vLeaf.y;
   vec2 leafQ = leafPoint(vLeafPlane);
+  // Rain: through a bead another spot of the blade is seen.
+  Bead bead = noBead();
+  vec2 throughBead = vec2(0.0);
+  if (uWetness > 0.0) {
+    vec2 lies = bladeSlope(onBlade(leafQ, 0.5 * leafSize), vBend);
+    bead = beadOn(leafQ / leafSize, uLooseWet + vLeaf.x, vWorldX.xyz + lies.x * vWorldY.xyz,
+      vWorldZ + lies.y * vWorldY.xyz, normalize(vViewPosition * mat3(viewMatrix)), leafBlur / leafSize);
+    throughBead = bead.shift * leafSize;
+  }
   {
     float texels = float(textureSize(uLoose, 0).x) / leafSize;
     vec2 gx = dFdx(leafQ) * texels;
@@ -214,7 +231,7 @@ const MAP_FRAGMENT = /* glsl */ `
     float pixelLod = 0.5 * log2(max(max(dot(gx, gx), dot(gy, gy)), 1.0));
     vec4 sum = vec4(0.0);
     if (leafBlur < 0.0015) {
-      sum = leafTap(leafQ, pixelLod);
+      sum = leafTap(leafQ + throughBead, pixelLod);
     } else {
       // Each tap covers its share of the disc through a matching mip level.
       float taps = leafBlur < ${FEW_TAPS_BLUR} * leafSize ? ${BLUR_TAPS / 2}.0 : ${BLUR_TAPS}.0;
@@ -225,22 +242,22 @@ const MAP_FRAGMENT = /* glsl */ `
         if (float(i) >= taps) break;
         float r = sqrt((float(i) + 0.5) / taps);
         float a = float(i) * 2.39996323;
-        sum += leafTap(leafPoint(vLeafPlane + r * (cos(a) * vDisc.xy + sin(a) * vDisc.zw)), lod);
+        sum += leafTap(leafPoint(vLeafPlane + r * (cos(a) * vDisc.xy + sin(a) * vDisc.zw)) + throughBead, lod);
       }
       sum /= taps;
     }
     if (sum.a < 0.004) discard;
     vec3 leafColor = sum.rgb / sum.a;
     if (vWorldY.w < 0.0) leafColor = leafUnderside(leafColor);
-    diffuseColor *= vec4(leafColor, sum.a * vLeaf.w);
+    diffuseColor *= vec4(leafColor, sum.a * vLeaf.z);
   }
 `;
 
 /** Lights the leaf by its own curled surface instead of the level quad it is drawn on. */
 const NORMAL_FRAGMENT = /* glsl */ `
   float faceDirection = 1.0;
-  vec2 bend = leafQ * min(1.0, 0.5 * leafSize / max(length(leafQ), 1e-4));
-  vec3 leafNormal = vWorldY.xyz - 2.0 * vLeaf.y * (vWorldX.xyz * bend.x + vWorldZ * bend.y);
+  vec2 slope = bladeSlope(onBlade(leafQ, 0.5 * leafSize), vBend);
+  vec3 leafNormal = vWorldY.xyz - slope.x * vWorldX.xyz - slope.y * vWorldZ;
   vec3 normal = normalize((viewMatrix * vec4(leafNormal * vWorldY.w, 0.0)).xyz);
   vec3 nonPerturbedNormal = normal;
 `;
@@ -250,16 +267,12 @@ const CANOPY_LIGHT_FRAGMENT = /* glsl */ `
   if (vCanopy.x > 0.0) {
     vec3 canopyN = normalize(leafNormal * vWorldY.w);
     outgoingLight += vCanopy.x * canopyBacklight(diffuseColor.rgb, leafQ / leafSize, canopyN, vCanopy.y);
-    outgoingLight *= mix(vec3(1.0), canopyShade(vCanopy.y), vCanopy.x);
+    outgoingLight *= mix(vec3(1.0), canopyForm(canopyN) * canopyShade(vCanopy.y), vCanopy.x);
   }
-  if (uWetness > 0.0) {
-    vec2 wetUv = vec2(leafQ.x, -leafQ.y) / leafSize + 0.5;
-    outgoingLight = wetLeaf(outgoingLight, wetUv, uLooseWet + vLeaf.x, vWorldX.xyz, vWorldZ,
-      leafBlur / leafSize, mix(1.0, vCanopy.y, vCanopy.x));
-  }
+  if (uWetness > 0.0) outgoingLight = wetLeaf(outgoingLight, bead, mix(1.0, vCanopy.y, vCanopy.x));
   // Touching down, it gets wet like the floating leaf it is about to become.
   if (vHeight < 0.2) {
-    float leafHeight = vHeight + vWorldX.y * leafQ.x + vWorldZ.y * leafQ.y + vWorldY.y * vLeaf.y * dot(leafQ, leafQ);
+    float leafHeight = vHeight + vWorldX.y * leafQ.x + vWorldZ.y * leafQ.y + vWorldY.y * bladeHeight(leafQ, vBend);
     outgoingLight *= waterlineShade(leafHeight);
     diffuseColor.a *= waterlineCut(leafHeight);
   }
@@ -330,7 +343,7 @@ export class FallingLeaves {
         kind: 'ginkgo',
         variant: 0,
         scale: 1,
-        curl: LEAF_CURL,
+        bend: new THREE.Vector3(),
         curlPhase: 0,
         shade: 1,
         shedY: 0,
@@ -347,9 +360,11 @@ export class FallingLeaves {
         new THREE.InstancedBufferAttribute(new Float32Array(MOST_AIRBORNE * size), size).setUsage(
           THREE.DynamicDrawUsage,
         );
-      const pose = attribute(4);
+      const pose = attribute(3);
+      const bend = attribute(3);
       const light = attribute(2);
       geometry.setAttribute('aPose', pose);
+      geometry.setAttribute('aBend', bend);
       geometry.setAttribute('aLight', light);
       const mesh = new THREE.InstancedMesh(geometry, this.material, MOST_AIRBORNE);
       mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -360,7 +375,7 @@ export class FallingLeaves {
       mesh.setMatrixAt(0, this.tmpMatrix.makeScale(0.01, 0.01, 0.01));
       mesh.count = 1;
       this.surfaceGroup.add(mesh);
-      return { mesh, pose, light, below, count: 0 };
+      return { mesh, pose, bend, light, below, count: 0 };
     });
   }
 
@@ -543,7 +558,9 @@ export class FallingLeaves {
     leaf.variant = Math.floor(Math.random() * variants[leaf.kind]);
     const [smallest, spread] = LEAF_SCALES[leaf.kind];
     leaf.scale = (smallest + Math.random() * spread) * looseSize(season, bounds);
-    leaf.curl = LEAF_CURL * (1 + Math.random() * 2.2);
+    // Curled up like a dish, or more one way than the other.
+    const curl = LEAF_CURL * LEAF_PLANE_SIZE * (1 + Math.random() * 2.2);
+    leaf.bend.set(curl * (0.6 + 0.8 * Math.random()), curl * (0.6 + 0.8 * Math.random()), (Math.random() - 0.5) * curl);
     leaf.curlPhase = Math.random() * Math.PI * 2;
 
     // Aim for a patch of open water. On wide screens the branches already strew the left side.
@@ -615,7 +632,7 @@ export class FallingLeaves {
     leaf.kind = shed.kind;
     leaf.variant = shed.variant;
     leaf.scale = shed.scale;
-    leaf.curl = LEAF_CURL * (1 + Math.random() * 0.8);
+    leaf.bend.copy(shed.bend);
     leaf.curlPhase = Math.random() * Math.PI * 2;
     leaf.shade = shed.shade;
     leaf.shedY = shed.position.y;
@@ -667,13 +684,14 @@ export class FallingLeaves {
     }
     for (const bucket of this.buckets) bucket.count = 0;
     for (const leaf of order) if (leaf.active) this.drawLeaf(leaf, elapsedTime);
-    for (const { mesh, pose, light, count } of this.buckets) {
+    for (const { mesh, pose, bend, light, count } of this.buckets) {
       // The transparent stand-in of the first frame stays until it has been drawn once.
       mesh.visible = count > 0 || !this.warmedUp;
       if (count === 0) continue;
       mesh.count = count;
       mesh.instanceMatrix.needsUpdate = true;
       pose.needsUpdate = true;
+      bend.needsUpdate = true;
       light.needsUpdate = true;
     }
     this.warmedUp = true;
@@ -699,10 +717,12 @@ export class FallingLeaves {
       quat.setFromUnitVectors(n, tilted).multiply(flight.quaternion);
     }
 
-    // Dry leaves flex a little in the air; the curl eases to the floating leaf's at the water.
+    // Dry leaves flex a little in the air (not at once: they let go in the shape they hung in); their
+    // shape eases to the floating leaf's at the water.
     const airborne = THREE.MathUtils.smoothstep(p.y, 0, 1.2);
-    const flex = leaf.curl * (1 + 0.25 * Math.sin(elapsedTime * 5.1 + leaf.curlPhase));
-    const curl = THREE.MathUtils.lerp(LEAF_CURL, flex, airborne) / leaf.scale;
+    const loose = leaf.shedY > 0 ? THREE.MathUtils.smoothstep(leaf.age, 0, 0.8) : 1;
+    const flex = airborne * (1 + 0.25 * loose * Math.sin(elapsedTime * 5.1 + leaf.curlPhase));
+    const dish = LEAF_CURL * LEAF_PLANE_SIZE * (1 - airborne);
     // Fresh off a branch: the canopy's light eases out.
     const canopyShare =
       leaf.shedY > 0
@@ -717,10 +737,10 @@ export class FallingLeaves {
     const layer = this.paintings.layers[leaf.kind] + leaf.variant;
     this.tmpScale.setScalar(LEAF_PLANE_SIZE * leaf.scale);
     bucket.mesh.setMatrixAt(slot, this.tmpMatrix.compose(p, quat, this.tmpScale));
-    bucket.pose.setXYZW(
+    bucket.bend.setXYZ(slot, leaf.bend.x * flex + dish, leaf.bend.y * flex + dish, leaf.bend.z * flex);
+    bucket.pose.setXYZ(
       slot,
       layer,
-      curl,
       lensBlurAt(bounds, p.y, p.z),
       lensFadeAt(bounds, p.x, p.y, p.z) * emerged,
     );
