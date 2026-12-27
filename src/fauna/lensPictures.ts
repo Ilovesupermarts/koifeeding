@@ -9,13 +9,11 @@ const VERTEX = /* glsl */ `
   attribute vec4 aSpot; // middle, blur disc radius
   attribute vec3 aShot; // half its width (world units), opacity, 1: only the shade it casts
   attribute vec4 aCell; // its square on the sheet: corner and size (uv)
-  attribute vec3 aTuck; // the part of it farther along this direction than the edge does not show
   varying vec2 vAt;
   varying vec3 vShot;
   flat varying float vBlur;
   flat varying vec4 vDisc;
   flat varying vec4 vCell;
-  varying float vTuck;
   ${LENS_DISC_GLSL}
   void main() {
     vBlur = aSpot.w;
@@ -23,7 +21,6 @@ const VERTEX = /* glsl */ `
     vAt = position.xz * (aShot.x + lensReach(vDisc));
     vShot = aShot;
     vCell = aCell;
-    vTuck = dot(vAt, aTuck.xy) / aShot.x - aTuck.z;
     gl_Position = projectionMatrix * viewMatrix * vec4(aSpot.xyz + vec3(vAt.x, 0.0, vAt.y), 1.0);
   }
 `;
@@ -37,7 +34,6 @@ const FRAGMENT = /* glsl */ `
   flat varying float vBlur;
   flat varying vec4 vDisc;
   flat varying vec4 vCell;
-  varying float vTuck;
 
   vec4 tap(vec2 at, float lod) {
     vec2 uv = vec2(at.x, -at.y) / vShot.x * 0.5 + 0.5;
@@ -64,7 +60,7 @@ const FRAGMENT = /* glsl */ `
       }
       sum /= float(${BLUR_TAPS});
     }
-    sum *= vShot.y * (1.0 - smoothstep(-0.12, 0.12, vTuck));
+    sum *= vShot.y;
     if (sum.a < 0.003) discard;
     // Shade on the blossoms: rosy dark, as in the depth of the canopy.
     gl_FragColor = vec4(mix(sum.rgb, vec3(0.016, 0.006, 0.010) * sum.a, vShot.z), sum.a);
@@ -77,7 +73,6 @@ export class LensLayer {
   private readonly spot: THREE.InstancedBufferAttribute;
   private readonly shot: THREE.InstancedBufferAttribute;
   private readonly cell: THREE.InstancedBufferAttribute;
-  private readonly tuck: THREE.InstancedBufferAttribute;
   private shown = false;
 
   constructor(
@@ -90,14 +85,12 @@ export class LensLayer {
     this.spot = dynamic(4);
     this.shot = dynamic(3);
     this.cell = dynamic(4);
-    this.tuck = dynamic(3);
     const quad = new THREE.InstancedBufferGeometry();
     quad.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, -1, -1, 0, 1, 1, 0, -1, 1, 0, 1], 3));
     quad.setIndex([0, 1, 2, 2, 1, 3]);
     quad.setAttribute('aSpot', this.spot);
     quad.setAttribute('aShot', this.shot);
     quad.setAttribute('aCell', this.cell);
-    quad.setAttribute('aTuck', this.tuck);
     quad.instanceCount = 0;
     this.mesh = new THREE.Mesh(quad, material);
     this.mesh.frustumCulled = false;
@@ -116,8 +109,6 @@ export class LensLayer {
   /**
    * Shows picture `cell`, taken `half` its width round (x, y, z), spread over a disc of radius `blur`
    * (`lensBlurAt()`). `shade`: only its silhouette, as the soft shadow it casts on what lies under it.
-   * What lies farther along (`tuckX`, `tuckZ`) than `edge` (× `half`) is left out: it has gone under
-   * something.
    */
   public add(
     bounds: PondBounds,
@@ -129,16 +120,12 @@ export class LensLayer {
     blur: number,
     opacity = 1,
     shade = 0,
-    tuckX = 0,
-    tuckZ = 0,
-    edge = 1,
   ): void {
     const at = this.mesh.geometry.instanceCount++;
     this.spot.setXYZW(at, x, y, z, blur);
     this.shot.setXYZ(at, half, lensFadeAt(bounds, x, y, z) * opacity, shade);
     const { x: u, y: v, z: w, w: h } = this.cells[cell];
     this.cell.setXYZW(at, u, v, w, h);
-    this.tuck.setXYZ(at, tuckX, tuckZ, edge);
   }
 
   /** After the last `add()` of a frame. The first frame draws it even empty, so its shader compiles at start-up. */
@@ -146,7 +133,7 @@ export class LensLayer {
     const { mesh } = this;
     mesh.visible = mesh.geometry.instanceCount > 0 || !this.shown;
     this.shown = true;
-    this.spot.needsUpdate = this.shot.needsUpdate = this.cell.needsUpdate = this.tuck.needsUpdate = mesh.visible;
+    this.spot.needsUpdate = this.shot.needsUpdate = this.cell.needsUpdate = mesh.visible;
   }
 
   public dispose(): void {

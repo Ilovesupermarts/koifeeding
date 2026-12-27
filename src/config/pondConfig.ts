@@ -1565,8 +1565,6 @@ export const POND_CONFIG = {
         /** Chance that it hangs from the twig to reach a flower, and how far over (radians). */
         hangChance: 0.45,
         hang: [0.9, 1.65],
-        /** Chance that it slips in among the flowers, behind the blossoms. */
-        hideChance: 0.18,
         /** Wing beats per second; in longer flights it closes its wings for this share of every bound (s). */
         beat: 12.5,
         bound: 0.42,
@@ -1602,7 +1600,6 @@ export const POND_CONFIG = {
         margin: 0.3,
         hangChance: 0.12,
         hang: [0.45, 0.85],
-        hideChance: 0.06,
         beat: 7.5,
         bound: 0.74,
         boundClosed: 0.42,
@@ -1657,7 +1654,7 @@ export const POND_CONFIG = {
       pictureSize: { whiteEye: 256, bulbul: 512 },
       /** Their brightness beside the blossoms, and the light the canopy takes from one that sits in it. */
       lightGain: 1.25,
-      canopyShade: 0.24,
+      canopyShade: 0.1,
       /** Shade of a sitting bird on the blossoms under it: strength, and softness (× length). */
       shadeOnBlossoms: 0.55,
       shadeSoftness: 0.05,

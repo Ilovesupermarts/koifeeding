@@ -9,7 +9,7 @@ import {
   pondViewScaleAtY,
   pondZFromNorm,
 } from '../utils/pondFrustum';
-import { lensBlurAt } from '../utils/lens';
+import { CANOPY_ORDER, lensBlurAt } from '../utils/lens';
 import { wander } from '../utils/wander';
 import { LEAF_CURL, LEAF_PLANE_SIZE } from './FallingLeaves';
 import {
@@ -260,6 +260,8 @@ interface WoodLook {
 /** Everything in which the canopies of the seasons differ. */
 interface CanopyLook {
   readonly boughs: readonly BoughSpec[];
+  /** Birds fly between its boughs and the corner sprigs: the sprigs are drawn on their own, over the birds. */
+  readonly sprigsApart: boolean;
   /** Leaves (or clusters) on all boughs together. */
   readonly count: number;
   /** Size range of the common foliage; the largest sets how far it hangs past the wood. */
@@ -294,6 +296,7 @@ interface CanopyLook {
 const LOOKS: Readonly<Record<PondSeason, CanopyLook>> = {
   autumn: {
     boughs: BOUGHS_AUTUMN,
+    sprigsApart: false,
     count: CFG.leafCountTarget,
     scale: [CFG.momijiScaleMin, CFG.momijiScaleMax],
     foregroundScale: CFG.foregroundLeafScale,
@@ -325,6 +328,7 @@ const LOOKS: Readonly<Record<PondSeason, CanopyLook>> = {
   },
   sakura: {
     boughs: BOUGHS_SAKURA,
+    sprigsApart: true,
     count: SAKURA.clusterCountTarget,
     scale: [SAKURA.clusterScaleMin, SAKURA.clusterScaleMax],
     foregroundScale: SAKURA.foregroundScale,
@@ -481,7 +485,9 @@ interface CanopyLeaf {
   readonly quat: THREE.Quaternion;
   readonly pos: THREE.Vector3;
   readonly prev: THREE.Vector3;
-  /** Draw position: lower leaves first. */
+  /** On a corner sprig that is drawn apart from the boughs. */
+  readonly apart: boolean;
+  /** Draw position in its sheet: lower leaves first. */
   slot: number;
   shade: number;
   /** How much foliage it covers: it would drop out of sight behind it at once. */
@@ -491,6 +497,12 @@ interface CanopyLeaf {
   /** Blossom clusters: petals still to give, and the size they leave it (1 = full). */
   petalsLeft: number;
   fullness: number;
+}
+
+/** Foliage drawn in one go. */
+interface LeafSheet {
+  readonly mesh: THREE.InstancedMesh;
+  readonly attribute: THREE.InstancedBufferAttribute;
 }
 
 interface Gust {
@@ -685,7 +697,8 @@ const WOOD_FRAGMENT = /* glsl */ `
  * move as one. `tryDetachLeaf()` hands a leaf, with its true pose and momentum, to `FallingLeaves`.
  *
  * Three draw calls: wood ribbons and leaves (`surfaceGroup`, surface scene) and dappled shade on
- * the pond floor (`shadowGroup`, underwater scene). The lens blur (`lensBlurAt()`, the same for
+ * the pond floor (`shadowGroup`, underwater scene). In the season of the birds, wood and leaves of
+ * the corner sprigs are two more, drawn over the birds (`sprigsApart`). The lens blur (`lensBlurAt()`, the same for
  * everything at one place) is baked into the leaf textures and computed exactly for the wood, so a
  * twig is as soft as the leaves on it, large or small.
  */
@@ -726,12 +739,13 @@ export class OverhangingBranches {
   private readonly shadowMaterial: THREE.MeshBasicMaterial;
 
   private leafTexture!: THREE.DataArrayTexture;
-  private leafGeometry!: THREE.PlaneGeometry;
-  private leafMesh!: THREE.InstancedMesh;
-  private leafAttribute!: THREE.InstancedBufferAttribute;
+  /** Foliage of the boughs, and of the corner sprigs if they are drawn apart (else the same sheet). */
+  private boughSheet!: LeafSheet;
+  private sprigSheet!: LeafSheet;
   private variantBase!: Readonly<Record<CanopyKind, number>>;
 
-  private woodGeometry!: THREE.BufferGeometry;
+  /** One for all of the wood, or one each for the boughs and the corner sprigs, on the same vertices. */
+  private readonly woodGeometries: THREE.BufferGeometry[] = [];
   private woodPosition!: THREE.BufferAttribute;
   private woodSide!: THREE.BufferAttribute;
   private woodStrand!: THREE.BufferAttribute;
@@ -866,28 +880,16 @@ export class OverhangingBranches {
     this.lightUniforms.uShadeTint.value.set(...look.shadeTint);
     this.lightUniforms.uCanopyTint.value.set(...look.backlightTint);
 
-    this.leafGeometry = new THREE.PlaneGeometry(1, 1);
-    this.leafGeometry.rotateX(-Math.PI / 2);
-    this.leafAttribute = new THREE.InstancedBufferAttribute(
-      new Float32Array(this.leaves.length * 3),
-      3,
-    ).setUsage(THREE.DynamicDrawUsage);
-    this.leafGeometry.setAttribute('aLeaf', this.leafAttribute);
-    this.leafMesh = new THREE.InstancedMesh(
-      this.leafGeometry,
-      this.leafMaterial,
-      this.leaves.length,
-    );
-    this.leafMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.leafMesh.frustumCulled = false;
-    this.leafMesh.renderOrder = 29;
+    const sprigLeaves = this.leaves.filter((leaf) => leaf.apart).length;
+    this.boughSheet = this.createSheet(this.leaves.length - sprigLeaves, CANOPY_ORDER.leaves);
+    this.sprigSheet = sprigLeaves > 0 ? this.createSheet(sprigLeaves, CANOPY_ORDER.sprigLeaves) : this.boughSheet;
 
     // Wood: one camera-facing ribbon per limb and side twig, two vertices per node.
     const strands = [
-      ...this.boughs.map(() => LIMB_NODES),
-      ...this.twigs.filter((twig) => !twig.leader).map(() => TWIG_NODES),
+      ...this.boughs.map((bough) => ({ count: LIMB_NODES, apart: this.isApart(bough) })),
+      ...this.twigs.filter((twig) => !twig.leader).map(({ bough }) => ({ count: TWIG_NODES, apart: this.isApart(bough) })),
     ];
-    const nodes = strands.reduce((sum, count) => sum + count, 0);
+    const nodes = strands.reduce((sum, { count }) => sum + count, 0);
     const dynamic = (size: number): THREE.BufferAttribute =>
       new THREE.BufferAttribute(new Float32Array(nodes * 2 * size), size).setUsage(
         THREE.DynamicDrawUsage,
@@ -896,30 +898,24 @@ export class OverhangingBranches {
     this.woodSide = dynamic(3);
     this.woodStrand = new THREE.BufferAttribute(new Float32Array(nodes * 2 * 4), 4);
     this.woodTip = new THREE.BufferAttribute(new Float32Array(nodes * 2), 1);
-    const index: number[] = [];
+    const boughIndex: number[] = [];
+    const sprigIndex: number[] = [];
     let node = 0;
-    for (const count of strands) {
+    for (const { count, apart } of strands) {
+      const index = apart ? sprigIndex : boughIndex;
       for (let i = 0; i < count - 1; i++) {
         const a = (node + i) * 2;
         index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
       }
       node += count;
     }
-    this.woodGeometry = new THREE.BufferGeometry();
-    this.woodGeometry.setIndex(index);
-    this.woodGeometry.setAttribute('position', this.woodPosition);
-    this.woodGeometry.setAttribute('aSide', this.woodSide);
-    this.woodGeometry.setAttribute('aStrand', this.woodStrand);
-    this.woodGeometry.setAttribute('aTipDistance', this.woodTip);
+    this.addWood(boughIndex, CANOPY_ORDER.wood);
+    if (sprigIndex.length > 0) this.addWood(sprigIndex, CANOPY_ORDER.sprigWood);
     const bark = this.woodMaterial.uniforms;
     bark.uBarkDark.value.set(...look.barkDark);
     bark.uBarkLight.value.set(...look.barkLight);
     bark.uLenticelTint.value.set(...look.lenticelTint);
     bark.uLenticelStrength.value = look.lenticelStrength;
-    const wood = new THREE.Mesh(this.woodGeometry, this.woodMaterial);
-    wood.frustumCulled = false;
-    wood.renderOrder = 28;
-    this.surfaceGroup.add(wood, this.leafMesh);
 
     this.shadowTexture = createCanopyShadowClusterTexture(
       canvases[look.shadowKind],
@@ -939,12 +935,46 @@ export class OverhangingBranches {
     this.shadowGroup.add(this.shadowMesh);
   }
 
+  private isApart(bough: Bough): boolean {
+    return this.look.sprigsApart && bough.spec.foreground === true;
+  }
+
+  private createSheet(count: number, renderOrder: number): LeafSheet {
+    const geometry = new THREE.PlaneGeometry(1, 1);
+    geometry.rotateX(-Math.PI / 2);
+    const attribute = new THREE.InstancedBufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('aLeaf', attribute);
+    const mesh = new THREE.InstancedMesh(geometry, this.leafMaterial, count);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = renderOrder;
+    this.surfaceGroup.add(mesh);
+    return { mesh, attribute };
+  }
+
+  private addWood(index: number[], renderOrder: number): void {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setIndex(index);
+    geometry.setAttribute('position', this.woodPosition);
+    geometry.setAttribute('aSide', this.woodSide);
+    geometry.setAttribute('aStrand', this.woodStrand);
+    geometry.setAttribute('aTipDistance', this.woodTip);
+    this.woodGeometries.push(geometry);
+    const wood = new THREE.Mesh(geometry, this.woodMaterial);
+    wood.frustumCulled = false;
+    wood.renderOrder = renderOrder;
+    this.surfaceGroup.add(wood);
+  }
+
   /** Frees what `build()` made. */
   private disposeBuilt(): void {
-    this.leafMesh.dispose();
-    this.leafGeometry.dispose();
+    for (const { mesh } of new Set([this.boughSheet, this.sprigSheet])) {
+      mesh.dispose();
+      mesh.geometry.dispose();
+    }
     this.leafTexture.dispose();
-    this.woodGeometry.dispose();
+    for (const geometry of this.woodGeometries) geometry.dispose();
+    this.woodGeometries.length = 0;
     this.shadowMesh.dispose();
     this.shadowGeometry.dispose();
     this.shadowTexture.dispose();
@@ -1080,8 +1110,9 @@ export class OverhangingBranches {
 
     chosen.bareFor = 0;
     this.tmpMatrix.makeScale(0, 0, 0);
-    this.leafMesh.setMatrixAt(chosen.slot, this.tmpMatrix);
-    this.leafMesh.instanceMatrix.needsUpdate = true;
+    const { mesh } = chosen.apart ? this.sprigSheet : this.boughSheet;
+    mesh.setMatrixAt(chosen.slot, this.tmpMatrix);
+    mesh.instanceMatrix.needsUpdate = true;
     // Relieved of the pull, the twig springs back against the wind.
     chosen.twig.velX -= this.windDirX * CFG.gustRecoilKick;
     chosen.twig.velZ -= this.windDirZ * CFG.gustRecoilKick;
@@ -1328,6 +1359,7 @@ export class OverhangingBranches {
           quat: new THREE.Quaternion(),
           pos: new THREE.Vector3(),
           prev: new THREE.Vector3(),
+          apart: this.isApart(twig.bough),
           slot: 0,
           shade: 1,
           covers: 0,
@@ -1721,25 +1753,28 @@ export class OverhangingBranches {
         reach: (LEAF_PLANE_SIZE * scale * 0.3) / view,
       };
     });
-    order.forEach((leaf, slot) => {
-      leaf.slot = slot;
+    const { boughSheet, sprigSheet } = this;
+    let onBoughs = 0;
+    let onSprigs = 0;
+    order.forEach((leaf, place) => {
+      leaf.slot = leaf.apart ? onSprigs++ : onBoughs++;
       let above = 0;
       let below = 0;
       for (let i = 0; i < order.length; i++) {
-        if (i === slot) continue;
+        if (i === place) continue;
         const other = order[i].pos;
         const reach = LEAF_PLANE_SIZE * (leaf.scale + order[i].scale) * 0.3;
-        if (i > slot) {
+        if (i > place) {
           const d = Math.hypot(other.x - leaf.pos.x, other.z - leaf.pos.z);
           above += Math.max(1 - d / reach, 0);
         } else {
-          const d = Math.hypot(seen[i].x - seen[slot].x, seen[i].z - seen[slot].z);
-          below += Math.max(1 - d / (seen[i].reach + seen[slot].reach), 0);
+          const d = Math.hypot(seen[i].x - seen[place].x, seen[i].z - seen[place].z);
+          below += Math.max(1 - d / (seen[i].reach + seen[place].reach), 0);
         }
       }
       leaf.covers = below;
       leaf.shade = 1 - this.look.shadeMax * (1 - Math.exp(-0.75 * above));
-      this.leafAttribute.setXY(slot, this.variantBase[leaf.kind] + leaf.variant, leaf.shade);
+      (leaf.apart ? sprigSheet : boughSheet).attribute.setXY(leaf.slot, this.variantBase[leaf.kind] + leaf.variant, leaf.shade);
     });
   }
 
@@ -1970,18 +2005,19 @@ export class OverhangingBranches {
   }
 
   private writeInstances(): void {
-    const { tmpA: a, tmpMatrix: m, tmpScale: size } = this;
+    const { boughSheet, sprigSheet, tmpA: a, tmpMatrix: m, tmpScale: size } = this;
     for (const leaf of this.leaves) {
+      const { mesh, attribute } = leaf.apart ? sprigSheet : boughSheet;
       const g = growth(leaf);
       size.setScalar((LEAF_PLANE_SIZE * leaf.scale * g) / BOKEH_LEAF_INSET);
       m.compose(leaf.pos, leaf.quat, size);
-      this.leafMesh.setMatrixAt(leaf.slot, m);
+      mesh.setMatrixAt(leaf.slot, m);
       // The lens' blur at its place, in pixels of the leaf's own painting.
       const blur = lensBlurAt(this.bounds, leaf.pos.y, leaf.pos.z);
-      this.leafAttribute.setZ(leaf.slot, blurTier((blur * BOKEH_BLUR_UNIT) / Math.max(size.x, 1e-4)));
+      attribute.setZ(leaf.slot, blurTier((blur * BOKEH_BLUR_UNIT) / Math.max(size.x, 1e-4)));
     }
-    this.leafMesh.instanceMatrix.needsUpdate = true;
-    this.leafAttribute.needsUpdate = true;
+    boughSheet.mesh.instanceMatrix.needsUpdate = sprigSheet.mesh.instanceMatrix.needsUpdate = true;
+    boughSheet.attribute.needsUpdate = sprigSheet.attribute.needsUpdate = true;
 
     let vertex = 0;
     for (const bough of this.boughs) vertex = this.writeRibbon(bough.limb, LIMB_NODES, vertex);

@@ -53,6 +53,21 @@ export const LENS_DISC_GLSL = /* glsl */ `
 `;
 
 /**
+ * Draw order of the overhanging boughs and of what is up there with them. Birds are always over the
+ * boughs (`y` up to 4.4) and under the corner sprigs right below the lens (6.5 and more), so they
+ * never have to change sides of flowers they are seen on.
+ */
+export const CANOPY_ORDER = {
+  wood: 28,
+  leaves: 29,
+  birds: 30,
+  /** What a bird holds in its bill. */
+  held: 30.2,
+  sprigWood: 30.6,
+  sprigLeaves: 30.8,
+} as const;
+
+/**
  * Draw order: nearer over farther, behind the overhanging boughs (wood 28, leaves 29) below their
  * top and in front of them above it.
  */
