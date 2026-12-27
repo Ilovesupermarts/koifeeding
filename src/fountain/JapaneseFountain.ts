@@ -194,6 +194,9 @@ export class JapaneseFountain {
     stoneRadius: POND_CONFIG.fountain.stoneObstacleRadius,
     impactX: 0,
     impactZ: 0,
+    pourX: 0,
+    pourY: 0,
+    pourZ: 0,
     flowDirX: -0.707,
     flowDirZ: 0.707,
     disturbanceRadius: POND_CONFIG.fountain.disturbanceRadius,
@@ -317,6 +320,12 @@ export class JapaneseFountain {
     this.disturbanceState.flowDirZ = dirZ;
     this.disturbanceState.impactX = this.anchorX + dirX * this.localImpactZ;
     this.disturbanceState.impactZ = this.anchorZ + dirZ * this.localImpactZ;
+    const { vy0, vz, tImpact } = this.fall();
+    const t = tImpact * 0.45;
+    const out = this.localSpoutTipZ + vz * t;
+    this.disturbanceState.pourX = this.anchorX + dirX * out;
+    this.disturbanceState.pourY = this.localLipY + vy0 * t - 0.5 * GRAVITY * t * t;
+    this.disturbanceState.pourZ = this.anchorZ + dirZ * out;
 
     this.syncShadowTransform();
   }
@@ -751,6 +760,15 @@ export class JapaneseFountain {
     this.surfaceRoot.add(foamMesh);
   }
 
+  /** How the water leaves the spout's lip (down and outward, units/s), and the seconds it falls. */
+  private fall(): { vy0: number; vz: number; tImpact: number } {
+    const vy0 = -0.3;
+    // Solve lipY + vy0*t - 0.5*g*t^2 = -0.025 (plunge slightly below y=0 for seamless entry).
+    const disc = vy0 * vy0 + 2 * GRAVITY * (this.localLipY + 0.025);
+    const tImpact = (vy0 + Math.sqrt(disc)) / GRAVITY;
+    return { vy0, vz: (this.localImpactZ - this.localSpoutTipZ) / tImpact, tImpact };
+  }
+
   /**
    * Builds a smooth tapered water column that starts inside the beveled bamboo trough,
    * accelerates along a true physical gravity parabola `P(t) = P0 + v0*t + 0.5*g*t^2`,
@@ -759,16 +777,12 @@ export class JapaneseFountain {
   private createParabolicStreamGeometry(): THREE.BufferGeometry {
     const lengthSegs = 56;
     const radialSegs = 28;
-    const g = 9.8;
+    const g = GRAVITY;
 
     // Exit state right at the beveled lip of the bamboo spout.
     const lipZ = this.localSpoutTipZ;
     const lipY = this.localLipY;
-    const vy0 = -0.3;
-    // Solve lipY + vy0*t - 0.5*g*t^2 = -0.025 (plunge slightly below y=0 for seamless entry).
-    const disc = vy0 * vy0 + 2 * g * (lipY + 0.025);
-    const tImpact = (vy0 + Math.sqrt(disc)) / g;
-    const vz = (this.localImpactZ - lipZ) / tImpact;
+    const { vy0, vz, tImpact } = this.fall();
 
     const positions: number[] = [];
     const normals: number[] = [];

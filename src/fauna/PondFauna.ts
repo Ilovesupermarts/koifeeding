@@ -9,6 +9,7 @@ import { Dragonflies } from './Dragonflies';
 import { FaunaShadows } from './FaunaShadows';
 import { FishShoals } from './FishShoals';
 import { Frogs } from './Frogs';
+import { Mayflies } from './Mayflies';
 import { Perches } from './perches';
 import { PondSnails } from './PondSnails';
 import { Terrapins } from './Terrapins';
@@ -37,6 +38,7 @@ export class PondFauna {
   private readonly frogs: Frogs;
   private readonly terrapins: Terrapins;
   private readonly dragonflies: Dragonflies;
+  private readonly mayflies: Mayflies;
   private readonly birds: CanopyBirds;
   private readonly striders: WaterStriders;
   private readonly snails: PondSnails;
@@ -98,7 +100,8 @@ export class PondFauna {
     this.frogs = new Frogs(this.perches, shading, this.light);
     this.terrapins = new Terrapins(this.perches, this.world.swimmers, shading, this.light);
     this.dragonflies = new Dragonflies(this.perches, shading, this.light, hdr, samples);
-    this.birds = new CanopyBirds(this.perches, shading, this.light, hdr, samples);
+    this.mayflies = new Mayflies(shading, this.light);
+    this.birds = new CanopyBirds(this.perches, this.mayflies, shading, this.light, hdr, samples);
     this.striders = new WaterStriders(shading, this.light);
     this.snails = new PondSnails(shading, this.light);
     this.underwaterGroup.add(
@@ -114,6 +117,7 @@ export class PondFauna {
       this.frogs.skin.surfaceMesh,
       this.terrapins.skin.surfaceMesh,
       this.dragonflies.view.group,
+      this.mayflies.mesh,
       this.birds.view.group,
       this.birds.spray.mesh,
     );
@@ -186,6 +190,7 @@ export class PondFauna {
       this.terrapins.settle(world);
       this.frogs.settle(world);
       this.dragonflies.settle(world);
+      this.mayflies.clear();
       this.birds.settle();
     }
     this.shadows.begin();
@@ -194,7 +199,9 @@ export class PondFauna {
     this.terrapins.update(dt, world, this.shadows);
     this.striders.update(dt, world, this.shadows);
     this.dragonflies.update(dt, world, this.shadows);
+    this.mayflies.update(dt, world);
     this.birds.update(dt, world, this.shadows);
+    this.mayflies.show(world.bounds);
     this.snails.update(dt, world);
     this.shadows.end();
   }
@@ -212,6 +219,7 @@ export class PondFauna {
     this.terrapins.dispose();
     this.striders.dispose();
     this.dragonflies.dispose();
+    this.mayflies.dispose();
     this.birds.dispose();
     this.snails.dispose();
   }
