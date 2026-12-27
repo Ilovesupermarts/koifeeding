@@ -83,10 +83,11 @@ The screen is an upright window pane between the viewer and the pond. All values
   - *Drawing, three steps:* (1) all drops as instanced quads (one draw call, `aSpot`, `aShape`, `aLean`) added up in a half-float drop map of `mapScale 1.5` texels per CSS px: `r` = field, whose level set is the outline, so near drops grow a neck; `g` = height³; (2) a copy of the bloomed HDR picture `viewHeight 256` px high with mip levels, mirrored beyond its edges, without invalid pixels; (3) one full-screen pass that bends the line of sight through each drop by Snell's law and reads the small copy there at the mip level that fits the drop's curvature. It ends with the tone mapping and encoding of `OutputPass`.
   - *Light:* `uSky` (seen in a drop's lower rim: the weather's sky, at night the overhead light's colour) and `uBank` (in its upper rim) follow `applyAtmosphere()`.
 
-| Measured in headless Chromium, portrait 390 × 844 (median of 30 s; drops include those just outside the screen) | Drizzle | Rain | Heavy rain | Thunderstorm |
+| Measured in headless Chromium, portrait 390 × 844 (median over second 5 to 35 of the rain; drops include those just outside the screen) | Drizzle | Rain | Heavy rain | Thunderstorm |
 | --- | --- | --- | --- | --- |
 | Drops on the pane | 210 | 683 | 759 | 921 |
 | Running at the same time | 1 | 10 | 32 | 53 |
+| Drops if it rains for 10 minutes | 1,110 (D39) | 802 | 799 | 735 |
 | Direction of running water from straight down, median / 90 % | 3° / 15° | 5° / 23° | 11° / 44° | 24° / 60° |
 
 ### Shared Seamless Noise Texture (`src/utils/noiseTexture.ts`)

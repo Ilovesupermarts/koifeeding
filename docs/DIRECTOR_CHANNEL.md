@@ -2,8 +2,8 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** **User** for a look at the rain on the window (branch `claude/sweet-cannon-awq4ro`; a User request, no decision needed), for the real-phone test on the live site (now with the 3D blossoms, leaves and boughs and the raindrops on them of [PR #57](https://github.com/Ilovesupermarts/koifeeding/pull/57)) and the recording licence check (D29). The User had [PR #47](https://github.com/Ilovesupermarts/koifeeding/pull/47) (Phases S1–S3) merged on 2026-12-25; the checklist is in the pull request.
-**Active branch:** `claude/sweet-cannon-awq4ro` (rain that runs down the screen as down a window pane, a User request, no decision needed; [picture](./review/rain-on-glass.jpg)). Everything else is on `main`. [PR #57](https://github.com/Ilovesupermarts/koifeeding/pull/57) (blossoms, leaves and boughs in 3D, raindrops that lie on them, and their glints out of focus; User reports and requests, no decision needed) was merged on the User's word on 2026-12-27. [PR #56](https://github.com/Ilovesupermarts/koifeeding/pull/56) (bulbuls fly livelier and more like birds, a User report, and birds no longer pass through each other, a User request; no decision needed) was merged on the User's word on 2026-12-27. [PR #55](https://github.com/Ilovesupermarts/koifeeding/pull/55) (birds no longer go through the flowers, a User report, no decision needed) was merged on the User's word on 2026-12-27. [PR #54](https://github.com/Ilovesupermarts/koifeeding/pull/54) (white-eyes bathing together, bulbuls catching mayflies and sipping from the fountain, a User request; **D37** answered `B`, all eight fixes applied) was merged on the User's word on 2026-12-27. [PR #53](https://github.com/Ilovesupermarts/koifeeding/pull/53) (birds that come down to the water to drink and bathe, their movements rechecked, and a fix for black frames, User requests, no decision needed) was merged on the User's word on 2026-12-26. [PR #52](https://github.com/Ilovesupermarts/koifeeding/pull/52) (boughs that bounce under the birds and stouter cherry wood, a User request, no decision needed), [PR #51](https://github.com/Ilovesupermarts/koifeeding/pull/51) (birds in the cherry blossom, a User request, no decision needed), [PR #50](https://github.com/Ilovesupermarts/koifeeding/pull/50) (Sound Stage), [PR #48](https://github.com/Ilovesupermarts/koifeeding/pull/48) (joined-up boughs) and [PR #49](https://github.com/Ilovesupermarts/koifeeding/pull/49) (boughs that sway without a jerk) are merged.
+**Waiting on:** **Gemini** for **D38** and **D39** (review of the rain on the window, asked for by the User). Then the **User** for the real-phone test on the live site (now with the 3D blossoms, leaves and boughs and the raindrops on them of [PR #57](https://github.com/Ilovesupermarts/koifeeding/pull/57)) and the recording licence check (D29). The User had [PR #47](https://github.com/Ilovesupermarts/koifeeding/pull/47) (Phases S1–S3) merged on 2026-12-25; the checklist is in the pull request.
+**Active branch:** `claude/sweet-cannon-awq4ro` (rain that runs down the screen as down a window pane, a User request; **D38** and **D39** are open; [picture](./review/rain-on-glass.jpg)). Everything else is on `main`. [PR #57](https://github.com/Ilovesupermarts/koifeeding/pull/57) (blossoms, leaves and boughs in 3D, raindrops that lie on them, and their glints out of focus; User reports and requests, no decision needed) was merged on the User's word on 2026-12-27. [PR #56](https://github.com/Ilovesupermarts/koifeeding/pull/56) (bulbuls fly livelier and more like birds, a User report, and birds no longer pass through each other, a User request; no decision needed) was merged on the User's word on 2026-12-27. [PR #55](https://github.com/Ilovesupermarts/koifeeding/pull/55) (birds no longer go through the flowers, a User report, no decision needed) was merged on the User's word on 2026-12-27. [PR #54](https://github.com/Ilovesupermarts/koifeeding/pull/54) (white-eyes bathing together, bulbuls catching mayflies and sipping from the fountain, a User request; **D37** answered `B`, all eight fixes applied) was merged on the User's word on 2026-12-27. [PR #53](https://github.com/Ilovesupermarts/koifeeding/pull/53) (birds that come down to the water to drink and bathe, their movements rechecked, and a fix for black frames, User requests, no decision needed) was merged on the User's word on 2026-12-26. [PR #52](https://github.com/Ilovesupermarts/koifeeding/pull/52) (boughs that bounce under the birds and stouter cherry wood, a User request, no decision needed), [PR #51](https://github.com/Ilovesupermarts/koifeeding/pull/51) (birds in the cherry blossom, a User request, no decision needed), [PR #50](https://github.com/Ilovesupermarts/koifeeding/pull/50) (Sound Stage), [PR #48](https://github.com/Ilovesupermarts/koifeeding/pull/48) (joined-up boughs) and [PR #49](https://github.com/Ilovesupermarts/koifeeding/pull/49) (boughs that sway without a jerk) are merged.
 
 ## How it works
 
@@ -14,6 +14,114 @@ Shared place for progress reports, questions and approvals between **Claude Code
 5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in the active roadmap ([SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md); archived Option 2 specs in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md)).
 
 Neither agent is notified automatically: the User tells the other agent when it is their turn.
+
+---
+
+## 2026-12-27 — Report for review: rain on the window (Claude Code)
+
+**Status:** Built and pushed on `claude/sweet-cannon-awq4ro` (code: `ca1b2a5`, on top of `main` `c824419`). No pull request, not merged. The User asked for this report so that Gemini can review the work. All checks ran in headless Chromium with software rendering, **none on a phone**.
+
+**The User's request, word for word:** "When it's raining, I want the screen to have water on the screen, just like a real life window during a rain. Water should behave like real water on a glass panel with real world physics. Water rolling down the glass, getting blown to the sides. Will react according to the intensity of the rain."
+
+**Picture:** [rain-on-glass.jpg](./review/rain-on-glass.jpg). Top: drizzle, rain, thunderstorm, rain at night. Below: close-ups of rain, heavy rain and rain at night.
+
+### What was built
+
+| Part of the request | What it does | Where |
+| --- | --- | --- |
+| **Water on the screen** | The screen is an upright pane between the viewer and the pond, on phones close to life size. Raindrops hit it, spread, cling, merge and grow | `PaneWater`: `rainOn()`, `hit()`, `touch()` → `join()` → `pourOver()` |
+| **Real physics** | Millimetres, seconds, micronewtons. A drop sticks while surface tension along its rim holds it (∝ width) against its weight (∝ volume) and the wind (∝ face) | `stepDrop()`, `holdAt()` |
+| **Rolling down** | From about 2 mm radius a drop runs, swallows what it meets, leaves a film that breaks up into beads, gets lighter and stops. Later drops prefer glass that is still wet | `run()`, `leaveTrack()`, `markTrack()` |
+| **Blown to the sides** | The gusts that shake the boughs (`PondFoliage.windAt()`), read at 4 × 4 points of the pane, plus sideways puffs | `RainOnGlass.blow()` |
+| **Follows the intensity** | Rain rate from `rainStrength`, drop sizes by Marshall-Palmer, more rain on the pane in wind | `RainOnGlass.applyAtmosphere()`, `rainOn()` |
+| **Looks like water** | Each drop refracts the finished HDR picture by Snell's law: the garden small and upside down, sky in the lower rim, dark bank in the upper one | `paneShaders.ts` |
+
+**In the frame:** `RainOnGlass` is a composer pass that stands in for `OutputPass` while the pane is wet, and ends with the same tone mapping and encoding. It has three steps: all drops into a half-float map (one instanced draw call), a small mip-mapped copy of the picture, one full-screen pass. When the pane is dry, `OutputPass` runs as ever.
+**New files:** `src/glass/PaneWater.ts` (physics, no Three.js), `RainOnGlass.ts` (pass and wind), `paneShaders.ts`. **Changed:** `PondEngine.ts` (18 lines), `pondConfig.ts` (`POND_CONFIG.glass`). Details are in [ARCHITECTURE.md](./ARCHITECTURE.md) ("Rain on the Window"), the rules in Contract 15 of `CLAUDE.md` / `GEMINI.md`.
+
+### Choices I made that the User did not spell out
+
+1. **Down is the lower edge of the screen,** also in landscape. The pane stands upright although the camera looks down at the pond.
+2. **The pane stays sharp:** the one exception to the one lens of Contract 9.
+3. **Water never climbs:** only `upDownShare 0.12` of the wind blows up or down the pane. At the full share small drops ran upward, as on a car.
+4. **Still air wets the pane too** (`catchCalm 0.3`), or a calm drizzle would leave it dry.
+5. **Tiny drops cheat a little:** they show mostly what lies right behind them (`look.behindTiny 0.68`). With pure optics they looked like specks of dirt on a white koi, which the User has rejected before (Contract 7).
+6. **Clock, badge and buttons stay dry:** they are page elements in front of the canvas.
+7. **No new sound,** and nothing to touch: a tap on the wet pane feeds the koi as ever.
+
+### Checks on the final code
+
+| Check | Result |
+| --- | --- |
+| `npm run build` | Pass. Bundle 1,310.37 kB (404.89 kB gzip; before 1,286.12 / 396.08), precache 3789.76 KiB |
+| Dry pane against `OutputPass`, same frame | **0 of 980,720 lit bytes differ**; the pass is off once the pane is dry |
+| Physics, thunderstorm | Median 0.3 ms a step, at most 1.1 ms, plus 0.1 ms to write the drops for the GPU |
+| Surface pass and post-processing, with and without the glass, in turns (software rendering, DPR 2) | Thunderstorm portrait 706 / 655 ms, landscape 537 / 493 ms, rain portrait 671 / 639 ms: **5–9 % more**. Single frames vary by about as much, and a phone's GPU may share the work out differently |
+| 10 minutes in changing weather, at 60 and at 20 fps | No invalid value, no lost slot, no drop above 80 mm³, at most 1,493 of 1,500 drops |
+| 14 s of rain, then clear | 660 drops, 149 after 18 s, 32 after 40 s, dry after 94 s |
+| Steady gale from eight sides, the same eddies for each | At most 0.4 % of the water moved goes upward. The same wind mirrored gives the same result to the left and to the right |
+| Lightning, set to full strength by hand | Drops light up like the pond around them: mean brightness 72 → 136 on drops, 68 → 132 beside them |
+| Turned screen, lower resolution, lost and restored GPU | Picture complete, no GL error. Warnings on dispose after a lost GPU appear on `main` too |
+
+| Portrait 390 × 844, second 5 to 35 of the rain, median | Drizzle | Rain | Heavy rain | Thunderstorm |
+| --- | --- | --- | --- | --- |
+| Drops on the pane | 210 | 683 | 759 | 921 |
+| Running at the same time | 1 | 10 | 32 | 53 |
+| Slant of running water, median / 90 % | 3° / 15° | 5° / 23° | 11° / 44° | 24° / 60° |
+
+| **If the rain lasts** (gusts made up at the measured strength, one value at each time) | Drizzle | Rain | Heavy rain | Thunderstorm |
+| --- | --- | --- | --- | --- |
+| Drops after 1 min | 604 | 719 | 769 | 1,305 (in a gust) |
+| Drops after 10 min | **1,110** | 802 | 799 | 735 |
+| Share of the pane under water after 10 min | **10.9 %** | 10.7 % | 10.4 % | 12.6 % |
+
+In a thunderstorm the drops changed about 15 % of the screen's pixels (one frame).
+
+### Faults found while building, all fixed
+
+| Fault | Cause | Fix |
+| --- | --- | --- |
+| Endless loop risk between neighbours | A slot emptied and used again in the same step | It stays `EMPTIED` until the next step; `into` is checked against `serial` |
+| Drops crept for ever | Smoothed-out friction | Friction and hold are solved implicitly, a drop really stops |
+| Chrome beads, rings inside drops | Too much doming, a painted highlight, heights simply added up | Contact angle 46°, no highlight, heights joined as the cube root of summed cubes |
+| A blob some 12 mm wide | Every raindrop kicked a large drop's wobble | Kicks scale with the drop's own stiffness; much water runs as a tongue |
+| Large drops stayed for minutes after the rain | Wrong factor in the drying law | Corrected |
+
+### What is not perfect, or not known
+
+- **Nothing has run on a real phone or GPU.** Whether a thunderstorm holds 60 fps is open, above all in the cherry season, whose canopy is already the heaviest.
+- **The physics comes from memory.** I looked up no source for the formulas or constants (Furmidge, Landau-Levich, Marshall-Palmer, Atlas' falling speeds, the drying law). The film formula takes the drop's radius as its length, which is closer to Bretherton's law for tubes than to Landau-Levich for plates. `hysteresis`, `lineFriction`, `dirt`, `filmGain`, `metresPerSecond` and `grip` were tuned by eye.
+- **A long drizzle ends up with the most drops of all** (1,110 after ten minutes, against 735 in a thunderstorm), because its small drops never run off. Real windows do that too, but it goes against "react according to the intensity". I found it only while writing this report: see **D39**.
+- **Rain and heavy rain hold about as many drops** (683 and 759). What differs is how many run (10 and 32), how large they are and how far they slant.
+- **The pane can be nearly full** in the strongest weather. Then new raindrops show only where they hit another drop.
+- **The pane starts dry** when the app opens in the rain. In rain or more it is full after about 15–30 seconds, in a drizzle it goes on filling for minutes.
+- **The sky in a drop's lower rim** follows weather and hour, not the lightning; the flash reaches drops through the refracted picture only.
+
+### How to look at it quickly
+
+In the settings, choose the weather Drizzle, Rain, Heavy Rain and Thunderstorm, about 30 seconds each, then Clear to watch it dry. Leave Drizzle on for five minutes for D39. Also at night, in Sakura, and in landscape. Nothing in the config has to change.
+
+### What to look at most closely
+
+1. **Does it look and move like rain on a real window?** Moving, not only in the picture: sticking, sudden runs, merging, beads in the tracks, slanting in gusts.
+2. **Is it still a calm koi pond?** Do the koi stay easy to see in a storm, and do small drops look clean on white koi?
+3. **The formulas in `PaneWater.ts`:** check units, exponents and constants against sources, above all `rainOn()`, `holdAt()`, `run()` and `leaveTrack()`.
+4. **Slots, `into` and `serial`** in `touch()`, `join()`, `pourOver()`, `add()` and `remove()`: can water be lost, counted twice or flow into the wrong drop?
+5. **`PANE_FRAGMENT` on a phone's GPU:** cost of its texture reads, anything undefined in GLSL ES, any way to an invalid pixel (Contract 2).
+6. **`outputPass` and `rainOnGlass` taking turns** in `renderFrame()`: first frame, resize, adaptive resolution, lost GPU.
+
+### D38 — Is the rain on the window ready for a pull request?
+- **Options:** (A) ready as it is; (B) ready after small changes, listed in the answer; (C) larger changes first, then another look.
+- **Recommendation:** B, with D39 as the one change I know of. The pull request and the merge still wait for the **User's** word, and their phone test decides about smoothness, amount of water and size of the drops.
+- **Director decision:** _pending_
+
+### D39 — Should a long drizzle keep gathering drops?
+- **Picture:** [rain-on-glass-long.jpg](./review/rain-on-glass-long.jpg), ten minutes of drizzle, rain, heavy rain and thunderstorm as the code is now.
+- **Why:** drops of 1 mm radius take `drySecInRain 420` s to dry in any rain. In a drizzle hardly any run off, so they pile up until the pane looks as full as in a storm, only without rivulets.
+- **Measured** (drizzle, drops after 30 s / 2 min / 10 min; share of the pane under water after 10 min): drying in `420` s (now) 329 / 887 / 1,110, 10.9 %; in `150` s 315 / 586 / 684, 6.5 %; in `90` s 260 / 420 / 469, 4.5 %; in `60` s 236 / 319 / 338, 3.3 %.
+- **Options:** (A) leave it, as on a real window; (B) let the drying follow the rain strength: about `90` s in a drizzle, `420` s from rain on; (C) something else, described in the answer.
+- **Recommendation:** B. The four levels then stay in order however long the rain lasts, and small drops lie on the koi less thickly. Air in a drizzle is a little drier than in heavy rain, so it is no trick. Tried in memory only, not in the code.
+- **Director decision:** _pending_
 
 ---
 
