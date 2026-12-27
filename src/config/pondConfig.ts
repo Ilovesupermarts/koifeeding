@@ -1552,9 +1552,8 @@ export const POND_CONFIG = {
         travelSpeed: 2.25,
         /** Seconds between one bird and the next when they arrive. */
         follow: [0.18, 0.58],
-        /** Usual way from perch to perch, and room each keeps to the next bird's perch. */
+        /** Usual way from perch to perch. */
         hop: [0.25, 0.8],
-        room: 0.28,
         /** Flowers it drinks from at one perch, seconds at each, and of looking about in between. */
         flowers: [1, 3],
         sipTime: [0.45, 1.1],
@@ -1591,7 +1590,6 @@ export const POND_CONFIG = {
         travelSpeed: 2.4,
         follow: [1.1, 2.4],
         hop: [0.5, 1.5],
-        room: 0.62,
         flowers: [1, 4],
         sipTime: [0.6, 1.3],
         lookTime: [0.5, 1.7],
@@ -1635,16 +1633,33 @@ export const POND_CONFIG = {
       nightMax: 0.3,
       /** Seconds until the first of a kind comes after the start or when the weather clears. */
       firstAfter: { whiteEye: [3, 6], bulbul: [14, 28] },
-      /** Room they give each other in the air (× their length), how briskly, at most how fast (units/s), and how far off their way at most. */
-      flightRoom: { apart: 0.85, briskness: 11, speed: 1.6, most: 0.7 },
+      /** Room between the places of two birds in the boughs (× their mean length): so that each can turn and lean without touching the other, and at the least. */
+      seatRoom: { wanted: 1, least: 0.8 },
+      /** Seconds until one that was frightened off comes back to its flock. */
+      backAfter: [2, 6],
+      /** Seconds until one that found its way in barred tries again. */
+      joinAgain: [0.25, 0.5],
+      /**
+       * Room a bird leaves others when it plans its way (× length): two on the wing (`air`); past one
+       * that sits, its own `wings` and the other's `body`, which reaches `half` its length to bill and
+       * tail. It goes round them as little as it can, by one of `reach`, never above `ceiling`: the
+       * `price` of a detour stands against the time it would be too near to someone (`care`), and it goes no
+       * farther aside than `swerve` × the square of the seconds it has for that.
+       */
+      flightRoom: { air: 0.85, wings: 0.6, body: 0.16, half: 0.34, reach: [0.3, 0.55, 0.85, 1.2], ceiling: 5.4, price: 0.16, care: 14, swerve: 4.2 },
       /** Height over the water at which they come and go. */
       travelHeight: [4.5, 5],
       /** Seconds after which the flock moves on to another bough. */
       shiftEvery: [9, 20],
-      /** White-eyes resting side by side on one twig (mejiro-oshi): chance per move, seconds, distance (× length). */
-      huddleChance: 0.09,
-      huddleTime: [5, 11],
-      huddleGap: 0.27,
+      /**
+       * White-eyes resting side by side on one twig (mejiro-oshi): chance per move, seconds, distance
+       * (× length), and how far from the other the one that joins it comes down before it shuffles up
+       * to it: at least, and where the twig is long enough for open wings.
+       */
+      huddleChance: 0.2,
+      huddleTime: [6, 12],
+      huddleGap: 0.3,
+      huddleLanding: [0.48, 0.85],
       /** A bulbul drives white-eyes off this near its perch, and often picks theirs. */
       bullyReach: 0.75,
       bullyChance: 0.22,
