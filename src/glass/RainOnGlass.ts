@@ -133,7 +133,7 @@ export class RainOnGlass extends Pass {
     const from = perInstance(MAX_TRAIL_PIECES, 4);
     const to = perInstance(MAX_TRAIL_PIECES, 4);
     const girth = perInstance(MAX_TRAIL_PIECES, 4);
-    const phase = perInstance(MAX_TRAIL_PIECES, 2);
+    const phase = perInstance(MAX_TRAIL_PIECES, 4);
     this.perPiece = [from, to, girth, phase];
     this.trailPicture = {
       from: from.array as Float32Array,
@@ -358,9 +358,8 @@ export class RainOnGlass extends Pass {
       if (!w.isDrop(i)) continue;
       const tail = w.tail[i];
       const longer = Math.exp(w.stretch[i]);
-      // Same water, whatever its shape: length × width² × height over width.
       const spread = 1 + w.wobble[i];
-      const half = PaneWater.radiusOf(w.shown[i]) / Math.cbrt(longer * (1 + tail * 0.3)) * spread;
+      const half = w.halfWidth(i, w.shown[i]) * spread;
       spot[n * 4] = w.x[i];
       spot[n * 4 + 1] = w.y[i];
       spot[n * 4 + 2] = w.dirX[i];

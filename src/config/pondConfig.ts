@@ -2326,24 +2326,26 @@ export const POND_CONFIG = {
     phonePx: 390,
     shortSideMaxMm: 128,
     /** The window goes on past the screen: water also lands and runs this far outside it (mm). */
-    marginMm: 14,
+    marginMm: 9,
     /** Rain arriving on the pane. Drop sizes follow the rain rate (Marshall-Palmer). */
     rain: {
       /** Rain rate (mm/h) in a thunderstorm, and how steeply it falls off with `rainStrength`. */
       rateMax: 60,
       rateExponent: 2.9,
       /** Share of the falling rain that meets the upright pane: in still air, and per unit of wind. */
-      catchCalm: 0.3,
-      catchWind: 0.34,
+      catchCalm: 0.1,
+      catchWind: 0.08,
       /** Drops smaller than this (diameter, mm) are left out: nobody sees them. */
-      diameterMin: 0.4,
+      diameterMin: 0.22,
       diameterMax: 5.2,
       /** Drops running in over the top edge from the glass above, per second and 100 mm of width, and how large (mm³). */
       fromAbove: 2,
       fromAboveMm3: [3, 6],
       /** From this diameter on (mm) a drop throws tiny ones around as it hits. */
-      splashFrom: 2.1,
-      splashDrops: 5,
+      splashFrom: 1.1,
+      splashDrops: 9,
+      /** Longest streak a raindrop leaves as it hits at a flat angle (logarithm of length over width). */
+      streak: 1.1,
     },
     /** Water on glass. */
     water: {
@@ -2359,35 +2361,46 @@ export const POND_CONFIG = {
        * held by `slidingShare` of it, and on glass still wet from another drop by `wetShare`.
        */
       hysteresis: 0.14,
-      slidingShare: 0.5,
+      slidingShare: 0.74,
       wetShare: 0.5,
       /** Dirt on the glass: how much the hold differs from place to place (share of the mean). */
-      dirt: 0.42,
+      dirt: 0.6,
+      /** How strongly a running drop is drawn to the side where the glass holds less: it winds its way down. */
+      steer: 1.5,
       /** Friction of the moving contact line (times viscosity, width and speed). */
-      lineFriction: 200,
-      /** Water a running drop leaves behind (times what a clean film would take: Landau-Levich). */
-      filmGain: 0.9,
+      lineFriction: 420,
+      /** Thickness of the film a running drop leaves behind (times that on clean, dry glass: Landau-Levich). */
+      filmGain: 2.4,
       /** Seconds a track stays wet. */
       wetSec: 7,
       /**
        * Radius (mm, lying round) of the most water a running drop keeps together: the rest runs
        * after it in its trail (`Rivulets`). So the head is hardly wider than the drops that sit still.
        */
-      headMax: 1.45,
+      headMax: 1.38,
       /**
        * Shape of the head: how far its tail is drawn out at most (times its half length), and how much
        * longer than wide it gets (logarithm) while it holds too much. Kept short: a drop is drawn in
        * one straight piece, and a long one looks like a glass needle. What is long is its trail.
        */
-      tailMax: 0.9,
-      headStretch: 0.7,
-      /** Width of the trail, times that of the drop lying round, while the drop holds too much. */
-      trailWidth: 0.33,
-      /** Contact angle (degrees) of the trail: flatter than a drop, since its water is running off. */
-      trailAngle: 38,
+      tailMax: 0.8,
+      headStretch: 0.75,
+      /** How long a drop at rest may stay (logarithm of length over width): dirt holds its rim. Less, the more it holds. */
+      keepsStretch: 0.85,
+      /** Width of the band a running drop leaves behind, times its own. */
+      trailWidth: 0.76,
+      /** Thickest film in it (mm): what more a drop holds than it can keep together. */
+      trailFilm: 0.07,
+      /** The rims draw in this fast (s), until dirt catches them at this share of the width (clean and dirty glass). */
+      trailDrawInSec: 0.8,
+      trailCatches: [0.32, 0.78],
+      /** Height of the rims over half the width of the band: nearly drained, and full. */
+      trailRise: [0.3, 0.5],
       /** Seconds until a piece of trail breaks up into a bead (at least, at most), and how long it necks before. */
-      trailSec: [0.25, 0.6],
-      neckSec: 0.45,
+      trailSec: [7, 14],
+      /** Raindrops knock it apart: how much faster it ages per mm/h of rain. */
+      trailKnocks: 0.045,
+      neckSec: 1.2,
       /** A bead that forms from a trail or a smear starts as a thread this long (logarithm of length over width). */
       threadStretch: 1.05,
     },
@@ -2402,7 +2415,7 @@ export const POND_CONFIG = {
        * and lie deeper in the slow air: they feel less, in proportion, so they slant like large ones
        * instead of shooting sideways.
        */
-      grip: 0.42,
+      grip: 0.38,
       gripFrom: 2,
       /**
        * Share of the wind that blows up or down the pane. Low: on a window water runs down and to the
@@ -2452,11 +2465,23 @@ export const POND_CONFIG = {
       refraction: 1.333,
       /** How ragged dirt makes a drop's outline. */
       ragged: 0.42,
-      /** Brightness of the sky (seen in a drop's lower rim) and of the near bank (in its upper rim). */
-      sky: 1.8,
-      bank: 0.16,
+      /** Dirt also pulls water out of shape: how far (mm), and the size of the piece of glass on which that repeats (mm). */
+      warp: 0.66,
+      warpTile: 40,
+      /**
+       * Brightness of the sky (seen in a drop's lower rim) and of the near bank (in its upper rim),
+       * and from which bend of the light on each shows, and fully. The brighter part of the sky lies
+       * a little to one side: that lights one rim of an upright trail and leaves the other dark.
+       */
+      sky: 6.2,
+      bank: 0.04,
+      skyFrom: 0.09,
+      skyFull: 0.34,
+      bankFrom: 0.03,
+      bankFull: 0.24,
+      skyAside: -0.55,
       /** How much softer than the pixels allow the little picture in a drop is (mip levels). */
-      soften: 0.7,
+      soften: 1.8,
       /** Share of what lies right behind a drop in what it shows, large and tiny, and how blurred (mip level). */
       behindLarge: 0.1,
       behindTiny: 0.74,

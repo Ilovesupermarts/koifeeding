@@ -194,6 +194,7 @@ export class PaneWater {
         x: this.x,
         y: this.y,
         isRunning: (i) => this.running[i] === 1,
+        halfWidth: (i) => this.halfWidth(i, this.shown[i]),
         give: (i, water) => {
           this.volume[i] += water;
           this.restless[i] = 1;
@@ -266,7 +267,7 @@ export class PaneWater {
       if (this.volume[i] > TRACE) this.stepDrop(i, dt, pour, weather);
       else this.remove(i);
     }
-    this.rivulets.step(dt);
+    this.rivulets.step(dt, 1 + WATER.trailKnocks * weather.rainRate);
     while (this.used > 0 && this.state[this.used - 1] !== ALIVE) this.used--;
   }
 
@@ -492,7 +493,7 @@ export class PaneWater {
       if (diameter > diameterMax) continue;
       // The slower a drop falls, the fewer of its kind arrive.
       if (Math.random() * TERMINAL_SPEED > fallSpeed(diameter)) continue;
-      this.hit(Math.random() * w - m, Math.random() * h - m, diameter);
+      this.hit(Math.random() * w - m, Math.random() * h - m, diameter, weather);
     }
 
     // Rivulets from the glass above.
@@ -507,8 +508,11 @@ export class PaneWater {
     }
   }
 
-  /** A raindrop hits the pane, spreads, and draws together again. */
-  private hit(x: number, y: number, diameter: number): void {
+  /**
+   * A raindrop hits the pane, spreads, and draws together again. It comes in at a flat angle, so it
+   * lies in a streak along the way it fell, and dirt on the glass holds much of that shape.
+   */
+  private hit(x: number, y: number, diameter: number, weather: PaneWeather): void {
     const volume = (Math.PI / 6) * diameter ** 3;
     const on = this.dropAt(x, y);
     if (on >= 0) {
@@ -521,6 +525,9 @@ export class PaneWater {
       if (i < 0) return;
       this.shown[i] = volume;
       this.wobble[i] = Math.min(0.12 + diameter * 0.07, 0.34);
+      weather.windAt(x, y, this.wind);
+      this.point(i, this.wind.x + (Math.random() - 0.5) * 2, Math.max(fallSpeed(diameter), 2));
+      this.stretch[i] = RAIN.streak * Math.random() ** 1.5;
     }
     if (diameter < RAIN.splashFrom) return;
     const r = PaneWater.radiusOf(volume);
@@ -599,7 +606,7 @@ export class PaneWater {
 
   /** What holds a drop of 1 mm radius here (µN): surface tension × width × hysteresis × dirt. */
   private holdAt(x: number, y: number): number {
-    const dirt = 1 + WATER.dirt * (0.62 * dirtAt(x / 2.9, y / 2.9) + 0.6 * dirtAt(x / 11 + 7, y / 13 + 3));
+    const dirt = 1 + WATER.dirt * dirtOn(x, y);
     const wet = 1 - (1 - WATER.wetShare) * this.wetnessAt(x, y);
     return WATER.surfaceTension * 2 * WATER.hysteresis * dirt * wet;
   }
@@ -621,7 +628,7 @@ export class PaneWater {
       const hold = this.holdAt(x[i] + ux * r * 0.5, y[i] + uy * r * 0.5);
       const holdLeft = this.holdAt(x[i] + (uy + ux * 0.6) * r, y[i] + (uy * 0.6 - ux) * r);
       const holdRight = this.holdAt(x[i] + (ux * 0.6 - uy) * r, y[i] + (uy * 0.6 + ux) * r);
-      const side = (holdLeft - holdRight) * r * 0.5;
+      const side = (holdLeft - holdRight) * r * WATER.steer;
       this.pull(volume[i], r);
       const pushX = force.x - uy * side;
       const pushY = force.y + ux * side;
@@ -674,20 +681,23 @@ export class PaneWater {
   }
 
   /**
-   * Water left behind: a film as thick as the drop is fast, and what surface tension cannot keep
-   * together in a drop, in a rivulet about half as wide: the more it holds, the thicker.
+   * Water left behind in a band nearly as wide as the drop: a film as thick as the drop is fast
+   * (Landau-Levich), and thicker while the drop holds more than surface tension can keep together.
    */
   private leaveTrack(i: number, r: number, v: number, step: number): void {
     const wet = this.markTrack(this.x[i], this.y[i]);
     const capillary = (WATER.viscosity * v) / WATER.surfaceTension;
-    const film = 1.34 * r * Math.pow(capillary, 2 / 3) * 2 * r * WATER.filmGain * (1 - 0.6 * wet) * step;
+    const half = this.halfWidth(i, this.volume[i]) * WATER.trailWidth;
+    const film = 1.34 * r * Math.pow(capillary, 2 / 3) * WATER.filmGain * (1 - 0.6 * wet);
     const tooMuch = Math.max(this.volume[i] - VOLUME * WATER.headMax ** 3, 0);
-    const rivulet = Math.min(tooMuch, Rivulets.areaOf(r * WATER.trailWidth) * step);
-    const water = Math.min(film + rivulet, this.volume[i] * 0.3);
+    const water = Math.min(film * 2 * half * step + Math.min(tooMuch, WATER.trailFilm * 2 * half * step), this.volume[i] * 0.3);
     this.owed[i] += water;
     this.volume[i] -= water;
     if (!this.rivulets.isDue(i)) return;
-    const left = this.rivulets.lay(i, this.owed[i], r);
+    // Its rims catch sooner where the glass is dirty.
+    const [clean, dirty] = WATER.trailCatches;
+    const grip = clean + (dirty - clean) * Math.min(Math.max(0.5 + dirtOn(this.x[i] + 31, this.y[i]), 0), 1);
+    const left = this.rivulets.lay(i, this.owed[i], half, grip);
     // No room for a longer trail: the water stays where it was.
     if (left < 0) this.volume[i] += this.owed[i];
     this.owed[i] = Math.max(left, 0);
@@ -706,10 +716,11 @@ export class PaneWater {
   }
 
   private settle(i: number, dt: number): void {
-    // A drop at rest keeps some of the shape it stopped in: its rim is stuck.
+    // A drop at rest keeps some of the shape it stopped in: its rim is stuck. Large ones pull rounder.
     const calm = this.thread[i] > 0 ? 0 : 1 - Math.exp(-dt / 0.16);
     const stretch = this.stretch[i];
-    if (stretch > 0.24) this.stretch[i] += (0.24 - stretch) * calm;
+    const keeps = WATER.keepsStretch / (1 + this.volume[i]);
+    if (stretch > keeps) this.stretch[i] += (keeps - stretch) * calm;
     if (this.tail[i] > 0.3) this.tail[i] += (0.3 - this.tail[i]) * calm;
   }
 
@@ -841,6 +852,12 @@ export class PaneWater {
     if (this.shown[i] < TRACE * 2 || this.shown[i] < this.shown[to] * 0.004) this.remove(i);
   }
 
+  /** Half the width (mm) a drop is drawn with when it holds this much. */
+  public halfWidth(i: number, volume: number): number {
+    // Same water, whatever its shape: length × width² × height over width.
+    return PaneWater.radiusOf(volume) / Math.cbrt(Math.exp(this.stretch[i]) * (1 + this.tail[i] * 0.3));
+  }
+
   // ---- Bookkeeping ---------------------------------------------------------------------------
 
   /** A new drop at rest, or -1 if the pane is full. It swells to its volume from nothing. */
@@ -958,6 +975,11 @@ export class PaneWater {
     this.trackTime[at] = this.time;
     return wet;
   }
+}
+
+/** Dirt on the glass at a point (mm): about -1 (clean) to 1, in small patches and large ones. */
+function dirtOn(x: number, y: number): number {
+  return 0.62 * dirtAt(x / 2.9, y / 2.9) + 0.6 * dirtAt(x / 11 + 7, y / 13 + 3);
 }
 
 /** Distance (mm) from a point to the way of a fingertip. */

@@ -2,15 +2,8 @@ import { POND_CONFIG } from '../config/pondConfig';
 
 const WATER = POND_CONFIG.glass.water;
 
-/** Cross-section (mm²) of a trail = SECTION × (half its width)², and its height over half its width. */
-const ANGLE = (WATER.trailAngle * Math.PI) / 180;
-const SECTION = (ANGLE - Math.sin(ANGLE) * Math.cos(ANGLE)) / Math.sin(ANGLE) ** 2;
-export const TRAIL_HEIGHT = Math.tan(ANGLE / 2);
-/**
- * Speed (mm/s) at which the water in an upright trail runs down = DRAIN × cross-section (mm²): a
- * film of height h under its own weight, weight × h² / 3 viscosity, half of that across the trail.
- */
-const DRAIN = (0.5 * WATER.weight * TRAIL_HEIGHT ** 2) / (3 * WATER.viscosity * SECTION);
+/** Speed (mm/s) at which a film runs down upright glass = DRAIN × (its thickness in mm)². */
+const DRAIN = WATER.weight / (3 * WATER.viscosity);
 
 /** Points on all trails, and trails, at most. */
 const MAX_POINTS = 2800;
@@ -18,10 +11,10 @@ export const MAX_TRAIL_PIECES = MAX_POINTS;
 const MAX_TRAILS = 240;
 /** Points from one neck to the next: neck, side, belly, side. */
 const QUARTERS = 4;
-/** Shortest piece of trail (mm): nothing is divided by less. */
+/** Shortest piece of trail and narrowest half width (mm): nothing is divided by less. */
 const SHORTEST = 0.05;
 /** Seconds in which the last bit of a trail is drawn into its drop once that has stopped. */
-const DRAWN_IN = 0.2;
+const DRAWN_IN = 0.5;
 /** Less water than this (mm³) is nothing. */
 const NOTHING = 0.004;
 
@@ -30,6 +23,8 @@ export interface TrailHost {
   readonly x: Float32Array;
   readonly y: Float32Array;
   isRunning(i: number): boolean;
+  /** Half the width (mm) it is drawn with. */
+  halfWidth(i: number): number;
   /** The trail drains into a drop. */
   give(i: number, water: number): void;
   /** Water gathers in a new drop, drawn out along (dirX, dirY). Returns its slot, or -1 if the pane is full. */
@@ -48,11 +43,12 @@ export interface TrailPicture {
 /**
  * The water that runs after a drop down the pane.
  *
- * Surface tension keeps only so much water together in a drop, so a running drop is hardly wider
- * than those that sit still; what is more follows it as a rivulet, along the very way it took. The
- * rivulet drains after it under its own weight, thick parts fast and thin ones slowly, and so gets
- * thinner toward its far end by itself. When it is old and thin it necks and breaks up into beads,
- * from the far end on (Plateau-Rayleigh).
+ * A running drop leaves a band of water behind, nearly as wide as itself and along the very way it
+ * took: a thin flat film between two rims. The film drains after the drop under its own weight,
+ * thick parts fast and thin ones slowly. Its rims draw in until they catch on the dirt of the glass,
+ * here sooner, there later: that is what makes the edges of an old track uneven. There it stays for
+ * seconds, and other drops follow it. At last it necks and breaks up into beads, from the far end on
+ * (Plateau-Rayleigh).
  *
  * A trail is a chain of points from the oldest to the newest; each holds the water between the
  * point before it and itself. All water stays accounted for. Allocates nothing after construction.
@@ -63,6 +59,9 @@ export class Rivulets {
   /** Cross-section (mm²), and length of the piece that leads here from the point before (mm). */
   private readonly area = new Float32Array(MAX_POINTS);
   private readonly length = new Float32Array(MAX_POINTS);
+  /** Half its width (mm), and where its rims will catch as they draw in. */
+  private readonly half = new Float32Array(MAX_POINTS);
+  private readonly caught = new Float32Array(MAX_POINTS);
   /** When the piece breaks off (Infinity: it is not complete yet). */
   private readonly breaksAt = new Float64Array(MAX_POINTS);
   /** 0: a neck, 2: a belly. */
@@ -103,11 +102,6 @@ export class Rivulets {
     return sum;
   }
 
-  /** Cross-section (mm²) of a trail this wide (half, mm). */
-  public static areaOf(halfWidth: number): number {
-    return SECTION * halfWidth * halfWidth;
-  }
-
   // ---- A drop runs ---------------------------------------------------------------------------
 
   /** The drop has come far enough for the next point of its trail: how far that is (mm). */
@@ -119,10 +113,11 @@ export class Rivulets {
   }
 
   /**
-   * Lays the trail of a drop of radius `r` on to where it is now. Returns how much of the water is
-   * still the drop's (all of it where a trail begins), or -1 if there is no room for another point.
+   * Lays the trail of a drop on to where it is now, `half` its width (mm); its rims will draw in to
+   * the share `grip` of that. Returns how much of the water is still the drop's (all of it where a
+   * trail begins), or -1 if there is no room for another point.
    */
-  public lay(drop: number, water: number, r: number): number {
+  public lay(drop: number, water: number, half: number, grip: number): number {
     const x = this.host.x[drop];
     const y = this.host.y[drop];
     let t = this.behind[drop];
@@ -135,7 +130,7 @@ export class Rivulets {
       this.into[t] = drop;
       this.oldest[t] = this.newest[t] = first;
       this.used = Math.max(this.used, t + 1);
-      this.vary(t, r);
+      this.vary(t, half);
       return water;
     }
     const n = this.point(x, y);
@@ -143,12 +138,14 @@ export class Rivulets {
     const last = this.newest[t];
     this.length[n] = Math.max(Math.hypot(x - this.px[last], y - this.py[last]), SHORTEST);
     this.area[n] = water / this.length[n];
+    this.half[n] = half;
+    this.caught[n] = half * grip;
     this.quarter[n] = (this.quarter[last] + 1) % QUARTERS;
     this.newer[last] = n;
     this.newest[t] = n;
     if (this.quarter[n] === 0) {
       this.complete(t);
-      this.vary(t, r);
+      this.vary(t, half);
     }
     return 0;
   }
@@ -164,8 +161,8 @@ export class Rivulets {
     }
   }
 
-  private vary(t: number, r: number): void {
-    this.spacing[t] = Math.max(r, 0.5) * (0.75 + Math.random() * 0.45);
+  private vary(t: number, half: number): void {
+    this.spacing[t] = Math.max(half, 0.6) * (0.95 + Math.random() * 0.6);
   }
 
   /** Drop `from` has flowed into drop `to`: so does its trail, and it goes on from there. */
@@ -211,17 +208,20 @@ export class Rivulets {
       const here = this.area[n] * this.length[n];
       if (gather && (here < NOTHING || this.host.gather(this.px[n], this.py[n], 0, 1, here) < 0)) continue;
       water += here;
-      this.area[n] = 0;
+      this.area[n] = this.half[n] = this.caught[n] = 0;
     }
     return water;
   }
 
   // ---- The trails by themselves --------------------------------------------------------------
 
-  public step(dt: number): void {
-    this.time += dt;
+  /** `ageing`: how much faster than on a calm pane trails break up. */
+  public step(dt: number, ageing: number): void {
+    this.time += dt * ageing;
+    const drawIn = 1 - Math.exp(-dt / WATER.trailDrawInSec);
     for (let t = 0; t < this.used; t++) {
       if (this.oldest[t] < 0) continue;
+      for (let n = this.oldest[t]; n >= 0; n = this.newer[n]) this.half[n] += (this.caught[n] - this.half[n]) * drawIn;
       this.drain(t, dt);
       this.breakUp(t, dt);
     }
@@ -230,7 +230,7 @@ export class Rivulets {
 
   /** Runs down along the trail and into its drop. Implicit: stable however fast it runs. */
   private drain(t: number, dt: number): void {
-    const { px, py, area, length, newer } = this;
+    const { px, py, area, half, length, newer } = this;
     const drop = this.into[t];
     let flow = 0;
     for (let n = this.oldest[t]; n >= 0; n = newer[n]) {
@@ -238,7 +238,7 @@ export class Rivulets {
       let down = 1;
       if (next >= 0) down = Math.min(Math.max((py[next] - py[n]) / length[next], 0.15), 1);
       else if (drop < 0) down = 0;
-      const run = DRAIN * area[n] * down * dt;
+      const run = DRAIN * (area[n] / (2 * Math.max(half[n], SHORTEST))) ** 2 * down * dt;
       area[n] = (area[n] * length[n] + flow) / (length[n] + run);
       flow = run * area[n];
     }
@@ -249,7 +249,7 @@ export class Rivulets {
     if (drop < 0 && area[last] * length[last] > 0.35 && this.host.isInside(px[last], py[last])) {
       const own = this.host.gather(px[last], py[last], 0, 1, area[last] * length[last]);
       if (own < 0) return;
-      area[last] = 0;
+      area[last] = this.half[last] = this.caught[last] = 0;
       this.into[t] = own;
       this.behind[own] = t;
     }
@@ -282,7 +282,7 @@ export class Rivulets {
       this.release(side);
       this.oldest[t] = neck;
       length[neck] = SHORTEST;
-      area[neck] = 0;
+      area[neck] = this.half[neck] = this.caught[neck] = 0;
       if (kept === 0) return;
       // No room for another drop: the water stays in the trail.
       const on = newer[neck] >= 0 ? newer[neck] : neck;
@@ -296,7 +296,11 @@ export class Rivulets {
     const share = 1 - Math.exp(-dt / DRAWN_IN);
     for (let n = this.oldest[t]; n >= 0; n = newer[n]) water += area[n] * length[n];
     if (drop >= 0 && water > NOTHING) {
-      for (let n = this.oldest[t]; n >= 0; n = newer[n]) area[n] -= area[n] * share;
+      for (let n = this.oldest[t]; n >= 0; n = newer[n]) {
+        area[n] -= area[n] * share;
+        this.half[n] -= this.half[n] * share;
+        this.caught[n] -= this.caught[n] * share;
+      }
       host.give(drop, water * share);
       return;
     }
@@ -343,6 +347,7 @@ export class Rivulets {
       const toDrop = drop >= 0 && this.behind[drop] === t;
       const endX = toDrop ? this.host.x[drop] : 0;
       const endY = toDrop ? this.host.y[drop] : 0;
+      const endHalf = toDrop ? this.host.halfWidth(drop) : 0;
       let ax = this.px[a];
       let ay = this.py[a];
       // Across the trail at the start of the next piece.
@@ -383,7 +388,6 @@ export class Rivulets {
             }
           }
           const i4 = count * 4;
-          const i2 = count * 2;
           out.from[i4] = ax;
           out.from[i4 + 1] = ay;
           out.from[i4 + 2] = nx;
@@ -392,12 +396,18 @@ export class Rivulets {
           out.to[i4 + 1] = by;
           out.to[i4 + 2] = mx;
           out.to[i4 + 3] = my;
-          out.girth[i4] = this.halfWidth(a);
-          out.girth[i4 + 1] = this.halfWidth(b < 0 ? a : b);
+          const last = b < 0 ? a : b;
+          // One that ends beside its drop, or in no drop at all, tapers off.
+          const ends = b >= 0 && c < 0 && !toDrop;
+          out.girth[i4] = this.half[a];
+          out.girth[i4 + 1] = ends ? 0 : this.half[last];
           out.girth[i4 + 2] = this.necking(a);
           out.girth[i4 + 3] = b < 0 ? 0 : this.necking(b);
-          out.phase[i2] = this.quarter[a];
-          out.phase[i2 + 1] = this.quarter[a] + (b < 0 ? Math.min(far / this.spacing[t], 1) : 1);
+          out.phase[i4] = this.quarter[a];
+          out.phase[i4 + 1] = this.quarter[a] + (b < 0 ? Math.min(far / this.spacing[t], 1) : 1);
+          // It passes into its drop without an edge.
+          out.phase[i4 + 2] = this.rise(a) * (toDrop ? risesTo(Math.hypot(endX - ax, endY - ay), endHalf) : 1);
+          out.phase[i4 + 3] = ends ? 0 : this.rise(last) * (toDrop ? risesTo(Math.hypot(endX - bx, endY - by), endHalf) : 1);
           count++;
           nx = mx;
           ny = my;
@@ -411,8 +421,11 @@ export class Rivulets {
     return count;
   }
 
-  private halfWidth(n: number): number {
-    return Math.sqrt(this.area[n] / SECTION);
+  /** Height of its rims over half its width: a full band stands higher than one that has drained. */
+  private rise(n: number): number {
+    const [low, high] = WATER.trailRise;
+    const thick = this.area[n] / (2 * Math.max(this.half[n], SHORTEST));
+    return low + (high - low) * Math.min(thick / WATER.trailFilm, 1);
   }
 
   /** How far it has necked (0: an even strand, 1: about to break into beads). */
@@ -434,6 +447,8 @@ export class Rivulets {
     this.px[n] = x;
     this.py[n] = y;
     this.area[n] = 0;
+    this.half[n] = 0;
+    this.caught[n] = 0;
     this.length[n] = SHORTEST;
     this.breaksAt[n] = Infinity;
     this.quarter[n] = 0;
@@ -444,4 +459,10 @@ export class Rivulets {
   private release(n: number): void {
     this.free[this.freeCount++] = n;
   }
+}
+
+/** Share of its height that a trail has at this distance (mm) from the middle of its drop. */
+function risesTo(distance: number, dropHalf: number): number {
+  const s = Math.min(Math.max((distance / Math.max(dropHalf, SHORTEST) - 0.5) / 1.3, 0), 1);
+  return s * s * (3 - 2 * s);
 }
