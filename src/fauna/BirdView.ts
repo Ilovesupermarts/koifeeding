@@ -105,7 +105,7 @@ export interface BirdFigure extends BirdPose, WingBeat {
   readonly pos: THREE.Vector3;
   /** Length, tip of the bill to tip of the tail. */
   readonly size: number;
-  /** Heading, and lean to the side (it hangs from its twig at 90° and more). */
+  /** Heading, and lean to the side. */
   readonly yaw: number;
   readonly roll: number;
   /** How far the beat runs on while the picture is taken (radians; 0: the wings are still). */

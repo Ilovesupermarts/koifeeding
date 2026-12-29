@@ -1651,9 +1651,9 @@ export const POND_CONFIG = {
         /** Farthest out on a twig it sits (0 fork .. 1 tip), and room it needs to the edge of the view. */
         foothold: 0.74,
         margin: 0.2,
-        /** Chance that it hangs from the twig to reach a flower, and how far over (radians). */
+        /** Chance that it hangs out to one side of its twig, and how far over (radians); never past `backToViewer`. */
         hangChance: 0.45,
-        hang: [0.9, 1.65],
+        hang: [0.4, 1],
         /** Wing beats per second; in longer flights it closes its wings for this share of every bound (s). */
         beat: 12.5,
         bound: 0.42,
@@ -1725,6 +1725,11 @@ export const POND_CONFIG = {
       nightMax: 0.3,
       /** Seconds until the first of a kind comes after the start or when the weather clears. */
       firstAfter: { whiteEye: [3, 6], bulbul: [14, 28] },
+      /**
+       * How far a sitting bird may turn over to either side, measured from where its back squarely faces
+       * the viewer (radians). Farther over it shows them its belly, and looks as if it lay on its back.
+       */
+      backToViewer: 0.75,
       /** Room between the places of two birds in the boughs (× their mean length): so that each can turn and lean without touching the other, and at the least. */
       seatRoom: { wanted: 1, least: 0.8 },
       /** Seconds until one that was frightened off comes back to its flock. */
