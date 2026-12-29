@@ -544,6 +544,7 @@ interface MutableAtmosphereState {
   weather: WeatherCondition;
   season: PondSeason;
   sakuraMix: number;
+  winterMix: number;
   sunElevation: number;
   nightFactor: number;
   directLightStrength: number;
@@ -616,6 +617,7 @@ function evaluateInto(
   weatherTag: WeatherCondition,
   season: PondSeason,
   sakuraMix: number,
+  winterMix: number,
   w: Readonly<ContinuousWeatherState>,
   windDirX: number,
   windDirZ: number,
@@ -831,6 +833,7 @@ function evaluateInto(
   out.weather = weatherTag;
   out.season = season;
   out.sakuraMix = sakuraMix;
+  out.winterMix = winterMix;
   out.sunElevation = sunElevation;
   out.nightFactor = nightFactor;
   out.directLightStrength = directLightStrength;
@@ -906,6 +909,7 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
     weather: 'clear',
     season: 'autumn',
     sakuraMix: 0,
+    winterMix: 0,
     sunElevation: 0.7,
     nightFactor: 0,
     directLightStrength: 1,
@@ -955,6 +959,7 @@ export function evaluateAtmosphere(inputs: AtmosphereInputs): AtmosphereState {
     inputs.weather,
     inputs.season,
     inputs.season === 'sakura' ? 1 : 0,
+    inputs.season === 'winter' ? 1 : 0,
     tmpInstantWeather,
     Math.sin(windRad),
     Math.cos(windRad),
@@ -1040,6 +1045,8 @@ export class AtmosphereBlender {
 
   /** 0 autumn .. 1 cherry season. */
   private readonly sakuraMix: DampedScalar;
+  /** 0 autumn or cherry season .. 1 winter. */
+  private readonly winterMix: DampedScalar;
 
   private readonly cloudCover: DampedScalar;
   private readonly cloudShadow: DampedScalar;
@@ -1081,6 +1088,7 @@ export class AtmosphereBlender {
     const initWindRad = THREE.MathUtils.degToRad((initialInputs.windDirectionDeg ?? 225) + 180);
     this.windAngleRad = makeDamped(initWindRad);
     this.sakuraMix = makeDamped(initialInputs.season === 'sakura' ? 1 : 0);
+    this.winterMix = makeDamped(initialInputs.season === 'winter' ? 1 : 0);
 
     const w = this.currentWeather;
     this.cloudCover = makeDamped(w.cloudCover);
@@ -1105,6 +1113,7 @@ export class AtmosphereBlender {
     this.koiDepthBias = makeDamped(w.koiDepthBias);
     this.springs = [
       this.timeHours, this.sunriseHour, this.sunsetHour, this.windAngleRad, this.sakuraMix,
+      this.winterMix,
       this.cloudCover, this.cloudShadow, this.daylight, this.directMult, this.glitterMult, this.causticMult,
       this.reflectionMult, this.glareRoughness, this.exposureMult, this.skyDesat,
       this.skyTintR, this.skyTintG, this.skyTintB, this.skyTintWeight, this.waterDarken,
@@ -1119,6 +1128,7 @@ export class AtmosphereBlender {
       initialInputs.weather,
       initialInputs.season,
       this.sakuraMix.value,
+      this.winterMix.value,
       this.currentWeather,
       Math.sin(this.windAngleRad.value),
       Math.cos(this.windAngleRad.value),
@@ -1171,6 +1181,12 @@ export class AtmosphereBlender {
     const curSakura = stepDamped(
       this.sakuraMix,
       targetInputs.season === 'sakura' ? 1 : 0,
+      tCfg.seasonSmoothSec,
+      dt,
+    );
+    const curWinter = stepDamped(
+      this.winterMix,
+      targetInputs.season === 'winter' ? 1 : 0,
       tCfg.seasonSmoothSec,
       dt,
     );
@@ -1235,6 +1251,7 @@ export class AtmosphereBlender {
       targetInputs.weather,
       targetInputs.season,
       curSakura,
+      curWinter,
       cur,
       Math.sin(curWindAngle),
       Math.cos(curWindAngle),

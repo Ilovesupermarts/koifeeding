@@ -1099,6 +1099,68 @@ export const POND_CONFIG = {
     },
 
     /**
+     * The same trees asleep in winter: no leaf hides the wood, so it grows one generation further
+     * (limb, twig, fine sprig) and carries the snow. Places, reach and wind are those of `branches`.
+     */
+    winterBranches: {
+      /** Gnarl of the limbs (world units), and length of the twigs against leafy ones. */
+      gnarl: 0.03,
+      twigStretch: 1.3,
+      /** Side twigs and sprigs leave their wood at a sharper angle than under foliage (radians). */
+      twigFork: [0.42, 0.78] as readonly [number, number],
+      /** Room kept past the twigs for the sprigs growing out of them (world units). */
+      sprigReach: 0.1,
+      /** Third generation: how many grow on a twig, and on the leader at the end of a limb. */
+      sprigsPerTwig: [2, 4] as readonly [number, number],
+      sprigsPerLeader: 4,
+      /** The first grows this far up its twig (0 foot .. 1 tip), the last this far. */
+      sprigFrom: 0.26,
+      sprigTo: 0.9,
+      /** Length (world units low over the water), fork angle and crook (radians), room between them. */
+      sprigLength: [0.15, 0.27] as readonly [number, number],
+      sprigFork: [0.4, 0.74] as readonly [number, number],
+      sprigCrook: 0.34,
+      /** How far twigs, sprigs and the short shoots close to the lens bend to find room (1: as under foliage). */
+      twigSupple: 0.75,
+      sprigSupple: 0.55,
+      foregroundSupple: 0.3,
+      sprigRoom: 0.075,
+      /** Radius at its foot, as a share of the twig there. */
+      sprigThickness: 0.55,
+      /** Its own trembling in the wind, on top of its twig's sway (radians per unit of wind). */
+      sprigFlex: 0.1,
+      wood: { limb: 1, twig: 0.52, twigMax: 0.0135, tip: 0.0028, taper: 0.72, landscape: 1.3 },
+      /** Damp charcoal bark, and the silvery lichen on it. */
+      barkDark: [0.022, 0.02, 0.022] as readonly [number, number, number],
+      barkLight: [0.095, 0.088, 0.084] as readonly [number, number, number],
+      /** Dormant buds: a crimson-umber swelling at the end of every shoot (radius × the tip's, length in units). */
+      budTint: [0.13, 0.03, 0.028] as readonly [number, number, number],
+      budSwell: 1.9,
+      budLength: 0.017,
+      /**
+       * Snow lying along the wood: how high it is piled (world units, plus a share of the wood's
+       * radius), and how much more of it lies in a fork.
+       */
+      snowBase: 0.0045,
+      snowPerRadius: 1.05,
+      snowInForks: 0.55,
+      /** It was blown there: how far it leans off the top of the wood (x and z per unit of height). */
+      snowLean: [-0.12, -0.5] as readonly [number, number],
+      /** Slope (rise over length) from which it begins to slide off, and at which none stays. */
+      snowSlope: [0.45, 0.95] as readonly [number, number],
+      /** How closed the cover is on a limb and at the tip of a twig (1 never broken .. 0 only tufts). */
+      snowCover: [1, 0.3] as readonly [number, number],
+      /** Room beside a strand for its snow (× the snow's height). */
+      snowRoom: 1.35,
+      /** Perches: only on wood at least this thick (radius in units), and this far apart. */
+      perchRadius: 0.0055,
+      perchApart: 0.16,
+      /** Lacy shade of bare twigs on the pond floor. */
+      shadowOpacity: 0.34,
+      shadowBlurPx: 1.5,
+    },
+
+    /**
      * Cherry petals and whole blossoms on their way down and afloat. Whatever is not named here is as
      * for the autumn leaves (`falling`).
      */
@@ -2230,6 +2292,150 @@ export const POND_CONFIG = {
     },
   },
 
+  /** Winter garden: snow and ice on stones and bamboo, and what sleeps under the water (its trees: `foliage.winterBranches`). */
+  winter: {
+    /** How snow answers to light, wherever it lies (linear colours). */
+    snow: {
+      /** Settled snow in dry weather: depth of the caps, and cover of the boughs (1: fresh and deep). */
+      settled: 0.76,
+      onBoughs: 0.85,
+      /** Lit by the sun, and what is left in its own shade by day and at night: ice blue, never grey. */
+      crown: [0.95, 0.97, 1.0] as readonly [number, number, number],
+      shade: [0.52, 0.66, 0.88] as readonly [number, number, number],
+      shadeNight: [0.2, 0.3, 0.56] as readonly [number, number, number],
+      shadeGain: 0.86,
+      /** How far sunlight reaches round a drift. */
+      wrap: 0.25,
+      /** Strength of the sky, the sun and the overhead light on it: short of flat white. */
+      sky: 1.3,
+      sun: 1.5,
+      lamp: 0.8,
+      /** Ice crystals: cells per world unit, strength, tightness of a glint, share of cells that have one. */
+      sparkleCells: 68,
+      sparkle: 1.6,
+      sparkleSharpness: 48,
+      sparkleFrom: 0.92,
+      sparkleFull: 0.99,
+    },
+    /** Snow cushions on the boulders (world units). */
+    caps: {
+      /** Height of the melt line above the wet band, and over which height snow gets full. */
+      aboveWet: 0.045,
+      meltBand: 0.14,
+      /** On low stones the melt line lies at this share of their height. */
+      lowStone: 0.45,
+      /** Slope (y of the normal) from which snow stays, and where it lies in full. */
+      slopeFrom: 0.32,
+      slopeFull: 0.72,
+      /** How softly these limits run into each other, and how often the outline is smoothed over the stone's edges. */
+      blend: 0.35,
+      outlineSmooth: 8,
+      /** Its bays and tongues: depth (less on stones lower than `raggedFrom`) and number per world unit. */
+      outlineRagged: 0.62,
+      outlineScale: 3.6,
+      raggedFrom: 0.3,
+      /** Depth of a drift on a small and on a broad boulder, and the waterline radius of each. */
+      thickness: [0.105, 0.165] as readonly [number, number],
+      radius: [0.36, 0.7] as readonly [number, number],
+      /** Steepness of the pillow's lip (exponent of the load), and how far it leans over (0 along the stone .. 1 straight up). */
+      lip: 0.62,
+      upright: 0.74,
+      /** Width of the round lip (x depth), and how often its surface is smoothed over the stone's bumps. */
+      lipWidth: 1.6,
+      pillowSmooth: 9,
+      driftScale: 2.4,
+      driftLeast: 0.65,
+      /** The rim is tucked this far into the stone. */
+      tuck: 0.006,
+      /**
+       * Splashes keep the snow off round the fountain's plunge, and drops off its lip the rock below
+       * (dark stone, against which the icicles show): radii (world units), from .. to shares of them.
+       */
+      plungeRadius: 1.1,
+      dripRadius: 0.62,
+      plungeFrom: 0.75,
+      plungeTo: 1.35,
+      /** Blown relief of its surface, and how much darker the crease at the stone is. */
+      relief: 0.15,
+      reliefScale: 0.42,
+      grain: 0.11,
+      grainScale: 2.3,
+      crease: 0.76,
+      creaseWidth: 0.22,
+    },
+    /** What winter does to the granite and its moss (`ShorelineBoulders`). */
+    stone: {
+      mossTint: [0.62, 0.78, 0.86] as readonly [number, number, number],
+      rime: 0.42,
+      rimeColor: [0.62, 0.72, 0.8] as readonly [number, number, number],
+      /** Dark collar of melt water under the snow: its height above the wet band, and what it leaves of the light. */
+      collar: 0.16,
+      collarDarken: 0.6,
+      collarSheen: 0.6,
+    },
+    /**
+     * Snow on the bamboo spout: half its angle round the culm (degrees), depth, length left bare
+     * behind the lip, how it sinks in at the knuckles, how uneven its sides are, how far it leans
+     * from the culm's own upward direction to the true one, and the length of its rounded end.
+     */
+    bamboo: { halfAngle: 55, depth: 0.085, behindLip: 0.16, nodeDip: 0.4, nodeWidth: 0.07, ragged: 0.24, upright: 0.45, tongue: 0.14 },
+    /** Icicles (*tsurara*), hanging straight down. */
+    icicles: {
+      /**
+       * Round the spout: [degrees from its lowest line, distance behind the lip, length, radius].
+       * Three at the mouth beside the water (never in it), one where the culm drips further back.
+       */
+      spout: [
+        [-80, 0.05, 0.3, 0.024],
+        [50, 0, 0.34, 0.026],
+        [76, 0.05, 0.2, 0.02],
+        [70, 0.34, 0.26, 0.022],
+      ] as readonly (readonly [number, number, number, number])[],
+      /** Under the corner boulder's ledge: [degrees from the way the water flows, length, radius], and where the ledge is. */
+      ledge: [[78, 0.16, 0.02]] as readonly (readonly [number, number, number])[],
+      ledgeHeight: [0.09, 0.24] as readonly [number, number],
+      /** Rings left by freezing drops: depth (share of the radius) and number per unit of length. */
+      ringDepth: 0.05,
+      /** Swelling at its root. */
+      rootFlare: 0.5,
+      ringsPerUnit: 34,
+      /** Flutes along it: number and depth. */
+      flutes: 5,
+      fluteDepth: 0.14,
+      /** Refraction of what lies behind it, milky ice at its root, and strength of its glints. */
+      bend: 0.05,
+      milk: 0.62,
+      rim: 0.8,
+      glint: 2.2,
+      /** How solid its clear body looks from straight on; its rims are always denser. */
+      body: 0.4,
+    },
+    /** Hoarfrost on the bank's grass and ferns. */
+    greenery: {
+      tint: [0.62, 0.8, 0.74] as readonly [number, number, number],
+      rime: 0.62,
+      rimeFrom: 0.55,
+      rimeColor: [0.7, 0.8, 0.88] as readonly [number, number, number],
+    },
+    /** The sleeping floor: algae left, cooler silt, and a few black old leaves. */
+    floor: {
+      algae: 0.4,
+      siltTint: [0.86, 0.94, 1.02] as readonly [number, number, number],
+      siltMix: 0.35,
+      leafColor: [0.09, 0.08, 0.065] as readonly [number, number, number],
+      leafAlpha: 0.28,
+    },
+    /** Water plants die back: height, sway and colour left. */
+    plants: {
+      height: 0.74,
+      sway: 0.75,
+      tint: [0.66, 0.68, 0.56] as readonly [number, number, number],
+      tintMix: 0.55,
+    },
+    /** The only two lily pads left (indices of `foliage.lilyPads`), without buds, and their size. */
+    pads: { indices: [2, 6] as readonly number[], scale: 0.72 },
+  },
+
   /** Weather effects (3D falling raindrops, splash crowns, mist, wind, lightning). */
   weather: {
     /** Refresh interval (ms) for live location & weather polling when in Live mode. */
@@ -2512,6 +2718,7 @@ export const SEASON_OPTIONS: ReadonlyArray<{
 }> = [
   { id: 'autumn', label: 'Autumn', jpLabel: '紅葉' },
   { id: 'sakura', label: 'Sakura', jpLabel: '桜' },
+  { id: 'winter', label: 'Winter', jpLabel: '冬' },
 ];
 
 export interface WeatherOptionMeta {
@@ -2532,6 +2739,16 @@ export const WEATHER_OPTIONS: readonly WeatherOptionMeta[] = [
   { id: 'heavyRain', label: 'Heavy Rain', shortLabel: 'Downpour', jpLabel: '大雨' },
   { id: 'thunderstorm', label: 'Thunderstorm', shortLabel: 'Storm', jpLabel: '雷雨' },
 ];
+
+/** In winter what falls is snow: names of the four wet kinds of weather in that season. */
+export const WINTER_WEATHER_LABELS: Readonly<
+  Partial<Record<WeatherCondition, Pick<WeatherOptionMeta, 'label' | 'shortLabel' | 'jpLabel'>>>
+> = {
+  drizzle: { label: 'Flurries', shortLabel: 'Flurries', jpLabel: '小雪' },
+  rain: { label: 'Snow', shortLabel: 'Snow', jpLabel: '雪' },
+  heavyRain: { label: 'Heavy Snow', shortLabel: 'Heavy Snow', jpLabel: '大雪' },
+  thunderstorm: { label: 'Blizzard', shortLabel: 'Blizzard', jpLabel: '吹雪' },
+};
 
 export interface TimePresetMeta {
   readonly id: TimePresetId;

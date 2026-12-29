@@ -1,14 +1,17 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { POND_CONFIG } from '../config/pondConfig';
-import type { AtmosphereState, FountainDisturbance, PondBounds } from '../types/pond';
+import type { AtmosphereState, FountainDisturbance, PondBounds, PondSeason } from '../types/pond';
 import { SHORELINE_STONE_COLORS } from '../pond/PondHabitat';
 import { createRockShape, type RockShape } from '../pond/rockGeometry';
-import type { OverheadLightUniforms } from '../utils/overheadLightGlsl';
+import { glslFloat as f, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import { createPaintedTexture } from '../utils/paintedTexture';
+import { buildWinterDress, type StonePart } from './winterDress';
 import {
   BOIL_FRAGMENT,
   BOIL_VERTEX,
+  ICICLE_FRAGMENT,
+  ICICLE_VERTEX,
   SHEET_FRAGMENT,
   SHEET_VERTEX,
   SPRAY_FRAGMENT,
@@ -59,11 +62,19 @@ interface Gush {
   seed: number;
 }
 
+const FROST = POND_CONFIG.winter.greenery;
+const v3 = (c: readonly [number, number, number]): string => `vec3(${c.map(f).join(', ')})`;
+
 const GRAVITY = 9.8;
 /** Downward slope of the spout toward the water (radians). */
 const SPOUT_SLOPE = 0.33;
 /** Culm nodes along the spout, as shares of its length from the open mouth. */
 const BAMBOO_NODES = [0.24, 0.45, 0.66, 0.87];
+/**
+ * The bamboo culm in its own axes (+z runs out of its mouth): its length, where its lowest lip
+ * ends, its outer radius, and how far the top of the slanted mouth lies behind that lip.
+ */
+const SPOUT = { length: 2.2, frontZ: 0.84, radius: 0.145, bevel: 0.42 };
 
 /** Merges transformed stones into one mesh with the attributes the pond's stone shaders read. */
 class StoneMerger {
@@ -72,6 +83,8 @@ class StoneMerger {
   private readonly stone: number[] = [];
   private readonly baseY: number[] = [];
   private readonly indices: number[] = [];
+  /** Where each stone's triangles are. */
+  public readonly parts: { from: number; count: number }[] = [];
 
   public add(shape: RockShape, matrix: THREE.Matrix4, color: THREE.Color): void {
     const pos = shape.geometry.attributes.position as THREE.BufferAttribute;
@@ -86,6 +99,7 @@ class StoneMerger {
       this.occ.push(shape.occlusion[i]);
       this.stone.push(color.r, color.g, color.b, 0.55);
     }
+    this.parts.push({ from: this.indices.length, count: index.count });
     for (let i = 0; i < index.count; i++) this.indices.push(first + index.getX(i));
   }
 
@@ -166,6 +180,13 @@ export class JapaneseFountain {
   /** Height of the water's centre line where it leaves the spout's mouth. */
   private readonly localLipY = 0.77;
   private stoneMesh!: THREE.Mesh;
+  /** The corner stones one by one, for the snow. */
+  private stoneParts: readonly StonePart[] = [];
+  private spoutGroup!: THREE.Group;
+  /** Snow on stones and bamboo, and icicles: built when winter comes, gone when it leaves. */
+  private readonly snowMesh = new THREE.Mesh(new THREE.BufferGeometry());
+  private readonly icicleMesh = new THREE.Mesh(new THREE.BufferGeometry());
+  private readonly icicleMaterial: THREE.ShaderMaterial;
 
   private anchorX = 0;
   private anchorZ = 0;
@@ -186,6 +207,8 @@ export class JapaneseFountain {
     uTime: { value: 0 },
     /** Wind in the fountain's own axes (direction x strength). */
     uWind: { value: new THREE.Vector2() },
+    /** Hoarfrost on its tips (0 .. 1, `AtmosphereState.winterMix`). */
+    uWinterMix: { value: 0 },
   };
 
   private readonly disturbanceState: FountainDisturbance = {
@@ -253,7 +276,15 @@ export class JapaneseFountain {
     });
     this.sheetMaterial.side = THREE.DoubleSide;
 
-    this.disposableMaterials.push(this.streamMaterial, this.foamMaterial, this.dropletMaterial, this.sheetMaterial);
+    this.icicleMaterial = water(ICICLE_VERTEX, ICICLE_FRAGMENT);
+
+    this.disposableMaterials.push(
+      this.streamMaterial,
+      this.foamMaterial,
+      this.dropletMaterial,
+      this.sheetMaterial,
+      this.icicleMaterial,
+    );
 
     this.buildStoneBank();
     this.buildBambooKakehi();
@@ -272,6 +303,11 @@ export class JapaneseFountain {
     this.buildGushes();
     this.buildSplash(pieces);
     this.buildPondBedShadows();
+    this.snowMesh.renderOrder = 14.2;
+    this.icicleMesh.material = this.icicleMaterial;
+    this.icicleMesh.renderOrder = 16.5;
+    this.snowMesh.visible = this.icicleMesh.visible = false;
+    this.surfaceRoot.add(this.snowMesh, this.icicleMesh);
 
     this.resize(bounds);
   }
@@ -465,9 +501,40 @@ export class JapaneseFountain {
       mood.glitterStrength,
       lerpFactor,
     );
+    this.setWinterMix(mood.winterMix);
     [this.shadowOffsetX, this.shadowOffsetZ] = mood.shadowOffset;
     this.shadowMaterial.opacity = 0.42 * mood.shadowStrength;
     this.syncShadowTransform();
+  }
+
+  /**
+   * Winter lays snow on the stones and the bamboo and hangs icicles under the spout's lip and the
+   * corner boulder's edge. In the other seasons neither of these meshes exists.
+   */
+  public setSeason(season: PondSeason): void {
+    const winter = season === 'winter';
+    if (this.snowMesh.visible === winter) return;
+    this.snowMesh.geometry.dispose();
+    this.icicleMesh.geometry.dispose();
+    if (winter) {
+      this.spoutGroup.updateMatrix();
+      const { snow, icicles } = buildWinterDress({
+        stones: this.stoneParts,
+        spout: { ...SPOUT, nodes: BAMBOO_NODES, matrix: this.spoutGroup.matrix },
+        plungeZ: this.localImpactZ,
+      });
+      this.snowMesh.geometry = snow;
+      this.icicleMesh.geometry = icicles;
+    } else {
+      this.snowMesh.geometry = new THREE.BufferGeometry();
+      this.icicleMesh.geometry = new THREE.BufferGeometry();
+    }
+    this.snowMesh.visible = this.icicleMesh.visible = winter;
+  }
+
+  /** Hoarfrost on the bank's grass and ferns (0 .. 1). */
+  public setWinterMix(mix: number): void {
+    this.greeneryUniforms.uWinterMix.value = mix;
   }
 
   public setLightningFlash(flash: number): void {
@@ -475,6 +542,8 @@ export class JapaneseFountain {
   }
 
   public dispose(): void {
+    this.snowMesh.geometry.dispose();
+    this.icicleMesh.geometry.dispose();
     for (const g of this.disposableGeometries) g.dispose();
     for (const m of this.disposableMaterials) m.dispose();
     for (const t of this.disposableTextures) t.dispose();
@@ -521,6 +590,11 @@ export class JapaneseFountain {
     const crownGeo = crowns.build();
     const footingGeo = footings.build();
     this.disposableGeometries.push(crownGeo, footingGeo);
+    const outline = { geometry: crownGeo, occlusion: crownGeo.attributes.aOcc.array };
+    this.stoneParts = crowns.parts.map((part, i) => {
+      const [x, z, rx, rz, height] = boulders[i];
+      return { ...outline, ...part, x, z, radius: Math.min(rx, rz), height };
+    });
 
     this.stoneMesh = new THREE.Mesh(crownGeo);
     this.stoneMesh.renderOrder = 14;
@@ -534,10 +608,11 @@ export class JapaneseFountain {
   }
 
   /**
-   * The corner stones wear the shoreline boulders' granite, their sunken feet that of the stones on
-   * the floor (owned by `ShorelineBoulders` and `PondRocks`).
+   * The corner stones wear the shoreline boulders' granite (and in winter their snow), their sunken
+   * feet that of the stones on the floor (owned by `ShorelineBoulders` and `PondRocks`).
    */
-  public attachStoneMaterials(crown: THREE.Material, footing: THREE.Material): void {
+  public attachStoneMaterials(crown: THREE.Material, footing: THREE.Material, snow: THREE.Material): void {
+    this.snowMesh.material = snow;
     this.stoneMesh.material = crown;
     this.stoneMesh.visible = true;
     this.footingMesh.material = footing;
@@ -572,10 +647,9 @@ export class JapaneseFountain {
     // Runs down toward the water (local +Z) at about 19 degrees.
     spoutGroup.rotation.x = SPOUT_SLOPE;
     this.surfaceRoot.add(spoutGroup);
+    this.spoutGroup = spoutGroup;
 
-    const spoutLen = 2.2;
-    const spoutFrontZ = 0.84;
-    const spoutOuterR = 0.145;
+    const { length: spoutLen, frontZ: spoutFrontZ, radius: spoutOuterR } = SPOUT;
     const spoutInnerR = 0.118;
 
     const spoutOuterGeo = this.createBeveledBambooTubeGeometry(spoutOuterR, spoutLen, 32, 20, false);
@@ -612,6 +686,7 @@ export class JapaneseFountain {
     const normals: number[] = [];
     const colors: number[] = [];
     const sway: number[] = [];
+    const tips: number[] = [];
     const indices: number[] = [];
     const root = new THREE.Color(0x1c3417);
     const tint = new THREE.Color();
@@ -625,6 +700,7 @@ export class JapaneseFountain {
       tint.copy(root).lerp(tipColor, lit);
       colors.push(tint.r, tint.g, tint.b);
       sway.push(bend, phase);
+      tips.push(lit);
       return positions.length / 3 - 1;
     };
 
@@ -695,6 +771,7 @@ export class JapaneseFountain {
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
     geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geo.setAttribute('aSway', new THREE.Float32BufferAttribute(sway, 2));
+    geo.setAttribute('aTip', new THREE.Float32BufferAttribute(tips, 1));
     geo.setIndex(indices);
     this.disposableGeometries.push(geo);
 
@@ -712,12 +789,15 @@ export class JapaneseFountain {
           '#include <common>',
           `#include <common>
           attribute vec2 aSway; // how far this point bends (world units), stem phase
+          attribute float aTip; // 0 at the root .. 1 at the tip of a blade
+          varying float vTip;
           uniform float uTime;
           uniform vec2 uWind;`,
         )
         .replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
+          vTip = aTip;
           float wind = length(uWind);
           vec2 calm = vec2(sin(uTime * 0.9 + aSway.y), cos(uTime * 0.7 + aSway.y * 1.7));
           float gust = 0.6 + 0.4 * sin(uTime * 1.7 + position.x * 2.0) + 0.25 * sin(uTime * 4.3 + aSway.y);
@@ -726,10 +806,24 @@ export class JapaneseFountain {
           transformed.y -= dot(push, push) * aSway.x * 0.5;`,
         );
       // Thin blades are lit the same from both sides.
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <normal_fragment_begin>',
-        '#include <normal_fragment_begin>\n  normal = normalize(vNormal);',
-      );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <normal_fragment_begin>',
+          '#include <normal_fragment_begin>\n  normal = normalize(vNormal);',
+        )
+        // Winter: darker, bluer green with hoarfrost on the tips (their colour tells how far out they are).
+        .replace(
+          '#include <common>',
+          '#include <common>\nuniform float uWinterMix;\nvarying float vTip;',
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          if (uWinterMix > 0.0) {
+            float rime = smoothstep(${f(FROST.rimeFrom)}, 1.0, vTip) * ${f(FROST.rime)};
+            diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb * ${v3(FROST.tint)}, ${v3(FROST.rimeColor)}, rime), uWinterMix);
+          }`,
+        );
     };
     this.disposableMaterials.push(mat);
 
@@ -1069,8 +1163,8 @@ export class JapaneseFountain {
       const cosT = Math.cos(theta);
       const sinT = Math.sin(theta);
 
-      // Diagonal bevel slice at the +Z tip: the upper rim ends 0.42 units before the bottom lip.
-      const maxZ = halfLen - (sinT * 0.5 + 0.5) * 0.42;
+      // Diagonal bevel slice at the +Z tip: the upper rim ends `SPOUT.bevel` units before the bottom lip.
+      const maxZ = halfLen - (sinT * 0.5 + 0.5) * SPOUT.bevel;
       const minZ = -halfLen;
 
       for (let i = 0; i <= lengthSegs; i++) {
@@ -1105,7 +1199,7 @@ export class JapaneseFountain {
       for (let j = 0; j <= radialSegs; j++) {
         const theta = (j / radialSegs) * Math.PI * 2;
         const sinT = Math.sin(theta);
-        const z = halfLen - (sinT * 0.5 + 0.5) * 0.42 + 0.005;
+        const z = halfLen - (sinT * 0.5 + 0.5) * SPOUT.bevel + 0.005;
         for (const r of [radius - 0.004, rimRadius + 0.003]) {
           positions.push(Math.cos(theta) * r, sinT * r, z);
           normals.push(0, 0.88, 0.47);

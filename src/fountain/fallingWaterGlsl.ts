@@ -8,6 +8,7 @@ import { OVERHEAD_LIGHT_GLSL, glslFloat as f } from '../utils/overheadLightGlsl'
  * holds air.
  */
 const CFG = POND_CONFIG.fountain;
+const ICE = POND_CONFIG.winter.icicles;
 
 const WATER_OPTICS_GLSL = /* glsl */ `
   uniform sampler2D uNoiseTex;
@@ -431,5 +432,56 @@ export const SPRAY_FRAGMENT = /* glsl */ `
     }
     if (alpha < 0.008) discard;
     gl_FragColor = vec4(color, alpha);
+  }
+`;
+
+// ------------------------------------------------------------------------------------------------
+// Icicles (winter)
+// ------------------------------------------------------------------------------------------------
+
+export const ICICLE_VERTEX = /* glsl */ `
+  attribute vec2 aIce; // 0 at its root .. 1 at its tip, seed
+  varying vec3 vWorldPos;
+  varying vec3 vNormal;
+  varying vec2 vIce;
+
+  void main() {
+    vec4 world = modelMatrix * vec4(position, 1.0);
+    vWorldPos = world.xyz;
+    vNormal = mat3(modelMatrix) * normal;
+    vIce = aIce;
+    gl_Position = projectionMatrix * viewMatrix * world;
+  }
+`;
+
+/** Clear ice: the same optics as the water it froze from, milky with air only where it began. */
+export const ICICLE_FRAGMENT = /* glsl */ `
+  precision highp float;
+  varying vec3 vWorldPos;
+  varying vec3 vNormal;
+  varying vec2 vIce;
+  ${WATER_OPTICS_GLSL}
+
+  void main() {
+    vec3 v = normalize(cameraPosition - vWorldPos);
+    vec3 n = normalize(vNormal);
+    float facing = clamp(dot(n, v), 0.0, 1.0);
+    float mirror = mirrorShare(facing);
+
+    vec3 clear = pondThrough(lensLean(n, v), ${f(ICE.bend)}) * vec3(0.94, 0.99, 1.02);
+    // Light runs down inside it and leaves along its rims.
+    float rim = pow(1.0 - facing, 1.5);
+    clear += (uSkyReflectColor * ${f(ICE.rim)} * nightDim() + uLampColor * (uLampLevel * ${f(ICE.rim * 0.8)})) * (0.45 + 0.55 * rim);
+    vec3 color = mix(clear, surroundings(reflect(-v, n)), clamp(mirror * 0.7 + 0.04, 0.0, 0.4));
+
+    float air = texture2D(uNoiseTex, vec2(vIce.y * 7.3, vIce.x * 0.7 + vIce.y)).g;
+    float milk = ${f(ICE.milk)} * (1.0 - smoothstep(0.02, 0.4, vIce.x + (air - 0.5) * 0.3));
+    milk = max(milk, 0.3 * smoothstep(0.7, 0.95, facing) * smoothstep(0.45, 0.7, air));
+    color = mix(color, airyWater(n, 0.85), milk);
+    color += glint(n, v, 140.0) * ${f(ICE.glint)};
+
+    // Never quite solid: what stands behind it above the water is not in the picture it bends.
+    float seen = clamp(${f(ICE.body)} + rim * 0.35 + mirror * 0.6 + milk * 0.6, 0.0, 1.0);
+    gl_FragColor = vec4(color, seen * smoothstep(0.0, 0.05, 1.0 - vIce.x));
   }
 `;

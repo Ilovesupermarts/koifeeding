@@ -33,7 +33,7 @@ interface Crowns {
   readonly farther: number;
 }
 
-const CROWNS: Readonly<Record<PondSeason, Crowns>> = {
+const LEAFY: Readonly<Record<Exclude<PondSeason, 'winter'>, Crowns>> = {
   // Crimson leads, with vermilion and gold among it, as on a hillside of maples.
   autumn: {
     paint: () => [
@@ -77,10 +77,14 @@ const CROWNS: Readonly<Record<PondSeason, Crowns>> = {
   },
 };
 
+/** Winter looks up at bare, snow-laden boughs from phase W3 on (docs/WINTER_ROADMAP.md); until then at autumn's. */
+const CROWNS: Readonly<Record<PondSeason, Crowns>> = { ...LEAFY, winter: LEAFY.autumn };
+
 /** Blue of the leaves as shares of their red and green (the painting has no channel left for it). */
 export const CROWN_BLUE: Readonly<Record<PondSeason, readonly [number, number]>> = {
   autumn: [0, 0.2],
   sakura: [0.45, 0.55],
+  winter: [0, 0.2],
 };
 
 /**

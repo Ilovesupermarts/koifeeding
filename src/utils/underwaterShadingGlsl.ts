@@ -32,6 +32,8 @@ export interface UnderwaterShadingUniforms extends OverheadLightUniforms {
   uCloudShadowStrength: THREE.IUniform<number>;
   uCloudOffset: THREE.IUniform<THREE.Vector2>;
   uLightningFlash: THREE.IUniform<number>;
+  /** 0 .. 1 as the garden turns to winter (`AtmosphereState.winterMix`); declared only by shaders that use it. */
+  uWinterMix: THREE.IUniform<number>;
 }
 
 export function createUnderwaterShadingUniforms(
@@ -73,9 +75,31 @@ export function createUnderwaterShadingUniforms(
     // Shared by reference with PondEngine so water & floor cloud shadows stay in sync.
     uCloudOffset: { value: sharedCloudOffset },
     uLightningFlash: { value: 0.0 },
+    uWinterMix: { value: 0 },
     ...overheadLight,
   };
 }
+
+/** Bit-exact cell hash `hash22()` (no sin/fract hashes: they leave seams on phones). */
+export const CELL_HASH_GLSL = /* glsl */ `
+  // Exact power-of-2 integer-polynomial hash (0.00390625 = 2^-8 is bit-exact in binary float,
+  // all intermediates stay exact integers << 2^24 -> zero FMA/precision cell-boundary seams).
+  float mod256(float x) {
+    return x - floor(x * 0.00390625) * 256.0;
+  }
+
+  vec2 hash22(vec2 p) {
+    float px = mod256(p.x);
+    float py = mod256(p.y);
+    float u = mod256(2.0 * px * px + 37.0 * px + 17.0);
+    float v = mod256(2.0 * py * py + 53.0 * py + 29.0);
+    float uvSum = u + v;
+    float uvDiff = u - v;
+    float m1 = mod256(2.0 * uvSum * uvSum + 71.0 * u + 113.0 * v + 41.0);
+    float m2 = mod256(2.0 * uvDiff * uvDiff + 97.0 * v + 43.0 * u + 83.0);
+    return vec2(m1, m2) * 0.00390625;
+  }
+`;
 
 /**
  * Shared GLSL for everything lying on or growing from the pond floor. Declares the uniforms of
@@ -114,24 +138,7 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
   uniform vec2 uCloudOffset;
   uniform float uLightningFlash;
   ${OVERHEAD_LIGHT_GLSL}
-
-  // Exact power-of-2 integer-polynomial hash (0.00390625 = 2^-8 is bit-exact in binary float,
-  // all intermediates stay exact integers << 2^24 -> zero FMA/precision cell-boundary seams).
-  float mod256(float x) {
-    return x - floor(x * 0.00390625) * 256.0;
-  }
-
-  vec2 hash22(vec2 p) {
-    float px = mod256(p.x);
-    float py = mod256(p.y);
-    float u = mod256(2.0 * px * px + 37.0 * px + 17.0);
-    float v = mod256(2.0 * py * py + 53.0 * py + 29.0);
-    float uvSum = u + v;
-    float uvDiff = u - v;
-    float m1 = mod256(2.0 * uvSum * uvSum + 71.0 * u + 113.0 * v + 41.0);
-    float m2 = mod256(2.0 * uvDiff * uvDiff + 97.0 * v + 43.0 * u + 83.0);
-    return vec2(m1, m2) * 0.00390625;
-  }
+  ${CELL_HASH_GLSL}
 
   // Hardware-filtered C2-smooth periodic FBM from shared uNoiseTex (zero grid-cutoff artifacts).
   float texFbm(vec2 p) {

@@ -2,10 +2,14 @@ import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import { glslFloat as f } from '../utils/overheadLightGlsl';
 import { UNDERWATER_SHADING_GLSL, type UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
+import type { PondSeason } from '../types/pond';
 import type { PondHabitat } from './PondHabitat';
+import { buildSnowCapGeometry, createSnowCapMaterial, type SnowGround, type SnowUniforms } from './SnowCaps';
 import { WEATHERED_STONE_GLSL } from './stoneShadingGlsl';
 
 const CFG = POND_CONFIG.habitat.shoreline;
+const WINTER = POND_CONFIG.winter.stone;
+const v3 = (c: readonly [number, number, number]): string => `vec3(${c.map(f).join(', ')})`;
 /** Kept this far below the water: the shader trims the rest exactly at the waterline. */
 const TRIM_Y = -0.015;
 
@@ -36,6 +40,7 @@ const BOULDER_FRAGMENT = /* glsl */ `
 
   uniform vec3 uAmbient;
   uniform vec3 uSun;
+  uniform float uWinterMix;
 
   varying vec3 vWorldPos;
   varying vec3 vNormal;
@@ -71,6 +76,14 @@ const BOULDER_FRAGMENT = /* glsl */ `
     float mossTone = smoothstep(0.3, 0.72, relief * 0.65 + texFbm(p.xz * 5.0 + 2.7) * 0.35);
     vec3 mossColor = mix(vec3(0.085, 0.13, 0.03), vec3(0.24, 0.3, 0.075), mossTone);
     mossColor *= 0.62 + 0.38 * vOcc;
+    // Winter: the moss sleeps, dark and blue-green, with rime on its tips; the snow above keeps the
+    // stone below it soaked.
+    float melt = 0.0;
+    if (uWinterMix > 0.0) {
+      mossColor *= mix(vec3(1.0), ${v3(WINTER.mossTint)}, uWinterMix);
+      mossColor = mix(mossColor, ${v3(WINTER.rimeColor)}, uWinterMix * ${f(WINTER.rime)} * smoothstep(0.65, 0.92, N.y) * smoothstep(0.48, 0.7, relief));
+      melt = uWinterMix * (1.0 - smoothstep(${f(CFG.wetLine)}, ${f(CFG.wetLine + WINTER.collar)}, height + ragged * 1.6));
+    }
 
     // Dark lines where the granite is cracked and dented.
     vec3 albedo = weatheredStone(p, N, vStone.rgb);
@@ -82,6 +95,10 @@ const BOULDER_FRAGMENT = /* glsl */ `
     albedo = mix(albedo, vec3(0.08, 0.09, 0.042), stain);
     albedo = mix(albedo, mossColor, moss * 0.95);
     albedo *= mix(1.0, ${f(CFG.wetDarken)}, wet) * mix(1.0, 0.68, meniscus);
+    if (melt > 0.0) {
+      albedo *= mix(1.0, ${f(WINTER.collarDarken)}, melt * (1.0 - 0.5 * wet));
+      wet = max(wet, melt * ${f(WINTER.collarSheen)});
+    }
 
     vec3 n = normalize(N - vec3(slope.x, 0.0, slope.y) * mix(1.1, 2.2, moss));
     float ao = mix(0.55, 1.0, vOcc) * mix(0.88, 1.0, smoothstep(0.0, 0.16, height));
@@ -114,20 +131,69 @@ export class ShorelineBoulders {
   public readonly mesh: THREE.Mesh;
   /** Also worn by the corner fountain's stones (`JapaneseFountain.attachStoneMaterials()`). */
   public readonly material: THREE.ShaderMaterial;
+  /** Snow on the boulders in winter, else empty and hidden. */
+  public readonly snowMesh: THREE.Mesh;
+  /** Worn by all snow lying on stones and bamboo; its light comes from `syncLight()`. */
+  public readonly snowMaterial: THREE.ShaderMaterial;
   private readonly ambient = new THREE.Color();
   private readonly sun = new THREE.Color();
   private builtVersion = -1;
+  private snowVersion = -1;
 
   constructor(private readonly habitat: PondHabitat, shared: UnderwaterShadingUniforms) {
+    const light: SnowUniforms = {
+      uAmbient: { value: this.ambient },
+      uSun: { value: this.sun },
+      uSnowAccum: { value: POND_CONFIG.winter.snow.settled },
+    };
     this.material = new THREE.ShaderMaterial({
       vertexShader: BOULDER_VERTEX,
       fragmentShader: BOULDER_FRAGMENT,
-      uniforms: { ...shared, uAmbient: { value: this.ambient }, uSun: { value: this.sun } },
+      uniforms: { ...shared, uAmbient: light.uAmbient, uSun: light.uSun },
     });
+    this.snowMaterial = createSnowCapMaterial(shared, light);
+    this.snowMesh = new THREE.Mesh(new THREE.BufferGeometry(), this.snowMaterial);
+    this.snowMesh.frustumCulled = false;
+    this.snowMesh.renderOrder = 14.2;
+    this.snowMesh.visible = false;
     this.mesh = new THREE.Mesh(new THREE.BufferGeometry(), this.material);
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 14;
+    this.mesh.add(this.snowMesh);
     this.syncGeometry();
+  }
+
+  /** Snow lies on the boulders in winter only; for the rest of the year there is no mesh of it. */
+  public setSeason(season: PondSeason): void {
+    this.snowMesh.visible = season === 'winter';
+    this.syncSnow();
+  }
+
+  private syncSnow(): void {
+    const version = this.snowMesh.visible ? this.habitat.version : -1;
+    if (this.snowVersion === version) return;
+    this.snowVersion = version;
+    this.snowMesh.geometry.dispose();
+    this.snowMesh.geometry = this.snowMesh.visible
+      ? buildSnowCapGeometry(this.snowGrounds(), { wetLine: CFG.wetLine })
+      : new THREE.BufferGeometry();
+  }
+
+  private snowGrounds(): SnowGround[] {
+    const outlines = this.habitat.getShorelineColliders();
+    return this.habitat.rocks
+      .filter(({ rock }) => rock.kind === 'shoreline')
+      .map(({ rock, geometry, occlusion }, i) => ({
+        position: geometry.attributes.position as THREE.BufferAttribute,
+        normal: geometry.attributes.normal as THREE.BufferAttribute,
+        index: geometry.index!,
+        occlusion,
+        x: rock.x,
+        y: rock.baseY,
+        z: rock.z,
+        radius: outlines[i].radius,
+        height: outlines[i].height,
+      }));
   }
 
   /** Same light as the rest of the surface scene (call each frame: lightning is in the sun). */
@@ -138,6 +204,7 @@ export class ShorelineBoulders {
 
   /** Rebuilds the merged mesh after the habitat was re-laid (resize). */
   public syncGeometry(): void {
+    this.syncSnow();
     if (this.builtVersion === this.habitat.version) return;
     this.builtVersion = this.habitat.version;
 
@@ -185,5 +252,7 @@ export class ShorelineBoulders {
   public dispose(): void {
     this.mesh.geometry.dispose();
     this.material.dispose();
+    this.snowMesh.geometry.dispose();
+    this.snowMaterial.dispose();
   }
 }

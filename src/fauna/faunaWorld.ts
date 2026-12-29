@@ -49,7 +49,9 @@ export interface PadHost {
 export interface BlossomHost {
   /** Goes up whenever the boughs are laid out anew. */
   readonly boughsVersion: number;
-  /** Blossom clusters on the boughs (0 in autumn). */
+  /** Whether there is blossom on the boughs. */
+  readonly inBloom: boolean;
+  /** Places to sit: blossom clusters in spring, spots on the bare wood in winter (0 in autumn). */
   readonly clusterCount: number;
   /** On a corner sprig close to the lens, where nobody can sit. */
   isSprig(cluster: number): boolean;

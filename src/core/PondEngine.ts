@@ -4,7 +4,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { PondAudio } from '../audio/PondAudio';
-import { POND_CONFIG } from '../config/pondConfig';
+import { POND_CONFIG, SEASON_OPTIONS } from '../config/pondConfig';
 import { BubbleSystem } from '../effects/BubbleSystem';
 import { DebrisPuffSystem } from '../effects/DebrisPuffSystem';
 import { ShorelineBoulders } from '../pond/ShorelineBoulders';
@@ -380,7 +380,13 @@ export class PondEngine {
     );
     this.pondBed.setSeason(this.season);
     this.shorelineBoulders = new ShorelineBoulders(this.habitat, this.pondBed.shared);
-    this.fountain.attachStoneMaterials(this.shorelineBoulders.material, this.pondBed.rocks.material);
+    this.shorelineBoulders.setSeason(this.season);
+    this.fountain.attachStoneMaterials(
+      this.shorelineBoulders.material,
+      this.pondBed.rocks.material,
+      this.shorelineBoulders.snowMaterial,
+    );
+    this.fountain.setSeason(this.season);
     this.koiSystem = new KoiSystem(
       this.bounds,
       this.targetAtmosphere,
@@ -637,6 +643,8 @@ export class PondEngine {
     this.envSettings = { ...this.envSettings, season };
     this.saveEnvironmentSettings();
     this.pondBed.setSeason(season);
+    this.shorelineBoulders.setSeason(season);
+    this.fountain.setSeason(season);
     this.foliage.setSeason(season, this.targetAtmosphere);
     this.waterSurface.setSeason(season);
     this.atmosphereDirty = true;
@@ -1717,7 +1725,7 @@ export class PondEngine {
         weatherMode: parsed.weatherMode === 'custom' ? 'custom' : 'live',
         customWeather: parsed.customWeather ?? defaults.customWeather,
         // Saved before there were seasons: autumn.
-        season: parsed.season === 'sakura' ? 'sakura' : 'autumn',
+        season: SEASON_OPTIONS.find(({ id }) => id === parsed.season)?.id ?? 'autumn',
       };
     } catch {
       return defaults;

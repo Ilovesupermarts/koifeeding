@@ -11,6 +11,7 @@ const OL = POND_CONFIG.overheadLight;
 export const PLANT_KOI_SPHERES = POND_CONFIG.koi.maxCount * 2;
 const NIBBLE_SLOTS = 4;
 const SURGE = POND_CONFIG.habitat.undercurrent;
+const WINTER = POND_CONFIG.winter.plants;
 
 /** Part tags stored in `aBlade.z`. */
 const PART = { ribbon: 0, rosetteLeaf: 1, stem: 2, whorl: 3 } as const;
@@ -26,6 +27,7 @@ const PLANT_VERTEX = /* glsl */ `
   uniform vec2 uCurrentDir;
   uniform float uSwayAmp;
   uniform float uPushGain;
+  uniform float uWinterMix;
   uniform vec4 uSurge; // undercurrent: direction, way its front has come, strength
   uniform vec4 uKoiSpheres[KOI_SPHERES];
   uniform vec4 uNibbles[NIBBLE_SLOTS];
@@ -41,6 +43,11 @@ const PLANT_VERTEX = /* glsl */ `
     vec3 p = position;
     float t = aBlade.x;
     float bend = t * t * aBlade.y;
+    // Winter: died back, lower and stiffer.
+    if (uWinterMix > 0.0) {
+      p.y = aRoot.y + (p.y - aRoot.y) * mix(1.0, ${f(WINTER.height)}, uWinterMix);
+      bend *= mix(1.0, ${f(WINTER.sway)}, uWinterMix);
+    }
     float h = max(p.y - aRoot.y, 0.0);
 
     // Slow underwater current: a steady lean with a long, lazy sway and a little flutter.
@@ -100,6 +107,7 @@ const PLANT_FRAGMENT = /* glsl */ `
   varying vec3 vTint;
   varying vec2 vBlade;
   varying float vPart;
+  uniform float uWinterMix;
 
   void main() {
     vec3 p = vWorldPos;
@@ -135,6 +143,8 @@ const PLANT_FRAGMENT = /* glsl */ `
       albedo = mix(albedo, vec3(0.13, 0.1, 0.04), smoothstep(0.82, 1.0, t) * step(0.6, vBlade.y) * 0.55);
       thin = 0.65;
     }
+
+    if (uWinterMix > 0.0) albedo = mix(albedo, albedo * vec3(${WINTER.tint.map(f).join(', ')}), uWinterMix * ${f(WINTER.tintMix)});
 
     vec3 N = normalize(gl_FrontFacing ? vNormal : -vNormal);
     // Leaves are lit from either side; mostly by the bright water above.

@@ -13,6 +13,10 @@ import { UnderwaterCurrent } from './UnderwaterCurrent';
 import { WaterPlants } from './WaterPlants';
 
 const OL = POND_CONFIG.overheadLight;
+const WINTER = POND_CONFIG.winter.floor;
+const v3 = (c: readonly [number, number, number]): string => `vec3(${c.map(f).join(', ')})`;
+/** `uSeason` of the baked floor. */
+const FLOOR_SEASON: Readonly<Record<PondSeason, number>> = { autumn: 0, sakura: 1, winter: 2 };
 /**
  * Stones whose contact shade & sun shadow the bed shader draws, in habitat order: feature stones,
  * shoreline boulders, then as many cobbles as fit.
@@ -49,7 +53,7 @@ const STATIC_FLOOR_FRAGMENT = /* glsl */ `
   uniform vec2 uFloorSpan;
   uniform vec4 uRocks[MAX_BED_ROCKS];   // x, z, footprint radius, height (radius 0 = unused)
   uniform vec4 uPlants[MAX_BED_PLANTS]; // x, z, radius, kind (radius 0 = unused)
-  uniform float uSeason;                // 0 = autumn leaves, 1 = cherry petals on the silt
+  uniform float uSeason;                // 0 = autumn leaves, 1 = cherry petals on the silt, 2 = winter
   varying vec2 vUv;
 
   float mod256(float x) {
@@ -156,6 +160,11 @@ const STATIC_FLOOR_FRAGMENT = /* glsl */ `
     float marks = sin(dot(xz, vec2(0.6, 0.8)) * 10.0 + warp.x * 9.0) * 0.5 + 0.5;
     albedo = mix(albedo, vec3(0.215, 0.195, 0.145) * (0.9 + 0.14 * marks), sandMask * 0.8);
     float algaeMask = smoothstep(0.5, 0.78, texFbm(xz * 0.55 + vec2(11.0, 4.0) + warp * 0.3)) * (1.0 - sandMask * 0.6);
+    // Winter: the algae die back, the clean silt under them shows its cool mineral grey.
+    if (uSeason >= 1.5) {
+      algaeMask *= ${f(WINTER.algae)};
+      albedo = mix(albedo, albedo * ${v3(WINTER.siltTint)}, ${f(WINTER.siltMix)});
+    }
     albedo = mix(albedo, vec3(0.085, 0.12, 0.045), algaeMask * 0.55);
     albedo *= 0.9 + 0.2 * grain;
 
@@ -201,6 +210,10 @@ const STATIC_FLOOR_FRAGMENT = /* glsl */ `
       vec3 leafCol = mix(vec3(0.17, 0.09, 0.035), vec3(0.3, 0.2, 0.06), smoothstep(0.3, 0.7, leaf.z));
       leafCol = mix(leafCol, vec3(0.26, 0.08, 0.04), smoothstep(0.75, 0.9, leaf.z));
       albedo = mix(albedo, leafCol * (1.0 - leaf.y * 0.3), leaf.x * 0.7 * (1.0 - big.x));
+    } else if (uSeason >= 1.5) {
+      // Winter: a few old leaves, black and thin, sunk half into the silt.
+      vec4 leaf = sunkenLeaf(mat2(0.6, 0.8, -0.8, 0.6) * xz * 0.75 + warp * 0.2);
+      albedo = mix(albedo, ${v3(WINTER.leafColor)} * (1.0 - leaf.y * 0.3), leaf.x * ${f(WINTER.leafAlpha)} * (1.0 - big.x));
     } else {
       // Spring: petals gone cream and dusty blush under a film of silt.
       vec4 petal = sunkenPetal(mat2(0.6, 0.8, -0.8, 0.6) * xz * 1.5 + warp * 0.2);
@@ -491,9 +504,9 @@ export class PondBed {
     this.shadowBakeDirty = true;
   }
 
-  /** What lies on the silt: autumn leaves or cherry petals (baked again with the next frame). */
+  /** What lies on the silt: autumn leaves, cherry petals or next to nothing (baked again with the next frame). */
   public setSeason(season: PondSeason): void {
-    this.staticFloorMaterial.uniforms.uSeason.value = season === 'sakura' ? 1 : 0;
+    this.staticFloorMaterial.uniforms.uSeason.value = FLOOR_SEASON[season];
     this.floorBakeDirty = true;
   }
 
@@ -606,6 +619,7 @@ export class PondBed {
         atm.cloudShadowStrength,
         lerpFactor,
       );
+      u.uWinterMix.value = atm.winterMix;
       this.plants.setWind(atm.windStrength);
     }
   }

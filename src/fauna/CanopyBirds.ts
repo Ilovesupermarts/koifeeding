@@ -456,7 +456,7 @@ export class CanopyBirds {
     for (const { perches, cfg } of this.flocks) {
       perches.length = 0;
       const room = cfg.margin * this.scale;
-      for (let i = 0; i < foliage.clusterCount; i++) {
+      for (let i = 0; foliage.inBloom && i < foliage.clusterCount; i++) {
         if (foliage.isSprig(i)) continue;
         const { x, y, z } = foliage.woodAt(i, foliage.footing(i, 0, cfg.foothold), P);
         const view = pondViewScaleAtY(bounds, y);
@@ -468,7 +468,7 @@ export class CanopyBirds {
     }
     for (const bird of this.birds) {
       bird.size = this.sizeOf(bird);
-      if (bird.state === 'away' || foliage.clusterCount === 0) continue;
+      if (bird.state === 'away' || !foliage.inBloom) continue;
       // The phone was turned: those whose twig is still in view stay on it, the others are gone.
       if (bird.state !== 'perch' || bird.nth >= this.strength(bird.flock) || !bird.flock.perches.includes(bird.cluster)) {
         this.dropOut(bird);
@@ -1167,7 +1167,7 @@ export class CanopyBirds {
     bird.errand = null;
     this.forget(bird);
     this.leaveShore(bird);
-    if (bird.state !== 'perch' || bird.cluster < 0 || world.foliage.clusterCount === 0) return;
+    if (bird.state !== 'perch' || bird.cluster < 0 || !world.foliage.inBloom) return;
     this.kickTwig(world, bird, -0.6, 0.5);
   }
 
@@ -1251,7 +1251,7 @@ export class CanopyBirds {
     const { pos, vel, to, flock } = bird;
     const { cfg } = flock;
     if (!bird.leaving) {
-      if (!flock.here || world.foliage.clusterCount === 0) this.flyAway(world, bird);
+      if (!flock.here || !world.foliage.inBloom) this.flyAway(world, bird);
       // The twig is moving too.
       else if (!bird.spot && !bird.errand && bird.leg >= bird.legs) this.seatOf(world, bird, to);
     }
@@ -1492,11 +1492,11 @@ export class CanopyBirds {
     const { foliage } = world;
     if (bird.delay >= 0 && (bird.delay -= dt) <= 0) {
       bird.delay = -1;
-      if (!bird.flock.here || foliage.clusterCount === 0) return this.flyAway(world, bird);
+      if (!bird.flock.here || !foliage.inBloom) return this.flyAway(world, bird);
       if (this.setOff(world, bird, 0.9)) return;
       return this.flyAway(world, bird);
     }
-    if (foliage.clusterCount === 0) {
+    if (!foliage.inBloom) {
       // Its bough is gone: up and away from where it was.
       bird.delay = Math.min(bird.delay < 0 ? 0.03 : bird.delay, 0.03);
       return;

@@ -75,8 +75,8 @@ export interface LiveLocationWeather {
   readonly updatedAt: number;
 }
 
-/** Active garden season theme: peak-kōyō autumn or Somei-Yoshino cherry blossom spring. */
-export type PondSeason = 'autumn' | 'sakura';
+/** Active garden season theme: peak-kōyō autumn, Somei-Yoshino cherry blossom spring, or snow-viewing winter. */
+export type PondSeason = 'autumn' | 'sakura' | 'winter';
 
 /** User-customizable season, timing and weather settings (time and weather can be live or custom). */
 export interface EnvironmentSettings {
@@ -102,6 +102,8 @@ export interface AtmosphereState extends MoodPreset {
   /** The garden's season, and how far its light has turned from autumn (0) to cherry blossom (1). */
   readonly season: PondSeason;
   readonly sakuraMix: number;
+  /** How far the garden has turned to winter (0 autumn or cherry blossom .. 1 winter). */
+  readonly winterMix: number;
   /** Normalized solar elevation (-1 midnight .. +1 zenith). */
   readonly sunElevation: number;
   /** Smooth 0 (day) -> 1 (full night) factor across twilight. */
