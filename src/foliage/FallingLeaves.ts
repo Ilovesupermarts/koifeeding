@@ -9,6 +9,7 @@ import {
   pondZFromNorm,
 } from '../utils/pondFrustum';
 import { LENS_DISC_GLSL, lensBlurAt, lensFadeAt } from '../utils/lens';
+import { bambooStands } from './BambooGrove';
 import { LEAF_BEND_GLSL } from './canopyFoliage';
 import { LeafFlight, type LeafBreeze } from './leafFlight';
 import {
@@ -103,19 +104,23 @@ interface DepthBucket {
   readonly bend: THREE.InstancedBufferAttribute;
   readonly light: THREE.InstancedBufferAttribute;
   /** Leaves up to this height. */
-  readonly below: number;
+  below: number;
   count: number;
 }
 
 /**
  * `[height, renderOrder]`: with the floating leaves (13) right over the water, under the mist and
- * behind the boughs (wood 28, leaves 29) below their top, in front of them above it.
+ * behind the boughs (wood 28, leaves 29) below their top, in front of them above it. Where the bamboo
+ * stands (`BambooGrove`, 23.1 and 24.6), leaves pass behind it at the height it hangs at.
  */
 const BUCKETS: ReadonlyArray<readonly [number, number]> = [
   [0.28, 13],
+  [0, 22.5],
   [POND_CONFIG.foliage.branches.heightMax, 25],
   [Infinity, 31],
 ];
+
+const BEHIND_BAMBOO = 1;
 
 /** A real leaf is never a perfect plane: seen edge-on it keeps a thin sliver (cosine to the viewer). */
 const MIN_FACING = 0.13;
@@ -288,7 +293,7 @@ const CANOPY_LIGHT_FRAGMENT = /* glsl */ `
  *
  * Each airborne leaf is drawn on a level quad large enough for its blur disc; the fragment shader
  * projects the tilted, curled leaf onto it. All of them share one material and one texture, in at
- * most three draw calls (`BUCKETS`, hidden while empty). `surfaceGroup` belongs in the surface
+ * most four draw calls (`BUCKETS`, hidden while empty). `surfaceGroup` belongs in the surface
  * scene; the shadows on the pond floor go into the foliage's `LeafShadows`.
  */
 export class FallingLeaves {
@@ -683,6 +688,7 @@ export class FallingLeaves {
       order[at] = leaf;
     }
     for (const bucket of this.buckets) bucket.count = 0;
+    this.buckets[BEHIND_BAMBOO].below = bambooStands(this.host.bounds) ? POND_CONFIG.foliage.bamboo.leavesPassAt : 0;
     for (const leaf of order) if (leaf.active) this.drawLeaf(leaf, elapsedTime);
     for (const { mesh, pose, bend, light, count } of this.buckets) {
       // The transparent stand-in of the first frame stays until it has been drawn once.

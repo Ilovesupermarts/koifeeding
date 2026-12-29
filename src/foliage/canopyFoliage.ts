@@ -104,6 +104,31 @@ export const DISC_SHARE_GLSL = /* glsl */ `
   }
 `;
 
+/**
+ * Light on foliage up over the pond (leaves, blossoms, bamboo). Needs `OVERHEAD_LIGHT_GLSL` and the
+ * uniforms `uAmbient`, `uSun`, `uSunDir`, `uLightningFlash`.
+ */
+export const LEAF_LIGHT_GLSL = /* glsl */ `
+  // Soft sheen, under sun and overhead light, of the airborne leaves' standard material (roughness 0.62, F0 0.04).
+  float leafSheen(vec3 n, vec3 v, vec3 l) {
+    const float a2 = 0.14776;
+    vec3 h = normalize(v + l);
+    float nl = max(dot(n, l), 0.0);
+    float nv = max(dot(n, v), 0.0);
+    float nh = max(dot(n, h), 0.0);
+    float d = nh * nh * (a2 - 1.0) + 1.0;
+    float smith = nl * sqrt(a2 + (1.0 - a2) * nv * nv) + nv * sqrt(a2 + (1.0 - a2) * nl * nl);
+    float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+    return nl * fresnel * (0.5 / max(smith, 1e-4)) * a2 * 0.31831 / (d * d);
+  }
+
+  vec3 lightOn(vec3 n) {
+    vec3 light = (uAmbient + uSun * max(dot(n, uSunDir), 0.0)) * 0.31831;
+    light += uLampColor * (uLampLevel * LAMP_SURFACE * max(dot(n, LAMP_DIR), 0.0));
+    return light + vec3(0.10, 0.13, 0.19) * uLightningFlash * (1.0 - 0.6 * abs(n.y));
+  }
+`;
+
 export const FOLIAGE_VERTEX = /* glsl */ `
   attribute vec4 aLeaf; // painting, share of light, blur tier (0 = sharpest, fractional), kind
   attribute vec4 aShape; // leaf: bend (x², z², xz) and reach; blossom: cup, hollow of its petals, unevenness and its phase
@@ -275,25 +300,7 @@ export const FOLIAGE_FRAGMENT = /* glsl */ `
   ${LEAF_UNDERSIDE_GLSL}
   ${WET_LEAF_GLSL}
   ${DISC_SHARE_GLSL}
-
-  // Soft sheen, under sun and overhead light, of the airborne leaves' standard material (roughness 0.62, F0 0.04).
-  float leafSheen(vec3 n, vec3 v, vec3 l) {
-    const float a2 = 0.14776;
-    vec3 h = normalize(v + l);
-    float nl = max(dot(n, l), 0.0);
-    float nv = max(dot(n, v), 0.0);
-    float nh = max(dot(n, h), 0.0);
-    float d = nh * nh * (a2 - 1.0) + 1.0;
-    float smith = nl * sqrt(a2 + (1.0 - a2) * nv * nv) + nv * sqrt(a2 + (1.0 - a2) * nl * nl);
-    float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(v, h), 0.0), 5.0);
-    return nl * fresnel * (0.5 / max(smith, 1e-4)) * a2 * 0.31831 / (d * d);
-  }
-
-  vec3 lightOn(vec3 n) {
-    vec3 light = (uAmbient + uSun * max(dot(n, uSunDir), 0.0)) * 0.31831;
-    light += uLampColor * (uLampLevel * LAMP_SURFACE * max(dot(n, LAMP_DIR), 0.0));
-    return light + vec3(0.10, 0.13, 0.19) * uLightningFlash * (1.0 - 0.6 * abs(n.y));
-  }
+  ${LEAF_LIGHT_GLSL}
 
   void stalk() {
     float radius = vStalk.y;

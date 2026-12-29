@@ -551,7 +551,8 @@ export const POND_CONFIG = {
       /**
        * [u, v, waterline radius, height above the water, mossiness 0..1, seed, orientation?].
        * They hug the edge (further in on wide screens, whose sides are seen at a slant), leaving
-       * the middle, the top left (location badge) and the bottom right (lily pads, buttons) open.
+       * the middle, the top left (location badge; on wide screens it lies over the bamboo there) and the
+       * bottom right (lily pads, buttons) open.
        */
       boulders: [
         // Top bank, leading into the corner fountain.
@@ -575,6 +576,22 @@ export const POND_CONFIG = {
         [1.0, 0.19, 0.4, 0.18, 0.7, 68, 'portrait'],
         [0.975, 0.22, 0.44, 0.2, 0.7, 68, 'landscape'],
         [0.12, 1.0, 0.36, 0.14, 0.7, 69],
+        // Wide screens: a broken line of stones at the feet of the bamboo, never evenly spaced, with
+        // open water between the groups (lily pads and leaves drift out there).
+        [-0.66, -0.95, 0.66, 0.4, 0.8, 81, 'landscape'],
+        [-0.48, -0.9, 0.44, 0.24, 0.55, 82, 'landscape'],
+        [-0.385, -0.97, 0.42, 0.22, 0.9, 83, 'landscape'],
+        [-0.19, -0.9, 0.62, 0.38, 0.65, 84, 'landscape'],
+        [-0.08, -0.95, 0.4, 0.2, 0.5, 85, 'landscape'],
+        [0.235, -0.96, 0.42, 0.22, 0.85, 86, 'landscape'],
+        [0.33, -0.9, 0.5, 0.3, 0.5, 87, 'landscape'],
+        // Company for the stones on the left bank, the bottom edge and the right bank.
+        [-0.875, -0.08, 0.36, 0.15, 0.6, 88, 'landscape'],
+        [-0.985, 0.3, 0.44, 0.24, 0.7, 89, 'landscape'],
+        [-0.8, 1.0, 0.42, 0.2, 0.65, 90, 'landscape'],
+        [0.2, 1.03, 0.5, 0.28, 0.8, 91, 'landscape'],
+        [0.99, 0.37, 0.32, 0.13, 0.55, 92, 'landscape'],
+        [1.0, -0.22, 0.4, 0.17, 0.75, 93, 'landscape'],
       ] as readonly (readonly [
         number,
         number,
@@ -591,6 +608,8 @@ export const POND_CONFIG = {
       footFlare: 0.42,
       /** Icosphere subdivision: these outlines are seen close up, unlike the floor stones. */
       detail: 9,
+      /** Finer on wide screens, where many stand side by side: a coarse foot ends in a row of scallops. */
+      detailLandscape: 13,
       /** Wet band above the water (world units) and how dark soaked stone gets. */
       wetLine: 0.095,
       wetDarken: 0.58,
@@ -601,6 +620,7 @@ export const POND_CONFIG = {
     },
     /** Small half-buried cobbles scattered across the floor (random, fixed seed). */
     cobbleCount: 14,
+    cobbleCountLandscape: 30,
     cobbleRadiusMin: 0.07,
     cobbleRadiusMax: 0.17,
     /** Tall screens: calm floor kept free of cobbles, an oval at [u, v] with half-axes [u, v]. */
@@ -958,6 +978,105 @@ export const POND_CONFIG = {
       backlitTranslucency: 0.3,
       /** Light lost by leaves deep under others (0..1): gives the foliage its depth. */
       canopyShadeMax: 0.52,
+    },
+
+    /**
+     * The bamboo grove along the top and the left bank on wide screens (`BambooGrove`): slender canes
+     * that arch out over the water. One world unit is about 33 cm. Wind is what `windAt()` gives
+     * (≈ 0.17 on a clear day .. 1.6 in a storm's gusts).
+     */
+    bamboo: {
+      /** Leaves: length (world units), and how many of ten are straw-coloured (in spring bamboo sheds: *take no aki*). */
+      leafLength: [0.36, 0.56] as readonly [number, number],
+      yellowShare: { autumn: 0.05, sakura: 0.13 },
+      /** Twigs: length near the foot of the foliage and near the tip of the cane. */
+      twigLength: [0.62, 0.34] as readonly [number, number],
+      /** Internodes get shorter toward the tip: the last one as a share of the first. */
+      internodeTaper: 0.6,
+      /** Thickness of a cane's tip (world units). */
+      tipRadius: 0.007,
+      /** The deepest leaves get this much less light. */
+      shadeMax: 0.66,
+      /** Sunlight through the leaves, its colour, that of the deepest shade, and their glow in the night light. */
+      backlight: 0.34,
+      backlightTint: [0.98, 1.1, 0.5] as readonly [number, number, number],
+      shadeTint: [0.004, 0.02, 0.012] as readonly [number, number, number],
+      leafGlow: 0.42,
+      /** Most a leaf turns about its own length away from the viewer (radians): never its edge. */
+      turnMost: 0.85,
+      /** Steepest slope of a hanging leaf (tangent): pointing straight away from the viewer it would shrink to a dot. */
+      steepest: 1.15,
+
+      /**
+       * A cane is an elastic rod fixed in the bank. Two of its natural swings are followed: the whole cane
+       * nodding, and its tip whipping. Bamboo gives easily and rebounds: struck by a gust it bows, swings
+       * back past its rest and settles in a few beats. Its leaves brake it, the more the harder it blows.
+       */
+      swayHz: [0.34, 0.5] as readonly [number, number],
+      whipRatio: 3.3,
+      damping: 0.1,
+      dampingWind: 0.07,
+      whipDamping: 0.13,
+      /** Slope at the tip per unit of wind, and at most (tangent). */
+      swayGain: 0.21,
+      swayMax: 0.62,
+      whipGain: 0.075,
+      /** Share of the average wind that belongs to its resting shape. */
+      steadyWindShare: 0.35,
+
+      /**
+       * Rain clings to thousands of leaves and weighs a cane down: it bows low (slope at the tip) within
+       * `soakTime` seconds in a storm, longer in light rain. A gust above `shedWind` shakes the water off
+       * and the cane springs up again, dripping. Without rain it dries within `dryTime`. Mist weighs little.
+       */
+      bowMax: 0.5,
+      soakTime: 9,
+      dryTime: 34,
+      mistLoad: 0.22,
+      shedWind: 1.15,
+      shedRate: 1.4,
+
+      /** Twigs: natural swing, damping, slope per unit of wind and how far they sag when soaked. */
+      twigHz: [1.0, 1.7] as readonly [number, number],
+      twigDamping: 0.2,
+      twigGain: 0.34,
+      twigMax: 0.75,
+      twigSag: 0.3,
+
+      /**
+       * Leaves sit on thin stalks: they stream out downwind, and quiver in the faintest breath of air
+       * while the canes stand still. Quiver (radians) in still air and per unit of wind, and its speed.
+       */
+      leafStream: 0.5,
+      leafStreamMax: 0.85,
+      quiverCalm: 0.035,
+      quiverWind: 0.27,
+      quiverMax: 0.42,
+      quiverRateCalm: 1.5,
+      quiverRateWind: 5.5,
+      /** A soaked leaf hangs lower; a raindrop taps it down and it springs back. */
+      leafSag: 0.26,
+      tapsPerSecond: 90,
+      tapKick: 3.4,
+      tapHz: 2.7,
+      tapDamping: 0.17,
+
+      /** Falling leaves slip behind the canes at this height. */
+      leavesPassAt: 2.4,
+
+      /** Dappled shade on the pond floor. */
+      shadowOpacityMax: 0.42,
+      shadowClusterSize: 1.9,
+      shadowBlurPx: 4,
+
+      /**
+       * Where it hides what lies below (`[u from, u to, v from, v to]` of the visible pond, wide screens
+       * only): no animal sits down there. On the left bank most of that is under the boughs anyway.
+       */
+      covers: [
+        [-0.8, 0.42, -1.2, -0.72],
+        [-0.8, -0.55, 0.14, 1.2],
+      ] as readonly (readonly [number, number, number, number])[],
     },
 
     /**
@@ -1429,6 +1548,9 @@ export const POND_CONFIG = {
       /** The same for each blossom on the boughs. */
       dropsPerBloom: 9,
       bloomDropScale: 1.75,
+      /** The same for each slender bamboo leaf. */
+      dropsPerBambooLeaf: 14,
+      bambooDropScale: 1.15,
       /** Beads swell and run off this often per second in a storm. */
       runOffRate: 0.03,
       /** Light lost by a soaked blade, and brightness of the glints. */

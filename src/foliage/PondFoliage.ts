@@ -31,6 +31,8 @@ import {
   type LoosePaintings,
 } from './leafTexture';
 import { noteRib } from './leafRibs';
+import { BambooGrove } from './BambooGrove';
+import { paintBambooLeafCanvas } from './bambooShading';
 import { LeafWetness, type WetCanvases } from './leafWetness';
 import { LilyPadDrift, type LilyPadBody, type LilyPadHost } from './lilyPadDrift';
 import { LilyPadPools } from './lilyPadPools';
@@ -353,6 +355,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   private readonly fallingLeaves: FallingLeaves;
   private readonly sinkingLeaves: SinkingLeaves;
   private readonly branches: OverhangingBranches;
+  /** On wide screens only. */
+  private readonly bamboo: BambooGrove;
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpSpin = new THREE.Vector3();
   private readonly tmpMatrix = new THREE.Matrix4();
@@ -417,6 +421,15 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
       shading.uNoiseTex.value,
       this.wetness.uniforms,
     );
+    this.bamboo = new BambooGrove(
+      bounds,
+      season,
+      this.branches,
+      overheadLight,
+      shading.uNoiseTex.value,
+      this.wetness.uniforms,
+      PondFoliage.bambooLayer(wet),
+    );
     this.fallingLeaves = new FallingLeaves(
       this,
       this.paintings,
@@ -427,8 +440,19 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     );
     this.sinkingLeaves = new SinkingLeaves(looseLeaves, season, shading, habitat, current, events.onSilt);
     this.sinkingLeaves.strew(bounds);
-    this.surfaceGroup.add(this.leafMesh, this.fallingLeaves.surfaceGroup, this.branches.surfaceGroup);
-    this.shadowGroup.add(this.padShadows.mesh, this.shadows.mesh, this.sinkingLeaves.mesh, this.branches.shadowGroup);
+    this.surfaceGroup.add(
+      this.leafMesh,
+      this.fallingLeaves.surfaceGroup,
+      this.branches.surfaceGroup,
+      this.bamboo.surfaceGroup,
+    );
+    this.shadowGroup.add(
+      this.padShadows.mesh,
+      this.shadows.mesh,
+      this.sinkingLeaves.mesh,
+      this.branches.shadowGroup,
+      this.bamboo.shadowGroup,
+    );
     this.applyMood(atm);
   }
 
@@ -443,6 +467,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     const wet = PondFoliage.wetCanvases(art);
     this.wetness.setCanvases(wet);
     this.branches.setSeason(season, art.canopy, atm);
+    this.bamboo.setSeason(season, PondFoliage.bambooLayer(wet));
 
     const old = [...this.padTextures, this.loose.uLoose.value];
     this.padTextures = PondFoliage.createPadTextures(art.pads);
@@ -664,6 +689,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     this.padDrift.settle(1, 0);
     this.syncPadColliders();
     this.branches.resize(bounds);
+    this.bamboo.resize(bounds);
     this.sinkingLeaves.resize(bounds, size);
     if (size === 1) return;
     this.fallingLeaves.rescale(size);
@@ -677,6 +703,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   public setLightningFlash(flash: number): void {
     this.wetness.setLightningFlash(flash);
     this.branches.setLightningFlash(flash);
+    this.bamboo.setLightningFlash(flash);
   }
 
   /** Lets a leaf go from a branch, for `FallingLeaves` to carry on (`null` when none is ready). */
@@ -806,6 +833,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
 
     // 0. Branches first: a leaf shed below continues from this frame's twig position.
     this.branches.update(dt, elapsedTime, bounds);
+    this.bamboo.update(dt);
     const gustStrength = this.branches.takeGust();
     if (gustStrength > 0) {
       this.fallingLeaves.onGust();
@@ -1491,6 +1519,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     this.shadows.applyAtmosphere(atm);
     this.padShadows.applyAtmosphere(atm);
     this.branches.applyMood(atm);
+    this.bamboo.applyMood(atm);
     this.wetness.applyAtmosphere(atm);
     this.sinkingLeaves.applyAtmosphere(atm);
     const light = 1 - POND_CONFIG.foliage.lilyPadNightDim * atm.nightFactor;
@@ -1499,6 +1528,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
 
   public dispose(): void {
     this.branches.dispose();
+    this.bamboo.dispose();
     this.fallingLeaves.dispose();
     this.sinkingLeaves.dispose();
     this.shadows.dispose();
@@ -1791,7 +1821,13 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
       leaves: [...leaves.ginkgo, ...leaves.momiji],
       petals: [...leaves.sakuraPetal, ...leaves.sakuraBlossom],
       pads,
+      bamboo: [paintBambooLeafCanvas()],
     };
+  }
+
+  /** The bamboo leaf comes last. */
+  private static bambooLayer(wet: WetCanvases): number {
+    return PondFoliage.firstPadLayer(wet) + wet.pads.length;
   }
 
   private static firstPadLayer({ blooms, leaves, petals }: WetCanvases): number {

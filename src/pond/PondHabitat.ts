@@ -78,6 +78,8 @@ export class PondHabitat {
   public readonly openWater = new OpenWater();
   private readonly shoreline: RockInstance[] = [];
   private readonly shorelineColliders: ShorelineCollider[] = [];
+  /** Laid out for a wide screen (landscape). */
+  public wide = false;
   /** Incremented on every rebuild so renderers know to rebuild their geometry. */
   public version = 0;
   private bedY = -POND_CONFIG.bedDepth;
@@ -319,7 +321,8 @@ export class PondHabitat {
       Math.hypot(x - fx, z - fz) < fountain.stoneRadius + cfg.fountainClearance + r;
     let id = 0;
 
-    const orientation = bounds.halfWidth > bounds.halfHeight ? 'landscape' : 'portrait';
+    this.wide = bounds.halfWidth > bounds.halfHeight;
+    const orientation = this.wide ? 'landscape' : 'portrait';
 
     // 1. Feature stones (fixed layout).
     for (const [u, v, radius, height, moss, seed, only] of cfg.rocks) {
@@ -330,10 +333,11 @@ export class PondHabitat {
     }
 
     // 2. Boulders standing out of the water along the edge. They may touch the fountain's stones.
+    const detail = this.wide ? cfg.shoreline.detailLandscape : cfg.shoreline.detail;
     for (const [u, v, radius, emergent, moss, seed, only] of cfg.shoreline.boulders) {
       if (only && only !== orientation) continue;
       const { x, z } = pondXZFromNorm(bounds, u, v);
-      this.addShorelineBoulder(id++, x, z, radius, emergent, moss, seed);
+      this.addShorelineBoulder(id++, x, z, radius, emergent, moss, seed, detail);
     }
     this.openWater.rebuild(bounds, [
       this.fountainStone,
@@ -347,8 +351,9 @@ export class PondHabitat {
     // 3. Scattered half-buried cobbles in the open floor.
     const [calmU, calmV, calmRadiusU, calmRadiusV] = cfg.calmFloorPortrait;
     const rng = createRng(9137);
+    const cobbles = this.wide ? cfg.cobbleCountLandscape : cfg.cobbleCount;
     let placed = 0;
-    for (let attempt = 0; attempt < cfg.cobbleCount * 8 && placed < cfg.cobbleCount; attempt++) {
+    for (let attempt = 0; attempt < cobbles * 8 && placed < cobbles; attempt++) {
       const u = (rng() * 2 - 1) * 1.05;
       const v = (rng() * 2 - 1) * 1.05;
       const { x, z } = pondXZFromNorm(bounds, u, v);
@@ -428,8 +433,9 @@ export class PondHabitat {
     emergentHeight: number,
     mossiness: number,
     seed: number,
+    detail: number,
   ): void {
-    const { footFlare, detail } = POND_CONFIG.habitat.shoreline;
+    const { footFlare } = POND_CONFIG.habitat.shoreline;
     const depth = -this.bedHeightAt(x, z);
     const shape = createShorelineRockShape(seed, radius, emergentHeight, depth, footFlare, detail);
     this.pushRock(id, 'shoreline', x, z, shape, shape.footprint, mossiness, seed, shape.radiusProfile);

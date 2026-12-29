@@ -15,9 +15,10 @@ import { WaterPlants } from './WaterPlants';
 const OL = POND_CONFIG.overheadLight;
 /**
  * Stones whose contact shade & sun shadow the bed shader draws, in habitat order: feature stones,
- * shoreline boulders, then as many cobbles as fit.
+ * shoreline boulders, then as many cobbles as fit. Tall screens have fewer stones and use fewer.
  */
-const MAX_BED_ROCKS = 28;
+const MAX_BED_ROCKS = 48;
+const TALL_BED_ROCKS = 28;
 const MAX_BED_PLANTS = 12;
 /**
  * Floor mesh size relative to the water plane. The tilted view reaches ~1.44x further on the bed
@@ -563,10 +564,11 @@ export class PondBed {
     this.habitatVersion = this.habitat.version;
     this.rocks.syncGeometry();
     this.plants.syncGeometry();
+    const most = this.habitat.wide ? MAX_BED_ROCKS : TALL_BED_ROCKS;
     let n = 0;
     for (const inst of this.habitat.rocks) {
       const r = inst.rock;
-      if (r.kind === 'bank' || n >= MAX_BED_ROCKS) continue;
+      if (r.kind === 'bank' || n >= most) continue;
       this.rockSlots[n++].set(r.x, r.z, r.radius, r.height);
     }
     for (; n < MAX_BED_ROCKS; n++) this.rockSlots[n].set(0, 0, 0, 0);

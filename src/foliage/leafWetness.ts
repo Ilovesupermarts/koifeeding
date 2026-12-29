@@ -340,6 +340,8 @@ export interface WetCanvases {
   /** Loose petals and blossoms: painted as large as a leaf, but small on the water. */
   readonly petals: readonly HTMLCanvasElement[];
   readonly pads: readonly HTMLCanvasElement[];
+  /** Slender bamboo leaves. */
+  readonly bamboo: readonly HTMLCanvasElement[];
 }
 
 interface DropMaps {
@@ -347,12 +349,13 @@ interface DropMaps {
   readonly beads: THREE.DataTexture;
 }
 
-function createDropMaps({ blooms, leaves, petals, pads }: WetCanvases): DropMaps {
+function createDropMaps({ blooms, leaves, petals, pads, bamboo }: WetCanvases): DropMaps {
   const layers = [
     ...blooms.map((canvas) => ({ canvas, count: CFG.dropsPerBloom, scale: CFG.bloomDropScale })),
     ...leaves.map((canvas) => ({ canvas, count: CFG.dropsPerLeaf, scale: 1 })),
     ...petals.map((canvas) => ({ canvas, count: CFG.dropsPerPetal, scale: CFG.petalDropScale })),
     ...pads.map((canvas) => ({ canvas, count: CFG.dropsPerPad, scale: CFG.padDropScale })),
+    ...bamboo.map((canvas) => ({ canvas, count: CFG.dropsPerBambooLeaf, scale: CFG.bambooDropScale })),
   ];
   const texels = MAP_SIZE * MAP_SIZE;
   const rowLength = MOST_BEADS * 8;

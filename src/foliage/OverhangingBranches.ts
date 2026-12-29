@@ -11,6 +11,7 @@ import {
 } from '../utils/pondFrustum';
 import { CANOPY_ORDER, lensBlurAt } from '../utils/lens';
 import { wander } from '../utils/wander';
+import type { GardenWind } from './BambooGrove';
 import { growUmbel, hitBloom, springBloom, swayUmbel, type Bloom, type Umbel, type UmbelWind } from './blossomUmbels';
 import {
   DISC_SHARE_GLSL,
@@ -631,7 +632,7 @@ const WOOD_FRAGMENT = /* glsl */ `
  * everything at one place) is baked into the leaf textures and computed exactly for the wood, so a
  * twig is as soft as the leaves on it, large or small.
  */
-export class OverhangingBranches {
+export class OverhangingBranches implements GardenWind {
   public readonly surfaceGroup = new THREE.Group();
   public readonly shadowGroup = new THREE.Group();
   /** Backlight through the leaves, shared with `FallingLeaves` so a shed leaf keeps its light. */
@@ -659,7 +660,7 @@ export class OverhangingBranches {
   /** Goes up whenever the boughs are laid out anew: everything that sits on them must look again. */
   public version = 0;
   /** Clock of the turbulence: runs faster the harder it blows. */
-  private eddyTime = 0;
+  public eddyTime = 0;
   private lastDt = 1 / 60;
 
   /** The materials outlive a change of season (their shaders stay compiled); the rest is rebuilt. */
@@ -686,9 +687,9 @@ export class OverhangingBranches {
   private bounds: PondBounds;
   private windStrength = 0.16;
   /** The same as foliage answers to it: light airs stir leaves a little more than in proportion. */
-  private breeze = 0.21;
-  private windDirX = 0.7;
-  private windDirZ = 0.7;
+  public breeze = 0.21;
+  public windDirX = 0.7;
+  public windDirZ = 0.7;
   private shadowOffsetX = 0;
   private shadowOffsetZ = 0;
   private sunIntensity = 1;
@@ -1858,7 +1859,7 @@ export class OverhangingBranches {
 
   /**
    * Wind at a point: irregular swells, lulls and gust fronts, all travelling downwind. Also drives
-   * the lily pads, so a gust that shakes the boughs pushes them along.
+   * the lily pads and the bamboo, so a gust that shakes the boughs moves them along.
    */
   public windAt(x: number, z: number): number {
     const delay = this.windDelay(x, z);

@@ -72,13 +72,37 @@ interface CarvedStone {
   readonly sinY: number;
 }
 
-/** A sphere warped by 3D FBM (lumps and hollows) and cut by a few random planes. */
+/** Uncut spheres and carved stones, kept in memory: every resize lays out the same stones again. */
+const SPHERES = new Map<number, THREE.BufferGeometry>();
+const CARVED = new Map<string, CarvedStone>();
+
+function unitSphere(detail: number): THREE.BufferGeometry {
+  let sphere = SPHERES.get(detail);
+  if (!sphere) {
+    sphere = new THREE.IcosahedronGeometry(1, detail);
+    sphere.deleteAttribute('normal');
+    sphere.deleteAttribute('uv');
+    sphere = mergeVertices(sphere);
+    SPHERES.set(detail, sphere);
+  }
+  return sphere.clone();
+}
+
+/** A stone of its own to stretch and place (`carve()` does the work once). */
 function carveStone(seed: number, detail: number): CarvedStone {
+  const key = `${seed}/${detail}`;
+  let stone = CARVED.get(key);
+  if (!stone) {
+    stone = carve(seed, detail);
+    CARVED.set(key, stone);
+  }
+  return { ...stone, geometry: stone.geometry.clone(), occlusion: stone.occlusion.slice() };
+}
+
+/** A sphere warped by 3D FBM (lumps and hollows) and cut by a few random planes. */
+function carve(seed: number, detail: number): CarvedStone {
   const rng = createRng(seed * 7919 + 13);
-  let geo: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, detail);
-  geo.deleteAttribute('normal');
-  geo.deleteAttribute('uv');
-  geo = mergeVertices(geo);
+  const geo = unitSphere(detail);
 
   const cuts: { n: THREE.Vector3; c: number }[] = [];
   const cutCount = 3 + Math.floor(rng() * 3);

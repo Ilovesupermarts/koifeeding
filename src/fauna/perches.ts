@@ -1,7 +1,8 @@
 import * as THREE from 'three';
+import { POND_CONFIG } from '../config/pondConfig';
 import type { RockInstance } from '../pond/PondHabitat';
 import type { PondBounds } from '../types/pond';
-import { pondFrustumCenterZAtY, pondHalfWidthAtZ, pondViewScaleAtY } from '../utils/pondFrustum';
+import { pondFrustumCenterZAtY, pondHalfWidthAtZ, pondNormFromXZ, pondViewScaleAtY } from '../utils/pondFrustum';
 import { PondHabitat } from '../pond/PondHabitat';
 import { StoneSurface } from './StoneSurface';
 import { viewInset, viewInsetAtHeight, type FaunaWorld } from './faunaWorld';
@@ -33,12 +34,20 @@ const FROG_FOOTPRINT = 0.1;
 const BASK_FOOTPRINT = 0.17;
 const DIRECTIONS = 24;
 
-/** Overhanging boughs cover the left bank here: an animal below them would hardly be seen. */
+const NORM = { u: 0, v: 0 };
+
+/** Overhanging boughs, and the bamboo on wide screens, cover the bank here: an animal below them would hardly be seen. */
 export function underBoughs(bounds: PondBounds, x: number, z: number): boolean {
   const portrait = bounds.halfHeight > bounds.halfWidth;
   const u = x / bounds.halfWidth;
   const v = z < 0 ? -z / bounds.topZ : z / bounds.bottomZ;
-  return portrait ? u < -0.35 && (v < -0.22 || v > 0.17) : u < -0.7 && (v < -0.2 || v > 0.14);
+  if (portrait) return u < -0.35 && (v < -0.22 || v > 0.17);
+  if (u < -0.7 && (v < -0.2 || v > 0.14)) return true;
+  pondNormFromXZ(bounds, x, z, NORM);
+  for (const [uFrom, uTo, vFrom, vTo] of POND_CONFIG.foliage.bamboo.covers) {
+    if (NORM.u > uFrom && NORM.u < uTo && NORM.v > vFrom && NORM.v < vTo) return true;
+  }
+  return false;
 }
 
 /** The location badge lies over the top-left of the picture: nobody sits down behind it. */
