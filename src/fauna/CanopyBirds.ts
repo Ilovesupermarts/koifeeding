@@ -74,7 +74,7 @@ interface Bird extends BirdFigure {
   flowerX: number;
   flowerZ: number;
   sipped: boolean;
-  /** Lean it hangs at. */
+  /** How far over to one side it would like to hang; `backUp()` says how far it may. */
   hang: number;
   /** Which bird it rests beside, or flies to for that; the one that comes to the other shuffles along the twig between two places. */
   mate: Bird | null;
@@ -308,10 +308,10 @@ const BOUND = { fall: 9, pull: 8, damping: 0.25 } as const;
 
 /**
  * Birds in the cherry boughs. A flock of white-eyes comes over the pond, works through the blossoms
- * bough by bough (flitting and hopping from twig to twig, hanging sideways to put its bills into
- * the flowers, now and then two resting side by side) and moves on. Bulbuls come alone or in
- * twos in bounding flight, drink from the larger sprays, hop on along the branches and drive the
- * small birds away. Twigs dip under them, petals come loose, and pollen gathers on their faces.
+ * bough by bough (flitting and hopping from twig to twig, hanging out sideways to put its bills into
+ * the flowers, but never belly up, now and then two resting side by side) and moves on. Bulbuls come
+ * alone or in twos in bounding flight, drink from the larger sprays, hop on along the branches and drive
+ * the small birds away. Twigs dip under them, petals come loose, and pollen gathers on their faces.
  * Now and then some come down to a boulder at the bank, low over the water, to drink or to bathe:
  * white-eyes two or three together, hopping in from the rim and out again, bulbuls by dropping onto
  * the water and straight up. A bulbul also darts out after mayflies over the pond, and once in a
@@ -1525,8 +1525,9 @@ export class CanopyBirds {
 
     const { size, kind } = bird;
     const height = standHeight(kind) * size + bird.girth;
-    const hanging = bird.act === 'rest' ? 0 : bird.hang;
-    this.bank(bird, hanging, 17, dt);
+    // To turn round it first stands up straight.
+    const upright = bird.act === 'rest' || this.isTurning(bird);
+    this.bank(bird, this.backUp(world.bounds, bird, upright ? 0 : bird.hang), 17, dt);
 
     if (bird.act === 'sip') this.drink(dt, world, bird);
     else if (bird.act === 'watch') this.watch(dt, bird);
@@ -1622,6 +1623,16 @@ export class CanopyBirds {
   private bank(bird: Bird, goal: number, rate: number, dt: number): void {
     bird.banking.at = bird.roll;
     bird.roll = glide(bird.banking, goal, rate, dt);
+  }
+
+  /**
+   * `roll`, or as near to it as a sitting bird may come: the viewer looks down on it, and must see its
+   * back, not its belly, whichever way it faces and wherever in the view it sits. Upright it always may.
+   */
+  private backUp({ cameraY, cameraZ }: PondBounds, { pos, yaw }: Bird, roll: number): number {
+    // Seen along its body: so far over, its back squarely faces the viewer.
+    const square = Math.atan2(pos.x * Math.cos(yaw) + (cameraZ - pos.z) * Math.sin(yaw), cameraY - pos.y);
+    return clamp(roll, Math.min(0, square - CFG.backToViewer), Math.max(0, square + CFG.backToViewer));
   }
 
   private leanOut(bird: Bird, goal: number, rate: number, dt: number): void {
@@ -1783,7 +1794,7 @@ export class CanopyBirds {
     const { foliage } = world;
     const { size, kind } = bird;
     foliage.woodAt(bird.cluster, bird.along, P);
-    P.y += standHeight(kind) * size * Math.cos(bird.hang);
+    P.y += standHeight(kind) * size * Math.cos(this.backUp(world.bounds, bird, bird.hang));
     const want = billReach(kind) * size;
     let best = Infinity;
     for (let i = 0; i < 9; i++) {
