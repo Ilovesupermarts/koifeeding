@@ -305,6 +305,11 @@ export const POND_CONFIG = {
     eatPitch: [1.0, 0.86, 0.62, 0.38, 0.18, 0.06],
     /** Soft personal space radius for natural jostling without hard clipping. */
     separationRadius: 0.96,
+    /**
+     * In the cold water of winter koi save their strength: calm cruising is slower, rests come more
+     * often and last longer, and they keep a little deeper (world units). Food wakes them as ever.
+     */
+    winter: { cruiseSpeed: 0.72, effort: 0.86, restDuration: 1.35, restChance: 1.25, depth: -0.18 },
     /** Free water a koi keeps from a swimming terrapin (beyond its shell). */
     companionRoom: 0.55,
     /**
@@ -2013,6 +2018,9 @@ export const POND_CONFIG = {
       clearCutoffHz: 14000,
       mistCutoffHz: 3500,
       rainCutoffHz: 4400,
+      /** Fresh snow swallows sound: what comes from afar is muffled while it falls, and under winter's fog. */
+      snowCutoffHz: 1900,
+      winterFogCutoffHz: 2900,
     },
     /** Three-tier rain soundstage (`rain-drizzle.mp3`, `rain-leaves.mp3`, `rain-heavy.mp3` when present). */
     rain: {
@@ -2035,6 +2043,22 @@ export const POND_CONFIG = {
       gustCooldownSec: 1.4,
       /** Duration range (s) of one synthesized or sampled leaf-rustle swell. */
       gustDuration: [1.9, 3.2] as readonly [number, number],
+      /**
+       * Winter: no leaf is left to rustle. A gust sighs through bare boughs (a soft band of noise that
+       * rises and sinks with it, Hz), with a faint whistle on thin twigs over it. The breeze itself is
+       * mostly that sigh too: share of the recorded trees that is left, and level of the noise.
+       */
+      bare: {
+        sigh: [330, 780] as readonly [number, number],
+        sighQ: 1.7,
+        whistle: [980, 1520] as readonly [number, number],
+        whistleQ: 15,
+        whistleShare: 0.34,
+        level: 0.17,
+        duration: [2.8, 4.8] as readonly [number, number],
+        bedShare: 0.3,
+        synthBed: 0.1,
+      },
     },
     /** Rolling distant thunder (`thunder-rolls.mp3` when present, else dual-band harmonic synthesis). */
     thunder: {
@@ -2102,6 +2126,11 @@ export const POND_CONFIG = {
       mistQuietShare: 0.62,
       /** Chance to pick the solo spring songbird (`birds-spring.mp3`) during the Sakura season. */
       sakuraSpringShare: 0.38,
+      /**
+       * Winter: a wren or a few garden birds now and then, about a third as often as in autumn, and a
+       * little softer; never a dawn chorus, and nobody sings while the fog lies thick (from .. to).
+       */
+      winter: { rate: 0.35, level: 0.8, fogHush: [0.3, 0.62] as readonly [number, number] },
       firstAfter: [2, 6],
       /** Seconds one piece of the recording lasts, and the pause after it at chorus 1 and 0. */
       piece: [6, 10],
@@ -2290,6 +2319,31 @@ export const POND_CONFIG = {
         sheen: 0.05,
       },
     },
+    /**
+     * *Yukimi* in winter instead (blended by `AtmosphereState.winterMix`): the ivory gold of snow
+     * lanterns above the water, midnight blue under it. By day the light is as cool as the snow
+     * clouds, without the trace of amber that autumn's dark days have.
+     */
+    winter: {
+      color: 0xe2ebfb,
+      deepColor: 0xb8c8f4,
+      dayWarmth: 0,
+      nightColor: 0xffe0b8,
+      nightDeepColor: 0x4c68b8,
+      /** Lantern light that has wandered through the snow: it glows a little on every side, wherever it lies. */
+      snowGlow: 0.32,
+      /** The same for the snow along the boughs, which is mostly seen on its shaded flank. */
+      boughGlow: 0.62,
+      waterMirror: {
+        glow: 40,
+        backlit: 0.3,
+        leaves: 5,
+        /** Snow on the mirrored boughs by day (share of the sky's light in an open gap). */
+        daySnow: 0.55,
+        /** Silvery sheen of the snowy boughs mirrored along the left bank by day. */
+        sheen: 0.05,
+      },
+    },
   },
 
   /** Winter garden: snow and ice on stones and bamboo, and what sleeps under the water (its trees: `foliage.winterBranches`). */
@@ -2317,6 +2371,12 @@ export const POND_CONFIG = {
       sparkleSharpness: 36,
       sparkleFrom: 0.86,
       sparkleFull: 0.99,
+    },
+    /** Daylight under cold, clear water: its colour, and how far (0..1) what it lights fades to a slate-jade grey. */
+    water: {
+      filter: [0.92, 1.08, 1.08] as readonly [number, number, number],
+      grey: [0.95, 1.13, 1.13] as readonly [number, number, number],
+      fade: 0.36,
     },
     /** Snow cushions on the boulders (world units). */
     caps: {

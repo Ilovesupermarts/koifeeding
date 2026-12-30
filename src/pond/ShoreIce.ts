@@ -3,7 +3,7 @@ import { POND_CONFIG } from '../config/pondConfig';
 import type { AtmosphereState, FountainDisturbance, PondBounds, PondSeason } from '../types/pond';
 import { glslFloat as f } from '../utils/overheadLightGlsl';
 import { pondHalfWidthAtZ, pondNormFromXZ } from '../utils/pondFrustum';
-import { SNOW_GLSL } from '../utils/snowShadingGlsl';
+import { SNOW_GLOW, SNOW_GLSL } from '../utils/snowShadingGlsl';
 import { UNDERWATER_SHADING_GLSL, type UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import { createIceTexture } from './iceTexture';
 import { fbm3, createRng } from './rockGeometry';
@@ -119,7 +119,7 @@ const ICE_FRAGMENT = /* glsl */ `
     white = clamp(max(white, crust * ${f(CFG.crust)}), 0.0, 0.96);
 
     vec3 sun = uSun * mix(1.0, cloudSunMaskAt(p), 0.6);
-    vec3 frosted = snowLight(n, snowWrap(n, slanted), uAmbient, sun, mix(0.75, 1.0, crust)) * mix(vec3(0.86, 0.95, 1.0), vec3(1.0), crust);
+    vec3 frosted = snowLight(n, snowWrap(n, slanted), uAmbient, sun, mix(0.75, 1.0, crust), ${SNOW_GLOW} * crust) * mix(vec3(0.86, 0.95, 1.0), vec3(1.0), crust);
     col = mix(col, frosted, white);
 
     // Its smooth skin mirrors the sky a little; edges, cracks and crystals flash in the sun.

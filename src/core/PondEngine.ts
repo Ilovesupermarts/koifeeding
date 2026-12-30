@@ -184,6 +184,10 @@ export class PondEngine {
   private lastAudioRain = -1;
   private lastAudioWind = -1;
   private lastAudioMist = -1;
+  /** Winter's part in the sound when it was last passed on: season, snowfall and fog. */
+  private lastAudioWinter = -1;
+  private lastAudioSnow = -1;
+  private lastAudioFog = -1;
   private lastThemeSyncTime = -1;
   private lastThemeHex = -1;
   private readonly envListeners = new Set<(snapshot: PondEnvironmentSnapshot) => void>();
@@ -503,6 +507,11 @@ export class PondEngine {
       this.targetAtmosphere.windStrength,
       this.targetAtmosphere.windDirX,
       this.targetAtmosphere.windDirZ,
+    );
+    this.audio.setWinter(
+      this.targetAtmosphere.winterMix,
+      this.targetAtmosphere.snowStrength,
+      this.targetAtmosphere.winterFogStrength,
     );
     this.audio.setWeather(
       this.targetAtmosphere.rainStrength,
@@ -1423,24 +1432,44 @@ export class PondEngine {
     this.surfaceLamp.intensity =
       atm.lampLevel * surfaceIntensity * THREE.MathUtils.lerp(1, nightSurfaceGain, atm.lampWarmth);
 
-    // Bell crickets sing in the garden on dry, still autumn nights (nobody sings while it snows either).
-    this.audio.setNight(atm.nightFactor, atm.rainStrength + atm.snowStrength, atm.windStrength, atm.sakuraMix);
+    // Bell crickets sing in the garden on dry, still autumn nights, and in no other season.
+    this.audio.setNight(
+      atm.nightFactor,
+      atm.rainStrength + atm.snowStrength,
+      atm.windStrength,
+      atm.sakuraMix + atm.winterMix,
+    );
     // The temple bell around sunrise and sunset, birds on dry days. They follow the time and weather
     // that hold now, not the glide of the light toward them, which can sweep through other hours.
-    const { solarHour, rainStrength, snowStrength, windStrength, mistStrength, sakuraMix } = this.targetAtmosphere;
-    this.audio.updateGarden(solarHour, rainStrength + snowStrength, windStrength, mistStrength, sakuraMix);
+    const target = this.targetAtmosphere;
+    this.audio.updateGarden(
+      target.solarHour,
+      target.rainStrength + target.snowStrength,
+      target.windStrength,
+      target.mistStrength,
+      target.sakuraMix,
+      target.winterMix,
+      target.winterFogStrength,
+    );
 
     // Keep rain, breeze & mist Web Audio layers smoothly synchronized with the visual transition.
     if (
       this.elapsedTime - this.lastAudioSyncTime >= 0.1 &&
       (Math.abs(atm.rainStrength - this.lastAudioRain) > 0.004 ||
         Math.abs(atm.windStrength - this.lastAudioWind) > 0.004 ||
-        Math.abs(atm.mistStrength - this.lastAudioMist) > 0.004)
+        Math.abs(atm.mistStrength - this.lastAudioMist) > 0.004 ||
+        Math.abs(atm.winterMix - this.lastAudioWinter) > 0.004 ||
+        Math.abs(atm.snowStrength - this.lastAudioSnow) > 0.004 ||
+        Math.abs(atm.winterFogStrength - this.lastAudioFog) > 0.004)
     ) {
       this.lastAudioSyncTime = this.elapsedTime;
       this.lastAudioRain = atm.rainStrength;
       this.lastAudioWind = atm.windStrength;
       this.lastAudioMist = atm.mistStrength;
+      this.lastAudioWinter = atm.winterMix;
+      this.lastAudioSnow = atm.snowStrength;
+      this.lastAudioFog = atm.winterFogStrength;
+      this.audio.setWinter(atm.winterMix, atm.snowStrength, atm.winterFogStrength);
       this.audio.setWeather(atm.rainStrength, atm.windStrength, atm.mistStrength, 0.22);
     }
     if (
@@ -1601,7 +1630,8 @@ export class PondEngine {
     },
     onSilt: (wx, wy, wz, strength) => this.debrisPuffs.spawn('silt', wx, wy, wz, strength),
     onCanopyGust: (strength) => {
-      this.audio.playLeafRustle(strength, this.atmosphereBlender.current.sakuraMix);
+      const { sakuraMix, winterMix } = this.atmosphereBlender.current;
+      this.audio.playLeafRustle(strength, sakuraMix, winterMix);
       this.snow.onGust(strength);
     },
   };

@@ -8,6 +8,7 @@ import { createGardenAboveTexture, CROWN_BLUE } from './gardenAboveTexture';
 const OL = POND_CONFIG.overheadLight;
 const WM = POND_CONFIG.waterMirror;
 const SM = OL.sakura.waterMirror;
+const SNOWY = OL.winter.waterMirror;
 
 const WG = POND_CONFIG.waterGlare;
 
@@ -38,6 +39,7 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform sampler2D uGardenAbove;
   uniform vec2 uCrownBlue; // blue of its leaves, from their red and green
   uniform float uSakuraMix; // 0 autumn .. 1 cherry season
+  uniform float uWinterMix; // 0 .. 1 winter
   uniform sampler2D uWaves;
   uniform sampler2D uNoiseTex;
   uniform vec2 uRippleTexel;
@@ -118,6 +120,8 @@ const WATER_FRAGMENT = /* glsl */ `
     vec3 leaf = crownColor(crowns);
     // By day the sky and the light stand in the gaps, the trees dark against them.
     float open = smoothstep(${f(WM.open[0])}, ${f(WM.open[1])}, crowns.b) * (0.5 + 0.8 * crowns.b * crowns.b);
+    // (No leaves hide the rims of the openings in winter: there the sky pales gradually.)
+    if (uWinterMix > 0.0) open = mix(open, smoothstep(0.02, 0.8, crowns.b) * (0.6 + 1.1 * crowns.b), uWinterMix);
     vec3 light = (uSkyReflectColor * (${f(WM.sky)} * uLampShare) + uLampColor * (${f(WM.lamp)} * uLampLevel))
       * (gap * open * mix(0.35, 1.0, grove) * (1.0 - uNight));
     // Blossoms are never dark: the sky shines through them, softly.
@@ -131,9 +135,19 @@ const WATER_FRAGMENT = /* glsl */ `
     vec3 shine = vec3(glow, glow * min(0.4 + glow, 1.3), glow * min(0.05 + glow * 1.2, 1.7));
     float strong = min(glow * 1.6, 1.0);
     shine = SEASON(shine, glow * vec3(1.0, 0.78 + 0.26 * strong, 0.74 + 0.04 * strong));
-    light += uLampColor * (uLampLevel * uLampWarmth) * (shine * (gap * SEASON(${f(WM.glow)}, ${f(SM.glow)}))
-      + leaf * (glow * SEASON(${f(WM.glow * WM.backlit)}, ${f(SM.glow * SM.backlit)})
-        + mix(0.12, 1.0, grove) * SEASON(${f(WM.leaves)}, ${f(SM.leaves)})));
+    // Strength of the openings, of the light through the leaves, and of the leaves lit from below.
+    vec3 gains = SEASON(vec3(${f(WM.glow)}, ${f(WM.glow * WM.backlit)}, ${f(WM.leaves)}), vec3(${f(SM.glow)}, ${f(SM.glow * SM.backlit)}, ${f(SM.leaves)}));
+    if (uWinterMix > 0.0) {
+      // Winter: nothing but bare wood and snow. By day snow clouds stand white between the boughs,
+      // and the snow along them is a little dimmer than the sky. By night lantern light, ivory gold
+      // where it is strongest, shines between dark limbs and picks out the snow on them.
+      light += leaf * (uSkyReflectColor * uLampShare + uLampColor * (0.5 * uLampLevel))
+        * (${f(WM.sky * SNOWY.daySnow)} * mix(0.35, 1.0, grove) * (1.0 - uNight) * uWinterMix);
+      shine = mix(shine, glow * vec3(1.0, 0.72 + 0.3 * strong, 0.42 + 0.6 * strong), uWinterMix);
+      gains = mix(gains, vec3(${f(SNOWY.glow)}, ${f(SNOWY.glow * SNOWY.backlit)}, ${f(SNOWY.leaves)}), uWinterMix);
+    }
+    light += uLampColor * (uLampLevel * uLampWarmth) * (shine * (gap * gains.x)
+      + leaf * (glow * gains.y + mix(0.12, 1.0, grove) * gains.z));
     return light;
   }
 
@@ -253,7 +267,12 @@ const WATER_FRAGMENT = /* glsl */ `
     float mirroredBough = leftBank * crowns.a * uDirectLightStrength * (1.0 - uCloudCover * 0.5);
     vec3 blossom = crownColor(crowns) * uSkyReflectColor * uSakuraMix;
     float hidden = mirroredBough * (1.0 - koi);
-    underwater *= mix(vec3(1.0), SEASON(vec3(0.55, 0.62, 0.60), vec3(0.80, 0.78, 0.80)), hidden);
+    vec3 throughBough = SEASON(vec3(0.55, 0.62, 0.60), vec3(0.80, 0.78, 0.80));
+    if (uWinterMix > 0.0) {
+      throughBough = mix(throughBough, vec3(0.70, 0.73, 0.76), uWinterMix);
+      blossom += crownColor(crowns) * uSkyReflectColor * (${f(SNOWY.sheen / SM.sheen)} * uWinterMix);
+    }
+    underwater *= mix(vec3(1.0), throughBough, hidden);
     envColor = mix(envColor, uCanopyReflectColor * 0.35 + blossom * 0.5, hidden);
 
     // Distant thunderstorm sheet-lightning briefly illuminates the reflected sky dome.
@@ -365,7 +384,9 @@ const WATER_FRAGMENT = /* glsl */ `
     // The lit-up leaves outshine the dark floor below them: crimson and gold, never pink (blossoms
     // take its colours away evenly, or they would turn orange). On a koi a
     // reflection only ever adds its light: anything darker than the skin looks like dirt on it.
-    color *= 1.0 - SEASON(vec3(0.4, 0.76, 0.86), vec3(0.6, 0.68, 0.74)) * (uLampWarmth * smoothstep(0.0, ${f(WM.cover)}, mirrored.r) * (1.0 - koi));
+    vec3 outshone = SEASON(vec3(0.4, 0.76, 0.86), vec3(0.6, 0.68, 0.74));
+    if (uWinterMix > 0.0) outshone = mix(outshone, vec3(0.6, 0.66, 0.7), uWinterMix);
+    color *= 1.0 - outshone * (uLampWarmth * smoothstep(0.0, ${f(WM.cover)}, mirrored.r) * (1.0 - koi));
     color += blossom * (mirroredBough * ${f(SM.sheen)});
     color += mirrored + liquidSpec + diamondGlitter + meniscusRim + ringGlare;
 
@@ -422,6 +443,7 @@ export class WaterSurface {
         uGardenAbove: { value: this.gardenAboveTexture },
         uCrownBlue: { value: new THREE.Vector2(...CROWN_BLUE[season]) },
         uSakuraMix: { value: season === 'sakura' ? 1 : 0 },
+        uWinterMix: { value: season === 'winter' ? 1 : 0 },
         uWaves: { value: waves },
         uNoiseTex: { value: noiseTexture },
         // Shared by reference with RippleSimulation, which updates it in place on resize.
@@ -490,7 +512,7 @@ export class WaterSurface {
     this.material.needsUpdate = true;
   }
 
-  /** Other trees over the pond; their light follows with `AtmosphereState.sakuraMix`. */
+  /** Other trees over the pond; their light follows with `AtmosphereState.sakuraMix` and `winterMix`. */
   public setSeason(season: PondSeason): void {
     this.gardenAboveTexture.dispose();
     this.gardenAboveTexture = createGardenAboveTexture(season);
@@ -562,6 +584,7 @@ export class WaterSurface {
         lerpFactor,
       );
       u.uSakuraMix.value = atm.sakuraMix;
+      u.uWinterMix.value = atm.winterMix;
     }
   }
 

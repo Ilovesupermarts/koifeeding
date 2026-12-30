@@ -43,7 +43,6 @@ const BOULDER_FRAGMENT = /* glsl */ `
 
   uniform vec3 uAmbient;
   uniform vec3 uSun;
-  uniform float uWinterMix;
 
   varying vec3 vWorldPos;
   varying vec3 vNormal;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import { glslFloat as f } from '../utils/overheadLightGlsl';
-import { SNOW_GLSL } from '../utils/snowShadingGlsl';
+import { SNOW_GLOW, SNOW_GLSL } from '../utils/snowShadingGlsl';
 import { UNDERWATER_SHADING_GLSL, type UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import { fbm3 } from './rockGeometry';
 
@@ -78,7 +78,7 @@ const SNOW_FRAGMENT = /* glsl */ `
     vec3 sun = uSun * mix(1.0, cloudSunMaskAt(p.xz), 0.6);
     // Its rim lies in the crease against the dark stone, its hollows see less of the sky.
     float open = mix(${f(CFG.crease)}, 1.0, smoothstep(0.0, ${f(CFG.creaseWidth)}, vSnowEdge)) * mix(0.82, 1.0, vOcc);
-    vec3 col = snowLight(n, snowWrap(n, slanted), uAmbient, sun, open);
+    vec3 col = snowLight(n, snowWrap(n, slanted), uAmbient, sun, open, ${SNOW_GLOW});
     // Between the grains it is a little darker and bluer, in full sun too.
     float pit = 1.0 - smoothstep(-0.32, 0.2, 0.4 * lumps.y + 0.6 * grain.x);
     col *= 1.0 - pit * (1.0 - 0.5 * uNight) * vec3(${CFG.pits.map(f).join(', ')});

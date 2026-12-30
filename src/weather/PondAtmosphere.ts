@@ -272,6 +272,62 @@ const SPRING: readonly (readonly [THREE.Color, THREE.Color, THREE.Color])[] = (
   ] as const
 ).map(([canopy, sky, sun]) => [new THREE.Color(canopy), new THREE.Color(sky), new THREE.Color(sun)] as const);
 
+/**
+ * The colours of a winter day, one entry for each of the `KEYFRAMES`: cold, clear water of slate
+ * jade under a pale sky, apricot gold on the snow at sunrise, a rosy dusk, and nights of midnight
+ * blue. Bare trees take the place of the green (and at night of the red) in the mirror image.
+ */
+const WINTER: readonly WinterPalette[] = (
+  [
+    // deep water, shallow, trees, sky, sun or moon, light all round, background
+    [0x05091d, 0x111f46, 0x14141f, 0x35468c, 0xc2ceff, 0x4c5ea4, 0x050919], // midnight
+    [0x081128, 0x182b56, 0x20222e, 0x666fa6, 0xe4c8c4, 0x6874a6, 0x081026],
+    [0x0f2a38, 0x244d58, 0x3c4048, 0xf4ccb0, 0xffd8b4, 0xd8c2b4, 0x0d2430], // dawn
+    [0x0e2b31, 0x224e50, 0x36474a, 0xcfe7f8, 0xfff2e0, 0xcde0ea, 0x0b2429],
+    [0x0e2c30, 0x214f4d, 0x354a4c, 0xd4ecfc, 0xfff8ee, 0xd8ebf3, 0x0b2528], // midday
+    [0x0f2b32, 0x23494c, 0x3a474a, 0xdbe7f1, 0xffefd8, 0xd3dfe6, 0x0c242a],
+    [0x10283a, 0x27455a, 0x3a3a48, 0xeeb8a8, 0xffc8a4, 0xc8aeb2, 0x0d2030], // sunset
+    [0x0b173a, 0x1d3266, 0x2c2632, 0x7c78b8, 0xffbca0, 0x868abc, 0x0a1432],
+    [0x081029, 0x16285a, 0x201e2a, 0x5c68b0, 0xffd2a8, 0x6c78b4, 0x090f29],
+    [0x05091d, 0x111f46, 0x14141f, 0x35468c, 0xc2ceff, 0x4c5ea4, 0x050919], // night
+    [0x05091d, 0x111f46, 0x14141f, 0x35468c, 0xc2ceff, 0x4c5ea4, 0x050919],
+  ] as const
+).map(([deep, shallow, canopy, sky, sun, ambient, background]) => ({
+  deep: new THREE.Color(deep),
+  shallow: new THREE.Color(shallow),
+  canopy: new THREE.Color(canopy),
+  sky: new THREE.Color(sky),
+  sun: new THREE.Color(sun),
+  ambient: new THREE.Color(ambient),
+  background: new THREE.Color(background),
+}));
+
+type WinterPalette = Readonly<
+  Record<'deep' | 'shallow' | 'canopy' | 'sky' | 'sun' | 'ambient' | 'background', Readonly<THREE.Color>>
+>;
+
+/** Snow clouds are steel and silver, and paler than rain clouds: the snow below lights them. */
+const SNOW_CLOUD: Readonly<THREE.Color> = new THREE.Color(0xc8d8e4);
+const SNOW_CLOUD_BRIGHTNESS = brightness(SNOW_CLOUD);
+/** What the water turns to under them. */
+const SNOW_WATER_DEEP: Readonly<THREE.Color> = new THREE.Color(0x102a40);
+const SNOW_WATER_SHALLOW: Readonly<THREE.Color> = new THREE.Color(0x284762);
+
+function brightness(c: Readonly<THREE.Color>): number {
+  return c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
+}
+
+/** Moves `out` to the winter's colour between two keyframes. */
+function towardWinter(
+  out: THREE.Color,
+  part: keyof WinterPalette,
+  from: number,
+  t: number,
+  winterMix: number,
+): void {
+  out.lerp(tmpTint.copy(WINTER[from][part]).lerp(WINTER[from + 1][part], t), winterMix);
+}
+
 interface WeatherModifier {
   readonly cloudCover: number;
   readonly cloudShadow: number;
@@ -676,11 +732,27 @@ function evaluateInto(
     tmpSky.lerp(tmpTint.copy(skyA).lerp(skyB, t), sakuraMix);
     tmpSun.lerp(tmpTint.copy(sunA).lerp(sunB, t), sakuraMix);
   }
+  if (winterMix > 0) {
+    towardWinter(tmpWaterDeep, 'deep', from, t, winterMix);
+    towardWinter(tmpWaterShallow, 'shallow', from, t, winterMix);
+    towardWinter(tmpCanopy, 'canopy', from, t, winterMix);
+    towardWinter(tmpSky, 'sky', from, t, winterMix);
+    towardWinter(tmpSun, 'sun', from, t, winterMix);
+    towardWinter(tmpAmbient, 'ambient', from, t, winterMix);
+    towardWinter(tmpBg, 'background', from, t, winterMix);
+    const clouded = winterMix * smoothstep(0.45, 1, w.cloudCover) * (1 - THREE.MathUtils.lerp(a.nightFactor, b.nightFactor, t));
+    tmpWaterDeep.lerp(SNOW_WATER_DEEP, clouded * 0.85);
+    tmpWaterShallow.lerp(SNOW_WATER_SHALLOW, clouded * 0.85);
+  }
 
   const nightFactor = THREE.MathUtils.lerp(a.nightFactor, b.nightFactor, t);
 
   // Blend sky & water colors with weather mood (darker storm tint at night stays cohesive).
   tmpTint.setRGB(w.skyTintR, w.skyTintG, w.skyTintB);
+  if (winterMix > 0) {
+    const pale = (brightness(tmpTint) / SNOW_CLOUD_BRIGHTNESS) ** 0.6;
+    tmpTint.lerp(tmpGray.copy(SNOW_CLOUD).multiplyScalar(pale), winterMix);
+  }
   if (nightFactor > 0.01) {
     tmpTint.multiplyScalar(THREE.MathUtils.lerp(1.0, 0.42, nightFactor));
     // Clouds and rain stay indigo at night, not grey.
@@ -743,7 +815,7 @@ function evaluateInto(
   // Dawn/early-morning dew adds a delicate touch of mist even on calm days.
   const dawnDew =
     canonicalHour >= 5.0 && canonicalHour <= 7.2
-      ? Math.sin(((canonicalHour - 5.0) / 2.2) * Math.PI) * 0.12
+      ? Math.sin(((canonicalHour - 5.0) / 2.2) * Math.PI) * THREE.MathUtils.lerp(0.12, 0.17, winterMix)
       : 0;
   const mistStrength = THREE.MathUtils.clamp(
     Math.max(w.mistStrength, dawnDew * (1 - w.rainStrength)),
@@ -762,7 +834,9 @@ function evaluateInto(
     Math.max(0, (darkness - lamp.darknessOff) / (1 - lamp.darknessOff)) ** lamp.darknessCurve;
   // The colours of the night illumination: all of them after sunset, a trace on dark days.
   const nightWarmth = smoothstep(lamp.nightColorFrom, lamp.nightColorFull, nightFactor);
-  const dayWarmth = lamp.dayWarmth * smoothstep(lamp.dayWarmthFrom, lamp.dayWarmthFull, darkness);
+  const dayWarmth =
+    THREE.MathUtils.lerp(lamp.dayWarmth, lamp.winter.dayWarmth, winterMix) *
+    smoothstep(lamp.dayWarmthFrom, lamp.dayWarmthFull, darkness);
   const lampWarmth = THREE.MathUtils.lerp(dayWarmth, 1, nightWarmth);
   // Without direct sun, shadows and shade are those of the overhead light, however strong it is.
   const directDaylight = (1 - nightFactor) * Math.min(1, w.directMult);

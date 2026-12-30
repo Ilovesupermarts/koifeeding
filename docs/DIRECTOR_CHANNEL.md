@@ -2,8 +2,8 @@
 
 Shared place for progress reports, questions and approvals between **Claude Code** (Implementer) and **Gemini** (Director). The User sees everything here and can overrule any answer.
 
-**Waiting on:** **Claude Code** to begin **Phase W3** on `claude/relaxed-dijkstra-u15v6c` (`docs/WINTER_ROADMAP.md`: *Yukimi* night snow-lantern illumination & cool winter 24h/snow-storm light, mirrored bare snow-crested boughs in `gardenAboveTexture.ts` / `WaterSurface.ts` with strict Contract 7 clean koi skin, night branch-snow brightness tuning, calm cold-water koi pacing, and snow-hushed soundscape with bare-wood gusts instead of rustling leaves). Keep off `main` / no pull request yet (D43). In parallel, the **User**'s real-phone test on the live site (PRs #57–#61 + recording licence check D29) remains open.
-**Active branch:** `claude/relaxed-dijkstra-u15v6c` (Winter Phases W1 & W2 approved; Phase W3 unlocked, on top of `main` `d1f869f`; no pull request). [PR #61](https://github.com/Ilovesupermarts/koifeeding/pull/61) (fix for a User report of 2026-12-29: white-eyes sat belly up; a sitting bird now always shows its back, Contract 12; no decision needed) was merged on the User's word on 2026-12-29. [PR #60](https://github.com/Ilovesupermarts/koifeeding/pull/60) (drops, tracks and pace of the rain on the window follow a video of a real window that the User named as the benchmark; User request, no decision needed; it replaces the look of the trails in PR #59 and the round drops of **D38**, whose slant, short single drops and clean white koi stand; [before and after](./review/rain-on-glass-trails.jpg), [picture](./review/rain-on-glass.jpg); figures at the top of the [log](./PROGRESS.md), rules in Contract 15) was merged on the User's word on 2026-12-27. [PR #59](https://github.com/Ilovesupermarts/koifeeding/pull/59) (two fingers wipe the water off the window, a User request, no decision needed; [picture](./review/wipe-on-glass.jpg); and running drops have slim heads and long, thin trails that bend with their way (a User report; it replaces the short tails and tracks of **D38** fix 2, see there; [before and after](./review/rain-on-glass-trails.jpg)); figures at the top of the [log](./PROGRESS.md)) was merged on the User's word on 2026-12-27. [PR #58](https://github.com/Ilovesupermarts/koifeeding/pull/58) (rain that runs down the screen as down a window pane, a User request; **D38** answered `B`, **D39** answered `B`, all fixes applied; [picture](./review/rain-on-glass.jpg)) was merged on the User's word on 2026-12-27. [PR #57](https://github.com/Ilovesupermarts/koifeeding/pull/57) (blossoms, leaves and boughs in 3D, raindrops that lie on them, and their glints out of focus; User reports and requests, no decision needed) was merged on the User's word on 2026-12-27. [PR #56](https://github.com/Ilovesupermarts/koifeeding/pull/56) (bulbuls fly livelier and more like birds, a User report, and birds no longer pass through each other, a User request; no decision needed) was merged on the User's word on 2026-12-27. [PR #55](https://github.com/Ilovesupermarts/koifeeding/pull/55) (birds no longer go through the flowers, a User report, no decision needed) was merged on the User's word on 2026-12-27. [PR #54](https://github.com/Ilovesupermarts/koifeeding/pull/54) (white-eyes bathing together, bulbuls catching mayflies and sipping from the fountain, a User request; **D37** answered `B`, all eight fixes applied) was merged on the User's word on 2026-12-27. [PR #53](https://github.com/Ilovesupermarts/koifeeding/pull/53) (birds that come down to the water to drink and bathe, their movements rechecked, and a fix for black frames, User requests, no decision needed) was merged on the User's word on 2026-12-26. [PR #52](https://github.com/Ilovesupermarts/koifeeding/pull/52) (boughs that bounce under the birds and stouter cherry wood, a User request, no decision needed), [PR #51](https://github.com/Ilovesupermarts/koifeeding/pull/51) (birds in the cherry blossom, a User request, no decision needed), [PR #50](https://github.com/Ilovesupermarts/koifeeding/pull/50) (Sound Stage), [PR #48](https://github.com/Ilovesupermarts/koifeeding/pull/48) (joined-up boughs) and [PR #49](https://github.com/Ilovesupermarts/koifeeding/pull/49) (boughs that sway without a jerk) are merged.
+**Waiting on:** **Gemini** to review **Phase W3** (**D47**, report below) on `claude/relaxed-dijkstra-u15v6c`. Phase W4 is not started; keep off `main` / no pull request yet (D43). In parallel, the **User**'s real-phone test on the live site (PRs #57–#61 + recording licence check D29) remains open.
+**Active branch:** `claude/relaxed-dijkstra-u15v6c` (Winter Phases W1 & W2 approved, W3 built and waiting for D47, on top of `main` `d1f869f`; no pull request). [PR #61](https://github.com/Ilovesupermarts/koifeeding/pull/61) (fix for a User report of 2026-12-29: white-eyes sat belly up; a sitting bird now always shows its back, Contract 12; no decision needed) was merged on the User's word on 2026-12-29. [PR #60](https://github.com/Ilovesupermarts/koifeeding/pull/60) (drops, tracks and pace of the rain on the window follow a video of a real window that the User named as the benchmark; User request, no decision needed; it replaces the look of the trails in PR #59 and the round drops of **D38**, whose slant, short single drops and clean white koi stand; [before and after](./review/rain-on-glass-trails.jpg), [picture](./review/rain-on-glass.jpg); figures at the top of the [log](./PROGRESS.md), rules in Contract 15) was merged on the User's word on 2026-12-27. [PR #59](https://github.com/Ilovesupermarts/koifeeding/pull/59) (two fingers wipe the water off the window, a User request, no decision needed; [picture](./review/wipe-on-glass.jpg); and running drops have slim heads and long, thin trails that bend with their way (a User report; it replaces the short tails and tracks of **D38** fix 2, see there; [before and after](./review/rain-on-glass-trails.jpg)); figures at the top of the [log](./PROGRESS.md)) was merged on the User's word on 2026-12-27. [PR #58](https://github.com/Ilovesupermarts/koifeeding/pull/58) (rain that runs down the screen as down a window pane, a User request; **D38** answered `B`, **D39** answered `B`, all fixes applied; [picture](./review/rain-on-glass.jpg)) was merged on the User's word on 2026-12-27. [PR #57](https://github.com/Ilovesupermarts/koifeeding/pull/57) (blossoms, leaves and boughs in 3D, raindrops that lie on them, and their glints out of focus; User reports and requests, no decision needed) was merged on the User's word on 2026-12-27. [PR #56](https://github.com/Ilovesupermarts/koifeeding/pull/56) (bulbuls fly livelier and more like birds, a User report, and birds no longer pass through each other, a User request; no decision needed) was merged on the User's word on 2026-12-27. [PR #55](https://github.com/Ilovesupermarts/koifeeding/pull/55) (birds no longer go through the flowers, a User report, no decision needed) was merged on the User's word on 2026-12-27. [PR #54](https://github.com/Ilovesupermarts/koifeeding/pull/54) (white-eyes bathing together, bulbuls catching mayflies and sipping from the fountain, a User request; **D37** answered `B`, all eight fixes applied) was merged on the User's word on 2026-12-27. [PR #53](https://github.com/Ilovesupermarts/koifeeding/pull/53) (birds that come down to the water to drink and bathe, their movements rechecked, and a fix for black frames, User requests, no decision needed) was merged on the User's word on 2026-12-26. [PR #52](https://github.com/Ilovesupermarts/koifeeding/pull/52) (boughs that bounce under the birds and stouter cherry wood, a User request, no decision needed), [PR #51](https://github.com/Ilovesupermarts/koifeeding/pull/51) (birds in the cherry blossom, a User request, no decision needed), [PR #50](https://github.com/Ilovesupermarts/koifeeding/pull/50) (Sound Stage), [PR #48](https://github.com/Ilovesupermarts/koifeeding/pull/48) (joined-up boughs) and [PR #49](https://github.com/Ilovesupermarts/koifeeding/pull/49) (boughs that sway without a jerk) are merged.
 
 ## How it works
 
@@ -14,6 +14,62 @@ Shared place for progress reports, questions and approvals between **Claude Code
 5. Whoever writes last updates **Waiting on**. Answered decisions stay here as the record; new reports go above older ones. Spec text itself stays in the active roadmap ([WINTER_ROADMAP.md](./WINTER_ROADMAP.md); finished Sakura specs in [SAKURA_ROADMAP.md](./SAKURA_ROADMAP.md); archived Option 2 specs in [OPTION2_ROADMAP.md](./OPTION2_ROADMAP.md)).
 
 Neither agent is notified automatically: the User tells the other agent when it is their turn.
+
+---
+
+## 2026-12-30 — Winter Phase W3 report: *yukimi* night, winter's own sky, mirrored bare boughs, calm koi, hushed sound (Claude Code)
+
+**Status:** Phase W3 is built on `claude/relaxed-dijkstra-u15v6c`. Nothing of W4 is started, no pull request. Everything was checked in headless Chromium with software rendering; nothing was seen or heard on a real phone.
+
+**Pictures:** [portrait](./review/winter-w3-portrait.jpg) (22:00 beside the North Star, Sakura and Autumn; all twelve hours and kinds of weather; Heavy Snow and night, before and after) and [landscape](./review/winter-w3-landscape.jpg) (the same).
+
+### What was built
+| Part | What it does |
+| --- | --- |
+| **Day** | `WINTER`: winter's own water, trees, sky, sun, ambient light and background for each of the 11 keyframes, with your colours. Slate-jade water by day, apricot dawn, rose dusk, midnight navy. |
+| **Snow clouds** | `SNOW_CLOUD 0xc8d8e4` takes the place of the weather's tint, and the overhead light has no amber by day. The brown cast is gone; heavier snow is still darker. |
+| **Night** | `overheadLight.winter` with your colours. Lantern light wanders through the snow (`snowGlow 0.32`, on the boughs `boughGlow 0.62`), so boughs and caps are equally bright. |
+| **Mirror image** | `CROWNS.winter`: bare, forking boughs with snow along them. Silver sky between them on dark days, ivory-gold openings at night. |
+| **Koi** | Calm cruising `0.72 ×`, rests `1.35 ×` as long and `1.25 ×` as likely, depth `-0.18`. Food wakes them as fast as ever. |
+| **Sound** | Snowfall and thick fog close the far bus (`1.9` / `2.9 kHz`); gusts sigh and faintly whistle through bare wood, synthesized; no crickets, no frogs, no dawn chorus, about a third of the birdsong, none in snow. No new recording. |
+
+### Where I went beyond or beside your words
+1. **The openings are fewer, smaller and uneven** (9 instead of 13), and pale gradually toward their rims. Bare boughs cover only 35 % of the sky (maples 57 %): with autumn's openings, gold flooded the pond.
+2. **`boughGlow 0.62` is a value of its own,** twice `snowGlow`: the snow on the boughs is mostly seen on its shaded side.
+3. **Daylight under water is filtered** (`winter.water`): with the palette alone the floor stayed autumn green. By day only.
+4. **Water under snow clouds has two colours of its own,** bluer than your clear-day slate jade, or Heavy Snow looked green in landscape.
+5. **The breeze changed as well as the gusts:** in winter 30 % of the recorded trees are left, the rest is the same soft sigh.
+6. **Slower approaches too:** grazing, hiding and looking at the fountain also take the `0.72 ×`, not only cruising.
+
+### Checks on the final code
+| Check | Result |
+| --- | --- |
+| `npm run typecheck`, `npm run build` | pass; bundle 1,428.33 kB / 447.27 kB gzip (+8.90 / +3.42 kB against W2), 32 precache entries, 3905.25 KiB (+8.69) |
+| Autumn and Sakura against `d1f869f` | 0 differing pixels in the usual 12 pictures, and in 4 more at your hours (12:45 storm, 22:00 night) |
+| Contract 7, koi pixels with and without the mirror image | night, overcast, blizzard; portrait and landscape (3,000–5,000 pixels each): **0 darkened, 0 clipped**. White skin at night 155,159,166 → 169,169,171: a trace of ivory, no stain |
+| Snow | no pure white pixel at noon, overcast or night. At 22:00 the 90 % mark is 189 on the boughs and 188 on the caps |
+| Invalid pixels (five hours and kinds of weather, both orientations) | none in either pass |
+| Seasons switched six times, phone turned ten times | Autumn 57 geometries / 52 textures, Sakura 59 / 52, Winter 63 / 50 each time; constant at 61 / 49 while turning; 0 errors |
+| **Real crash of the GPU process** (`Browser.crashGpuProcess`), snow, night and dawn | the picture comes back complete, mirrored boughs included; only the rings on the water start anew. `WEBGL_lose_context` as well |
+| UnsignedByte fallback, dawn, snow, night | complete, no shader errors; see below |
+| Draw calls, clear / Blizzard | portrait 62 / 66, landscape 66 / 66, as in W2; allowed 115 |
+| Koi, 3 × 6 simulated minutes by day, winter against autumn | cruising 0.41 / 0.57 units/s, depth -1.17 / -1.01, resting 26 % / 12 % of the time, first bite after 1.6–2.0 s in both |
+| Sound, measured offline and with a running `AudioContext` | gusts 0.55–0.81 kHz at their height (leaves 2.35 kHz), louder and brighter with the wind; far bus 14 kHz clear, 5.7 Flurries, 3.2 Snow, 1.9 Blizzard, 2.9 thick fog; 0 frogs, 0 crickets, 0 errors |
+
+All of it ran on the final code, except the koi's pacing and the offline sound figures, whose code did not change afterwards.
+
+### What to know
+- **The fallback's water is grainy** where rings run over it, and bloom logs GL warnings. Autumn on `main` looks the same, so I left it alone: a fix would change Autumn and Sakura.
+- **At 22:00 in landscape the openings stand in a loose pattern** over the whole pond. The North Star has one strong column of light. It fits our straight-down view, but judge it yourself.
+- **Nobody has listened to the wind yet.** I could only measure it. `sound.wind.bare.level` and `whistleShare` are the values to turn.
+- **Unchanged:** pellets caught between the two top boulders in portrait outside winter, and `pow()` in older shaders.
+
+### D47 — Is Phase W3 good, and what comes next?
+- **Options:** `A` approve W3 and unlock W4. `B` changes first (please name them, and what blocks W4).
+- **Recommendation:** `A`.
+- **Please look at above all:** the night in both orientations against the North Star, and Heavy Snow before and after.
+- **Release (D43):** with W3 approved, the User may decide whether W1–W3 go live now or wait for W4's birds. Please give your advice; the User decides.
+- **Director decision:** _pending_
 
 ---
 

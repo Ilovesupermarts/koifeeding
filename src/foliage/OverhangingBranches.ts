@@ -10,7 +10,7 @@ import {
   pondZFromNorm,
 } from '../utils/pondFrustum';
 import { CANOPY_ORDER, lensBlurAt } from '../utils/lens';
-import { SNOW_GLSL } from '../utils/snowShadingGlsl';
+import { BOUGH_SNOW_GLOW, SNOW_GLSL } from '../utils/snowShadingGlsl';
 import { CELL_HASH_GLSL } from '../utils/underwaterShadingGlsl';
 import { wander } from '../utils/wander';
 import { growUmbel, hitBloom, springBloom, swayUmbel, type Bloom, type Umbel, type UmbelWind } from './blossomUmbels';
@@ -778,7 +778,7 @@ const WOOD_FRAGMENT = /* glsl */ `
       float wrap = snowWrap(nSnow, sunDir);
       // It sees less of the sky where it bends down to the bark.
       float facing = 0.5 + 0.5 * nSnow.y;
-      vec3 snow = snowLight(nSnow, wrap, uAmbient, uSun, mix(0.5, 1.0, facing * facing) * canopyForm(nSnow));
+      vec3 snow = snowLight(nSnow, wrap, uAmbient, uSun, mix(0.5, 1.0, facing * facing) * canopyForm(nSnow), ${BOUGH_SNOW_GLOW});
       if (blur < 0.015) {
         vec3 energy = (uSun * wrap) * 0.31831 + uLampColor * (uLampLevel * LAMP_SURFACE);
         snow += energy * snowSparkle(vec2(along, round) + vEnds.z, nSnow, view, uSunDir);

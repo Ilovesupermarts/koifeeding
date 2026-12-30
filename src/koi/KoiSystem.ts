@@ -177,6 +177,8 @@ export class KoiSystem {
   private readonly tmpRight = new THREE.Vector3();
   private readonly tmpUp = new THREE.Vector3();
   private weatherDepthBias = 0;
+  /** How far it is winter: cold water makes the koi slow, sleepy and deep (`koi.winter`). */
+  private winterMix = 0;
   /** 0 (day) .. 1 (full night): koi rest more often, longer and deeper at night. */
   private nightFactor = 0;
   private readonly habitat: PondHabitat | null;
@@ -426,6 +428,8 @@ export class KoiSystem {
       }
     }
 
+    const cold = this.cold(cfg.winter.cruiseSpeed);
+    const calmEffort = this.cold(cfg.winter.effort);
     for (const koi of this.agents) {
       if (!koi.active) continue;
 
@@ -531,6 +535,8 @@ export class KoiSystem {
       // Head-down grazing pitch, the stone being grazed or hidden beside (not steered around),
       // and the clearance the snout keeps above the floor.
       let dipTarget = 0;
+      // Its pace when nothing hurries it (a rush for food keeps its full speed in any season).
+      const calmSpeed = koi.baseCruiseSpeed * cold;
       let ignoreRockId = -1;
       let snoutClearance: number = cfg.floorClearanceBody;
       // Station-keeping target for the snout (grazing / hiding), applied after the move.
@@ -551,8 +557,8 @@ export class KoiSystem {
 
       let desiredDirX = Math.sin(koi.heading);
       let desiredDirZ = Math.cos(koi.heading);
-      let desiredSpeed = koi.baseCruiseSpeed * (koi.burstActive ? 1.18 : 0.72);
-      let desiredEffort = koi.burstActive ? 0.82 : 0.34;
+      let desiredSpeed = calmSpeed * (koi.burstActive ? 1.18 : 0.72);
+      let desiredEffort = (koi.burstActive ? 0.82 : 0.34) * calmEffort;
       const isRushing = (koi.state === 'approach' || koi.state === 'feed') && targetPellet !== null;
       const isEating = koi.state === 'eat';
       // Head-up "looking up" amount and how close to the meniscus the lips may rise.
@@ -696,7 +702,7 @@ export class KoiSystem {
           desiredDirX = dx / dist;
           desiredDirZ = dz / dist;
           const slow = THREE.MathUtils.smoothstep(dist, 0.12, 1.4);
-          desiredSpeed = koi.baseCruiseSpeed * THREE.MathUtils.lerp(0.12, fc.approachSpeed, slow);
+          desiredSpeed = calmSpeed * THREE.MathUtils.lerp(0.12, fc.approachSpeed, slow);
           desiredEffort = THREE.MathUtils.lerp(0.14, 0.5, slow);
           koi.targetDepth = THREE.MathUtils.lerp(sp.y + 0.32, sp.y, near);
           dipTarget = spot.headDip * near;
@@ -709,7 +715,7 @@ export class KoiSystem {
             koi.forageNibbling = true;
             koi.forageNibbleTimer = THREE.MathUtils.lerp(fc.nibbleMin, fc.nibbleMax, Math.random());
             koi.peckTimer = 0.15 + Math.random() * 0.3;
-          } else if (koi.forageTimer > fc.approachTimeout) {
+          } else if (koi.forageTimer > fc.approachTimeout / cold) {
             this.endForage(koi);
           }
         } else {
@@ -764,14 +770,14 @@ export class KoiSystem {
         desiredDirX = dx / dist;
         desiredDirZ = dz / dist;
         const slow = THREE.MathUtils.smoothstep(dist, 0.2, 1.6);
-        desiredSpeed = koi.baseCruiseSpeed * THREE.MathUtils.lerp(0.15, sc.approachSpeed, slow);
+        desiredSpeed = calmSpeed * THREE.MathUtils.lerp(0.15, sc.approachSpeed, slow);
         desiredEffort = THREE.MathUtils.lerp(0.12, 0.45, slow);
         const near = 1 - THREE.MathUtils.smoothstep(dist, 0.3, 2.6);
         koi.targetDepth = THREE.MathUtils.lerp(koi.targetDepth, sp.y, Math.min(1, dt * (0.4 + near * 1.6)));
         if (dist < 0.28) {
           this.startRest(koi, snout.y);
           koi.targetDepth = sp.y;
-        } else if (koi.shelterTimer > sc.approachTimeout) {
+        } else if (koi.shelterTimer > sc.approachTimeout / cold) {
           this.leaveHabitatSpot(koi);
           koi.state = 'cruise';
         }
@@ -1041,7 +1047,7 @@ export class KoiSystem {
             const tanZ = fNx * koi.fountainInspectSign;
             desiredDirX = tanX * 0.85 - fNx * THREE.MathUtils.clamp(radialErr * 0.9, -0.75, 0.85);
             desiredDirZ = tanZ * 0.85 - fNz * THREE.MathUtils.clamp(radialErr * 0.9, -0.75, 0.85);
-            desiredSpeed = koi.baseCruiseSpeed * 0.92;
+            desiredSpeed = calmSpeed * 0.92;
             desiredEffort = Math.max(desiredEffort, 0.62);
             // Gently rise toward mid-shallow sunlit depth to inspect the bubbles.
             koi.targetDepth = THREE.MathUtils.lerp(koi.targetDepth, -0.62 - (1 - koi.boldness) * 0.35, dt * 1.4);
@@ -1369,6 +1375,7 @@ export class KoiSystem {
     this.shadows.setStrength(atm.shadowStrength);
     this.weatherDepthBias = atm.koiDepthBias;
     this.nightFactor = atm.nightFactor;
+    this.winterMix = atm.winterMix;
 
     for (const koi of this.agents) {
       const u = koi.material.uniforms;
@@ -1624,7 +1631,9 @@ export class KoiSystem {
     ) {
       return 'none';
     }
-    let chance = THREE.MathUtils.lerp(rc.chancePerSecondDay, rc.chancePerSecondNight, this.nightFactor);
+    let chance =
+      THREE.MathUtils.lerp(rc.chancePerSecondDay, rc.chancePerSecondNight, this.nightFactor) *
+      this.cold(POND_CONFIG.koi.winter.restChance);
     for (const other of this.agents) {
       if (!other.active || other.id === koi.id || other.state !== 'rest') continue;
       const body = other.baseSpine[3];
@@ -1646,7 +1655,8 @@ export class KoiSystem {
       ? THREE.MathUtils.lerp(rc.longMin, rc.longMax, Math.random())
       : THREE.MathUtils.lerp(rc.shortMin, rc.shortMax, Math.random());
     koi.state = 'rest';
-    koi.restTimer = duration * THREE.MathUtils.lerp(1, rc.nightDurationScale, night);
+    koi.restTimer =
+      duration * THREE.MathUtils.lerp(1, rc.nightDurationScale, night) * this.cold(POND_CONFIG.koi.winter.restDuration);
     koi.restStroke = 0;
     koi.restStrokeTimer = rc.tailStrokeInterval * (0.4 + Math.random() * 0.8);
     const dayDepth = currentY - THREE.MathUtils.lerp(rc.sinkMin, rc.sinkMax, Math.random());
@@ -1785,10 +1795,17 @@ export class KoiSystem {
       .addScaledVector(this.tmpFwd, (KOI_MOUTH_CENTER.z + koi.mouthOpen * 0.014) * koi.scale);
   }
 
+  /** A factor that holds in winter, and 1 in the other seasons. */
+  private cold(factor: number): number {
+    return THREE.MathUtils.lerp(1, factor, this.winterMix);
+  }
+
   private sampleTierDepth(tier: number): number {
     const [minY, maxY] = DEPTH_TIER_RANGES[tier % DEPTH_TIER_RANGES.length];
     return THREE.MathUtils.clamp(
-      THREE.MathUtils.lerp(minY, maxY, Math.random()) + this.weatherDepthBias,
+      THREE.MathUtils.lerp(minY, maxY, Math.random()) +
+        this.weatherDepthBias +
+        POND_CONFIG.koi.winter.depth * this.winterMix,
       POND_CONFIG.koi.cruiseDepthMin,
       POND_CONFIG.koi.cruiseDepthMax,
     );

@@ -2,7 +2,12 @@ import { POND_CONFIG } from '../config/pondConfig';
 import { glslFloat as f } from './overheadLightGlsl';
 
 const SNOW = POND_CONFIG.winter.snow;
+const LANTERN = POND_CONFIG.overheadLight.winter;
 const v3 = (c: readonly [number, number, number]): string => `vec3(${c.map(f).join(', ')})`;
+
+/** `snowLight()`'s `glow` for snow on stones, bamboo and ice, and along the boughs. */
+export const SNOW_GLOW = f(LANTERN.snowGlow);
+export const BOUGH_SNOW_GLOW = f(LANTERN.boughGlow);
 
 /**
  * Shared GLSL for snow, so that it answers to light alike wherever it lies: on boulders and bamboo
@@ -21,13 +26,17 @@ export const SNOW_GLSL = /* glsl */ `
   }
 
   // Light coming back from snow facing n: cream white in the sun, ice blue in its own shade (light
-  // that has been through it), never grey. 'open': share of the sky it sees.
-  vec3 snowLight(vec3 n, float wrap, vec3 sky, vec3 sun, float open) {
+  // that has been through it), never grey. 'open': share of the sky it sees. 'glow': how much of the
+  // night's lantern light wanders through it and comes out on every side.
+  vec3 snowLight(vec3 n, float wrap, vec3 sky, vec3 sun, float open, float glow) {
     vec3 shade = mix(${v3(SNOW.shade)}, ${v3(SNOW.shadeNight)}, uNight);
     vec3 body = mix(shade * ${f(SNOW.shadeGain)}, ${v3(SNOW.crown)}, wrap);
     vec3 day = sky * (${f(SNOW.sky)} * (0.62 + 0.38 * n.y) * open) + sun * (${f(SNOW.sun)} * wrap * mix(0.7, 1.0, open));
     vec3 lamp = lampLight(n) * (LAMP_SURFACE * ${f(SNOW.lamp)} * open);
-    return body * day * 0.31831 + mix(shade, ${v3(SNOW.crown)}, clamp(n.y, 0.0, 1.0)) * lamp;
+    // (Snow swallows red first: what comes out again is a little cooler.)
+    vec3 through = uLampColor * vec3(0.86, 0.95, 1.1) * (uLampLevel * uLampWarmth * LAMP_SURFACE * glow);
+    return body * day * 0.31831 + mix(shade, ${v3(SNOW.crown)}, clamp(n.y, 0.0, 1.0)) * lamp
+      + through * ${v3(SNOW.crown)} * (0.6 + 0.4 * open);
   }
 
   // Now and then an ice crystal lies just right and flashes. 'at': place on the snow (world units).

@@ -3,6 +3,8 @@ import { POND_CONFIG } from '../config/pondConfig';
 import type { MoodPreset } from '../types/pond';
 import { OVERHEAD_LIGHT_GLSL, glslFloat as f, type OverheadLightUniforms } from './overheadLightGlsl';
 
+const COLD = POND_CONFIG.winter.water;
+
 /**
  * Uniforms shared (by reference) by every pond-floor material: the natural pond bed, the
  * submerged rocks and the water plants. `PondBed` owns them and updates them once per frame /
@@ -137,6 +139,7 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
   uniform float uCloudShadowStrength;
   uniform vec2 uCloudOffset;
   uniform float uLightningFlash;
+  uniform float uWinterMix; // 0 .. 1 winter
   ${OVERHEAD_LIGHT_GLSL}
   ${CELL_HASH_GLSL}
 
@@ -294,6 +297,12 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
     float clarity = mix(0.84, 0.64, smoothstep(0.4, 2.6, depth));
     // Spring water keeps the green of daylight best.
     vec3 filtered = albedo * light * mix(vec3(0.88, 1.0, 0.86), vec3(1.0), uNight);
+    if (uWinterMix > 0.0) {
+      // Cold, clear water: less green, and paler for what sleeps on the floor.
+      vec3 cold = albedo * light * vec3(${COLD.filter.map(f).join(', ')});
+      cold = mix(cold, dot(cold, vec3(0.3, 0.55, 0.15)) * vec3(${COLD.grey.map(f).join(', ')}), ${f(COLD.fade)});
+      filtered = mix(filtered, cold, uWinterMix * (1.0 - uNight));
+    }
     filtered *= mix(vec3(1.0), vec3(${POND_CONFIG.overheadLight.nightSkyTint.map(f).join(', ')}), uLampWarmth);
     return mix(waterTint * (0.62 + 0.2 * ao), filtered, clarity) * uSkyLight;
   }

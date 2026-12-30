@@ -107,7 +107,6 @@ const PLANT_FRAGMENT = /* glsl */ `
   varying vec3 vTint;
   varying vec2 vBlade;
   varying float vPart;
-  uniform float uWinterMix;
 
   void main() {
     vec3 p = vWorldPos;
