@@ -556,7 +556,7 @@ export const POND_CONFIG = {
       /**
        * [u, v, waterline radius, height above the water, mossiness 0..1, seed, orientation?].
        * They hug the edge (further in on wide screens, whose sides are seen at a slant), leaving
-       * the middle, the top left (location badge) and the bottom right (lily pads, buttons) open.
+       * the middle, the top left and the bottom right (lily pads, buttons) open.
        */
       boulders: [
         // Top bank, leading into the corner fountain.
@@ -2904,10 +2904,10 @@ export const POND_CONFIG = {
 
   /** Weather effects (3D falling raindrops, splash crowns, mist, wind, lightning). */
   weather: {
-    /** Refresh interval (ms) for live location & weather polling when in Live mode. */
-    refreshIntervalMs: 15 * 60 * 1000,
-    /** Network timeout (ms) for geolocation/weather fetches before graceful fallback. */
-    fetchTimeoutMs: 5500,
+    /** Clock time of sunrise and sunset over the pond, and where its wind comes from (degrees, 0 = north). */
+    sunriseHour: 6.25,
+    sunsetHour: 18.75,
+    windFromDeg: 225,
     /** Maximum simultaneous 3D falling raindrop streaks (InstancedMesh capacity). */
     maxRaindrops: 260,
     /** Maximum simultaneous water-surface raindrop splash crowns (InstancedMesh capacity). */

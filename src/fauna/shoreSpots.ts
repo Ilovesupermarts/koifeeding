@@ -3,7 +3,7 @@ import { POND_CONFIG } from '../config/pondConfig';
 import type { PondBounds } from '../types/pond';
 import { standHeight, type BirdKind } from './birdModel';
 import { viewInset, viewInsetAtHeight, type FaunaWorld } from './faunaWorld';
-import { Perches, underBadge, underBoughs, type Boulder } from './perches';
+import { Perches, underBoughs, type Boulder } from './perches';
 import type { StoneSurface } from './StoneSurface';
 
 /** A place at the water's edge of a boulder where a bird can drink, or from whose rim a white-eye hops in to bathe. */
@@ -173,7 +173,7 @@ export class ShoreSpots {
         const z = rock.z + ((j * 2) / (GRID - 1) - 1) * reach;
         const y = surface.heightAt(x, z);
         if (y < lowest || y > FEET_MAX[kind] * size) continue;
-        if (viewInset(bounds, x, z) < 0.42 * size || !inTheOpen(bounds, x, z, 0.5 * size) || underBadge(bounds, x, y, z, 0.5 * size)) continue;
+        if (viewInset(bounds, x, z) < 0.42 * size || !inTheOpen(bounds, x, z, 0.5 * size)) continue;
         // The slope of the stone round its feet leads to the water.
         surface.restOn(x, z, foot * 2.2, normal, -0.12);
         const slope = Math.hypot(normal.x, normal.z);
@@ -235,7 +235,7 @@ export class ShoreSpots {
         const z = rock.z + (j / 12 - 1) * rock.radius * 0.8;
         const y = surface.heightAt(x, z);
         if (y < LOOKOUT.high || viewInsetAtHeight(bounds, x, y, z) < LOOKOUT.inset * size) continue;
-        if (!inTheOpen(bounds, x, z, 0.4 * size) || underBadge(bounds, x, y, z, 0.6 * size)) continue;
+        if (!inTheOpen(bounds, x, z, 0.4 * size)) continue;
         if (fountain && Math.hypot(x - fountain.impactX, z - fountain.impactZ) < LOOKOUT.pour * size) continue;
         surface.restOn(x, z, 0.1 * size, normal, 0);
         if (normal.y < LOOKOUT.level) continue;
@@ -280,7 +280,7 @@ export class ShoreSpots {
         const z = rock.z + ((j * 2) / (RIM.grid - 1) - 1) * rock.radius * 1.15;
         const y = surface.heightAt(x, z);
         if (y < 0.012 || y > RIM.high * size) continue;
-        if (viewInset(bounds, x, z) < 0.42 * size || !inTheOpen(bounds, x, z, 0.5 * size) || underBadge(bounds, x, y, z, 0.5 * size)) continue;
+        if (viewInset(bounds, x, z) < 0.42 * size || !inTheOpen(bounds, x, z, 0.5 * size)) continue;
         // The shortest way to the water.
         let edge = RIM.far * size;
         let outward = 0;
@@ -345,7 +345,7 @@ export class ShoreSpots {
       // From the side or a little against the stream: neither behind the spout nor right over the splash.
       const along = fx * flowDirX + fz * flowDirZ;
       if (along > 0.1 || along < -0.62 || Math.hypot(x - impactX, z - impactZ) < 0.36 * size) continue;
-      if (viewInsetAtHeight(bounds, x, y, z) < 0.62 * size || underBadge(bounds, x, y, z, 0.6 * size) || underBoughs(bounds, x, z)) continue;
+      if (viewInsetAtHeight(bounds, x, y, z) < 0.62 * size || underBoughs(bounds, x, z)) continue;
       // Only the tips of its wings may reach over the outer stones, which lie under water.
       if (!WING_SPOTS.every((side) => clear(x + fz * side * size, z - fx * side * size, 0.1, Math.abs(side) > 0.5 ? 0.75 : 1))) continue;
       if (!clear(x - fx * 0.45 * size, z - fz * 0.45 * size, 0.3 * size)) continue;

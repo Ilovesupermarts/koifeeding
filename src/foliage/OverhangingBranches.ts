@@ -107,7 +107,7 @@ const ROOT_U = -1.08;
  */
 const BOUGHS_AUTUMN: readonly BoughSpec[] = [
   {
-    // Arches across the top-left corner, behind the location badge.
+    // Arches across the top-left corner.
     zone: 'upper',
     rootV: -0.94,
     rootY: 4.35,

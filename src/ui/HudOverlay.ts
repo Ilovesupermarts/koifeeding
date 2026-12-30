@@ -8,33 +8,25 @@ import {
 } from '../config/pondConfig';
 import type { PondEngine, PondEnvironmentSnapshot } from '../core/PondEngine';
 import type { PondSeason, WeatherCondition } from '../types/pond';
+import { formatDecimalHours } from '../utils/clock';
 import { getTimePeriodLabel } from '../weather/PondAtmosphere';
-import { formatDecimalHours } from '../weather/WeatherService';
 
 /**
  * Minimalist, Zen-inspired HUD overlay keeping the pond water serene and unobstructed.
  *
  * Includes:
- * - Top-left frosted-glass Location & Weather corner badge (location pin, city name, weather icon & condition)
  * - A gentle first-load prompt that dissolves permanently after the first tap on the water
  * - Bottom-right smoked-glass column: sound waveform toggle above the settings popover button
- * - Settings popover: Live Local sync, 24h Time of Day slider & quick presets, 9 Weather conditions
+ * - Settings popover: Live Local Time, 24h Time of Day slider & quick presets, 9 Weather conditions
  *   (in winter snow instead of rain), garden Season (Autumn / Sakura / Winter), and Koi School count (6–10)
  */
 export class HudOverlay {
   private readonly root: HTMLElement;
-  private readonly locationBadgeBtn: HTMLButtonElement;
-  private readonly locationNameEl: HTMLElement;
-  private readonly weatherIconEl: HTMLElement;
-  private readonly weatherTextEl: HTMLElement;
-  private readonly liveDotEl: HTMLElement;
-
   private readonly hintEl: HTMLElement;
   private readonly soundBtn: HTMLButtonElement;
   private readonly menuBtn: HTMLButtonElement;
   private readonly panelEl: HTMLElement;
-  private readonly liveSyncBtn: HTMLButtonElement;
-  private readonly refreshLocBtn: HTMLButtonElement;
+  private readonly liveTimeBtn: HTMLButtonElement;
   private readonly timeReadoutEl: HTMLElement;
   private readonly timeSliderEl: HTMLInputElement;
   private readonly timePresetButtons = new Map<number, HTMLButtonElement>();
@@ -57,32 +49,7 @@ export class HudOverlay {
     this.root = document.createElement('div');
     this.root.className = 'hud-root';
 
-    // 1. Top-left subtle corner Location & Weather badge.
-    this.locationBadgeBtn = document.createElement('button');
-    this.locationBadgeBtn.id = 'btn-location-weather';
-    this.locationBadgeBtn.type = 'button';
-    this.locationBadgeBtn.className = 'hud-location-badge';
-    this.locationBadgeBtn.setAttribute('aria-label', 'Current location and weather. Tap to customize.');
-    this.locationBadgeBtn.innerHTML = `
-      <span class="hud-loc__pin" aria-hidden="true">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"></path>
-          <circle cx="12" cy="10" r="3"></circle>
-        </svg>
-      </span>
-      <span class="hud-loc__name" id="hud-location-name">Garden Pond</span>
-      <span class="hud-loc__dot" aria-hidden="true"></span>
-      <span class="hud-loc__weather-icon" aria-hidden="true"></span>
-      <span class="hud-loc__weather-text" id="hud-weather-text">Clear</span>
-      <span class="hud-loc__live-dot" aria-hidden="true"></span>
-    `;
-    this.locationNameEl = this.locationBadgeBtn.querySelector('.hud-loc__name') as HTMLElement;
-    this.weatherIconEl = this.locationBadgeBtn.querySelector('.hud-loc__weather-icon') as HTMLElement;
-    this.weatherTextEl = this.locationBadgeBtn.querySelector('.hud-loc__weather-text') as HTMLElement;
-    this.liveDotEl = this.locationBadgeBtn.querySelector('.hud-loc__live-dot') as HTMLElement;
-    this.locationBadgeBtn.addEventListener('click', () => this.toggleMenu());
-
-    // 2. Quiet fade-away whisper prompt for first-time visitors.
+    // 1. Quiet fade-away whisper prompt for first-time visitors.
     this.hintEl = document.createElement('div');
     this.hintEl.className = 'pond-hint';
     this.hintEl.setAttribute('aria-live', 'polite');
@@ -91,7 +58,7 @@ export class HudOverlay {
       <span class="pond-hint__en">Tap or flick to scatter feed</span>
     `;
 
-    // 3. Smoked-glass buttons stacked in the bottom-right corner.
+    // 2. Smoked-glass buttons stacked in the bottom-right corner.
     const controls = document.createElement('div');
     controls.className = 'hud-controls';
 
@@ -123,51 +90,29 @@ export class HudOverlay {
 
     controls.append(this.soundBtn, this.menuBtn);
 
-    // 4. Compact settings popover: Live sync, Timing, Weather, Season, Koi School.
+    // 3. Compact settings popover: Live time, Timing, Weather, Season, Koi School.
     this.panelEl = document.createElement('section');
     this.panelEl.id = 'pond-settings-panel';
     this.panelEl.className = 'hud-panel';
     this.panelEl.setAttribute('aria-label', 'Pond settings');
     this.panelEl.hidden = true;
 
-    // 4a. Live Location & Weather sync header
+    // 3a. The clock of this device
     const liveRow = document.createElement('div');
     liveRow.className = 'hud-live-row';
 
-    this.liveSyncBtn = document.createElement('button');
-    this.liveSyncBtn.id = 'btn-env-live';
-    this.liveSyncBtn.type = 'button';
-    this.liveSyncBtn.className = 'hud-live-btn';
-    this.liveSyncBtn.innerHTML = `
+    this.liveTimeBtn = document.createElement('button');
+    this.liveTimeBtn.id = 'btn-time-live';
+    this.liveTimeBtn.type = 'button';
+    this.liveTimeBtn.className = 'hud-live-btn';
+    this.liveTimeBtn.innerHTML = `
       <span class="hud-live-btn__dot" aria-hidden="true"></span>
-      <span class="hud-live-btn__text">Live Local Time &amp; Weather</span>
+      <span class="hud-live-btn__text">Live Local Time</span>
     `;
-    this.liveSyncBtn.addEventListener('click', () => {
-      this.engine.resetToLive();
-    });
+    this.liveTimeBtn.addEventListener('click', () => this.engine.setTimeMode('live'));
+    liveRow.append(this.liveTimeBtn);
 
-    this.refreshLocBtn = document.createElement('button');
-    this.refreshLocBtn.id = 'btn-refresh-location';
-    this.refreshLocBtn.type = 'button';
-    this.refreshLocBtn.className = 'hud-mini-btn';
-    this.refreshLocBtn.setAttribute('aria-label', 'Refresh current location and weather');
-    this.refreshLocBtn.title = 'Refresh location';
-    this.refreshLocBtn.innerHTML = `
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
-        <polyline points="21 3 21 9 15 9"></polyline>
-      </svg>
-    `;
-    this.refreshLocBtn.addEventListener('click', () => {
-      this.refreshLocBtn.classList.add('hud-mini-btn--spin');
-      void this.engine.refreshLocation().finally(() => {
-        window.setTimeout(() => this.refreshLocBtn.classList.remove('hud-mini-btn--spin'), 450);
-      });
-    });
-
-    liveRow.append(this.liveSyncBtn, this.refreshLocBtn);
-
-    // 4b. Time of Day customization
+    // 3b. Time of Day customization
     const timeSection = document.createElement('div');
     timeSection.className = 'hud-section hud-section--time';
 
@@ -214,7 +159,7 @@ export class HudOverlay {
 
     timeSection.append(timeHeader, this.timeSliderEl, timePresetGrid);
 
-    // 4c. Weather customization
+    // 3c. Weather customization
     const weatherSection = document.createElement('div');
     weatherSection.className = 'hud-section hud-section--weather';
 
@@ -240,7 +185,7 @@ export class HudOverlay {
       btn.type = 'button';
       btn.className = 'hud-chip-btn hud-weather-btn';
       btn.addEventListener('click', () => {
-        this.engine.setCustomWeather(opt.id);
+        this.engine.setWeather(opt.id);
       });
       this.weatherButtons.set(opt.id, btn);
       weatherGrid.appendChild(btn);
@@ -249,7 +194,7 @@ export class HudOverlay {
     this.renderWeatherChips(false);
     weatherSection.append(weatherHeader, weatherGrid);
 
-    // 4d. Garden season
+    // 3d. Garden season
     const seasonRow = document.createElement('div');
     seasonRow.className = 'hud-koi-row hud-season-row';
 
@@ -274,7 +219,7 @@ export class HudOverlay {
     }
     seasonRow.append(seasonLabel, seasonGroup);
 
-    // 4e. Koi School count
+    // 3e. Koi School count
     const koiRow = document.createElement('div');
     koiRow.className = 'hud-koi-row hud-koi-row--count';
 
@@ -324,7 +269,7 @@ export class HudOverlay {
 
     this.panelEl.append(liveRow, timeSection, weatherSection, seasonRow, koiRow);
 
-    this.root.append(this.locationBadgeBtn, this.hintEl, this.panelEl, controls);
+    this.root.append(this.hintEl, this.panelEl, controls);
     document.body.appendChild(this.root);
 
     this.unsubscribeEnv = this.engine.onEnvironmentChange((snapshot) => {
@@ -398,7 +343,7 @@ export class HudOverlay {
     this.weatherGridEl.classList.toggle('hud-chip-grid--snow', snow);
     for (const [id, btn] of this.weatherButtons) {
       btn.innerHTML = `
-        <span class="hud-weather-btn__icon" aria-hidden="true">${renderWeatherSvg(id, false, snow)}</span>
+        <span class="hud-weather-btn__icon" aria-hidden="true">${renderWeatherSvg(id, snow)}</span>
         <span class="hud-chip-btn__title">${weatherNames(id, snow)?.shortLabel ?? ''}</span>
       `;
     }
@@ -420,62 +365,44 @@ export class HudOverlay {
     this.panelEl.hidden = !open;
     this.menuBtn.setAttribute('aria-expanded', String(open));
     this.menuBtn.classList.toggle('hud-icon-btn--active', open);
-    this.locationBadgeBtn.classList.toggle('hud-location-badge--active', open);
     this.hintEl.classList.toggle('pond-hint--suppressed', open);
   }
 
   private syncEnvironmentUI(snapshot: PondEnvironmentSnapshot): void {
-    const { settings, live, atmosphere } = snapshot;
-    const isAllLive = settings.timeMode === 'live' && settings.weatherMode === 'live';
-    const isNight = atmosphere.nightFactor >= 0.55;
+    const { settings, atmosphere } = snapshot;
+    const isLiveTime = settings.timeMode === 'live';
     const isWinter = settings.season === 'winter';
-    const weatherShort = weatherNames(atmosphere.weather, isWinter)?.label ?? 'Clear';
     const timeStr = formatDecimalHours(atmosphere.timeHours);
     const period = getTimePeriodLabel(atmosphere.timeHours);
 
-    // 1. Update top-left corner Location & Weather badge.
-    this.locationNameEl.textContent = live.locationName;
-    this.weatherIconEl.innerHTML = renderWeatherSvg(atmosphere.weather, isNight, isWinter);
+    // 1. Live time button.
+    this.liveTimeBtn.classList.toggle('hud-live-btn--active', isLiveTime);
+    this.liveTimeBtn.setAttribute('aria-pressed', String(isLiveTime));
 
-    const tempPart =
-      settings.weatherMode === 'live' && live.temperatureC !== null
-        ? `${live.temperatureC}°C · `
-        : '';
-    this.weatherTextEl.textContent = `${tempPart}${weatherShort}`;
-    this.liveDotEl.classList.toggle('hud-loc__live-dot--custom', !isAllLive);
-    this.locationBadgeBtn.title = isAllLive
-      ? `${live.locationName} · ${timeStr} · ${weatherShort} (Live)`
-      : `${live.locationName} · ${timeStr} · ${weatherShort} (Custom)`;
-
-    // 2. Live sync button state.
-    this.liveSyncBtn.classList.toggle('hud-live-btn--active', isAllLive);
-    this.liveSyncBtn.setAttribute('aria-pressed', String(isAllLive));
-
-    // 3. Time slider & quick presets.
+    // 2. Time slider & quick presets.
     const snappedSlider = Math.round(atmosphere.timeHours * 4) / 4;
     if (document.activeElement !== this.timeSliderEl) {
       this.timeSliderEl.value = String(Math.min(23.75, Math.max(0, snappedSlider)));
     }
     this.timeReadoutEl.textContent =
-      settings.timeMode === 'live'
+      isLiveTime
         ? `Live · ${timeStr} ${period.label}`
         : `${timeStr} · ${period.label}`;
 
     for (const [presetHours, btn] of this.timePresetButtons) {
       const active =
-        settings.timeMode === 'custom' && Math.abs(settings.customTimeHours - presetHours) < 0.35;
+        !isLiveTime && Math.abs(settings.customTimeHours - presetHours) < 0.35;
       btn.classList.toggle('hud-chip-btn--active', active);
     }
 
-    // 4. Weather chips.
+    // 3. Weather chips.
     if (isWinter !== this.snowChips) this.renderWeatherChips(isWinter);
-    this.weatherReadoutEl.textContent =
-      settings.weatherMode === 'live' ? `Live · ${weatherShort}` : weatherShort;
+    this.weatherReadoutEl.textContent = weatherNames(settings.weather, isWinter)?.label ?? '';
     for (const [id, btn] of this.weatherButtons) {
-      btn.classList.toggle('hud-chip-btn--active', id === atmosphere.weather);
+      btn.classList.toggle('hud-chip-btn--active', id === settings.weather);
     }
 
-    // 5. Season.
+    // 4. Season.
     this.renderSeason(settings.season);
   }
 
@@ -524,20 +451,16 @@ const SNOW_ICONS: Readonly<Partial<Record<WeatherCondition, string>>> = {
 };
 
 /** Crisp minimalist inline SVG icons for each supported pond weather condition. */
-function renderWeatherSvg(weather: WeatherCondition, isNight: boolean, isWinter: boolean): string {
+function renderWeatherSvg(weather: WeatherCondition, isWinter: boolean): string {
   const snow = isWinter ? SNOW_ICONS[weather] : undefined;
   if (snow) {
     return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${snow}</svg>`;
   }
   switch (weather) {
     case 'clear':
-      return isNight
-        ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>`
-        : `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>`;
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>`;
     case 'partlyCloudy':
-      return isNight
-        ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 8 8 6.5 6.5 0 0 1-1.3.4"></path><path d="M16 19H7a4 4 0 1 1 .9-7.9A5 5 0 0 1 17.5 13a3 3 0 0 1-1.5 6Z"></path></svg>`
-        : `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2M4.93 4.93l1.41 1.41M20 12h2M19.07 4.93l-1.41 1.41M15.95 11.65a4 4 0 0 0-7.45-2.06"></path><path d="M17 19H7a4 4 0 1 1 .8-7.92A4.5 4.5 0 0 1 16.5 13a3 3 0 0 1 .5 6Z"></path></svg>`;
+      return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v2M4.93 4.93l1.41 1.41M20 12h2M19.07 4.93l-1.41 1.41M15.95 11.65a4 4 0 0 0-7.45-2.06"></path><path d="M17 19H7a4 4 0 1 1 .8-7.92A4.5 4.5 0 0 1 16.5 13a3 3 0 0 1 .5 6Z"></path></svg>`;
     case 'overcast':
       return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"></path></svg>`;
     case 'mist':

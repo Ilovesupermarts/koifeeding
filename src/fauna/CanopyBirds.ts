@@ -11,7 +11,7 @@ import type { FaunaLight } from './faunaShading';
 import type { FaunaShadows } from './FaunaShadows';
 import type { FishShoals } from './FishShoals';
 import { approach, bringInside, canopyEdge, glide, randomIn, type Gliding, turnBetween, viewInset, viewInsetAtHeight, type FaunaWorld } from './faunaWorld';
-import { Perches, underBadge, underBoughs } from './perches';
+import { Perches, underBoughs } from './perches';
 import type { Mayflies } from './Mayflies';
 import type { StoneSurface } from './StoneSurface';
 import { isBathWater, isClearOfPads, isPool, ShoreSpots, type ShoreSpot } from './shoreSpots';
@@ -571,7 +571,7 @@ export class CanopyBirds {
         const view = pondViewScaleAtY(bounds, y);
         const seenX = x / view;
         const seenZ = (z - pondFrustumCenterZAtY(bounds, y)) / view;
-        if (viewInsetAtHeight(bounds, x, y, z) * view < room || underBadge(bounds, x, y, z, room)) continue;
+        if (viewInsetAtHeight(bounds, x, y, z) * view < room) continue;
         if (foliage.sprigCover(seenX, seenZ, (0.14 * this.scale) / view) === 0) perches.push(i);
       }
     }
@@ -3148,7 +3148,7 @@ export class CanopyBirds {
       const z = fish.z + (Math.random() - 0.5) * 0.5;
       const far = Math.hypot(x - pos.x, z - pos.z);
       if (far < DIVE.reach[0] * k || far > DIVE.reach[1] * k) continue;
-      if (viewInset(bounds, x, z) < 0.75 * size || underBoughs(bounds, x, z) || underBadge(bounds, x, 0, z, 0.5 * size)) continue;
+      if (viewInset(bounds, x, z) < 0.75 * size || underBoughs(bounds, x, z)) continue;
       if (!Perches.isOpenWater(world, x, z, 0.6 * size) || (ice.at(x, z)?.depth ?? -1) > -DIVE.iceRoom) continue;
       if (fountain && Math.hypot(x - fountain.impactX, z - fountain.impactZ) < fountain.plungeRadius + DIVE.pourRoom) continue;
       if (this.roomFromKoi(world, x, z, DIVE.koiDepth) < DIVE.koiRoom) continue;

@@ -5,7 +5,7 @@ import { hourCurve } from '../utils/hourCurve';
 import { LAMP_DIRECTION } from '../utils/overheadLightGlsl';
 
 interface TimePaletteKeyframe {
-  /** Normalized phase across the 24h day mapped via local sunrise/sunset. */
+  /** Hour on the solar timeline (6 = sunrise, 18 = sunset). */
   readonly hour: number;
   readonly label: string;
   readonly jpLabel: string;
@@ -548,13 +548,13 @@ export interface AtmosphereInputs {
   readonly timeHours: number;
   readonly weather: WeatherCondition;
   readonly season: PondSeason;
-  readonly sunriseHour?: number;
-  readonly sunsetHour?: number;
-  /** Optional live wind speed (km/h) to enrich breeze chop when in live mode. */
-  readonly liveWindSpeedKmh?: number;
-  /** Optional meteorological wind direction in degrees. */
-  readonly windDirectionDeg?: number;
 }
+
+const { sunriseHour: SUNRISE, sunsetHour: SUNSET, windFromDeg } = POND_CONFIG.weather;
+/** Where the wind blows to. */
+const WIND_ANGLE = THREE.MathUtils.degToRad(windFromDeg + 180);
+const WIND_DIR_X = Math.sin(WIND_ANGLE);
+const WIND_DIR_Z = Math.cos(WIND_ANGLE);
 
 export type TimeTransitionMode = 'preset' | 'scrub';
 
@@ -649,14 +649,6 @@ function winterFog(solarHour: number, w: Readonly<ContinuousWeatherState>): numb
   return Math.max(hourCurve(cfg.hours, solarHour), overcast, mist) * torn;
 }
 
-function resolveTargetWindStrength(mod: WeatherModifier, liveWindSpeedKmh?: number): number {
-  const liveWindNorm =
-    typeof liveWindSpeedKmh === 'number'
-      ? THREE.MathUtils.clamp(liveWindSpeedKmh / 34, 0, 1)
-      : mod.windStrength;
-  return THREE.MathUtils.clamp(Math.max(mod.windStrength, liveWindNorm * 0.78), 0.08, 1.0);
-}
-
 function buildWeatherTarget(inputs: AtmosphereInputs, out: ContinuousWeatherState): void {
   const mod = WEATHER_MODIFIERS[inputs.weather];
   tmpTint.setHex(mod.skyTintHex);
@@ -677,31 +669,24 @@ function buildWeatherTarget(inputs: AtmosphereInputs, out: ContinuousWeatherStat
   out.waterDarken = mod.waterDarken;
   out.rainStrength = mod.rainStrength;
   out.mistStrength = mod.mistStrength;
-  out.windStrength = resolveTargetWindStrength(mod, inputs.liveWindSpeedKmh);
+  out.windStrength = mod.windStrength;
   out.thunderStrength = mod.thunderStrength;
   out.koiDepthBias = mod.koiDepthBias;
 }
 
 function evaluateInto(
   timeHoursRaw: number,
-  sunriseRaw: number,
-  sunsetRaw: number,
   weatherTag: WeatherCondition,
   season: PondSeason,
   sakuraMix: number,
   winterMix: number,
   w: Readonly<ContinuousWeatherState>,
-  windDirX: number,
-  windDirZ: number,
   out: MutableAtmosphereState,
 ): AtmosphereState {
   const timeHours = ((timeHoursRaw % 24) + 24) % 24;
-  const sunrise = THREE.MathUtils.clamp(sunriseRaw, 4.0, 8.5);
-  const sunset = THREE.MathUtils.clamp(sunsetRaw, 15.5, 22.0);
 
-  // Warp actual clock time slightly onto our canonical sunrise (6.0) / sunset (18.0) timeline
-  // so dawn & golden-hour lighting align accurately with the user's real season & latitude!
-  const canonicalHour = mapToCanonicalSolarHour(timeHours, sunrise, sunset);
+  // Clock time on the canonical timeline of the keyframes: sunrise at 6.0, sunset at 18.0.
+  const canonicalHour = toSolarHour(timeHours);
 
   // Find bracketing keyframes.
   let from = 0;
@@ -785,8 +770,8 @@ function evaluateInto(
   tmpAmbient.lerp(tmpTint, w.skyTintWeight * 0.55);
 
   // Compute C1-continuous 3D solar (day) <-> lunar (night) light direction with smooth twilight crossfade.
-  const dayLen = Math.max(4, sunset - sunrise);
-  const dayProgress = (timeHours - sunrise) / dayLen; // 0 at sunrise, 0.5 at solar noon, 1 at sunset
+  const dayLen = Math.max(4, SUNSET - SUNRISE);
+  const dayProgress = (timeHours - SUNRISE) / dayLen; // 0 at sunrise, 0.5 at solar noon, 1 at sunset
   const clampedP = THREE.MathUtils.clamp(dayProgress, 0, 1);
   const arc = clampedP * Math.PI;
   const solarElev = Math.sin(arc);
@@ -936,8 +921,8 @@ function evaluateInto(
   out.winterFogStrength = winterMix > 0 ? winterMix * winterFog(canonicalHour, w) : 0;
   out.mistStrength = mistStrength;
   out.windStrength = w.windStrength;
-  out.windDirX = windDirX;
-  out.windDirZ = windDirZ;
+  out.windDirX = WIND_DIR_X;
+  out.windDirZ = WIND_DIR_Z;
   out.thunderStrength = w.thunderStrength * (1 - winterMix);
   out.darkness = darkness;
   out.skyLight = skyLight;
@@ -1035,7 +1020,7 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
 
 /**
  * Evaluates a physically grounded, smoothly continuous `AtmosphereState` from any local time of day
- * (0..24 h), local sunrise/sunset, and weather condition.
+ * (0..24 h), weather condition and season.
  *
  * - Daytime sun arcs East -> high Zenith -> West and crossfades smoothly into moonlight across
  *   twilight so glare direction and shadow offsets never jump.
@@ -1046,18 +1031,13 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
  */
 export function evaluateAtmosphere(inputs: AtmosphereInputs): AtmosphereState {
   buildWeatherTarget(inputs, tmpInstantWeather);
-  const windRad = THREE.MathUtils.degToRad((inputs.windDirectionDeg ?? 225) + 180);
   return evaluateInto(
     inputs.timeHours,
-    inputs.sunriseHour ?? 6.25,
-    inputs.sunsetHour ?? 18.75,
     inputs.weather,
     inputs.season,
     inputs.season === 'sakura' ? 1 : 0,
     inputs.season === 'winter' ? 1 : 0,
     tmpInstantWeather,
-    Math.sin(windRad),
-    Math.cos(windRad),
     createEmptyAtmosphere(),
   );
 }
@@ -1106,23 +1086,6 @@ function stepDampedHours(
   return state.value;
 }
 
-/** Circular radian critically damped spring so wind direction rotations never shrink through zero. */
-function stepDampedAngle(
-  state: DampedScalar,
-  targetRad: number,
-  smoothTime: number,
-  dt: number,
-): number {
-  const twoPi = Math.PI * 2;
-  const current = ((state.value % twoPi) + twoPi) % twoPi;
-  const target = ((targetRad % twoPi) + twoPi) % twoPi;
-  const signedDelta = ((target - current + Math.PI * 3) % twoPi) - Math.PI;
-  state.value = current;
-  stepDamped(state, current + signedDelta, smoothTime, dt);
-  state.value = ((state.value % twoPi) + twoPi) % twoPi;
-  return state.value;
-}
-
 /**
  * Zero-allocation critically damped continuous transition engine for pond time & weather.
  *
@@ -1134,9 +1097,6 @@ function stepDampedAngle(
  */
 export class AtmosphereBlender {
   private readonly timeHours: DampedScalar;
-  private readonly sunriseHour: DampedScalar;
-  private readonly sunsetHour: DampedScalar;
-  private readonly windAngleRad: DampedScalar;
 
   /** 0 autumn .. 1 cherry season. */
   private readonly sakuraMix: DampedScalar;
@@ -1178,10 +1138,6 @@ export class AtmosphereBlender {
     Object.assign(this.currentWeather, this.targetWeather);
 
     this.timeHours = makeDamped(((initialInputs.timeHours % 24) + 24) % 24);
-    this.sunriseHour = makeDamped(THREE.MathUtils.clamp(initialInputs.sunriseHour ?? 6.25, 4.0, 8.5));
-    this.sunsetHour = makeDamped(THREE.MathUtils.clamp(initialInputs.sunsetHour ?? 18.75, 15.5, 22.0));
-    const initWindRad = THREE.MathUtils.degToRad((initialInputs.windDirectionDeg ?? 225) + 180);
-    this.windAngleRad = makeDamped(initWindRad);
     this.sakuraMix = makeDamped(initialInputs.season === 'sakura' ? 1 : 0);
     this.winterMix = makeDamped(initialInputs.season === 'winter' ? 1 : 0);
 
@@ -1207,8 +1163,7 @@ export class AtmosphereBlender {
     this.thunderStrength = makeDamped(w.thunderStrength);
     this.koiDepthBias = makeDamped(w.koiDepthBias);
     this.springs = [
-      this.timeHours, this.sunriseHour, this.sunsetHour, this.windAngleRad, this.sakuraMix,
-      this.winterMix,
+      this.timeHours, this.sakuraMix, this.winterMix,
       this.cloudCover, this.cloudShadow, this.daylight, this.directMult, this.glitterMult, this.causticMult,
       this.reflectionMult, this.glareRoughness, this.exposureMult, this.skyDesat,
       this.skyTintR, this.skyTintG, this.skyTintB, this.skyTintWeight, this.waterDarken,
@@ -1218,15 +1173,11 @@ export class AtmosphereBlender {
 
     evaluateInto(
       this.timeHours.value,
-      this.sunriseHour.value,
-      this.sunsetHour.value,
       initialInputs.weather,
       initialInputs.season,
       this.sakuraMix.value,
       this.winterMix.value,
       this.currentWeather,
-      Math.sin(this.windAngleRad.value),
-      Math.cos(this.windAngleRad.value),
       this.output,
     );
   }
@@ -1258,20 +1209,6 @@ export class AtmosphereBlender {
     const cur = this.currentWeather;
 
     const curHour = stepDampedHours(this.timeHours, targetInputs.timeHours, timeSmooth, dt);
-    const curSunrise = stepDamped(
-      this.sunriseHour,
-      THREE.MathUtils.clamp(targetInputs.sunriseHour ?? 6.25, 4.0, 8.5),
-      weatherSmooth,
-      dt,
-    );
-    const curSunset = stepDamped(
-      this.sunsetHour,
-      THREE.MathUtils.clamp(targetInputs.sunsetHour ?? 18.75, 15.5, 22.0),
-      weatherSmooth,
-      dt,
-    );
-    const targetWindRad = THREE.MathUtils.degToRad((targetInputs.windDirectionDeg ?? 225) + 180);
-    const curWindAngle = stepDampedAngle(this.windAngleRad, targetWindRad, weatherSmooth, dt);
 
     const curSakura = stepDamped(
       this.sakuraMix,
@@ -1341,33 +1278,22 @@ export class AtmosphereBlender {
 
     return evaluateInto(
       curHour,
-      curSunrise,
-      curSunset,
       targetInputs.weather,
       targetInputs.season,
       curSakura,
       curWinter,
       cur,
-      Math.sin(curWindAngle),
-      Math.cos(curWindAngle),
       this.output,
     );
   }
 }
 
-/**
- * Maps real clock hours against local sunrise/sunset onto our canonical 0..24 solar timeline
- * (where 6.0 = sunrise, 12.0 = solar noon, 18.0 = sunset).
- */
-function mapToCanonicalSolarHour(hour: number, sunrise: number, sunset: number): number {
-  if (hour >= sunrise && hour <= sunset) {
-    const dayT = (hour - sunrise) / Math.max(0.5, sunset - sunrise);
-    return 6.0 + dayT * 12.0;
-  }
-  const nightDuration = 24 - (sunset - sunrise);
-  const sinceSunset = hour > sunset ? hour - sunset : hour + (24 - sunset);
-  const nightT = sinceSunset / Math.max(0.5, nightDuration);
-  return (18.0 + nightT * 12.0) % 24;
+/** Clock hours on the canonical 0..24 solar timeline (6.0 = sunrise, 12.0 = solar noon, 18.0 = sunset). */
+function toSolarHour(hour: number): number {
+  const daylight = SUNSET - SUNRISE;
+  if (hour >= SUNRISE && hour <= SUNSET) return 6.0 + ((hour - SUNRISE) / daylight) * 12.0;
+  const sinceSunset = hour > SUNSET ? hour - SUNSET : hour + (24 - SUNSET);
+  return (18.0 + (sinceSunset / (24 - daylight)) * 12.0) % 24;
 }
 
 export function getTimePeriodLabel(hours: number): { label: string; jpLabel: string } {
