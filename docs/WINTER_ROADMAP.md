@@ -353,15 +353,36 @@ Unify all 24 hours and all 9 weather conditions of the Winter theme into one coh
 
 ---
 
-## Phase W4 Specification — Living Winter Pond Ecosystem: *Enaga* ("Snow Fairy" Long-tailed Tit) Flock, Solitary *Kawasemi* (Japanese Kingfisher) & Calm Overwintering Fish Shoals
+## Phase W4 Specification — Visual Craft Elevation (W4a, D48) & Living Winter Pond Ecosystem (W4b): *Enaga* Flock, Solitary *Kawasemi* Kingfisher & Overwintering Swimmers
 
-> **Gate:** **UNLOCKED (D47, 2026-12-30)** — Phase W3 is `APPROVED` in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md). Claude Code may implement Phase W4 on `claude/relaxed-dijkstra-u15v6c` (keep off `main` / no PR until the User decides per D43).
+> **Gate:** **UNLOCKED (D47 & D48, 2026-12-30)** — Phase W3 is `APPROVED` and **D48** (User + Director visual craft & Sakura-parity directive) is bundled into Phase W4 in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md). Execute **W4a** first so boulders, snow caps, shore ice, and lengthened bare perches are finalized before building **W4b**'s birds on top of them. Keep off `main` / no PR until the User decides per D43.
 
 ### Objective
-Complete the living Japanese winter pond ecosystem to the exact biological authenticity and 3D animation standard of Sakura's white-eyes & bulbuls (PRs #51–#61): with warm-season ectotherms & insects already hibernating since Phase W2 (D42), tune the deep minnow shoals & snails to a calm overwintering rhythm below, while **flocks of *Enaga* ("Snow Fairies")** bring playful warmth to the snow-laden bare boughs and a **solitary iridescent *Kawasemi* (Japanese Kingfisher)** hunts and glides like a living sapphire over the misty winter water.
+1. **W4a — Visual Craft & Sakura-Parity Elevation (D48):** Fix the two flaws spotted by the User (weird step-shaped mid-left portrait rocks + short/stubby bare winter branches) and close the remaining aesthetic gap between Winter and Sakura (`sakura-s2-portrait.jpg` / `sakura-birds-portrait.jpg`) + `winter-morning-reference.jpg` (crystal-clear cold mineral water & rich evergreen anchors, glassy crystalline non-halo shore ice, sculpted snow-cap light/shadow relief, sleek velvety night ice/water).
+2. **W4b — Living Winter Pond Ecosystem:** Complete the winter ecosystem to the exact biological authenticity and 3D animation standard of Sakura's white-eyes & bulbuls (PRs #51–#61): tune overwintering minnow shoals & snails below, while **flocks of *Enaga* ("Snow Fairies")** bring playful warmth to the lengthened snow-laden bare boughs and a **solitary iridescent *Kawasemi* (Japanese Kingfisher)** perches on the reshaped mid-left snow boulder and hunts over the misty winter water.
 
 ### Strict Scope Lock for Phase W4
-- **DO implement in Phase W4:**
+- **DO implement first in Phase W4a (Visual Craft & Sakura-Parity — D48):**
+  1. **Reshape Mid-Left Portrait Boulders (`src/config/pondConfig.ts` — `habitat.shoreline.boulders`, Director-approved cross-season fix):**
+     - Replace the two portrait mid-left boulder seeds (`[-0.9, 0.13, 0.66, 0.4, 0.65, 65, 'portrait']` and `[-0.92, -0.16, 0.6, 0.38, 0.6, 66, 'portrait']`), whose plane cuts in `carveStone()` create an unnatural diagonal step/doorstop (`65`) and pinched angular wedge (`66`).
+     - Select organically rounded weathered granite shapes matching the sculptural quality of the top boulders (`71` & `62`) so snow cushions wrap naturally over them in Winter AND frogs/terrapins/perches (`Perches`, `ShoreSpots`, `OpenWater`, koi clearance) remain completely natural in Autumn & Sakura. *(All other boulders and all other Autumn/Sakura rendering remain unchanged.)*
+  2. **Longer, Slenderer, Calligraphic Bare Winter Branches (`src/foliage/OverhangingBranches.ts`, `src/config/pondConfig.ts` — Winter-only):**
+     - Give `CanopyLook` winter-specific horizontal reach (`portraitReachFrac` ~`0.64–0.68`, `landscapeReachFrac` ~`0.30–0.34`, `maxReachWorldAtY` ~`3.5–3.7`) and sweeping `BOUGHS_WINTER` `tipReach` (`0.94–1.0` on main boughs, ~`0.45–0.50` on corner sprigs) while preserving the mid-left boulder window and central koi viewing corridor.
+     - Lengthen winter leaders, side twigs, and fine sprigs (`leaderStretch` ~`1.3–1.4`, `twigStretch` ~`1.45–1.55`, longer `sprigLength`) while **slendering & tapering** the wood (trim `BOUGHS_WINTER` limb radii closer to `0.024–0.030`, finer `tip` ~`0.0020`, `wood.landscape` ~`1.08`).
+     - **Calligraphic bark-vs-snow contrast:** Taper `snowCover` much lower on thin outer twigs/sprigs (`~[0.95, 0.08]`, lighter `snowPerRadius` ~`0.82`) so thicker limbs hold sculpted lumpy wind-drifted snow while delicate bare dark charcoal-bark outer sprigs with tiny crimson-umber buds extend cleanly out over the water like `winter-morning-reference.jpg`.
+  3. **Crystal-Clear Cold Mineral Daytime Water & Rich Dark Evergreen Anchors (Winter-only — `pondConfig.ts`, `PondAtmosphere.ts`, `underwaterShadingGlsl.ts`, `WaterPlants.ts`, `JapaneseFountain.ts`):**
+     - Eliminate the flat/chalky grey-green wash in Clear & Morning daytime winter water: reduce `winter.water.fade` from `0.36` to ~`0.16–0.20` with a cleaner cold mineral teal-jade tint, preserve crisp bright sunlit caustic webs and bold koi shadows on Clear/Morning days, and keep deep shaded stone pockets around the banks.
+     - Keep winter bank greenery (`winter.greenery`) and dormant submerged tufts (`winter.plants`) **rich, deep winter-evergreen** (forest/pine green with crisp silver hoarfrost ONLY on sunlit tips, never washed-out khaki-grey) and keep the 2 dormant lily pads crisp rich olive-bronze so white snow, dark wet granite, deep evergreen, and vibrant koi sing with Sakura-level color craft.
+  4. **Glassy, Crystalline, Non-Halo `ShoreIce` (Winter-only — `src/pond/ShoreIce.ts`, `src/config/pondConfig.ts`):**
+     - Cut broad interior milkiness & heavy blur (`milk`, `blur`) so thin *usu-gōri* ice reads as razor-clear pane glass revealing dark water, stones, and koi cleanly beneath; focus bright white frost into **delicate scalloped melted lips (`lip`), crisp hairline cracks (`cracks`), and sparse tiny trapped bubbles (`bubbles`)**.
+     - Break up symmetrical "paper-doily / halo" collars around individual boulders (make boulder collars organic & asymmetric — thinner/melted back on exposed open-water faces, fuller in sheltered notches & along the left bank).
+     - **Night ice restraint:** Strongly damp `ShoreIce` ambient whiteness/sheen under `uNight` so `22:00 Night` ice reads as **sleek dark glassy midnight-indigo with subtle warm lantern glints along its scalloped lip**, never grey outlines encircling the boulders!
+  5. **Sculpted Snow-Cap Relief, Calm Night Water Focus & Airy Foreground Snow Bokeh (`SnowCaps.ts`, `WaterSurface.ts`, `SnowSystem.ts`, `pondConfig.ts`):**
+     - Slightly sharpen warm-sun crest vs crisp glacier-blue shadow modeling on boulder snow caps + maintain a rich dark wet-granite band below the snow rim so caps have tangible 3D weight.
+     - Keep lower-pond night reflections slightly calmer/velvetier (with dark glassy night ice) so warm lantern glow and pure white koi dominate `22:00 Night` like `winter-night-reference.jpg`.
+     - Ensure foreground lens-blurred snowflakes stay airy and gossamer-soft (never hard opaque discs).
+
+- **DO implement next in Phase W4b (Living Winter Ecosystem, built on W4a's boulders & perches):**
   1. **Calm Overwintering Swimmers (`src/fauna/FishShoals.ts`, `src/fauna/PondSnails.ts`):**
      - Building on `FaunaWorld.winter` and warm-season hibernation already shipped in Phase W2 (D42):
        - **`FishShoals`:** slow peacefully (`~0.58×` cruise speed, favoring deeper stone/plant shelter, still darting smoothly when startled by a kingfisher dive or koi rush!).
@@ -378,10 +399,10 @@ Complete the living Japanese winter pond ecosystem to the exact biological authe
   3. **Authentic Winter Bird Behaviors (`src/fauna/CanopyBirds.ts` / `WinterBirds.ts` sharing Contract 12 flight & perch physics):**
      - **W1–W3 Integration Hooks (use what is already built):**
        - Add `snow: number` (`atm.snowStrength`) and `ice: Pick<ShoreIce, 'at'>` to `FaunaWorld` (plus an `onBranchSnow(pos, vel, count)` callback on `PondFaunaEvents` wired to `SnowSystem.shedSnowFromBranch()`).
-       - Use `OverhangingBranches`'s existing `BlossomHost` bare-wood `seats` (`69` portrait / `127` landscape; `inBloom === false`, `clusterCount > 0`, `woodAt()`, `girthAt()`, `bearWeight()`, `shakeTwig()`): Sakura birds continue gating on `inBloom`, while winter birds activate when `world.winter > 0.5 && blossoms.clusterCount > 0`.
+       - Use `OverhangingBranches`'s existing `BlossomHost` bare-wood `seats` (`inBloom === false`, `clusterCount > 0`, `woodAt()`, `girthAt()`, `bearWeight()`, `shakeTwig()`): Sakura birds continue gating on `inBloom`, while winter birds activate when `world.winter > 0.5 && blossoms.clusterCount > 0`.
      - **Weather & hour rules:** Visit during calm/mild winter daylight (`solarHour 7.0–16.5`, `night < 0.15`, `world.snow <= 0.35` — i.e. Clear, Partly Cloudy, Overcast, Morning Mist, and light Flurries — and `windStrength <= 0.45`; shelter away during Heavy Snow, Blizzard, strong gales, and Night!).
      - ***Enaga* Flock (`count: [3, 4]` portrait / `[4, 5]` landscape):**
-       - Flits energetically from bare snowy twig to bare snowy twig along `OverhangingBranches`'s winter wood anchors, visibly **bouncing the twigs (`bearWeight()` / `shakeTwig()`)** and **shaking loose fine shimmering snow spindrift via `onBranchSnow` → `SnowSystem.shedSnowFromBranch()`** whenever one lands or takes off!
+       - Flits energetically from bare snowy twig to bare snowy twig along `OverhangingBranches`'s lengthened winter wood anchors, visibly **bouncing the twigs (`bearWeight()` / `shakeTwig()`)** and **shaking loose fine shimmering snow spindrift via `onBranchSnow` → `SnowSystem.shedSnowFromBranch()`** whenever one lands or takes off!
        - **Signature winter *Enaga-dango* huddling:** Frequently shuffles tightly shoulder-to-shoulder in cozy pairs or trios along a bare snowy limb, puffing feathers slightly against the chill (respecting Contract 12's `huddleLanding` + `shuffle()` + `backUp()` so no bird ever appears belly-up or intersects a neighbor!).
        - **Shore drinking:** 2–3 birds flutter down together to drink from **unfrozen boulder rims (`ShoreSpots` where open water is within bill reach, clear of the fountain plunge) OR the scalloped outer melted edge of `ShoreIce` (`y = 0.004`, standing on solid shore ice facing open water)** so they always have reachable drinking spots even when calm boulders are ringed by shore ice!
      - **Solitary *Kawasemi* Kingfisher (`count: [1, 1]`):**
@@ -395,13 +416,19 @@ Complete the living Japanese winter pond ecosystem to the exact biological authe
 
 ### Phase W4 Verification Checklist (Final Approval Gate)
 1. **Build & Types:** `npm run typecheck` and `npm run build` pass cleanly; report final bundle & precache size.
-2. **Winter Bird & Ecosystem Visual Sheets (`docs/review/winter-w4-portrait.jpg`, `winter-w4-landscape.jpg`, `winter-w4-birds.jpg`):**
+2. **W4a Visual Polish Before/After Sheet (`docs/review/winter-w4-polish.jpg`):**
+   - Before (`be04387`) vs After comparisons in Portrait & Landscape proving:
+     - Reshaped mid-left portrait boulders (shown in **Winter, Sakura, and Autumn** so the intentional D48 boulder upgrade is verified across all three seasons, including perches/turtles/frogs!).
+     - Lengthened, slendered calligraphic bare branches with dark outer twigs & winter buds beside `winter-morning-reference.jpg`.
+     - Crystal-clear cold mineral daytime water (`08:00 Morning` & `12:45 Clear`) with richer dark evergreens and vivid koi beside `sakura-s2-portrait.jpg` and `winter-morning-reference.jpg`.
+     - Glassier, sharper, non-halo `ShoreIce` by day (`12:45 Clear`) AND sleek dark glassy ice at `22:00 Night` beside `winter-night-reference.jpg`.
+3. **Winter Bird & Ecosystem Visual Sheets (`docs/review/winter-w4-portrait.jpg`, `winter-w4-landscape.jpg`, `winter-w4-birds.jpg`):**
    - Multi-frame behavioral strips proving:
-     - *Enaga* flock perching backs-up on bare snow-laden twigs, bouncing wood, shaking loose *yuki-oroshi* snow puffs, huddling shoulder-to-shoulder (*enaga-dango*), and drinking at boulder rims.
-     - *Kawasemi* kingfisher perching on bare bough & snow boulder, skimming low over misty winter water, executing a clean plunge-dive (`entry → splash + spray + ripples → exit → perch shake`) clear of boulders/ice/koi!
+     - *Enaga* flock perching backs-up on the lengthened bare snow-laden twigs, bouncing wood, shaking loose *yuki-oroshi* snow spindrift, huddling shoulder-to-shoulder (*enaga-dango*), and drinking at boulder rims / melted ice edges.
+     - *Kawasemi* kingfisher perching on bare bough & reshaped snow boulder (feet cleanly on snow surface!), skimming low over misty winter water, executing a clean plunge-dive (`entry → splash + spray + ripples → exit → perch shake`) clear of boulders/ice/koi!
    - Enlarged plumage close-ups of both *Enaga* and *Kawasemi* confirming bold readable top-down silhouettes, inlaid eyes (no bulging frog-eyes), feathered wing weave (no dotted grid), and **0 % belly-up perching (`backUp()` verified across 10+ runs, belly share ≤ 25 %)**.
-3. **Ecosystem & Zero-Regression Audit:**
+4. **Ecosystem & Zero-Regression Audit:**
    - Confirm frogs, terrapins, dragonflies, water striders, and mayflies draw `0` instances & occupy `0` perches in Winter; fish shoals & snails remain calm and active; switching back to Sakura/Autumn restores all warm-weather fauna & Sakura birds cleanly!
    - Verify bird-to-bird separation (`roundOthers()`), `≤ 115` draw calls in Winter with full flock + kingfisher + snow + morning fog + shore ice + 3D snow caps, constant `renderer.info.memory` over 6× 3-season cycles, and `0` console/GL errors.
-   - Verify Autumn & Sakura pixel/behavior parity against `main` (`b65eb66`).
-4. **Docs:** Sync `CLAUDE.md`, `GEMINI.md`, `docs/ARCHITECTURE.md`, `docs/PROGRESS.md`, `README.md`, and post final Phase W4 report in `docs/DIRECTOR_CHANNEL.md`.
+   - Verify Autumn & Sakura parity against `main` (`d1f869f`) — noting that **only** the two reshaped mid-left portrait boulders (D48) may differ in portrait, and landscape Autumn & Sakura remain **0 differing pixels**!
+5. **Docs:** Sync `CLAUDE.md`, `GEMINI.md`, `docs/ARCHITECTURE.md`, `docs/PROGRESS.md`, `README.md`, and post final Phase W4 report in `docs/DIRECTOR_CHANNEL.md`.
