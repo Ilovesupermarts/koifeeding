@@ -99,6 +99,47 @@ const FRAGMENT = /* glsl */ `
   }
 `;
 
+/**
+ * The one material all birds are drawn with. It outlives the birds of a season, so that others may
+ * come without a shader being compiled; `BirdView.enter()` gives it what it draws.
+ */
+export function createBirdMaterial(shading: UnderwaterShadingUniforms, light: FaunaLight, most: number): THREE.ShaderMaterial {
+  const none = Array.from({ length: most }, () => new THREE.Vector4(0, 0, 0, 1));
+  return new THREE.ShaderMaterial({
+    vertexShader: VERTEX,
+    fragmentShader: FRAGMENT,
+    defines: { BIRDS: most },
+    uniforms: faunaUniforms(shading, light, {
+      uMap: { value: null },
+      uShot: { value: none },
+      uSquare: { value: none },
+      uLook: { value: none },
+    }),
+    side: THREE.DoubleSide,
+  });
+}
+
+/** Has the shader of the birds compiled at start-up, also in a season without any. */
+export function compileBirds(renderer: THREE.WebGLRenderer, camera: THREE.Camera, material: THREE.ShaderMaterial): void {
+  const geometry = new THREE.BufferGeometry();
+  const nothing = (size: number): THREE.BufferAttribute => new THREE.BufferAttribute(new Float32Array(3 * size), size);
+  geometry.setAttribute('position', nothing(3));
+  geometry.setAttribute('normal', nothing(3));
+  geometry.setAttribute('uv', nothing(2));
+  geometry.setAttribute('aPart', nothing(4));
+  const mesh = new THREE.Mesh(geometry, material);
+  mesh.frustumCulled = false;
+  const scene = new THREE.Scene();
+  scene.add(mesh);
+  const target = new THREE.WebGLRenderTarget(4, 4);
+  const before = renderer.getRenderTarget();
+  renderer.setRenderTarget(target);
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(before);
+  target.dispose();
+  geometry.dispose();
+}
+
 /** A bird as it is held and seen for a frame. */
 export interface BirdFigure extends BirdPose, WingBeat {
   readonly kind: BirdKind;
@@ -121,7 +162,7 @@ export interface BirdFigure extends BirdPose, WingBeat {
 }
 
 /**
- * Draws the birds of the cherry boughs through the lens everything above the water is seen through
+ * Draws the birds of one season (`kinds`: bird by bird) through the lens everything above the water is seen through
  * (`LensPictures`): the models, posed on the CPU, go onto an off-screen sheet, one square each;
  * two layers of quads show those pictures: one over the blossoms of the boughs and under the corner
  * sprigs, where every bird up there really is, and one under the boughs for those that are down at
@@ -130,19 +171,19 @@ export interface BirdFigure extends BirdPose, WingBeat {
 export class BirdView {
   public readonly group = new THREE.Group();
   private readonly studio = new THREE.Scene();
-  private readonly models: Readonly<Record<BirdKind, CreatureModel>>;
-  private readonly wings: Readonly<Record<BirdKind, CreatureModel>>;
+  private readonly models: Partial<Record<BirdKind, CreatureModel>> = {};
+  private readonly wings: Partial<Record<BirdKind, CreatureModel>> = {};
   private readonly firstVertex: number[] = [];
   private readonly geometry = new THREE.BufferGeometry();
   private readonly position: THREE.BufferAttribute;
   private readonly normal: THREE.BufferAttribute;
-  private readonly material: THREE.ShaderMaterial;
-  private readonly plumage = paintPlumage();
+  private readonly plumage: THREE.Texture;
   private readonly pictures: LensPictures;
   private readonly above: LensLayer;
   private readonly below: LensLayer;
   private readonly shots: THREE.Vector4[];
   private readonly looks: THREE.Vector4[];
+  private readonly squares: THREE.Vector4[];
   /** Birds whose vertices are in place. */
   private readonly shown: boolean[];
   private readonly posed: boolean[];
@@ -161,26 +202,33 @@ export class BirdView {
 
   constructor(
     private readonly kinds: readonly BirdKind[],
-    shading: UnderwaterShadingUniforms,
-    light: FaunaLight,
+    private readonly material: THREE.ShaderMaterial,
+    /** Whether they sit among blossoms, which shade them and take their shade. */
+    private readonly amongBlossoms: boolean,
     hdr: boolean,
     samples: number,
   ) {
-    this.models = { whiteEye: createBirdModel('whiteEye'), bulbul: createBirdModel('bulbul') };
-    this.wings = { whiteEye: wingsOf(this.models.whiteEye), bulbul: wingsOf(this.models.bulbul) };
-    const dust = { whiteEye: dustMask('whiteEye', this.models.whiteEye), bulbul: dustMask('bulbul', this.models.bulbul) };
+    const seen = [...new Set(kinds)];
+    const dust: Partial<Record<BirdKind, Float32Array>> = {};
+    for (const kind of seen) {
+      const model = createBirdModel(kind);
+      this.models[kind] = model;
+      this.wings[kind] = wingsOf(model);
+      dust[kind] = dustMask(kind, model);
+    }
+    this.plumage = paintPlumage(seen);
     const uvs: number[] = [];
     const parts: number[] = [];
     const indices: number[] = [];
     kinds.forEach((kind, who) => {
       this.firstVertex.push(parts.length / 4);
       for (let moment = 1; moment <= MOMENTS; moment++) {
-        const { bones, uvs: uv, tints, indices: faces } = moment === 1 ? this.models[kind] : this.wings[kind];
+        const { bones, uvs: uv, tints, indices: faces } = (moment === 1 ? this.models : this.wings)[kind]!;
         const first = parts.length / 4;
         for (let i = 0; i < bones.length; i++) {
           uvs.push(uv[i * 2] * 0.5 + PLUMAGE_SHIFT[kind], uv[i * 2 + 1]);
           const onWing = bones[i] >= FIRST_WING_BONE;
-          parts.push(who, tints[i * 4 + 3], onWing ? 0 : dust[kind][i], onWing ? moment : isTailBone(bones[i]) ? -1 : 0);
+          parts.push(who, tints[i * 4 + 3], onWing ? 0 : dust[kind]![i], onWing ? moment : isTailBone(bones[i]) ? -1 : 0);
         }
         for (const i of faces) indices.push(first + i);
       }
@@ -195,14 +243,15 @@ export class BirdView {
     this.geometry.setIndex(indices);
 
     // Two rows of small squares beside the large ones.
-    const small = CFG.pictureSize.whiteEye;
-    const large = CFG.pictureSize.bulbul;
+    const sides = kinds.map((kind) => CFG.pictureSize[kind]);
+    const small = Math.min(...sides);
+    const large = Math.max(...sides);
     let x = 0;
     let row = 0;
     const squares = [...kinds.keys()]
-      .sort((a, b) => Number(kinds[a] === 'whiteEye') - Number(kinds[b] === 'whiteEye'))
+      .sort((a, b) => sides[b] - sides[a])
       .map((who) => {
-        const side = kinds[who] === 'whiteEye' ? small : large;
+        const side = sides[who];
         const square = [x, row * small, side] as const;
         if (side === small && (row + 2) * small <= large) row++;
         else {
@@ -220,26 +269,26 @@ export class BirdView {
     this.above.mesh.renderOrder = CANOPY_ORDER.birds;
     this.group.add(this.below.mesh, this.above.mesh);
 
-    this.shots = kinds.map(() => new THREE.Vector4(0, 0, 0, 1));
-    this.looks = kinds.map(() => new THREE.Vector4());
+    // As many as the shader has room for.
+    const room = Array.from({ length: material.defines!.BIRDS as number });
+    this.shots = room.map(() => new THREE.Vector4(0, 0, 0, 1));
+    this.looks = room.map(() => new THREE.Vector4());
+    this.squares = room.map((_, who) => (who < kinds.length ? this.pictures.clipSquare(who) : new THREE.Vector4()));
     this.shown = kinds.map(() => false);
     this.posed = kinds.map(() => false);
     this.smeared = kinds.map(() => false);
-    this.material = new THREE.ShaderMaterial({
-      vertexShader: VERTEX,
-      fragmentShader: FRAGMENT,
-      defines: { BIRDS: kinds.length },
-      uniforms: faunaUniforms(shading, light, {
-        uMap: { value: this.plumage },
-        uShot: { value: this.shots },
-        uSquare: { value: kinds.map((_, who) => this.pictures.clipSquare(who)) },
-        uLook: { value: this.looks },
-      }),
-      side: THREE.DoubleSide,
-    });
     const mesh = new THREE.Mesh(this.geometry, this.material);
     mesh.frustumCulled = false;
     this.studio.add(mesh);
+  }
+
+  /** From now on the shared material draws these birds. */
+  public enter(): void {
+    const { uMap, uShot, uSquare, uLook } = this.material.uniforms;
+    uMap.value = this.plumage;
+    uShot.value = this.shots;
+    uSquare.value = this.squares;
+    uLook.value = this.looks;
   }
 
   /** Before the first `add()` of a frame. */
@@ -258,11 +307,11 @@ export class BirdView {
     this.quaternion.setFromEuler(this.euler.set(-bird.pitch, bird.yaw, bird.roll));
     this.frame.compose(pos, this.quaternion, this.scale.setScalar(size));
     poseBird(kind, this.bones, this.frame, bird);
-    poseCreature(this.models[kind], this.bones, this.position.array as Float32Array, this.normal.array as Float32Array, this.firstVertex[who]);
+    poseCreature(this.models[kind]!, this.bones, this.position.array as Float32Array, this.normal.array as Float32Array, this.firstVertex[who]);
     this.smearWings(who, bird);
     const half = REACH * size;
     this.shots[who].set(pos.x, pos.y, pos.z, half);
-    this.looks[who].set(bird.pollen, bird.low ? 0 : CFG.canopyShade * bird.seated, this.smeared[who] ? 1 : 0, 1 - bird.fold);
+    this.looks[who].set(bird.pollen, bird.low || !this.amongBlossoms ? 0 : CFG.canopyShade * bird.seated, this.smeared[who] ? 1 : 0, 1 - bird.fold);
 
     // Nearly in focus nothing would dissolve the weave of beating wings: a disc as wide as the weave does.
     const weave = this.smeared[who] ? (WEAVE_DISC * half * 2) / CFG.pictureSize[kind] : 0;
@@ -274,7 +323,7 @@ export class BirdView {
       this.below.add(bounds, who, pos.x, pos.y, pos.z, half, blur);
       return;
     }
-    const shade = CFG.shadeOnBlossoms * bird.seated;
+    const shade = this.amongBlossoms ? CFG.shadeOnBlossoms * bird.seated : 0;
     if (shade > 0.01) {
       const spread = blur + CFG.shadeSoftness * size;
       this.above.add(bounds, who, pos.x + shadeX * size, pos.y, pos.z + shadeZ * size, half, spread, shade, 1);
@@ -285,9 +334,10 @@ export class BirdView {
   /** The other moments of beating wings: the same beat a little earlier and later. */
   private smearWings(who: number, bird: BirdFigure): void {
     const { kind } = bird;
-    const { wings, wing, bones, frame } = this;
-    const count = wings[kind].bones.length;
-    const first = this.firstVertex[who] + this.models[kind].bones.length;
+    const { wing, bones, frame } = this;
+    const wings = this.wings[kind]!;
+    const count = wings.bones.length;
+    const first = this.firstVertex[who] + this.models[kind]!.bones.length;
     const positions = this.position.array as Float32Array;
     const smear = bird.swing > 0.05 && bird.furl < 0.8;
     if (!smear && this.smeared[who]) positions.fill(0, first * 3, (first + count * (MOMENTS - 1)) * 3);
@@ -297,12 +347,12 @@ export class BirdView {
       const at = i % 2 === 0 ? -(i / 2 + 1) : (i + 1) / 2;
       beatWings(wing, bird, (at / MOMENTS) * bird.swing);
       poseWings(kind, bones, frame, wing);
-      poseCreature(wings[kind], bones, positions, this.normal.array as Float32Array, first + i * count);
+      poseCreature(wings, bones, positions, this.normal.array as Float32Array, first + i * count);
     }
   }
 
   private verticesOf(kind: BirdKind): number {
-    return this.models[kind].bones.length + this.wings[kind].bones.length * (MOMENTS - 1);
+    return this.models[kind]!.bones.length + this.wings[kind]!.bones.length * (MOMENTS - 1);
   }
 
   /** After the last `add()` of a frame. */
@@ -334,7 +384,6 @@ export class BirdView {
 
   public dispose(): void {
     this.geometry.dispose();
-    this.material.dispose();
     this.plumage.dispose();
     this.pictures.dispose();
   }

@@ -3,7 +3,7 @@ import type { RockInstance } from '../pond/PondHabitat';
 import type { PondBounds } from '../types/pond';
 import { pondFrustumCenterZAtY, pondHalfWidthAtZ, pondViewScaleAtY } from '../utils/pondFrustum';
 import { PondHabitat } from '../pond/PondHabitat';
-import { StoneSurface } from './StoneSurface';
+import { StoneSurface, type SnowCover } from './StoneSurface';
 import { viewInset, viewInsetAtHeight, type FaunaWorld } from './faunaWorld';
 
 /** A place on a boulder's dry crown where an animal can sit, and its way down to the water. */
@@ -79,6 +79,11 @@ export class Perches {
       if (frog || bask) this.boulders.push({ stone, surface, frog, bask, sitter: null });
     }
     return true;
+  }
+
+  /** Winter: birds stand on the snow of the boulders and on the ice round them (`null`: on bare stone again). */
+  public dress(snow: SnowCover | null, ice: FaunaWorld['ice'] | null): void {
+    for (const surface of this.surfaces) surface.dress(snow, ice);
   }
 
   /** The best place for a footprint of radius `r`: dry (`minHeight`), level, well inside the view. */

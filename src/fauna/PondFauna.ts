@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { PondHabitat } from '../pond/PondHabitat';
+import type { ShoreIce } from '../pond/ShoreIce';
 import type { ShorelineBoulders } from '../pond/ShorelineBoulders';
 import type { AtmosphereState, FountainDisturbance, ForageNibbleEvent, PondBounds } from '../types/pond';
 import type { UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
@@ -48,6 +49,8 @@ export class PondFauna {
   private readonly warmAbove = new THREE.Group();
   /** They sleep through the winter, out of sight: nothing drawn, no place taken, no random number used. */
   private asleep = false;
+  /** The snow on the boulders as the birds' ground knows it. */
+  private snowOnStones: THREE.BufferGeometry | null = null;
   private firstFrame = true;
 
   constructor(
@@ -55,7 +58,8 @@ export class PondFauna {
     habitat: PondHabitat,
     foliage: PadHost & BlossomHost,
     shading: UnderwaterShadingUniforms,
-    boulders: ShorelineBoulders,
+    private readonly boulders: ShorelineBoulders,
+    ice: Pick<ShoreIce, 'at'>,
     koiSpheres: readonly THREE.Vector4[],
     events: PondFaunaEvents,
     /** Whether the GPU can render to half floats, and samples per pixel of off-screen pictures. */
@@ -83,6 +87,8 @@ export class PondFauna {
       sunElevation: 1,
       night: 0,
       rain: 0,
+      snow: 0,
+      ice,
       wind: 0,
       windDirX: 1,
       windDirZ: 0,
@@ -101,14 +107,14 @@ export class PondFauna {
     const sitters = most(CFG.frogs.count) + most(CFG.terrapins.count);
     this.shadows = new FaunaShadows(
       fish + sitters + most(CFG.dragonflies.count) + most(CFG.striders.count) + most(CFG.birds.whiteEye.count) + most(CFG.birds.bulbul.count),
-      sitters + most(CFG.dragonflies.count) + most(CFG.birds.whiteEye.count) + most(CFG.birds.bulbul.count),
+      sitters + most(CFG.dragonflies.count) + 2 * (most(CFG.birds.whiteEye.count) + most(CFG.birds.bulbul.count)),
     );
     this.shoals = new FishShoals(shading, this.light);
     this.frogs = new Frogs(this.perches, shading, this.light);
     this.terrapins = new Terrapins(this.perches, this.world.swimmers, shading, this.light);
     this.dragonflies = new Dragonflies(this.perches, shading, this.light, hdr, samples);
     this.mayflies = new Mayflies(shading, this.light);
-    this.birds = new CanopyBirds(this.perches, this.mayflies, shading, this.light, hdr, samples);
+    this.birds = new CanopyBirds(this.perches, this.mayflies, this.shoals, shading, this.light, hdr, samples);
     this.striders = new WaterStriders(shading, this.light);
     this.snails = new PondSnails(shading, this.light);
     this.warmBelow.add(this.frogs.skin.sunkenMesh, this.terrapins.skin.sunkenMesh);
@@ -120,7 +126,7 @@ export class PondFauna {
       this.dragonflies.view.group,
       this.mayflies.mesh,
     );
-    this.surfaceGroup.add(this.shadows.contact, this.warmAbove, this.birds.view.group, this.birds.spray.mesh);
+    this.surfaceGroup.add(this.shadows.contact, this.warmAbove, this.birds.group);
   }
 
   public applyMood(atm: AtmosphereState): void {
@@ -129,6 +135,7 @@ export class PondFauna {
     world.sunElevation = atm.sunElevation;
     world.night = atm.nightFactor;
     world.rain = atm.rainStrength;
+    world.snow = atm.snowStrength;
     world.wind = atm.windStrength;
     world.windDirX = atm.windDirX;
     world.windDirZ = atm.windDirZ;
@@ -187,6 +194,7 @@ export class PondFauna {
     world.fountain = fountain;
     this.measureKoi(dt);
     const moved = this.perches.refresh(world);
+    this.dressStones(moved);
     const winter = world.winter > 0.5;
     if (winter && !this.asleep) this.fallAsleep();
     const awake = !winter;
@@ -219,6 +227,15 @@ export class PondFauna {
     this.shadows.end();
   }
 
+  /** Winter: birds stand on top of the snow and on the ice, wherever these lie now. */
+  private dressStones(moved: boolean): void {
+    const { snowMesh, snowLight } = this.boulders;
+    const geometry = snowMesh.visible ? snowMesh.geometry : null;
+    if (geometry === this.snowOnStones && !(moved && geometry)) return;
+    this.snowOnStones = geometry;
+    this.perches.dress(geometry && { geometry, depth: snowLight.uSnowAccum }, geometry && this.world.ice);
+  }
+
   /** Everyone gives up its place; `settle()` finds them new ones when the winter is over. */
   private fallAsleep(): void {
     this.frogs.sleep();
@@ -231,7 +248,7 @@ export class PondFauna {
   /** Off-screen pictures the surface pass needs; once a frame, before the two passes. */
   public renderPictures(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
     this.dragonflies.view.render(renderer, camera, !this.asleep);
-    this.birds.view.render(renderer, camera, this.world.spring > 0.01);
+    this.birds.renderPictures(renderer, camera);
   }
 
   public dispose(): void {

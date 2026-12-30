@@ -12,8 +12,12 @@ import type { SnowUniforms } from './SnowCaps';
 
 const CFG = POND_CONFIG.winter.shoreIce;
 const NOISE_SEED = 1511;
+const v3 = (c: readonly [number, number, number]): string => `vec3(${c.map(f).join(', ')})`;
 /** Directions in which a boulder's outline on the water is known. */
 const RAYS = 72;
+/** Narrower than this no shelf holds on to a stone. */
+const LEAST_WIDTH = 0.09;
+const LEAST_BANK = 0.1;
 /** The mesh reaches a little beyond the ice, whose edge the shader draws. */
 const SKIRT = -0.3;
 /** Length of a way that leads nowhere: through a stone, or without an end. */
@@ -21,10 +25,12 @@ const CLOSED = 1000;
 
 const ICE_VERTEX = /* glsl */ `
   attribute float aEdge;
+  attribute float aBank;
   attribute vec2 aAway;
   varying vec3 vWorldPos;
   varying vec4 vClipPos;
   varying float vEdge;
+  varying float vBank;
   varying vec2 vAway;
   varying vec2 vPerUnit;
 
@@ -32,6 +38,7 @@ const ICE_VERTEX = /* glsl */ `
     vec4 world = modelMatrix * vec4(position, 1.0);
     vWorldPos = world.xyz;
     vEdge = aEdge;
+    vBank = aBank;
     vAway = aAway;
     vClipPos = projectionMatrix * viewMatrix * world;
     // Screen (uv) per world unit there, to the right and into the picture.
@@ -54,6 +61,7 @@ const ICE_FRAGMENT = /* glsl */ `
   varying vec3 vWorldPos;
   varying vec4 vClipPos;
   varying float vEdge; // 0 at the melted edge .. 1 frozen to the stone or the bank
+  varying float vBank; // 1 on the shelves along the banks .. 0 round a stone
   varying vec2 vAway; // towards the open water
   varying vec2 vPerUnit;
 
@@ -99,7 +107,9 @@ const ICE_FRAGMENT = /* glsl */ `
       + (texture2D(uUnderwaterMap, clamp(at + a, 0.001, 0.999)) + texture2D(uUnderwaterMap, clamp(at - a, 0.001, 0.999))
       + texture2D(uUnderwaterMap, clamp(at + b, 0.001, 0.999)) + texture2D(uUnderwaterMap, clamp(at - b, 0.001, 0.999))) * 0.17;
     float koi = clamp(1.0 - below.a, 0.0, 1.0);
-    vec3 col = below.rgb * mix(vec3(1.0), ${CFG_TINT()}, thick * (1.0 - 0.4 * koi));
+    // Clear as a pane; by night sleek and dark, with the lanterns only on its edges.
+    vec3 col = below.rgb * mix(vec3(1.0), mix(${v3(CFG.tint)}, ${v3(CFG.tintNight)}, uNight), thick * (1.0 - 0.6 * koi));
+    float awake = 1.0 - ${f(CFG.nightCalm)} * uNight;
 
     // White where it holds air or frost: a feathered lip along the edge, here broad, there thin as
     // a hair, then the older edges, frost ferns, bubbles, hairline cracks, and grains of blown snow
@@ -109,13 +119,15 @@ const ICE_FRAGMENT = /* glsl */ `
     lip *= (0.4 + 0.6 * lip) * smoothstep(0.3, 0.75, 0.55 * lip + 0.4 * fine.a + 0.65 * sugar);
     float crust = smoothstep(0.72, 1.0, vEdge + (broad.g - 0.5) * 0.3 + (fine.r - 0.5) * 0.2);
     crust *= smoothstep(0.1, 0.75, crust + 0.9 * ice.r + 0.5 * (fine.g - 0.5));
+    // Snow was blown onto the banks; round a stone the water keeps it off, or it wears a white collar.
+    crust *= vBank * mix(1.0, 0.7, uNight);
     float white = ${f(CFG.milk)} * thick * (0.25 + 0.9 * broad.a + 1.3 * sugar * smoothstep(0.35, 0.7, fine.g))
       + ${f(CFG.ferns)} * smoothstep(0.2, 0.85, ice.r) * smoothstep(0.35, 0.65, broad.r) * smoothstep(0.05, 0.25, cut)
-      + ${f(CFG.cracks)} * ice.g * thick
+      + ${f(CFG.cracks)} * smoothstep(0.18, 0.6, ice.g) * thick
       + ${f(CFG.bubbles)} * ice.b * thick
       + ${f(CFG.olderEdges)} * once;
-    white *= mix(0.5, 1.0, uIceFrost) * (1.0 - ${f(CFG.koiClear)} * koi);
-    white = max(white, lip * mix(${f(CFG.lip[0])}, ${f(CFG.lip[1])}, uIceFrost));
+    white *= mix(0.6, 1.0, uIceFrost) * (1.0 - ${f(CFG.koiClear)} * koi) * awake;
+    white = max(white, lip * mix(${f(CFG.lip[0])}, ${f(CFG.lip[1])}, uIceFrost) * mix(1.0, ${f(CFG.lipNight)}, uNight));
     white = clamp(max(white, crust * ${f(CFG.crust)}), 0.0, 0.96);
 
     vec3 sun = uSun * mix(1.0, cloudSunMaskAt(p), 0.6);
@@ -125,10 +137,15 @@ const ICE_FRAGMENT = /* glsl */ `
     // Its smooth skin mirrors the sky a little; edges, cracks and crystals flash in the sun.
     float facing = clamp(dot(n, V), 0.0, 0.999);
     float mirror = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
-    col += uAmbient * (mirror * ${f(CFG.sheen)} * (1.0 - crust));
+    // Soft panes of sky on it, where it froze level: what tells clear ice from open water.
+    float pane = smoothstep(0.5, 0.66, 0.62 * broad.g + 0.38 * fine.b) * thick * (1.0 - 0.75 * koi);
+    col += uAmbient * ((mirror * ${f(CFG.sheen)} + pane * ${f(CFG.pane)}) * (1.0 - crust) * awake);
     vec3 toLight = normalize(slanted + V);
     float glint = clamp(dot(normalize(n + vec3(fine.r - 0.5, 0.0, fine.a - 0.5) * 0.7), toLight), 0.001, 1.0);
     col += sun * (pow(glint, 60.0) * (0.1 + ice.g + 0.7 * lip) * ${f(CFG.glint)});
+    // At night a thread of lantern light runs along the lip.
+    float thread = smoothstep(0.0, 0.05, cut) * (1.0 - smoothstep(0.05, 0.16, cut)) * smoothstep(0.45, 0.7, 0.5 * broad.a + 0.5 * fine.g);
+    col += uLampColor * (uLampLevel * uLampWarmth * LAMP_SURFACE * thread * ${f(CFG.thread)});
     float grains = max(lip * 0.6, crust);
     col += snowSparkle(p + 1.9, n, V, slanted) * sun * (0.31831 * grains);
     col += snowSparkle(p + 5.3, n, V, LAMP_DIR) * uLampColor * (uLampLevel * LAMP_SURFACE * ${f(POND_CONFIG.winter.snow.sparkleLamp)} * grains);
@@ -137,10 +154,6 @@ const ICE_FRAGMENT = /* glsl */ `
     gl_FragColor = vec4(col, cover * mix(0.6, 1.0, smoothstep(0.0, 0.14, cut)));
   }
 `;
-
-function CFG_TINT(): string {
-  return `vec3(${CFG.tint.map(f).join(', ')})`;
-}
 
 /** What a thing on the water needs to know of the ice there. */
 export interface IceSpot {
@@ -171,6 +184,8 @@ export class ShoreIce {
   private z0 = 0;
   private columns = 0;
   private rows = 0;
+  /** Share of a place's ice that is frozen to the banks, not to a stone. */
+  private banked = new Float32Array(0);
   private depth = new Float32Array(0);
   /** On the ice: length of the way out onto open water in view, round the stones. */
   private way = new Float32Array(0);
@@ -314,6 +329,7 @@ export class ShoreIce {
     // The mesh: every cell that has some of it, a little beyond the edge.
     const position: number[] = [];
     const edge: number[] = [];
+    const banked: number[] = [];
     const away: number[] = [];
     const index: number[] = [];
     const number = new Int32Array(columns * rows).fill(-1);
@@ -323,6 +339,7 @@ export class ShoreIce {
         number[k] = edge.length;
         position.push(this.x0 + col * cell, CFG.height, this.z0 + row * cell);
         edge.push(ice[k]);
+        banked.push(this.banked[k]);
         const left = ice[row * columns + Math.max(col - 1, 0)];
         const right = ice[row * columns + Math.min(col + 1, columns - 1)];
         const far = ice[Math.max(row - 1, 0) * columns + col];
@@ -344,6 +361,7 @@ export class ShoreIce {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
     geo.setAttribute('aEdge', new THREE.Float32BufferAttribute(edge, 1));
+    geo.setAttribute('aBank', new THREE.Float32BufferAttribute(banked, 1));
     geo.setAttribute('aAway', new THREE.Float32BufferAttribute(away, 2));
     geo.setIndex(index);
     return geo;
@@ -352,8 +370,9 @@ export class ShoreIce {
   /** How frozen the water is over the grid: above 0 ice, 1 where it holds on to stone or bank. */
   private lay(bounds: PondBounds, fountain: Readonly<FountainDisturbance>): Float32Array {
     const { columns, rows } = this;
-    const { collar, bank, blend, scallop, scallopSize, fountainClear, fountainBlend } = CFG;
+    const { collar, exposed, bank, blend, scallop, scallopSize, fountainClear, fountainBlend } = CFG;
     const ice = new Float32Array(columns * rows).fill(-1);
+    this.banked = new Float32Array(columns * rows);
     const stones = this.habitat.rocks
       .filter(({ rock }) => rock.kind === 'shoreline')
       .map((inst) => ({ inst, outline: waterline(inst) }));
@@ -387,9 +406,16 @@ export class ShoreIce {
           const rim = THREE.MathUtils.lerp(outline[from % RAYS], outline[(from + 1) % RAYS], angle - from);
           if (rim <= 0) continue;
           const [ux, uz] = dist > 1e-4 ? [dx / dist, dz / dist] : [1, 0];
-          const width = widthAt(inst.rock.x + ux * rim, inst.rock.z + uz * rim, collar);
-          add(dist - rim, width);
+          // Toward the open pond the water wears it back, in places down to the bare stone.
+          const middle = Math.hypot(inst.rock.x, inst.rock.z) || 1;
+          const open = -(ux * inst.rock.x + uz * inst.rock.z) / middle;
+          const width =
+            widthAt(inst.rock.x + ux * rim, inst.rock.z + uz * rim, collar) *
+            THREE.MathUtils.lerp(1.15, exposed, THREE.MathUtils.smoothstep(open + 0.5 * fbm3(ux * 1.3 + inst.rock.x, 2.5, uz * 1.3 + inst.rock.z, NOISE_SEED, 2), -0.35, 0.6));
+          // It thins out before it ends, or a straight cut would show.
+          if (width > LEAST_WIDTH) add(dist - rim + LEAST_WIDTH * (1 - THREE.MathUtils.smoothstep(width, LEAST_WIDTH, 2 * LEAST_WIDTH)), width);
         }
+        const roundStones = sum;
         for (const [gap, widths, along] of [
           [side + x, bank.left, z],
           [z - bounds.topZ, bank.top, x],
@@ -398,7 +424,7 @@ export class ShoreIce {
           if (gap > widths[1] * 2) continue;
           const width = widthAt(along, widths === bank.left ? 7.3 : 19.1, widths);
           // Out of sight it goes on: at the edge of the picture it is ice still, without a crust.
-          if (width > 0.1) add(gap + 0.24 * width, width);
+          if (width > LEAST_BANK) add(gap + 0.24 * width + 1.5 * LEAST_BANK * (1 - THREE.MathUtils.smoothstep(width, LEAST_BANK, 3 * LEAST_BANK)), width);
         }
         if (highest <= -1) continue;
         const joined = Math.min(blend * Math.log(sum), highest + blend);
@@ -406,10 +432,34 @@ export class ShoreIce {
         const lobes = scallop * (0.45 - nearestSeed(x / scallopSize, z / scallopSize, cells));
         // The nearer to the falling water, the less of it.
         const calm = THREE.MathUtils.smoothstep(toPlunge, plunge, plunge + fountainBlend);
+        this.banked[row * columns + col] = 1 - roundStones / sum;
         ice[row * columns + col] = joined + lobes * (1 - THREE.MathUtils.smoothstep(joined, 0.5, 1)) - 1.6 * (1 - calm);
       }
     }
+    this.dropCrumbs(ice);
     return ice;
+  }
+
+  /** Bits too small to be a piece of ice, left over between the lobes, melt. */
+  private dropCrumbs(ice: Float32Array): void {
+    const { columns } = this;
+    const seen = new Uint8Array(ice.length);
+    for (let first = 0; first < ice.length; first++) {
+      if (seen[first] || ice[first] <= SKIRT) continue;
+      const piece = [first];
+      seen[first] = 1;
+      let frozen = 0;
+      for (let i = 0; i < piece.length; i++) {
+        const k = piece[i];
+        if (ice[k] > 0) frozen++;
+        for (const next of [k - 1, k + 1, k - columns, k + columns]) {
+          if (next < 0 || next >= ice.length || seen[next] || ice[next] <= SKIRT) continue;
+          seen[next] = 1;
+          piece.push(next);
+        }
+      }
+      if (frozen * CFG.cell ** 2 < CFG.crumb) for (const k of piece) ice[k] = -1;
+    }
   }
 
   /** Works out for every cell how far it is to the edge of the ice, and how much water is open. */

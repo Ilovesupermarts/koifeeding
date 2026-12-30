@@ -123,7 +123,7 @@ export class PondSnails {
     for (const snail of this.snails) {
       const { surface, pos, normal, size } = snail;
       if (!surface) continue;
-      const pace = CFG.speed * (0.55 + 0.6 * wander(world.time * 0.04, snail.lane));
+      const pace = CFG.speed * (world.winter > 0.5 ? CFG.winterPace : 1) * (0.55 + 0.6 * wander(world.time * 0.04, snail.lane));
       if (snail.turning > 0) {
         snail.turning -= dt;
         snail.yaw += dt * 0.5;

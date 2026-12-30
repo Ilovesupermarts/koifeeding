@@ -264,13 +264,21 @@ const BOUGHS_SAKURA: readonly BoughSpec[] = [
 ];
 
 /**
- * The same seven boughs asleep: old maples without a leaf, thicker and more gnarled, so that the wood
- * itself carries the picture. Their twigs fork once more (`Sprig`).
+ * The same seven boughs asleep: old maples without a leaf, so the wood itself carries the picture. They
+ * sweep further out over the water, the upper ones down across it, the lower ones rising to meet them,
+ * and some of their twigs are limbs of their own (`Twig.stout`) that fork once more (`Sprig`).
  */
-const BOUGHS_WINTER: readonly BoughSpec[] = BOUGHS_AUTUMN.map((bough, i) => ({
-  ...bough,
-  radius: [0.034, 0.036, 0.028, 0.034, 0.028, 0.026, 0.026][i],
-  twigs: bough.foreground ? 3 : bough.twigs,
+const BOUGHS_WINTER: readonly BoughSpec[] = ([
+  { rootV: -0.98, tipV: -0.6, tipReach: 0.94, band: [-1.02, -0.5], bow: -0.02, radius: 0.028 },
+  { rootV: -0.68, tipV: -0.3, tipReach: 1, band: [-0.72, -0.24], bow: -0.07, radius: 0.03 },
+  { rootV: 0.44, tipV: 0.2, tipReach: 0.94, band: [0.15, 0.5], bow: 0.05, radius: 0.024 },
+  { rootV: 0.78, tipV: 0.46, tipReach: 1, band: [0.38, 0.82], bow: 0.07, radius: 0.029 },
+  { rootV: 1.04, tipV: 0.76, tipReach: 0.94, band: [0.68, 1.04], bow: 0.04, radius: 0.025 },
+  { tipReach: 0.46, radius: 0.02, twigs: 3 },
+  { tipReach: 0.48, radius: 0.02, twigs: 3 },
+] as readonly Partial<BoughSpec>[]).map((changes, i) => ({
+  ...BOUGHS_AUTUMN[i],
+  ...changes,
   leaves: 0,
   spurred: false,
   foliage: [],
@@ -295,8 +303,11 @@ interface CanopyLook {
   readonly boughs: readonly BoughSpec[];
   /** Winter: no foliage at all, but a third generation of fine sprigs, and snow along the wood. */
   readonly bare: boolean;
-  /** Length of its side twigs (1: as under foliage). */
+  /** Length of its leaders and side twigs (1: as under foliage). */
+  readonly leaderStretch: number;
   readonly twigStretch: number;
+  /** Furthest it reaches from the left edge: share of the visible width in portrait and landscape, and a world-unit cap. */
+  readonly reach: readonly [number, number, number];
   /** Angle at which they leave their limb (radians, least and most). */
   readonly fork: readonly [number, number];
   /** Birds fly between its boughs and the corner sprigs: the sprigs are drawn on their own, over the birds. */
@@ -333,11 +344,15 @@ interface CanopyLook {
   readonly lenticelStrength: number;
 }
 
+const LEAFY_REACH = [CFG.portraitReachFrac, CFG.landscapeReachFrac, CFG.maxReachWorldAtY] as const;
+
 const LEAFY: Readonly<Record<Exclude<PondSeason, 'winter'>, CanopyLook>> = {
   autumn: {
     boughs: BOUGHS_AUTUMN,
     bare: false,
+    leaderStretch: 1,
     twigStretch: 1,
+    reach: LEAFY_REACH,
     fork: CFG.forkAngle,
     sprigsApart: false,
     count: CFG.leafCountTarget,
@@ -373,7 +388,9 @@ const LEAFY: Readonly<Record<Exclude<PondSeason, 'winter'>, CanopyLook>> = {
   sakura: {
     boughs: BOUGHS_SAKURA,
     bare: false,
+    leaderStretch: 1,
     twigStretch: 1,
+    reach: LEAFY_REACH,
     fork: CFG.forkAngle,
     sprigsApart: true,
     count: SAKURA.clusterCountTarget,
@@ -408,7 +425,9 @@ const LOOKS: Readonly<Record<PondSeason, CanopyLook>> = {
     ...LEAFY.autumn,
     boughs: BOUGHS_WINTER,
     bare: true,
+    leaderStretch: WINTER.leaderStretch,
     twigStretch: WINTER.twigStretch,
+    reach: WINTER.reach,
     fork: WINTER.twigFork,
     sprigsApart: true,
     count: 0,
@@ -507,6 +526,8 @@ interface Twig extends Springy {
   readonly s: number;
   /** Carries the bough on from its end (`s` = 1), as one limb. */
   readonly leader: boolean;
+  /** Bare trees: nearly a limb itself, long and thick. */
+  readonly stout: boolean;
   readonly rest: Float32Array;
   readonly live: Float32Array;
   readonly omega: number;
@@ -553,6 +574,8 @@ interface Shoot {
   readonly lift: number;
   readonly drop: number;
   readonly crooked: number;
+  /** How far it turns this way and that at every node (radians): bare wood shows where its buds once stood. */
+  readonly kinks: number;
   /** How far it bends to find room (1: as twigs under foliage do). */
   readonly supple: number;
   readonly phase: number;
@@ -563,6 +586,8 @@ interface Perch {
   readonly twig: Twig | Bough;
   readonly t: number;
 }
+/** How far along the bare wood a bird looks for a bud (units for a whole cluster's width). */
+const BUD_REACH = 0.7;
 const NO_SEATS: readonly Perch[] = [];
 
 /** One leaf, or one cluster of blossoms: it hangs, shades and moves the same. */
@@ -710,14 +735,16 @@ const WOOD_FRAGMENT = /* glsl */ `
       // Close to the lens drifts and gaps run together.
       float parts = 1.0 - smoothstep(0.012, 0.03, blur);
       load = mix(0.8, load, parts);
-      float pile = mix(1.0, 0.45 + 1.1 * mix(lumps.b, drift.g, 0.55), parts);
+      float pile = mix(1.0, 0.3 + 1.4 * mix(lumps.b, drift.g, 0.55), parts);
       float h = vSnow.x * uBranchSnow * load * pile;
       float ridge = max((0.6 * r + 0.32 * vSnow.x * uBranchSnow * (0.4 + 0.6 * pile)) * (load > 0.0 ? pow(load, 0.6) : 0.0), 1e-5);
       float up = r + h - ridge; // from the middle of the bark to that of the ridge
 
       // Where the snow lies on it: how far to its side, and toward the viewer.
-      const vec3 LIES = vec3(${f(WINTER.snowLean[0])}, 1.0, ${f(WINTER.snowLean[1])});
-      vec2 sky = normalize(vec2(dot(normalize(vSide), LIES), max(dot(normalize(vViewDir), LIES), 0.05)));
+      // The wind has packed it on the far side, so that dark bark shows on the near one from any angle.
+      vec3 toEye = normalize(vViewDir);
+      vec3 lies = vec3(${f(WINTER.snowLean[0])}, 1.0, ${f(WINTER.snowLean[1])} + ${f(WINTER.snowLean[2])} * toEye.z);
+      vec2 sky = normalize(vec2(dot(normalize(vSide), lies), max(dot(toEye, lies), 0.05)));
       float a = (r * r - ridge * ridge + up * up) / (2.0 * max(up, 1e-5));
       float reach = sqrt(max(r * r - a * a, 0.0)) * (0.72 + 0.56 * mix(0.5, crumbs.b, sharp));
       // Its outline on the side of the sky, the line where it lies on the bark on the other.
@@ -766,6 +793,8 @@ const WOOD_FRAGMENT = /* glsl */ `
     if (uBranchSnow > 0.0) {
       float lichen = smoothstep(0.56, 0.78, 0.6 * mottle + 0.4 * fissures) * smoothstep(0.007, 0.02, vStrand.z);
       col = mix(col, col * vec3(2.3, 2.5, 2.1), lichen * 0.55 * sharp);
+      // Young shoots are smooth and warm brown, and stand out from the dark water.
+      col *= mix(vec3(${WINTER.shootTint.map(f).join(', ')}), vec3(1.0), smoothstep(0.0035, 0.0105, vStrand.z));
       col = mix(col, ${`vec3(${WINTER.budTint.map(f).join(', ')})`} * light * (form * form), min(bud * 1.3, 1.0));
 
       float over = clamp(snowOver, -0.96, 0.96);
@@ -1391,10 +1420,10 @@ export class OverhangingBranches {
   /**
    * Throat of the flower that grows nearest to a place on a cluster, `x` and `z` from its middle
    * (shares of its size): the same flower for the same place, however it sways. Without blossoms,
-   * the bare wood there.
+   * the bare wood there, where a bud sits.
    */
   public flowerAt(cluster: number, x: number, z: number, out: THREE.Vector3): THREE.Vector3 {
-    if (!this.inBloom) return this.woodAt(cluster, 0, out);
+    if (!this.inBloom) return this.woodAt(cluster, x * BUD_REACH, out);
     const { umbel, scale, restQuat, pos } = this.leaves[cluster];
     out.set(x, 0, z - STEM_END).multiplyScalar(LEAF_PLANE_SIZE * scale).applyQuaternion(restQuat);
     let throat = pos;
@@ -1515,6 +1544,7 @@ export class OverhangingBranches {
           bough,
           s: leader ? 1 : 0.14 + apart * i + stray,
           leader,
+          stout: this.look.bare && !spec.foreground && WINTER.stoutTwigs.includes(i),
           rest: new Float32Array(TWIG_NODES * 3),
           live: new Float32Array(TWIG_NODES * 3),
           omega,
@@ -1596,7 +1626,7 @@ export class OverhangingBranches {
   /** Decides where on a bare twig its sprigs grow: left and right of it in turn, closer toward its tip. */
   private budSprigs(twig: Twig, between: (a: number, b: number) => number): void {
     const [fewest, most] = WINTER.sprigsPerTwig;
-    const count = twig.leader ? WINTER.sprigsPerLeader : Math.round(between(fewest - 0.49, most + 0.49));
+    const count = twig.leader ? WINTER.sprigsPerLeader : twig.stout ? WINTER.sprigsPerStout : Math.round(between(fewest - 0.49, most + 0.49));
     const first = between(0, 1) < 0.5 ? 1 : -1;
     for (let i = 0; i < count; i++) {
       const at = (i + 0.5 + between(-0.3, 0.3)) / count;
@@ -1632,8 +1662,8 @@ export class OverhangingBranches {
 
   /** How far from that edge foliage may reach at rest. */
   private reachAt(edgeX: number): number {
-    const frac = this.isPortrait() ? CFG.portraitReachFrac : CFG.landscapeReachFrac;
-    return Math.min(-2 * edgeX * frac, CFG.maxReachWorldAtY) - this.swayRoom();
+    const [portrait, landscape, most] = this.look.reach;
+    return Math.min(-2 * edgeX * (this.isPortrait() ? portrait : landscape), most) - this.swayRoom();
   }
 
   /** The same for one bough: corner sprigs stay within their own, much shorter reach. */
@@ -1692,6 +1722,7 @@ export class OverhangingBranches {
       // The bough stops short of its goal: the rest of the way, and on along the bank, is its leader's.
       const path = pathLength(a, c, b);
       const share = 1 - Math.min((CFG.leaderRoom * this.leaderLength(bough)) / path, CFG.leaderShareMax);
+      const roomAcross = this.seenZ(spec.band[1], spec.tipY) - this.seenZ(spec.band[0], spec.tipY);
       let length = 0;
       for (let i = 0; i < BOUGH_NODES; i++) {
         const s = (i / (BOUGH_NODES - 1)) * share;
@@ -1703,6 +1734,17 @@ export class OverhangingBranches {
         rest[i * 3] = a.x * w0 + c.x * w1 + b.x * w2 + gnarl;
         rest[i * 3 + 1] = a.y * w0 + c.y * w1 + b.y * w2;
         rest[i * 3 + 2] = a.z * w0 + c.z * w1 + b.z * w2 - gnarl;
+        if (bare) {
+          // Bare limbs meander, and turn a little wherever a twig has left them.
+          const alongX = (1 - s) * (c.x - a.x) + s * (b.x - c.x);
+          const alongZ = (1 - s) * (c.z - a.z) + s * (b.z - c.z);
+          const off =
+            (Math.min(WINTER.meander * path, WINTER.meanderShare * roomAcross) * Math.sin(s * 7.4 + bough.phase * 2) * Math.sin(s * Math.PI) +
+              (WINTER.kinks * 0.24 * path * kink(i, bough.phase)) / (BOUGH_NODES - 1)) /
+            Math.max(Math.hypot(alongX, alongZ), 1e-3);
+          rest[i * 3] -= alongZ * off;
+          rest[i * 3 + 2] += alongX * off;
+        }
         if (i > 0) {
           length += Math.hypot(
             rest[i * 3] - rest[i * 3 - 3],
@@ -1720,10 +1762,12 @@ export class OverhangingBranches {
     let side = 1;
     // Leaders first: they are the ends of the limbs, the side twigs fill the room that is left.
     for (const twig of this.twigs) if (twig.leader) this.growTwig(twig, 0, lengthOf(twig.bough.spec), between);
-    for (const twig of this.twigs) {
-      if (twig.leader) continue;
-      this.growTwig(twig, side, lengthOf(twig.bough.spec), between);
-      side = -side;
+    for (const stout of bare ? [true, false] : [false]) {
+      for (const twig of this.twigs) {
+        if (twig.leader || twig.stout !== stout) continue;
+        this.growTwig(twig, side, lengthOf(twig.bough.spec), between);
+        side = -side;
+      }
     }
     if (bare) {
       this.growSprigs(between);
@@ -1781,6 +1825,7 @@ export class OverhangingBranches {
     return (
       (THREE.MathUtils.lerp(shortest, longest, 0.5 + 0.5 * Math.sin(phase * 3)) *
         (spec.foreground ? CFG.foregroundLeaderShare : 1) *
+        this.look.leaderStretch *
         pondViewScaleAtY(this.bounds, spec.tipY)) /
       pondViewScaleAtY(this.bounds, CFG.heightMin)
     );
@@ -1810,7 +1855,7 @@ export class OverhangingBranches {
       ? this.leaderLength(bough)
       : (between(...CFG.twigLength) *
           this.look.twigStretch *
-          (spec.spurred ? SPUR_LENGTH : 1) *
+          (spec.spurred ? SPUR_LENGTH : twig.stout ? WINTER.stoutStretch : 1) *
           pondViewScaleAtY(bounds, a.y)) /
         pondViewScaleAtY(bounds, CFG.heightMin);
     const fork = between(...this.look.fork);
@@ -1828,6 +1873,7 @@ export class OverhangingBranches {
         lift,
         drop,
         crooked: leader ? 0.5 * CFG.twigCrook : CFG.twigCrook,
+        kinks: this.look.bare ? WINTER.kinks : 0,
         supple: !this.look.bare ? 1 : spec.foreground ? WINTER.foregroundSupple : WINTER.twigSupple,
         phase: twig.phase,
       },
@@ -1854,7 +1900,7 @@ export class OverhangingBranches {
    * `rest`. It is crooked in its own way, no two alike, and leaves its wood without a kink.
    */
   private findRoom(
-    { nodes, side, heading, fork, length, lift, drop, crooked, supple, phase }: Shoot,
+    { nodes, side, heading, fork, length, lift, drop, crooked, kinks, supple, phase }: Shoot,
     spec: BoughSpec,
     a: THREE.Vector3,
     hang: number,
@@ -1883,7 +1929,7 @@ export class OverhangingBranches {
             // Everything from here on only costs: a way that has fallen behind cannot win any more.
             for (let i = 1; i < nodes && score > best; i++) {
               const t = i * step;
-              const angle = heading + off + bend * (t - step / 2) + wiggle(t - step / 2);
+              const angle = heading + off + bend * (t - step / 2) + wiggle(t - step / 2) + kinks * kink(i, phase);
               x += Math.cos(angle) * reach * step;
               z += Math.sin(angle) * reach * step;
               const y = lift * lengthShare * t - drop * t * t;
@@ -1943,6 +1989,7 @@ export class OverhangingBranches {
           lift: between(0, 0.3) * length,
           drop: between(0.05, 0.3) * length,
           crooked: WINTER.sprigCrook,
+          kinks: WINTER.kinks,
           supple: spec.foreground ? WINTER.foregroundSupple : WINTER.sprigSupple,
           phase: sprig.phase,
         },
@@ -2610,7 +2657,8 @@ export class OverhangingBranches {
         // The bud at the tip stays bare.
         const height = i === count - 1
           ? 0
-          : (WINTER.snowBase + WINTER.snowPerRadius * radius) * flat * (1 + WINTER.snowInForks * Math.min(forks(i), 1));
+          : (WINTER.snowBase + WINTER.snowPerRadius * radius) * flat * (1 + WINTER.snowInForks * Math.min(forks(i), 1)) *
+            THREE.MathUtils.smoothstep(radius, ...WINTER.snowHolds);
         const whole = THREE.MathUtils.lerp(broken, closed, THREE.MathUtils.smoothstep(radius, 0.003, 0.016));
         for (let edge = 0; edge < 2; edge++) snow.setXY(vertex++, height, whole);
       }
@@ -2633,13 +2681,15 @@ export class OverhangingBranches {
   }
 
   /** Radius of a twig at `t` (0 its foot .. 1 its tip). */
-  private twigRadius({ leader, bough, s, length, radius }: Twig, t: number): number {
+  private twigRadius({ leader, stout, bough, s, length, radius }: Twig, t: number): number {
     const { wood } = this.look;
     const scale = this.woodScale();
     if (leader) return scale * limbRadius(bough, bough.length + t * length, wood);
     // Thicker where it leaves a thick part of the limb, but never as thick as the limb itself.
     const limb = limbRadius(bough, s * bough.length, wood);
-    const foot = THREE.MathUtils.clamp(limb * wood.twig, Math.min(radius, limb * 0.8), wood.twigMax);
+    const foot = stout
+      ? limb * WINTER.stoutThickness
+      : THREE.MathUtils.clamp(limb * wood.twig, Math.min(radius, limb * 0.8), wood.twigMax);
     return scale * THREE.MathUtils.lerp(foot, wood.tip, t ** wood.taper) * pointed(t);
   }
 
@@ -2683,6 +2733,10 @@ export class OverhangingBranches {
       .normalize();
   }
 }
+
+/** Which way bare wood turns at a node, and how much of its most (-1 .. 1): there and back, never evenly. */
+const kink = (node: number, phase: number): number =>
+  (node % 2 === 0 ? 1 : -1) * (0.3 + 0.7 * Math.abs(Math.sin(phase * 7.1 + node * 2.3)));
 
 const boughOf = (twig: Twig | Bough): Bough => ('bough' in twig ? twig.bough : twig);
 

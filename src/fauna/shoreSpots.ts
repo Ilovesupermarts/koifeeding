@@ -36,10 +36,15 @@ export interface PourSpot {
 }
 
 /** Highest its feet can stand to reach the water, and how far ahead of them the bill goes in (× its length). */
-const FEET_MAX = { whiteEye: 0.25, bulbul: 0.21 } as const;
-const AHEAD = { whiteEye: 0.42, bulbul: 0.44 } as const;
+const FEET_MAX: Readonly<Record<BirdKind, number>> = { whiteEye: 0.25, bulbul: 0.21, enaga: 0.2, kawasemi: 0 };
+const AHEAD: Readonly<Record<BirdKind, number>> = { whiteEye: 0.42, bulbul: 0.44, enaga: 0.38, kawasemi: 0 };
+/** Where its tail is, behind its feet (× its length). */
+const TAIL_AT = [0.3, 0.38, 0.46] as const;
+const LONG_TAIL_AT = [0.32, 0.46, 0.6] as const;
 /** Highest the stone behind it may rise over its feet (× its length): its tail has to clear it. */
 const TAIL_ROOM = 0.33;
+/** A long tail is lifted higher over the rock behind it. */
+const LONG_TAIL_ROOM = 0.5;
 const GRID = 71;
 /** Rims to bathe from (× length): highest over the water, farthest from it, how far beyond the edge it goes in, and room side by side. */
 const RIM = { grid: 45, high: 0.7, far: 0.4, beyond: 0.58, apart: 0.86, most: 4 } as const;
@@ -53,7 +58,15 @@ const WING_SPOTS = [-0.62, -0.3, 0, 0.3, 0.62] as const;
 /** Room between two birds that stand at the water's edge, bill to tail (× length): round a small boulder their tails meet first. */
 const SIDE_BY_SIDE = 0.2;
 /** So many of one kind find room round one boulder. */
-const PER_STONE = { whiteEye: 4, bulbul: 2 } as const;
+const PER_STONE: Readonly<Record<BirdKind, number>> = { whiteEye: 4, bulbul: 2, enaga: 4, kawasemi: 1 };
+/** Ice reaches so far beyond the stones it grows round, and its edge may be so near under a drinking bill. */
+const ICE_REACH = 0.45;
+const OPEN_WATER = -0.02;
+/**
+ * A kingfisher's lookout: how level (1: quite) and how high over the water at least, room to the edge of
+ * the view and to the fountain's falling water (× its length), and how far out it watches the water.
+ */
+const LOOKOUT = { level: 0.8, high: 0.1, inset: 0.52, pour: 1.7, watches: [0.9, 1.5, 2.2] } as const;
 
 /** No boughs hang over it, nor within `room` along the bank. */
 const inTheOpen = (bounds: PondBounds, x: number, z: number, room: number): boolean =>
@@ -97,15 +110,19 @@ export class ShoreSpots {
   public pour: PourSpot | null = null;
   private readonly normal = new THREE.Vector3();
 
-  /** Looks for the spots anew, after the stones were laid out. */
-  public find(world: FaunaWorld, perches: Perches, sizes: Readonly<Record<BirdKind, number>>): void {
+  /** Looks for the spots of these birds anew, after the stones were laid out or the season has changed. */
+  public find(world: FaunaWorld, perches: Perches, kinds: readonly BirdKind[]): void {
+    const size = (kind: BirdKind): number => POND_CONFIG.fauna.birds[kind].size[1];
     this.spots.length = 0;
     for (const surface of perches.surfaces) {
       const boulder = perches.boulders.find((other) => other.surface === surface) ?? null;
-      for (const kind of ['whiteEye', 'bulbul'] as const) this.search(world, surface, boulder, kind, sizes[kind]);
-      this.searchRim(world, surface, boulder, sizes.whiteEye);
+      for (const kind of kinds) {
+        if (kind === 'kawasemi') this.searchLookout(world, surface, boulder, size(kind));
+        else this.search(world, surface, boulder, kind, size(kind));
+      }
+      if (kinds.includes('whiteEye')) this.searchRim(world, surface, boulder, size('whiteEye'));
     }
-    this.pour = this.findPour(world, perches, sizes.bulbul);
+    this.pour = kinds.includes('bulbul') ? this.findPour(world, perches, size('bulbul')) : null;
   }
 
   /** Nobody is there or on the way, neither a bird nor what else sits on boulders. */
@@ -145,12 +162,17 @@ export class ShoreSpots {
     const { normal } = this;
     const found: Array<{ score: number; spot: ShoreSpot }> = [];
     const foot = 0.06 * size;
+    // In winter it may also stand on the ice, at its edge.
+    const icy = world.winter > 0.5;
+    const reach = icy ? Math.min(rock.radius * 1.15 + ICE_REACH, surface.reach * 0.98) : rock.radius * 1.15;
+    const lowest = icy ? 0.003 : 0.012;
+    const tail = kind === 'enaga' ? LONG_TAIL_AT : TAIL_AT;
     for (let i = 0; i < GRID; i++) {
       for (let j = 0; j < GRID; j++) {
-        const x = rock.x + ((i * 2) / (GRID - 1) - 1) * rock.radius * 1.15;
-        const z = rock.z + ((j * 2) / (GRID - 1) - 1) * rock.radius * 1.15;
+        const x = rock.x + ((i * 2) / (GRID - 1) - 1) * reach;
+        const z = rock.z + ((j * 2) / (GRID - 1) - 1) * reach;
         const y = surface.heightAt(x, z);
-        if (y < 0.012 || y > FEET_MAX[kind] * size) continue;
+        if (y < lowest || y > FEET_MAX[kind] * size) continue;
         if (viewInset(bounds, x, z) < 0.42 * size || !inTheOpen(bounds, x, z, 0.5 * size) || underBadge(bounds, x, y, z, 0.5 * size)) continue;
         // The slope of the stone round its feet leads to the water.
         surface.restOn(x, z, foot * 2.2, normal, -0.12);
@@ -163,11 +185,12 @@ export class ShoreSpots {
         const wz = z + dz * ahead;
         if (surface.heightAt(wx, wz) > -0.03 || surface.heightAt(x + dx * ahead * 0.7, z + dz * ahead * 0.7) > 0.02) continue;
         if (viewInset(bounds, wx, wz) < 0.3 * size) continue;
+        if (icy && ((world.ice.at(wx, wz)?.depth ?? -1) > OPEN_WATER || !Perches.isOpen(world, x, z, 0.32 * size, rock.id))) continue;
         if (!Perches.isOpen(world, wx + dx * 0.4 * size, wz + dz * 0.4 * size, 0.2 * size, rock.id)) continue;
         // Room for its tail behind it.
         let behind = -Infinity;
-        for (const back of [0.3, 0.38, 0.46]) behind = Math.max(behind, surface.heightAt(x - dx * back * size, z - dz * back * size) - y);
-        if (behind > TAIL_ROOM * size) continue;
+        for (const back of tail) behind = Math.max(behind, surface.heightAt(x - dx * back * size, z - dz * back * size) - y);
+        if (behind > (kind === 'enaga' ? LONG_TAIL_ROOM : TAIL_ROOM) * size) continue;
         const up = this.wayUp(world, surface, x, y, z, dx, dz, size, kind);
         if (!up) continue;
         found.push({
@@ -197,6 +220,52 @@ export class ShoreSpots {
       this.spots.push(spot);
       kept++;
     }
+  }
+
+  /** The kingfisher's place on a boulder: high, level, on top of the snow, with open water before it. */
+  private searchLookout(world: FaunaWorld, surface: StoneSurface, boulder: Boulder | null, size: number): void {
+    const { rock } = surface.stone;
+    const { bounds, fountain } = world;
+    const { normal } = this;
+    let best = -Infinity;
+    let found: ShoreSpot | null = null;
+    for (let i = 0; i < 25; i++) {
+      for (let j = 0; j < 25; j++) {
+        const x = rock.x + (i / 12 - 1) * rock.radius * 0.8;
+        const z = rock.z + (j / 12 - 1) * rock.radius * 0.8;
+        const y = surface.heightAt(x, z);
+        if (y < LOOKOUT.high || viewInsetAtHeight(bounds, x, y, z) < LOOKOUT.inset * size) continue;
+        if (!inTheOpen(bounds, x, z, 0.4 * size) || underBadge(bounds, x, y, z, 0.6 * size)) continue;
+        if (fountain && Math.hypot(x - fountain.impactX, z - fountain.impactZ) < LOOKOUT.pour * size) continue;
+        surface.restOn(x, z, 0.1 * size, normal, 0);
+        if (normal.y < LOOKOUT.level) continue;
+        const score = y * 1.6 + normal.y;
+        if (score <= best) continue;
+        // The way it looks: where most of the water is open.
+        let most = 0;
+        let outward = 0;
+        for (let k = 0; k < 24; k++) {
+          const a = (k / 24) * Math.PI * 2;
+          let open = 0;
+          for (const far of LOOKOUT.watches) {
+            for (const side of [-0.35, 0, 0.35]) {
+              const wx = x + Math.sin(a + side) * far;
+              const wz = z + Math.cos(a + side) * far;
+              if (viewInset(bounds, wx, wz) > 0.3 && Perches.isOpen(world, wx, wz, 0.2, rock.id) && (world.ice.at(wx, wz)?.depth ?? -1) < 0) open++;
+            }
+          }
+          if (open <= most) continue;
+          most = open;
+          outward = a;
+        }
+        if (most < 4) continue;
+        best = score;
+        const stand = new THREE.Vector3(x, y, z);
+        const water = new THREE.Vector3(x + Math.sin(outward), 0, z + Math.cos(outward));
+        found = { kind: 'kawasemi', surface, boulder, up: stand, stand, alight: stand.clone(), outward, water, bath: false, drink: false, taken: null };
+      }
+    }
+    if (found) this.spots.push(found);
   }
 
   /** Places along the rim of a boulder from which white-eyes can hop in side by side; only kept if there are at least two. */

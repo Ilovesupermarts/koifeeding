@@ -270,6 +270,7 @@ const WATER_FRAGMENT = /* glsl */ `
     vec3 throughBough = SEASON(vec3(0.55, 0.62, 0.60), vec3(0.80, 0.78, 0.80));
     if (uWinterMix > 0.0) {
       throughBough = mix(throughBough, vec3(0.70, 0.73, 0.76), uWinterMix);
+      hidden *= mix(1.0, ${f(SNOWY.hides)}, uWinterMix);
       blossom += crownColor(crowns) * uSkyReflectColor * (${f(SNOWY.sheen / SM.sheen)} * uWinterMix);
     }
     underwater *= mix(vec3(1.0), throughBough, hidden);
@@ -314,6 +315,9 @@ const WATER_FRAGMENT = /* glsl */ `
     vec3 mirrored = vec3(0.0);
     if (uLampShare > 0.001 || uLampLevel > 0.001) {
       mirrored = fresnel * gardenLight(overhead, crowns);
+      if (uWinterMix > 0.0) {
+        mirrored *= mix(1.0, mix(${f(SNOWY.velvet[0])}, 1.0, smoothstep(${f(SNOWY.velvet[1])}, ${f(SNOWY.velvet[2])}, screenUv.y)), uWinterMix * uNight);
+      }
       mirrored *= 1.0 + koi * uNight * ${f(WM.koiGlint)} * smoothstep(0.05, 0.35, max(underwater.r, underwater.g))
         * (1.0 - smoothstep(0.05, 0.3, mirrored.r));
     }

@@ -4,8 +4,12 @@ import { createRng } from '../pond/rockGeometry';
 import { createPaintedTexture } from '../utils/paintedTexture';
 import { CreatureBuilder, placeBone, type CreatureModel, type PartLook, type Ring } from './creatureMesh';
 
-/** The two birds of the cherry blossom: Japanese white-eye (mejiro) and brown-eared bulbul (hiyodori). */
-export type BirdKind = 'whiteEye' | 'bulbul';
+/**
+ * The birds of the cherry blossom, Japanese white-eye (mejiro) and brown-eared bulbul (hiyodori), and
+ * those of winter: the northern long-tailed tit with its white face (shima-enaga) and the kingfisher
+ * (kawasemi).
+ */
+export type BirdKind = 'whiteEye' | 'bulbul' | 'enaga' | 'kawasemi';
 
 /**
  * Measures of a bird of length 1 (tip of the bill to tip of the tail) along +z, the middle of its
@@ -37,9 +41,29 @@ interface BirdShape {
   readonly tailRoot: readonly [number, number];
   readonly tail: number;
   readonly tailVane: number;
+  /** Lengths of the tail's feathers from the middle one outward (shares; 1: all alike). */
+  readonly tailSteps?: readonly number[];
   readonly hip: readonly [number, number, number];
   readonly leg: number;
+  /** How far folded wings point in over the back (1: they cover it). */
+  readonly closeWings?: number;
+  /** Where on the body's side the feathers of the arm take their colour from (u of the plumage). */
+  readonly coat?: number;
+  /** Its neck, next to the usual width (nearly the head's). */
+  readonly slimNeck?: number;
+  readonly cells?: FeatherCells;
 }
+
+/** Which cell of the plumage each kind of feather wears; `tailEdge`: the two outer pairs of the tail. */
+interface FeatherCells {
+  readonly primary: number;
+  readonly secondary: number;
+  readonly handCovert: number;
+  readonly armCovert: number;
+  readonly tail: number;
+  readonly tailEdge: number;
+}
+const CELLS: FeatherCells = { primary: 0, secondary: 1, handCovert: 2, armCovert: 2, tail: 3, tailEdge: 3 };
 
 const SHAPES: Readonly<Record<BirdKind, BirdShape>> = {
   // Round, with hardly any neck, a short square tail and a needle of a bill.
@@ -106,6 +130,80 @@ const SHAPES: Readonly<Record<BirdKind, BirdShape>> = {
     hip: [0.034, -0.052, -0.01],
     leg: 0.085,
   },
+  // A ball of down with a stub of a bill and a tail longer than all the rest.
+  enaga: {
+    body: [
+      { z: -0.17, w: 0.036, top: 0.03, y: 0.012 },
+      { z: -0.125, w: 0.104, top: 0.074, bottom: 0.078, y: 0.004 },
+      { z: -0.055, w: 0.158, top: 0.114, bottom: 0.126 },
+      { z: 0.015, w: 0.176, top: 0.13, bottom: 0.142 },
+      { z: 0.08, w: 0.171, top: 0.13, bottom: 0.14 },
+      { z: 0.13, w: 0.146, top: 0.108, bottom: 0.122 },
+      { z: 0.175, w: 0.108, top: 0.076, bottom: 0.096, y: -0.004 },
+      { z: 0.21, w: 0.05, top: 0.034, bottom: 0.05, y: -0.008 },
+    ],
+    neck: [0, 0.052, 0.14],
+    head: [0, 0.036, 0.092],
+    headSize: [0.11, 0.1, 0.104],
+    bill: [0.052, 0.016, 0.008],
+    // High on the head: seen from above, a white ball without eyes is no bird.
+    eye: [0.09, 0.141],
+    eyeSize: 0.0195,
+    eyeRing: 0,
+    crest: 0,
+    shoulder: [0.114, 0.066, 0.1],
+    arm: 0.15,
+    hand: 0.06,
+    primary: 0.35,
+    secondary: 0.255,
+    vane: 0.066,
+    tailRoot: [0.014, -0.125],
+    tail: 0.54,
+    tailVane: 0.046,
+    tailSteps: [0.95, 1, 0.83, 0.62],
+    hip: [0.045, -0.085, -0.01],
+    leg: 0.11,
+    closeWings: 0.75,
+    coat: 0.16,
+    slimNeck: 0.78,
+    // Black flight feathers, white-edged ones next to the body and at the sides of the tail, rosy shoulders.
+    cells: { primary: 0, secondary: 1, handCovert: 2, armCovert: 3, tail: 0, tailEdge: 1 },
+  },
+  // Stocky and short-tailed behind a big head and a dagger of a bill, on tiny feet.
+  kawasemi: {
+    body: [
+      { z: -0.25, w: 0.028, top: 0.022, y: 0.008 },
+      { z: -0.18, w: 0.064, top: 0.048, bottom: 0.054, y: 0.003 },
+      { z: -0.09, w: 0.1, top: 0.076, bottom: 0.092 },
+      { z: -0.01, w: 0.117, top: 0.092, bottom: 0.11 },
+      { z: 0.07, w: 0.117, top: 0.093, bottom: 0.108 },
+      { z: 0.14, w: 0.103, top: 0.088, bottom: 0.092, y: 0.005 },
+      { z: 0.195, w: 0.084, top: 0.074, bottom: 0.072, y: 0.012 },
+      { z: 0.235, w: 0.048, top: 0.043, y: 0.016 },
+    ],
+    neck: [0, 0.018, 0.16],
+    head: [0, 0.016, 0.1],
+    headSize: [0.083, 0.078, 0.118],
+    bill: [0.185, 0.022, 0.002],
+    eye: [0.036, 0.148],
+    eyeSize: 0.0145,
+    eyeRing: 0,
+    crest: 0,
+    shoulder: [0.078, 0.044, 0.105],
+    arm: 0.14,
+    hand: 0.055,
+    primary: 0.33,
+    secondary: 0.23,
+    vane: 0.062,
+    tailRoot: [0.01, -0.2],
+    tail: 0.19,
+    tailVane: 0.05,
+    hip: [0.036, -0.074, -0.02],
+    leg: 0.055,
+    // The bright stripe down its back stays in sight between the wings.
+    closeWings: 0.25,
+    coat: 0.13,
+  },
 };
 
 const STROKE = POND_CONFIG.fauna.birds.stroke;
@@ -143,8 +241,7 @@ interface WingFeather {
   readonly cell: number;
 }
 
-/** Texture cells of the feathers and plain colours (`paintPlumage()`). */
-const CELL = { primary: 0, secondary: 1, covert: 2, tail: 3 } as const;
+/** Plain colours (`paintPlumage()`). */
 const PLAIN = { bill: 0, leg: 1, eye: 2, ring: 3 } as const;
 
 const { lerp, clamp, degToRad } = THREE.MathUtils;
@@ -162,34 +259,37 @@ function wingFeathers(s: BirdShape): readonly WingFeather[] {
   };
   const wrist = s.arm;
   const tip = s.arm + s.hand;
+  const cells = s.cells ?? CELLS;
+  /** A folded feather, `degrees` from straight out. */
+  const shut = (degrees: number): number => degToRad(90 + (degrees - 90) * (s.closeWings ?? 1));
   // From the wing's tip inward: the wingtip is round, its third feather the longest.
-  row(PRIMARIES, true, CELL.primary, 0, (t, i) => ({
+  row(PRIMARIES, true, cells.primary, 0, (t, i) => ({
     length: s.primary * [0.84, 0.95, 1, 0.98, 0.92, 0.85, 0.79][i],
     width: s.vane * lerp(1.12, 1.4, t),
     out: [lerp(tip, wrist, t), lerp(0.056, 0.05, t) * (s.arm / 0.17)],
     back: [lerp(-0.014, 0.012, t), lerp(0.03, 0.055, t)],
-    turn: [degToRad(lerp(5, 68, t ** 0.92)), degToRad(lerp(109, 104, t))],
+    turn: [degToRad(lerp(5, 68, t ** 0.92)), shut(lerp(109, 104, t))],
   }));
-  row(SECONDARIES, false, CELL.secondary, 0.0155, (t, i) => ({
+  row(SECONDARIES, false, cells.secondary, 0.0155, (t, i) => ({
     length: s.secondary * [1, 1, 0.97, 0.88, 0.74][i],
     width: s.vane * 1.3,
     out: [lerp(wrist - 0.012, 0.012, t), lerp(0.046, 0.004, t) * (s.arm / 0.17)],
     back: [lerp(0.014, 0.024, t), lerp(0.055, 0.075, t)],
-    turn: [degToRad(lerp(76, 98, t)), degToRad(lerp(105, 98, t))],
+    turn: [degToRad(lerp(76, 98, t)), shut(lerp(105, 98, t))],
   }));
-  row(HAND_COVERTS, true, CELL.covert, 0.0275, (t) => ({
+  row(HAND_COVERTS, true, cells.handCovert, 0.0275, (t) => ({
     length: s.primary * lerp(0.3, 0.36, t),
     width: s.vane * 0.95,
     out: [lerp(tip - 0.006, wrist + 0.006, t), lerp(0.058, 0.05, t) * (s.arm / 0.17)],
     back: [lerp(-0.012, 0.004, t), lerp(0.005, 0.022, t)],
-    turn: [degToRad(lerp(16, 70, t)), degToRad(lerp(105, 102, t))],
+    turn: [degToRad(lerp(16, 70, t)), shut(lerp(105, 102, t))],
   }));
-  row(ARM_COVERTS, false, CELL.covert, 0.0365, (t) => ({
+  row(ARM_COVERTS, false, cells.armCovert, 0.0365, (t) => ({
     length: s.secondary * lerp(0.5, 0.56, t),
     width: s.vane * 1.3,
     out: [lerp(wrist - 0.012, 0.022, t), lerp(0.046, 0.008, t) * (s.arm / 0.17)],
     back: [0.002, lerp(0.012, 0.03, t)],
-    turn: [degToRad(lerp(76, 96, t)), degToRad(lerp(103, 97, t))],
+    turn: [degToRad(lerp(76, 96, t)), shut(lerp(103, 97, t))],
   }));
   return feathers;
 }
@@ -197,10 +297,12 @@ function wingFeathers(s: BirdShape): readonly WingFeather[] {
 const FEATHERS: Readonly<Record<BirdKind, readonly WingFeather[]>> = {
   whiteEye: wingFeathers(SHAPES.whiteEye),
   bulbul: wingFeathers(SHAPES.bulbul),
+  enaga: wingFeathers(SHAPES.enaga),
+  kawasemi: wingFeathers(SHAPES.kawasemi),
 };
 
-/** A feather lying flat along +z, its vanes sloping a little to both sides of the shaft. */
-function addFeather(b: CreatureBuilder, bone: number, length: number, width: number, cell: number, pointed: number): void {
+/** A feather lying flat along +z, its vanes sloping a little to both sides of the shaft. `side` -1: its painting mirrored. */
+function addFeather(b: CreatureBuilder, bone: number, length: number, width: number, cell: number, pointed: number, side = 1): void {
   const rows = [0, 0.14, 0.42, 0.72, 0.89, 1] as const;
   const wide = [0.4, 0.78, 1, 0.97, 0.76 - pointed * 0.2, 0.26 - pointed * 0.12] as const;
   b.grid(
@@ -210,7 +312,7 @@ function addFeather(b: CreatureBuilder, bone: number, length: number, width: num
     (r, c) => [(c - 1) * 0.5 * width * wide[r], c === 1 ? 0.05 * width : 0, rows[r] * length],
     {
       bone,
-      uv: (x, _y, z) => [(cell + 0.5 + clamp(x / width, -0.5, 0.5) * 0.86) * 0.1875, 0.14 + (z / length) * 0.34],
+      uv: (x, _y, z) => [(cell + 0.5 + side * clamp(x / width, -0.5, 0.5) * 0.86) * 0.1875, 0.14 + (z / length) * 0.34],
       gloss: 0.16,
     },
   );
@@ -276,7 +378,8 @@ export function createBirdModel(kind: BirdKind): CreatureModel {
     0.52 + around * 0.46,
     0.52 + clamp((z - hz + rz) / (2 * rz), 0, 1) * 0.46,
   ];
-  b.ball(0, hy * 0.4, 0.02, rx * 0.97, ry * 0.95, rz * 0.95, 12, { bone: NECK, uv: (_x, _y, _z, around) => [0.52 + around * 0.46, 0.55], gloss: 0.1 });
+  const slim = s.slimNeck ?? 1;
+  b.ball(0, hy * 0.4, 0.02, rx * 0.97 * slim, ry * 0.95 * slim, rz * 0.95, 12, { bone: NECK, uv: (_x, _y, _z, around) => [0.52 + around * 0.46, 0.55], gloss: 0.1 });
   b.ball(hx, hy, hz, rx, ry, rz, 16, { bone: HEAD, uv: headUv, gloss: 0.12 });
 
   // Slightly curved, slim to its tip.
@@ -322,7 +425,12 @@ export function createBirdModel(kind: BirdKind): CreatureModel {
     }
   }
 
-  for (let i = 0; i < TAIL_FEATHERS; i++) addFeather(b, TAIL + i, s.tail, s.tailVane, CELL.tail, 0);
+  const cells = s.cells ?? CELLS;
+  for (let i = 0; i < TAIL_FEATHERS; i++) {
+    const k = i - (TAIL_FEATHERS - 1) / 2;
+    const pair = Math.abs(k);
+    addFeather(b, TAIL + i, s.tail * (s.tailSteps?.[pair] ?? 1), s.tailVane, pair > 1 ? cells.tailEdge : cells.tail, 0, k < 0 && s.tailSteps ? -1 : 1);
+  }
 
   LEGS.forEach((bone) => {
     const look = plain(bone, PLAIN.leg, 0.5);
@@ -339,11 +447,11 @@ export function createBirdModel(kind: BirdKind): CreatureModel {
   });
 
   WINGS.forEach((first) => {
-    const coat: PartLook = { bone: first, uv: (x, _y, z) => [0.06 + Math.abs(x) * 0.9, 0.84 + z * 0.3], gloss: 0.1 };
+    const coat: PartLook = { bone: first, uv: (x, _y, z) => [(s.coat ?? 0.06) + Math.abs(x) * 0.9, 0.84 + z * 0.3], gloss: 0.1 };
     const middle = s.arm * 0.5;
     b.ball(0, 0, middle, s.arm * 0.27, 0.019, s.arm * 0.66, 9, coat);
     b.ball(0, 0, s.hand * 0.5, s.hand * 0.3, 0.012, s.hand * 0.8, 8, { ...coat, bone: first + 1 });
-    FEATHERS[kind].forEach((f, i) => addFeather(b, first + 2 + i, f.length, f.width, f.cell, f.cell === CELL.primary ? 1 : 0));
+    FEATHERS[kind].forEach((f, i) => addFeather(b, first + 2 + i, f.length, f.width, f.cell, i < PRIMARIES ? 1 : 0));
   });
   return b.build();
 }
@@ -561,6 +669,8 @@ interface Plumage {
   readonly quill: readonly [string, string, string];
   readonly covert: readonly [string, string, string];
   readonly tail: readonly [string, string, string];
+  /** The flight feathers next to the body, if they differ from the others. */
+  readonly secondary?: readonly [string, string, string];
   /** Light and dark strokes of single feathers, and how plainly they show. */
   readonly strokes: readonly [string, string, number];
   readonly plain: readonly [string, string, string, string];
@@ -587,21 +697,42 @@ const PLUMAGES: Readonly<Record<BirdKind, Plumage>> = {
     strokes: ['#d2d1cf', '#3a3634', 0.42],
     plain: ['#2b2a2b', '#5a3d36', '#1c0f0a', '#c9c5bf'],
   },
+  enaga: {
+    body: [[0, '#1d1b1e'], [0.07, '#262225'], [0.14, '#b98786'], [0.27, '#d3a8a4'], [0.37, '#f1e8e3'], [0.75, '#faf6f1'], [1, '#f7f1ea']],
+    bib: [[0, 'rgba(250,247,243,0)'], [0.36, 'rgba(250,247,243,0)'], [0.5, '#fbf9f6'], [1, '#fdfbf8']],
+    head: [[0, '#fbfaf8'], [0.35, '#fdfcfa'], [0.6, '#fbf6ef'], [1, '#fdfbf7']],
+    quill: ['#1c1a1d', '#5d5759', '#0e0d0f'],
+    covert: ['#211e21', '#4a4446', '#121013'],
+    tail: ['#a87d7e', '#d9b6b2', '#7d585b'],
+    secondary: ['#211f22', '#f4f0ec', '#121113'],
+    strokes: ['#efe6e2', '#8b8288', 0.1],
+    plain: ['#17161a', '#3a2f2e', '#070607', '#ffffff'],
+  },
+  kawasemi: {
+    body: [[0, '#4fe6f2'], [0.09, '#38d4ee'], [0.15, '#1f9fd6'], [0.21, '#14588a'], [0.37, '#175a7c'], [0.44, '#a4501f'], [0.68, '#cf6f28'], [1, '#e08a42']],
+    bib: [[0, 'rgba(22,110,134,0)'], [0.44, 'rgba(22,110,134,0)'], [0.56, '#cf6d27'], [1, '#d97c34']],
+    head: [[0, '#145c7e'], [0.3, '#196c8c'], [0.36, '#196c8c'], [0.42, '#bf5c1f'], [0.62, '#cc6a28'], [0.72, '#f3ece0'], [1, '#faf6ee']],
+    quill: ['#173447', '#1d6f9c', '#0b1c27'],
+    covert: ['#12507a', '#1c74a8', '#0c3350'],
+    tail: ['#1a57a0', '#2f86cf', '#0f2f63'],
+    strokes: ['#8df3fb', '#0f3d4c', 0.22],
+    plain: ['#20252b', '#e8593a', '#120806', '#ffffff'],
+  },
 };
 
 /** Side of one bird's half of the plumage texture (pixels). */
 const HALF_SHEET = 512;
-/** Where each bird's plumage lies (shift of the texture's u). */
-export const PLUMAGE_SHIFT: Readonly<Record<BirdKind, number>> = { whiteEye: 0, bulbul: 0.5 };
+/** Where each bird's plumage lies on the sheet of its season (shift of the texture's u). */
+export const PLUMAGE_SHIFT: Readonly<Record<BirdKind, number>> = { whiteEye: 0, bulbul: 0.5, enaga: 0, kawasemi: 0.5 };
 
-/** Both plumages side by side; the texture coordinates of a model span one half (`u` × 0.5). */
-export function paintPlumage(): THREE.Texture {
+/** The plumages of a season's two birds side by side; the texture coordinates of a model span one half (`u` × 0.5). */
+export function paintPlumage(kinds: readonly BirdKind[]): THREE.Texture {
   const canvas = document.createElement('canvas');
   canvas.width = HALF_SHEET * 2;
   canvas.height = HALF_SHEET;
   const ctx = canvas.getContext('2d')!;
   const rng = createRng(2207);
-  (Object.keys(PLUMAGES) as BirdKind[]).forEach((kind) => {
+  kinds.forEach((kind) => {
     ctx.save();
     ctx.translate(PLUMAGE_SHIFT[kind] * HALF_SHEET * 2, 0);
     paintBird(ctx, kind, rng);
@@ -616,6 +747,7 @@ export function paintPlumage(): THREE.Texture {
 function paintBird(ctx: CanvasRenderingContext2D, kind: BirdKind, rng: () => number): void {
   const p = PLUMAGES[kind];
   const wrap = HALF_SHEET / 2;
+  const small = kind === 'whiteEye' || kind === 'enaga';
   // Back at the left of each square, belly at the right; the head's end at the top.
   const across = (stops: ReadonlyArray<readonly [number, string]>): CanvasGradient => {
     const g = ctx.createLinearGradient(0, 0, wrap, 0);
@@ -647,7 +779,7 @@ function paintBird(ctx: CanvasRenderingContext2D, kind: BirdKind, rng: () => num
   ctx.fillRect(0, 0, wrap, wrap);
   // Throat and breast fade into the belly.
   for (let y = 0; y < wrap * 0.6; y += 4) {
-    ctx.globalAlpha = (1 - y / (wrap * 0.6)) ** (kind === 'whiteEye' ? 1.4 : 0.8);
+    ctx.globalAlpha = (1 - y / (wrap * 0.6)) ** (small ? 1.4 : 0.8);
     ctx.fillStyle = across(p.bib);
     ctx.fillRect(0, y, wrap, 4);
   }
@@ -660,7 +792,7 @@ function paintBird(ctx: CanvasRenderingContext2D, kind: BirdKind, rng: () => num
     }
   }
   ctx.globalAlpha = 1;
-  strokes(0, 620, kind === 'whiteEye' ? 2.2 : 3.2);
+  strokes(0, 620, small ? 2.2 : 3.2);
   if (kind === 'bulbul') {
     // Pale spots on the breast.
     ctx.fillStyle = '#e8e4de';
@@ -681,7 +813,7 @@ function paintBird(ctx: CanvasRenderingContext2D, kind: BirdKind, rng: () => num
   ctx.translate(wrap, 0);
   ctx.fillStyle = across(p.head);
   ctx.fillRect(0, 0, wrap, wrap);
-  strokes(0, kind === 'whiteEye' ? 260 : 420, kind === 'whiteEye' ? 2 : 4);
+  strokes(0, small ? 260 : 420, small ? 2 : 4);
   const patch = (x: number, y: number, rx: number, ry: number, color: string, alpha: number): void => {
     const g = ctx.createRadialGradient(0, 0, 0.35, 0, 0, 1);
     g.addColorStop(0, color);
@@ -699,6 +831,13 @@ function paintBird(ctx: CanvasRenderingContext2D, kind: BirdKind, rng: () => num
   if (kind === 'whiteEye') {
     // Black lores between bill and eye.
     patch(0.44, 0.16, 0.1, 0.13, '#1f1f14', 0.95);
+  } else if (kind === 'enaga') {
+    // Soft grey in the down of the nape, a breath of cream on the cheeks of a snow-white face.
+    patch(0, 0.78, 0.34, 0.26, '#a9adba', 0.6);
+    patch(1, 0.78, 0.34, 0.26, '#a9adba', 0.6);
+    patch(0.52, 0.5, 0.2, 0.24, '#f0e0cb', 0.55);
+  } else if (kind === 'kawasemi') {
+    paintKingfisherHead(ctx, wrap, rng, patch);
   } else {
     // The chestnut patch behind the eye that gives it its name, and dark lores.
     patch(0.46, 0.6, 0.23, 0.29, '#8f4522', 1);
@@ -710,7 +849,7 @@ function paintBird(ctx: CanvasRenderingContext2D, kind: BirdKind, rng: () => num
   // Single feathers: the quill's foot at the bottom of its cell, its tip at the top.
   const cell = HALF_SHEET * 0.1875;
   const top = HALF_SHEET * 0.5;
-  [p.quill, p.quill, p.covert, p.tail].forEach(([ground, edge, shaft], i) => {
+  [p.quill, p.secondary ?? p.quill, p.covert, p.tail].forEach(([ground, edge, shaft], i) => {
     ctx.save();
     ctx.beginPath();
     ctx.rect(i * cell, top, cell, HALF_SHEET - top);
@@ -750,6 +889,13 @@ function paintBird(ctx: CanvasRenderingContext2D, kind: BirdKind, rng: () => num
       ctx.fillStyle = tip;
       ctx.fillRect(0, 0, cell, height * 0.24);
     }
+    if (kind === 'kawasemi' && i === 2) {
+      // Every covert ends in a drop of turquoise.
+      ctx.fillStyle = '#62ecf6';
+      ctx.beginPath();
+      ctx.ellipse(cell / 2, height * 0.13, cell * 0.2, height * 0.075, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.strokeStyle = shaft;
     ctx.globalAlpha = 0.85;
     ctx.lineWidth = 2.6;
@@ -763,4 +909,37 @@ function paintBird(ctx: CanvasRenderingContext2D, kind: BirdKind, rng: () => num
     ctx.fillStyle = color;
     ctx.fillRect(HALF_SHEET * 0.75 + (i % 2) * HALF_SHEET * 0.125, top + Math.floor(i / 2) * (HALF_SHEET * 0.25), HALF_SHEET * 0.125, HALF_SHEET * 0.25);
   });
+}
+
+/** Crown and moustache barred with cerulean, a chestnut band from the bill through the eye, white behind it. */
+function paintKingfisherHead(
+  ctx: CanvasRenderingContext2D,
+  wrap: number,
+  rng: () => number,
+  patch: (x: number, y: number, rx: number, ry: number, color: string, alpha: number) => void,
+): void {
+  const bars = (from: number, to: number): void => {
+    ctx.strokeStyle = '#5fe3f2';
+    ctx.lineCap = 'round';
+    for (let row = 0, y = 0.04; y < 0.82; row++, y += 0.062) {
+      for (let x = from + (row % 2) * 0.03; x < to; x += 0.06) {
+        ctx.globalAlpha = 0.6 + rng() * 0.4;
+        ctx.lineWidth = wrap * (0.014 + rng() * 0.008);
+        ctx.beginPath();
+        ctx.moveTo(wrap * (x - 0.013), wrap * (y + (rng() - 0.5) * 0.012));
+        ctx.lineTo(wrap * (x + 0.013), wrap * (y + (rng() - 0.5) * 0.012));
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+  };
+  bars(0.01, 0.31);
+  // The bright stripe of its back starts at the nape.
+  patch(0, 0.95, 0.16, 0.16, '#3fd2ec', 0.95);
+  // Dark lores, the moustache, and the white flash on the side of the neck.
+  patch(0.4, 0.14, 0.07, 0.12, '#1a1d22', 0.9);
+  patch(0.66, 0.62, 0.075, 0.4, '#1b7088', 1);
+  patch(0.66, 0.5, 0.05, 0.36, '#2fb4d2', 0.8);
+  patch(0.42, 0.84, 0.13, 0.14, '#fffaf0', 1);
+  patch(0.42, 0.86, 0.1, 0.11, '#fffdf8', 1);
 }

@@ -447,6 +447,7 @@ export class PondEngine {
       this.foliage,
       this.pondBed.shared,
       this.shorelineBoulders,
+      this.shoreIce,
       this.pondBed.plants.koiSphereSlots,
       this.faunaEvents,
       supportsHalfFloat,
@@ -1658,6 +1659,7 @@ export class PondEngine {
     onFrogCall: (wx, wz, voice, croaks) =>
       this.audio.playFrogCall(this.audioPanAt(wx, wz), voice, croaks),
     onSilt: (wx, wy, wz, strength) => this.debrisPuffs.spawn('silt', wx, wy, wz, strength),
+    onBranchSnow: (at, push, count) => this.snow.shedSnowFromBranch(at, push, count),
   };
 
   private readonly onPelletSplash = (splash: {
