@@ -58,13 +58,13 @@ const WATER_OPTICS_GLSL = /* glsl */ `
   }
 
   float mirrorShare(float ndotv) {
-    return 0.0204 + 0.9796 * pow(1.0 - clamp(ndotv, 0.0, 1.0), 5.0);
+    return 0.0204 + 0.9796 * pow(1.0 - clamp(ndotv, 0.0, 0.99999), 5.0);
   }
 
   // Glint of the sun (or moon), and of the overhead light.
   vec3 glint(vec3 n, vec3 v, float sharpness) {
-    float sun = pow(max(dot(n, normalize(normalize(uSunDir) + v)), 0.0), sharpness);
-    float lamp = pow(max(dot(n, normalize(LAMP_DIR + v)), 0.0), sharpness);
+    float sun = pow(max(dot(n, normalize(normalize(uSunDir) + v)), 1e-5), sharpness);
+    float lamp = pow(max(dot(n, normalize(LAMP_DIR + v)), 1e-5), sharpness);
     return uSunColor * sun * (0.9 + 1.3 * uGlitterStrength) * nightDim()
       + uLampColor * (lamp * uLampLevel * mix(0.35, 1.2, uLampWarmth));
   }
@@ -404,7 +404,7 @@ export const SPRAY_FRAGMENT = /* glsl */ `
       color = mix(color, surroundings(reflect(-v, n)), clamp(mirror * 0.8 + 0.1, 0.0, 0.8));
       vec3 sun = normalize(uSunDir);
       vec3 across = sun - v * dot(sun, v);
-      float gathered = pow(clamp(dot(n, normalize(v * 0.75 - across)), 0.0, 1.0), 9.0);
+      float gathered = pow(clamp(dot(n, normalize(v * 0.75 - across)), 1e-5, 1.0), 9.0);
       vec3 light = uSunColor * gathered * 0.75 * nightDim() + glint(n, v, 45.0) * 1.5;
       color += light;
       // Its middle lets through whatever is behind it, white water included.

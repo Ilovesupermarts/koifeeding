@@ -81,7 +81,8 @@ const RAINDROP_FRAGMENT = /* glsl */ `
   void main() {
     // Tapered raindrop streak: glossy beaded leading tip (vUv.y near 0) fading into a fine motion tail.
     float tipProfile = smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.08, vUv.y);
-    float bead = exp(-pow((vUv.y - 0.14) * 6.5, 2.0));
+    float fromBead = (vUv.y - 0.14) * 6.5;
+    float bead = exp(-fromBead * fromBead);
     float radial = 1.0 - abs(vUv.x - 0.5) * 2.0;
     float core = smoothstep(0.0, 0.72, radial);
 
@@ -146,7 +147,8 @@ const CROWN_FRAGMENT = /* glsl */ `
     float ringPos = 0.22 + vProgress * 0.68;
     float ringWidth = mix(0.14, 0.055, vProgress);
     float beads = 0.78 + 0.22 * sin(angle * 7.0 + vProgress * 4.0);
-    float ring = exp(-pow((r - ringPos) / ringWidth, 2.0)) * beads;
+    float fromRing = (r - ringPos) / ringWidth;
+    float ring = exp(-fromRing * fromRing) * beads;
     float centerPip = exp(-r * r * 36.0) * smoothstep(0.55, 0.08, vProgress) * 0.65;
 
     float fade = smoothstep(0.0, 0.14, vProgress) * (1.0 - smoothstep(0.32, 1.0, vProgress));

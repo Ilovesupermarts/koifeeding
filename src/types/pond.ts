@@ -203,6 +203,8 @@ export interface Pellet {
   bobVelocity: number;
   /** Number of shallow water skips already performed during a fast flick throw. */
   skips: number;
+  /** How often it has bounced off a boulder on its way down. */
+  bounces: number;
   /** 3D orientation (pitch, yaw, roll) for airborne tumbling and surface wave rocking. */
   rotation: THREE.Vector3;
   /** 3D angular velocity (rad/s) for airborne tumbling and surface spin. */

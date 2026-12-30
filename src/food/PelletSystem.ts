@@ -429,9 +429,11 @@ export class PelletSystem {
             // In winter the shore ice knows the way out; with ice behind the stone it just slides off it.
             const shelf = ice.at(p.position.x, p.position.z);
             const frozen = shelf !== null && shelf.depth > 0;
-            const toMiddle = Math.hypot(stone.x, stone.z) || 1;
-            let nx = (dist > 0.001 ? dx / dist : 0) + (shelf ? shelf.outX * 0.9 : -(stone.x / toMiddle) * 0.7);
-            let nz = (dist > 0.001 ? dz / dist : 0) + (shelf ? shelf.outZ * 0.9 : -(stone.z / toMiddle) * 0.7);
+            // Behind two stones that stand close, each would throw it to the other forever: every
+            // further bounce leads more straight to the middle of the pond, over them.
+            const inward = (0.7 + cfg.boulderInward * p.bounces++) / (Math.hypot(stone.x, stone.z) || 1);
+            let nx = (dist > 0.001 ? dx / dist : 0) + (shelf ? shelf.outX * 0.9 : -stone.x * inward);
+            let nz = (dist > 0.001 ? dz / dist : 0) + (shelf ? shelf.outZ * 0.9 : -stone.z * inward);
             const nLen = Math.hypot(nx, nz) || 1;
             nx /= nLen;
             nz /= nLen;
@@ -901,6 +903,7 @@ export class PelletSystem {
       bobOffset: 0,
       bobVelocity: 0,
       skips: 0,
+      bounces: 0,
       rotation: new THREE.Vector3(
         Math.random() * Math.PI * 2,
         Math.random() * Math.PI * 2,

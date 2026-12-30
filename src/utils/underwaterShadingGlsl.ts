@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { MoodPreset } from '../types/pond';
 import { OVERHEAD_LIGHT_GLSL, glslFloat as f, type OverheadLightUniforms } from './overheadLightGlsl';
+import { RIPPLE_STATE_GLSL } from './rippleStateGlsl';
 
 const COLD = POND_CONFIG.winter.water;
 
@@ -150,9 +151,10 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
     return s1.r * 0.40 + s1.g * 0.30 + s2.g * 0.20 + s2.b * 0.10;
   }
 
+  ${RIPPLE_STATE_GLSL}
+
   float sampleRipple(vec2 uv) {
-    float raw = texture2D(uRippleMap, clamp(uv, 0.002, 0.998)).r;
-    return mix(raw, (raw - 0.5) * 2.0, uRippleEncoded);
+    return unpackState(texture2D(uRippleMap, clamp(uv, 0.002, 0.998)), uRippleEncoded).r;
   }
 
   // Isotropic 9-point curvature so thin rings focus into round caustic lines.
@@ -224,7 +226,7 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
     float cFine  = -((fR.x - fL.x) + (fD.y - fU.y)) / max(uWaveSlope.y, 0.04);
     float focus = cMacro * 0.42 + cFine * 0.16;
     float focused = 1.0 / max(1.0 - focus * 0.54, 0.24) - 1.0;
-    return pow(clamp(focused * 0.54, 0.0, 1.55), 1.45);
+    return pow(clamp(focused * 0.54, 1e-5, 1.55), 1.45);
   }
 
   // Chromatic wave caustics for the pond floor in 4 taps (warm-gold crest cores, cool-aqua flanks).
@@ -252,7 +254,7 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
     float slant = dot(tR + tL + tD + tU, sunProj) * 0.25 / max(uWaveSlope.x, 0.008);
     vec3 fRGB = vec3(focus + slant * 0.055, focus, focus - slant * 0.055);
     vec3 focused = 1.0 / max(vec3(1.0) - fRGB * 0.54, vec3(0.24)) - 1.0;
-    return pow(clamp(focused * 0.54, vec3(0.0), vec3(1.55)), vec3(1.45));
+    return pow(clamp(focused * 0.54, vec3(1e-5), vec3(1.55)), vec3(1.45));
   }
 
   float ambientCaustic(vec3 p) {

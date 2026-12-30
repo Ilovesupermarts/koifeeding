@@ -692,6 +692,8 @@ export const POND_CONFIG = {
     maxAgeSeconds: 42,
     /** Gap between a floating pellet's centre and a shoreline boulder's rim (a koi's lips fit in). */
     boulderClearance: 0.12,
+    /** How much more each further bounce off a boulder aims at the middle of the pond (first bounce: 0.7). */
+    boulderInward: 0.5,
     /** Minimum time (ms) between drag-scatter spawns while finger slides slowly in water. */
     dragSpawnIntervalMs: 155,
     /** Downward gravitational acceleration (world units / s^2) for airborne arcs. */

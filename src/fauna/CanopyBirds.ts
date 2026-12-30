@@ -1165,8 +1165,7 @@ export class CanopyBirds {
     const { detour, from, to, size, pace } = bird;
     detour.set(0, 0, 0);
     // A swerve round somebody on the leg before must not count in this one's timing, or it surges for a moment.
-    // (The cherry birds have the same fault; theirs waits until Sakura may change again.)
-    if (this.troupe?.cast === 'winter') bird.aside.set(0, 0, 0);
+    bird.aside.set(0, 0, 0);
     if (Math.min(from.y, to.y) > OBSTACLES_BELOW) return;
     const { fountain } = world;
     // Where it starts or ends beside the fountain, it is that much nearer.

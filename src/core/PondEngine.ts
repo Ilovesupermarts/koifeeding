@@ -564,7 +564,7 @@ export class PondEngine {
       supportsHalfFloat ? 1.04 : 0.88,
     );
     this.bloomPass.materialHighPassFilter.fragmentShader = BLOOM_HIGH_PASS;
-    this.bloomPass.enabled = this.targetAtmosphere.bloomStrength > 0.005;
+    this.bloomPass.enabled = supportsHalfFloat && this.targetAtmosphere.bloomStrength > 0.005;
     this.outputPass = new OutputPass();
     // RenderPass and bloom draw in place (needsSwap = false) and OutputPass draws to the canvas,
     // so a swap after it only alternated the composer's two HDR buffers frame to frame. Without
@@ -1426,7 +1426,8 @@ export class PondEngine {
     this.shorelineBoulders.syncLight(this.surfaceAmbient, this.surfaceSun);
     this.renderer.toneMappingExposure = atm.exposure;
     this.bloomPass.strength = atm.bloomStrength;
-    this.bloomPass.enabled = atm.bloomStrength > 0.005;
+    // (It draws into half floats only.)
+    this.bloomPass.enabled = !this.ripples.isEncoded && atm.bloomStrength > 0.005;
 
     this.surfaceLamp.color.copy(this.overheadLight.uLampColor.value);
     const { surfaceIntensity, nightSurfaceGain } = POND_CONFIG.overheadLight;

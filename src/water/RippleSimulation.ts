@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { RippleImpulse, RippleSplashSource } from '../types/pond';
+import { RIPPLE_STATE_GLSL } from '../utils/rippleStateGlsl';
 
 const MAX_IMPULSES = POND_CONFIG.ripple.maxImpulsesPerStep;
 const MAX_SOURCES = POND_CONFIG.ripple.splash.maxSources;
@@ -33,20 +34,14 @@ const WAVE_UPDATE_FRAGMENT = /* glsl */ `
 
   varying vec2 vUv;
 
-  vec2 decodeState(vec2 raw) {
-    return mix(raw, (raw - 0.5) * 2.0, uEncoded);
-  }
-
-  vec2 encodeState(vec2 val) {
-    return mix(val, val * 0.5 + 0.5, uEncoded);
-  }
+  ${RIPPLE_STATE_GLSL}
 
   float sampleH(vec2 offset) {
-    return decodeState(texture2D(uHeightMap, vUv + offset).rg).r;
+    return unpackState(texture2D(uHeightMap, vUv + offset), uEncoded).r;
   }
 
   void main() {
-    vec2 center = decodeState(texture2D(uHeightMap, vUv).rg);
+    vec2 center = unpackState(texture2D(uHeightMap, vUv), uEncoded);
     float current = center.r;
     float previous = center.g;
 
@@ -108,17 +103,16 @@ const WAVE_UPDATE_FRAGMENT = /* glsl */ `
     next *= mix(0.84, 1.0, edgeFade);
     next = clamp(next, -0.95, 0.95);
 
-    vec2 encoded = encodeState(vec2(next, current));
-    gl_FragColor = vec4(encoded.r, encoded.g, 0.0, 1.0);
+    gl_FragColor = packState(vec2(next, current), uEncoded);
   }
 `;
 
 const CLEAR_FRAGMENT = /* glsl */ `
   precision highp float;
   uniform float uEncoded;
+  ${RIPPLE_STATE_GLSL}
   void main() {
-    float neutral = mix(0.0, 0.5, uEncoded);
-    gl_FragColor = vec4(neutral, neutral, 0.0, 1.0);
+    gl_FragColor = packState(vec2(0.0), uEncoded);
   }
 `;
 
@@ -169,31 +163,31 @@ const REMAP_FRAGMENT = /* glsl */ `
   uniform vec2 uSpanRatio;
   uniform float uEncoded;
   varying vec2 vUv;
+  ${RIPPLE_STATE_GLSL}
 
   void main() {
     vec2 oldUv = (vUv - 0.5) * uSpanRatio + 0.5;
-    float neutral = mix(0.0, 0.5, uEncoded);
-    vec4 state = vec4(neutral, neutral, 0.0, 1.0);
+    vec2 heights = vec2(0.0);
     if (oldUv.x >= 0.0 && oldUv.x <= 1.0 && oldUv.y >= 0.0 && oldUv.y <= 1.0) {
-      state = vec4(texture2D(uHeightMap, oldUv).rg, 0.0, 1.0);
+      heights = unpackState(texture2D(uHeightMap, oldUv), uEncoded);
     }
-    gl_FragColor = state;
+    gl_FragColor = packState(heights, uEncoded);
   }
 `;
 
 /**
  * GPU ping-pong 2D wave-equation solver producing a live ripple heightfield texture.
  *
- * Texture channels:
- * - R: current wave height
- * - G: previous wave height
+ * Texture channels (see `rippleStateGlsl.ts`):
+ * - R: current wave height (RG in eight-bit mode)
+ * - G: previous wave height (BA in eight-bit mode)
  *
  * Uses a 9-point 4th-order isotropic Laplacian so splashes and wakes expand in circular
  * concentric rings. The grid is sized to the water plane's aspect ratio (about
  * `resolution²` texels in total) so every texel is square in world space; a square grid
  * stretched over a portrait pond would turn every ring into a tall ellipse.
- * Automatically probes HalfFloat FBO renderability and falls back to biased UnsignedByte
- * encoding for wide mobile support.
+ * Automatically probes HalfFloat FBO renderability and falls back to 16-bit heights packed into
+ * UnsignedByte channels for wide mobile support.
  */
 export class RippleSimulation {
   private readonly encodedMode: boolean;
@@ -313,7 +307,7 @@ export class RippleSimulation {
   }
 
 
-  /** True if the GPU heightfield uses [0..1] biased UnsignedByte encoding instead of HalfFloat. */
+  /** True if the heights are packed into UnsignedByte channels instead of HalfFloat. */
   public get isEncoded(): boolean {
     return this.encodedMode;
   }
@@ -376,7 +370,7 @@ export class RippleSimulation {
     }
   }
 
-  /** Latest ripple heightfield texture (R = current wave height). */
+  /** Latest ripple heightfield texture (`unpackState()` reads it). */
   public get texture(): THREE.Texture {
     return this.targets[this.readIndex].texture;
   }

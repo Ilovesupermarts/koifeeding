@@ -29,10 +29,10 @@ export const FAUNA_LIGHT_GLSL = /* glsl */ `
     vec3 sun = uSun * mix(1.0, cloudSunMaskAt(p.xz), 0.6);
     vec3 light = uAmbient * (0.66 + 0.3 * N.y) * ao + sun * max(dot(N, slanted), 0.0) * mix(0.7, 1.0, ao) * 1.1;
     vec3 col = albedo * light * 0.31831;
-    float ndh = max(dot(N, normalize(slanted + V)), 0.0);
-    float rim = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+    float ndh = max(dot(N, normalize(slanted + V)), 1e-5);
+    float rim = pow(max(1.0 - max(dot(N, V), 0.0), 1e-5), 4.0);
     col += (sun * (pow(ndh, 70.0) * 0.4 + pow(ndh, 14.0) * 0.035) + uAmbient * (0.02 + 0.16 * rim) * 0.31831) * gloss;
-    float lampNdh = max(dot(N, normalize(LAMP_DIR + V)), 0.0);
+    float lampNdh = max(dot(N, normalize(LAMP_DIR + V)), 1e-5);
     col += (albedo * ao * lampLight(N) + uLampColor * (uLampLevel * pow(lampNdh, 24.0) * 0.1 * gloss)) * LAMP_SURFACE;
     return col;
   }
@@ -45,7 +45,7 @@ export const FAUNA_LIGHT_GLSL = /* glsl */ `
     float volume = pow(clamp(N.y * 0.58 + 0.42, 0.18, 1.0), 0.85);
     vec3 lit = albedo * (0.38 + 0.68 * (dot(N, L) * 0.5 + 0.5)) * volume * ao * mix(1.0, cloud, 0.35)
              * uSkyLight * mix(1.0, ${f(POND_CONFIG.overheadLight.koiNightBase)}, uNight);
-    lit += uSunColor * pow(max(dot(N, normalize(L + V)), 0.0), 40.0) * gloss * 0.34 * exp(-depth * 1.2) * (1.0 - uNight);
+    lit += uSunColor * pow(max(dot(N, normalize(L + V)), 1e-5), 40.0) * gloss * 0.34 * exp(-depth * 1.2) * (1.0 - uNight);
     lit += uSunColor * ambientCaustic(p) * uCausticStrength * cloud * max(N.y, 0.0)
          * (albedo * 0.5 + 0.12) * smoothstep(0.08, 0.4, depth);
     lit *= uExposure;
