@@ -171,9 +171,10 @@ export const PANE_FRAGMENT = /* glsl */ `
   #include <tonemapping_pars_fragment>
   #include <colorspace_pars_fragment>
 
-  // Field and height (mm) of the water. A power of 0 is not a number on some phones.
+  // Field and height (mm) of the water. A power of 0 is not a number on some phones. The base is held up
+  // below anything the filtered map gives: at 1e-5 the thin rims of the drops would stand higher.
   vec2 water(vec2 map) {
-    return vec2(map.r, map.g > 0.0 ? 0.5 * pow(map.g, 1.0 / 3.0) : 0.0);
+    return vec2(map.r, map.g > 0.0 ? 0.5 * pow(max(map.g, 1e-12), 1.0 / 3.0) : 0.0);
   }
 
   const vec2 SKYWARD = vec2(${f(LOOK.skyAside / Math.hypot(LOOK.skyAside, 1))}, ${f(1 / Math.hypot(LOOK.skyAside, 1))});

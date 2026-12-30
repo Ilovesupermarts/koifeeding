@@ -357,7 +357,7 @@ Unify all 24 hours and all 9 weather conditions of the Winter theme into one coh
 
 > **Status:** **APPROVED (D49, 2026-12-30)** — W4a (D48) and W4b are signed off on `claude/relaxed-dijkstra-u15v6c` in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md). All four Winter phases are complete and were merged into `main` in [PR #62](https://github.com/Ilovesupermarts/koifeeding/pull/62) on the User's word on 2026-12-30 (D43).
 >
-> **Gate:** **CLOSED / COMPLETE (D49, 2026-12-30)** — Merged in PR #62. The four pre-existing cross-season faults follow in one small standalone PR (D50 = `A`).
+> **Gate:** **CLOSED / COMPLETE (D49, 2026-12-30)** — Merged in PR #62. The four pre-existing cross-season faults (D50 = `A`) and the kingfisher that breaks off its dive over a koi (D51 = `B`) are built on `claude/relaxed-dijkstra-u15v6c` and wait for their pull request.
 
 ### Objective
 1. **W4a — Visual Craft & Sakura-Parity Elevation (D48):** Fix the two flaws spotted by the User (weird step-shaped mid-left portrait rocks + short/stubby bare winter branches) and close the remaining aesthetic gap between Winter and Sakura (`sakura-s2-portrait.jpg` / `sakura-birds-portrait.jpg`) + `winter-morning-reference.jpg` (crystal-clear cold mineral water & rich evergreen anchors, glassy crystalline non-halo shore ice, sculpted snow-cap light/shadow relief, sleek velvety night ice/water).

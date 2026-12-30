@@ -153,7 +153,7 @@ export class PelletSystem {
   private windDirX = 0.7;
   private windDirZ = 0.7;
 
-  /** Updates live weather breeze pushing floating pellets gently across the surface. */
+  /** Updates the breeze pushing floating pellets gently across the surface. */
   public setWind(strength: number, dirX: number, dirZ: number): void {
     this.windStrength = strength;
     this.windDirX = dirX;

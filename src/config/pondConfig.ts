@@ -2078,10 +2078,15 @@ export const POND_CONFIG = {
         pace: 1.35,
         under: 0.45,
         depth: 0.34,
-        /** Room it wants: to ice (`ShoreIce.at()`), to the falling water, and to every koi above this depth, where it will be in `water.koiAhead` seconds. */
+        /**
+         * Room it wants: to ice (`ShoreIce.at()`), to the falling water, and to every koi above this depth. It looks
+         * at the koi again as it turns over, on its way down and as it strikes, and breaks off if one is nearer by then.
+         * To set out it wants so much more, since koi turn meanwhile.
+         */
         iceRoom: 0.25,
         pourRoom: 0.8,
         koiRoom: 0.62,
+        koiSpare: 0.3,
         koiDepth: -1.6,
         /** Small fish this near bolt. */
         fright: 1.9,
