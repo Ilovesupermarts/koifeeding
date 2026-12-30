@@ -295,7 +295,7 @@ Silence the warm-season pond life at the start of winter (D42) so frogs, terrapi
 
 > **Gate:** **UNLOCKED (D46, 2026-12-30)** — Phase W2 is `APPROVED` in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md).
 > **Status:** **APPROVED (D47, 2026-12-30)** in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md). Phase W4 is now unlocked.
-> **Release gate (D43 = `A`):** Keep the Winter branch off `main` until at least Phase W3 is approved (so users never see snow without winter lighting/reflections/sound). After W3 approval, the User decides whether to open a PR and ship W1–W3 or hold until Phase W4's winter birds are ready.
+> **Release gate (D43 = `A`; done, merged in PR #62):** Keep the Winter branch off `main` until at least Phase W3 is approved (so users never see snow without winter lighting/reflections/sound). After W3 approval, the User decides whether to open a PR and ship W1–W3 or hold until Phase W4's winter birds are ready.
 
 ### Objective
 Unify all 24 hours and all 9 weather conditions of the Winter theme into one cohesive Kyoto *Yukimi* masterpiece — crisp mineral winter water clarity by day, glowing golden-rose Dawn mist, poetic ink-wash silver Overcast, breathtaking **candlelit snow-lantern *Yukimi* night illumination** reflecting bare snow-crested boughs in velvety midnight water while koi swim cleanly beneath (Contract 7), serene cold-water koi pacing, snow-hushed acoustic serenity, and bulletproof GPU context-restore survival.
@@ -355,9 +355,9 @@ Unify all 24 hours and all 9 weather conditions of the Winter theme into one coh
 
 ## Phase W4 Specification — Visual Craft Elevation (W4a, D48) & Living Winter Pond Ecosystem (W4b): *Enaga* Flock, Solitary *Kawasemi* Kingfisher & Overwintering Swimmers
 
-> **Status:** **APPROVED (D49, 2026-12-30)** — W4a (D48) and W4b are signed off on `claude/relaxed-dijkstra-u15v6c` in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md). All four Winter phases are complete and ready for `main` whenever the User gives the word (D43).
+> **Status:** **APPROVED (D49, 2026-12-30)** — W4a (D48) and W4b are signed off on `claude/relaxed-dijkstra-u15v6c` in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md). All four Winter phases are complete and were merged into `main` in [PR #62](https://github.com/Ilovesupermarts/koifeeding/pull/62) on the User's word on 2026-12-30 (D43).
 >
-> **Gate:** **CLOSED / COMPLETE (D49, 2026-12-30)** — Keep off `main` / no PR until the User decides per D43; the four pre-existing cross-season faults follow in one small standalone PR right after Winter merges (D50 = `A`).
+> **Gate:** **CLOSED / COMPLETE (D49, 2026-12-30)** — Merged in PR #62. The four pre-existing cross-season faults follow in one small standalone PR (D50 = `A`).
 
 ### Objective
 1. **W4a — Visual Craft & Sakura-Parity Elevation (D48):** Fix the two flaws spotted by the User (weird step-shaped mid-left portrait rocks + short/stubby bare winter branches) and close the remaining aesthetic gap between Winter and Sakura (`sakura-s2-portrait.jpg` / `sakura-birds-portrait.jpg`) + `winter-morning-reference.jpg` (crystal-clear cold mineral water & rich evergreen anchors, glassy crystalline non-halo shore ice, sculpted snow-cap light/shadow relief, sleek velvety night ice/water).
