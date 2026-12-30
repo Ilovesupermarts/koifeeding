@@ -86,7 +86,7 @@ const PAD_LIGHT_FRAGMENT = /* glsl */ `
   {
     vec3 padN = normalize(cross(vPadZ, vPadX));
     float rimCurve = smoothstep(0.16, 0.52, length(vPadPos));
-    float waxyGrazing = pow(1.0 - max(dot(padN, normalize(vec3(0.0, 1.0, ${f(VIEWER_Z)}))), 0.0), 2.2);
+    float waxyGrazing = pow(max(1.0 - max(dot(padN, normalize(vec3(0.0, 1.0, ${f(VIEWER_Z)}))), 0.0), 1e-5), 2.2);
     outgoingLight += uDropSky * (0.018 + 0.055 * rimCurve) * (0.35 + 0.65 * waxyGrazing);
   }
   if (uWetness > 0.0) {
@@ -104,7 +104,7 @@ const PAD_LIGHT_FRAGMENT = /* glsl */ `
     float grazing = 1.0 - max(dot(poolN, normalize(vec3(0.0, 1.0, ${f(VIEWER_Z)}))), 0.0);
     float openSky = 0.5 + 0.5 * clamp(-poolN.z * 2.2 - poolN.x * 0.8 + 0.2, -1.0, 1.0);
     pool += uDropSky * (0.05 + 0.2 * openSky * openSky + 0.55 * grazing);
-    pool += uDropGlint * pow(max(dot(poolN, uDropHalf), 0.0), 420.0) * 0.65;
+    pool += uDropGlint * pow(max(dot(poolN, uDropHalf), 1e-5), 420.0) * 0.65;
     outgoingLight = mix(onLeaf, pool, poolMask);
   }
   #include <opaque_fragment>

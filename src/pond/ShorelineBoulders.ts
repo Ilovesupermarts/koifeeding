@@ -118,17 +118,17 @@ const BOULDER_FRAGMENT = /* glsl */ `
     vec3 n = normalize(N - vec3(slope.x, 0.0, slope.y) * mix(1.1, 2.2, moss));
     float ao = mix(0.55, 1.0, vOcc) * mix(0.88, 1.0, smoothstep(0.0, 0.16, height));
     vec3 sun = uSun * mix(1.0, cloudSunMaskAt(p.xz), 0.6);
-    vec3 light = uAmbient * (0.62 + 0.28 * n.y) * ao + sun * pow(max(dot(n, slanted), 0.0), 1.2) * mix(0.75, 1.0, ao) * 1.1;
+    vec3 light = uAmbient * (0.62 + 0.28 * n.y) * ao + sun * pow(max(dot(n, slanted), 1e-5), 1.2) * mix(0.75, 1.0, ao) * 1.1;
     vec3 col = albedo * light * 0.31831;
 
     // Wet granite sheen: a tight sun glint and a trace of sky toward grazing angles.
     float facing = max(dot(n, V), 0.0);
     float gloss = wet * (1.0 - moss);
-    float glint = pow(max(dot(n, normalize(L + V)), 0.0), 60.0);
-    col += (sun * glint * 0.32 + uAmbient * (0.025 + 0.2 * pow(1.0 - facing, 4.0)) * 0.31831) * gloss;
+    float glint = pow(max(dot(n, normalize(L + V)), 1e-5), 60.0);
+    col += (sun * glint * 0.32 + uAmbient * (0.025 + 0.2 * pow(max(1.0 - facing, 1e-5), 4.0)) * 0.31831) * gloss;
 
     // The overhead light, with a soft gleam on wet stone.
-    float lampGleam = pow(max(dot(n, normalize(LAMP_DIR + V)), 0.0), 24.0) * gloss * 0.1;
+    float lampGleam = pow(max(dot(n, normalize(LAMP_DIR + V)), 1e-5), 24.0) * gloss * 0.1;
     col += (albedo * ao * lampLight(n) + uLampColor * uLampLevel * lampGleam) * LAMP_SURFACE;
 
     gl_FragColor = vec4(col, 1.0);

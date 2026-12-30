@@ -107,7 +107,7 @@ const ROOT_U = -1.08;
  */
 const BOUGHS_AUTUMN: readonly BoughSpec[] = [
   {
-    // Arches across the top-left corner, behind the location badge.
+    // Arches across the top-left corner.
     zone: 'upper',
     rootV: -0.94,
     rootY: 4.35,
@@ -737,7 +737,7 @@ const WOOD_FRAGMENT = /* glsl */ `
       load = mix(0.8, load, parts);
       float pile = mix(1.0, 0.3 + 1.4 * mix(lumps.b, drift.g, 0.55), parts);
       float h = vSnow.x * uBranchSnow * load * pile;
-      float ridge = max((0.6 * r + 0.32 * vSnow.x * uBranchSnow * (0.4 + 0.6 * pile)) * (load > 0.0 ? pow(load, 0.6) : 0.0), 1e-5);
+      float ridge = max((0.6 * r + 0.32 * vSnow.x * uBranchSnow * (0.4 + 0.6 * pile)) * (load > 0.0 ? pow(max(load, 1e-5), 0.6) : 0.0), 1e-5);
       float up = r + h - ridge; // from the middle of the bark to that of the ridge
 
       // Where the snow lies on it: how far to its side, and toward the viewer.

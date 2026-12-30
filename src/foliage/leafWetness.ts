@@ -154,7 +154,7 @@ export const WET_LEAF_GLSL = /* glsl */ `
     vec3 mirrored = reflect(-eye, bn);
     // (A line of sight that only just misses the dome must not find a mirror there: it would draw a ring.)
     float grazing = 1.0 - max(dot(bn, eye), 0.36);
-    float sky = (0.03 + 0.97 * pow(grazing, 5.0)) * (0.3 + 0.7 * smoothstep(-0.2, 0.7, mirrored.z));
+    float sky = (0.03 + 0.97 * pow(max(grazing, 1e-5), 5.0)) * (0.3 + 0.7 * smoothstep(-0.2, 0.7, mirrored.z));
     bead.sky = mix(sky, 0.05, melt);
 
     // The light mirrored in the dome, where that faces half way to it: it lies on the bead's own curve, in focus or

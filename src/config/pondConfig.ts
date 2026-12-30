@@ -556,7 +556,7 @@ export const POND_CONFIG = {
       /**
        * [u, v, waterline radius, height above the water, mossiness 0..1, seed, orientation?].
        * They hug the edge (further in on wide screens, whose sides are seen at a slant), leaving
-       * the middle, the top left (location badge) and the bottom right (lily pads, buttons) open.
+       * the middle, the top left and the bottom right (lily pads, buttons) open.
        */
       boulders: [
         // Top bank, leading into the corner fountain.
@@ -692,6 +692,8 @@ export const POND_CONFIG = {
     maxAgeSeconds: 42,
     /** Gap between a floating pellet's centre and a shoreline boulder's rim (a koi's lips fit in). */
     boulderClearance: 0.12,
+    /** How much more each further bounce off a boulder aims at the middle of the pond (first bounce: 0.7). */
+    boulderInward: 0.5,
     /** Minimum time (ms) between drag-scatter spawns while finger slides slowly in water. */
     dragSpawnIntervalMs: 155,
     /** Downward gravitational acceleration (world units / s^2) for airborne arcs. */
@@ -2076,10 +2078,15 @@ export const POND_CONFIG = {
         pace: 1.35,
         under: 0.45,
         depth: 0.34,
-        /** Room it wants: to ice (`ShoreIce.at()`), to the falling water, and to every koi above this depth, where it will be in `water.koiAhead` seconds. */
+        /**
+         * Room it wants: to ice (`ShoreIce.at()`), to the falling water, and to every koi above this depth. It looks
+         * at the koi again as it turns over, on its way down and as it strikes, and breaks off if one is nearer by then.
+         * To set out it wants so much more, since koi turn meanwhile.
+         */
         iceRoom: 0.25,
         pourRoom: 0.8,
         koiRoom: 0.62,
+        koiSpare: 0.3,
         koiDepth: -1.6,
         /** Small fish this near bolt. */
         fright: 1.9,
@@ -2902,10 +2909,10 @@ export const POND_CONFIG = {
 
   /** Weather effects (3D falling raindrops, splash crowns, mist, wind, lightning). */
   weather: {
-    /** Refresh interval (ms) for live location & weather polling when in Live mode. */
-    refreshIntervalMs: 15 * 60 * 1000,
-    /** Network timeout (ms) for geolocation/weather fetches before graceful fallback. */
-    fetchTimeoutMs: 5500,
+    /** Clock time of sunrise and sunset over the pond, and where its wind comes from (degrees, 0 = north). */
+    sunriseHour: 6.25,
+    sunsetHour: 18.75,
+    windFromDeg: 225,
     /** Maximum simultaneous 3D falling raindrop streaks (InstancedMesh capacity). */
     maxRaindrops: 260,
     /** Maximum simultaneous water-surface raindrop splash crowns (InstancedMesh capacity). */

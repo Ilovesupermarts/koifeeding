@@ -652,7 +652,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     out.premultiply(TILT);
   }
 
-  /** Updates the live weather wind that carries floating leaves and lily pads and sways the branches. */
+  /** Updates the wind that carries floating leaves and lily pads and sways the branches. */
   public setWind(strength: number, dirX: number, dirZ: number): void {
     this.windStrength = strength;
     this.windDirX = dirX;
@@ -888,7 +888,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
       // Very slow natural meander of subtle individual wind-catch / curl drift.
       leaf.courseAngle += Math.sin(elapsedTime * 0.14 + leaf.phase) * 0.08 * dt;
 
-      // Coherent spatially-smooth pond water flow + live weather breeze so nearby leaves share the water skin organically.
+      // Coherent spatially-smooth pond water flow + the breeze so nearby leaves share the water skin organically.
       const leafWindBoost = Math.max(0, this.windStrength - 0.16) * 0.24;
       const gustMod = 0.78 + 0.22 * Math.sin(elapsedTime * 0.9 + leaf.phase);
       this.flowAt(leaf.position.x, leaf.position.y, flow);

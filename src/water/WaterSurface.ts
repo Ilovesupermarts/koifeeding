@@ -3,6 +3,7 @@ import { POND_CONFIG } from '../config/pondConfig';
 import type { MoodPreset, PondSeason } from '../types/pond';
 import { OVERHEAD_LIGHT_GLSL, glslFloat as f, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import { createPaintedTexture } from '../utils/paintedTexture';
+import { RIPPLE_STATE_GLSL } from '../utils/rippleStateGlsl';
 import { createGardenAboveTexture, CROWN_BLUE } from './gardenAboveTexture';
 
 const OL = POND_CONFIG.overheadLight;
@@ -75,9 +76,10 @@ const WATER_FRAGMENT = /* glsl */ `
 
   const float PI = 3.14159265359;
 
+  ${RIPPLE_STATE_GLSL}
+
   float sampleRipple(vec2 uv) {
-    float raw = texture2D(uRippleMap, clamp(uv, 0.002, 0.998)).r;
-    return mix(raw, (raw - 0.5) * 2.0, uRippleEncoded);
+    return unpackState(texture2D(uRippleMap, clamp(uv, 0.002, 0.998)), uRippleEncoded).r;
   }
 
   // Soft large-scale drifting overhead cloud patches (0 = cloud shadow, 1 = sunlit opening).
@@ -230,7 +232,7 @@ const WATER_FRAGMENT = /* glsl */ `
 
     float ndotv = clamp(dot(macroNormal, viewDir), 0.0, 1.0);
     // Physical water Schlick Fresnel (IOR = 1.333 -> F0 = 0.0204).
-    float fresnel = 0.0204 + 0.9796 * pow(1.0 - ndotv, 5.0);
+    float fresnel = 0.0204 + 0.9796 * pow(max(1.0 - ndotv, 1e-5), 5.0);
 
     // Sample the 100% seamlessly tileable sky/cloud dome using hardware RepeatWrapping (never fract()
     // in shader, which breaks mipmap derivatives and creates a 1px seam line on wrap boundaries).
@@ -296,7 +298,7 @@ const WATER_FRAGMENT = /* glsl */ `
     float cloudMask = cloudLightMask(vWorldPos.xz);
     float canopyLightMask = (0.36 + 0.64 * skyOpen) * cloudMask;
     vec3 sssHalf = normalize(sunDir + macroNormal * 0.52);
-    float sssForward = pow(clamp(dot(viewDir, -sssHalf), 0.0, 1.0), 2.5);
+    float sssForward = pow(clamp(dot(viewDir, -sssHalf), 1e-5, 1.0), 2.5);
     float crestEnergy = clamp(hC * 1.2 + rippleSlope * 0.35, 0.0, 1.0);
     vec3 sssColor = mix(uWaterDeepColor, uWaterShallowColor, 0.80) * uSunColor;
     vec3 subsurface = sssColor * (0.03 + sssForward * 0.18 + crestEnergy * 0.07) * canopyLightMask * (0.35 + 0.65 * uDirectLightStrength);
@@ -327,7 +329,7 @@ const WATER_FRAGMENT = /* glsl */ `
     //    overcast/mist/rain -> soft diffused broad sky glare; night -> cool delicate moonlight glint.
     vec3 halfVec = normalize(sunDir + viewDir);
     float ndothMacro = max(dot(macroNormal, halfVec), 0.0);
-    float ndothGlint = max(dot(glintNormal, halfVec), 0.0);
+    float ndothGlint = max(dot(glintNormal, halfVec), 1e-5);
 
     // Near noon the sun stands almost behind the viewer and every gentle swell mirrors it: hold
     // the broad glare below the bloom threshold so only ripple crests sparkle.

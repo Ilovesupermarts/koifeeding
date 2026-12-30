@@ -285,7 +285,7 @@ export const FOLIAGE_FRAGMENT = /* glsl */ `
     float nh = max(dot(n, h), 0.0);
     float d = nh * nh * (a2 - 1.0) + 1.0;
     float smith = nl * sqrt(a2 + (1.0 - a2) * nv * nv) + nv * sqrt(a2 + (1.0 - a2) * nl * nl);
-    float fresnel = 0.04 + 0.96 * pow(1.0 - max(dot(v, h), 0.0), 5.0);
+    float fresnel = 0.04 + 0.96 * pow(max(1.0 - max(dot(v, h), 0.0), 1e-5), 5.0);
     return nl * fresnel * (0.5 / max(smith, 1e-4)) * a2 * 0.31831 / (d * d);
   }
 

@@ -11,7 +11,7 @@ import type { FaunaLight } from './faunaShading';
 import type { FaunaShadows } from './FaunaShadows';
 import type { FishShoals } from './FishShoals';
 import { approach, bringInside, canopyEdge, glide, randomIn, type Gliding, turnBetween, viewInset, viewInsetAtHeight, type FaunaWorld } from './faunaWorld';
-import { Perches, underBadge, underBoughs } from './perches';
+import { Perches, underBoughs } from './perches';
 import type { Mayflies } from './Mayflies';
 import type { StoneSurface } from './StoneSurface';
 import { isBathWater, isClearOfPads, isPool, ShoreSpots, type ShoreSpot } from './shoreSpots';
@@ -305,6 +305,10 @@ const TAIL_LENGTH: Readonly<Record<BirdKind, number>> = { whiteEye: 0.28, bulbul
 /** Heights at which the kingfisher's bill strikes the water, and nose down as it drops (radians). */
 const DIVE_FROM = 0.2;
 const DIVE_PITCH = -1.3;
+/** Breaking off a dive it means to level out so high over the water, and never comes lower than this (× size); it wheels round so far on (× scale). */
+const LEVEL_AT = 0.3;
+const PULL_OUT = 0.15;
+const WHEEL = 0.55;
 /** How far its shadow falls on the snow (× its length): from about the height of its back. */
 const ON_SNOW = 1;
 /** The kingfisher sits only on wood at least this thick (radius). */
@@ -571,7 +575,7 @@ export class CanopyBirds {
         const view = pondViewScaleAtY(bounds, y);
         const seenX = x / view;
         const seenZ = (z - pondFrustumCenterZAtY(bounds, y)) / view;
-        if (viewInsetAtHeight(bounds, x, y, z) * view < room || underBadge(bounds, x, y, z, room)) continue;
+        if (viewInsetAtHeight(bounds, x, y, z) * view < room) continue;
         if (foliage.sprigCover(seenX, seenZ, (0.14 * this.scale) / view) === 0) perches.push(i);
       }
     }
@@ -904,6 +908,7 @@ export class CanopyBirds {
     else toVel.copy(D).multiplyScalar(pace * cfg.touchdown);
     bird.startSpeed = fromVel.length();
     bird.endSpeed = toVel.length();
+    if (bird.kind === 'kawasemi' && bird.state === 'fly') this.pullOut(bird);
     this.clearWay(world, bird);
     this.timeWay(bird);
     return this.roundOthers(world, bird, 0);
@@ -1165,8 +1170,7 @@ export class CanopyBirds {
     const { detour, from, to, size, pace } = bird;
     detour.set(0, 0, 0);
     // A swerve round somebody on the leg before must not count in this one's timing, or it surges for a moment.
-    // (The cherry birds have the same fault; theirs waits until Sakura may change again.)
-    if (this.troupe?.cast === 'winter') bird.aside.set(0, 0, 0);
+    bird.aside.set(0, 0, 0);
     if (Math.min(from.y, to.y) > OBSTACLES_BELOW) return;
     const { fountain } = world;
     // Where it starts or ends beside the fountain, it is that much nearer.
@@ -1276,6 +1280,10 @@ export class CanopyBirds {
     bird.bow = dist / pace;
     this.clearWay(world, bird);
     this.timeWay(bird);
+    // Before it drops, it looks at the water once more: koi turn, and pads drift.
+    if (diving && (this.koiBelow(world, bird, bird.until + 0.7 * DIVE.under) || !Perches.isOpenWater(world, to.x, to.z, 0.6 * bird.size))) {
+      return this.abortDive(world, bird);
+    }
     this.roundOthers(world, bird, bird.age);
   }
 
@@ -1397,7 +1405,13 @@ export class CanopyBirds {
     if (bird.prey >= 0 && !this.mayflies.isOut(bird.prey)) bird.prey = -1;
     if (bird.prey >= 0 && bird.leg <= bird.strike) this.track(bird);
     bird.air += dt;
+    const fishing = bird.errand === 'dive';
     if (bird.leg < bird.legs && bird.age >= bird.until) this.nextLeg(world, bird);
+    if (bird.errand === 'dive' && bird.leg >= bird.legs && bird.age < 0.85 * bird.until && this.koiBelow(world, bird, bird.until - bird.age + 0.5 * DIVE.under)) {
+      this.abortDive(world, bird);
+    }
+    // Its new way begins where it was a frame ago.
+    if (fishing && !bird.errand) bird.age = dt;
     const direct = bird.legs === 0;
     // Head first after a fish, wings folded back.
     const plunging = bird.errand === 'dive' && bird.leg >= bird.legs;
@@ -1516,8 +1530,10 @@ export class CanopyBirds {
     if (s < 1) return;
     if (bird.leg < bird.legs) return;
     if (bird.errand === 'bath') this.splashDown(world, bird);
-    else if (bird.errand === 'dive') this.plunge(world, bird);
-    else if (bird.leaving) this.vanish(bird);
+    else if (bird.errand === 'dive') {
+      if (this.koiBelow(world, bird, 0.5 * DIVE.under)) this.abortDive(world, bird);
+      else this.plunge(world, bird);
+    } else if (bird.leaving) this.vanish(bird);
     else if (pouring) this.startHover(bird);
     else if (bird.spot) this.landAtWater(bird);
     else this.land(world, bird);
@@ -2729,6 +2745,7 @@ export class CanopyBirds {
       this.lowEdge(bounds, bird, Math.cos(bird.yaw) < 0 ? -1 : 1, to);
       if (bird.state === 'perch') this.runOut(bounds, bird);
       else if (bird.state === 'hover') this.veerOff(bounds, bird);
+      else if (bird.kind === 'kawasemi') bird.legs = this.levelOut(bird);
       return;
     }
     const seenZ = (pos.z - pondFrustumCenterZAtY(bounds, pos.y)) / pondViewScaleAtY(bounds, pos.y);
@@ -2970,8 +2987,8 @@ export class CanopyBirds {
     return false;
   }
 
-  /** How far (x, z) is from every koi above `deepest`, tail to where its head will be while the bird is in the water. */
-  private roomFromKoi({ koi, koiSpeed }: FaunaWorld, x: number, z: number, deepest: number): number {
+  /** How far (x, z) is from every koi above `deepest`, tail to where its head will be `ahead` seconds from now (while the bird is in the water). */
+  private roomFromKoi({ koi, koiSpeed }: FaunaWorld, x: number, z: number, deepest: number, ahead: number = WATER.koiAhead): number {
     let room = Infinity;
     for (let i = 0; i < koiSpeed.length; i++) {
       const head = koi[i * 2];
@@ -2980,9 +2997,9 @@ export class CanopyBirds {
       const dx = head.x - body.x;
       const dz = head.z - body.z;
       const half = Math.hypot(dx, dz) || 1;
-      const ahead = 1 + (koiSpeed[i] * WATER.koiAhead) / half;
+      const onward = 1 + (koiSpeed[i] * ahead) / half;
       // From the body (0) to the head (1), on along its way, and back to the tail.
-      const t = THREE.MathUtils.clamp(((x - body.x) * dx + (z - body.z) * dz) / (half * half), -2.3, ahead);
+      const t = THREE.MathUtils.clamp(((x - body.x) * dx + (z - body.z) * dz) / (half * half), -2.3, onward);
       room = Math.min(room, Math.hypot(x - body.x - dx * t, z - body.z - dz * t) - body.w);
     }
     return room;
@@ -3149,10 +3166,10 @@ export class CanopyBirds {
       const z = fish.z + (Math.random() - 0.5) * 0.5;
       const far = Math.hypot(x - pos.x, z - pos.z);
       if (far < DIVE.reach[0] * k || far > DIVE.reach[1] * k) continue;
-      if (viewInset(bounds, x, z) < 0.75 * size || underBoughs(bounds, x, z) || underBadge(bounds, x, 0, z, 0.5 * size)) continue;
+      if (viewInset(bounds, x, z) < 0.75 * size || underBoughs(bounds, x, z)) continue;
       if (!Perches.isOpenWater(world, x, z, 0.6 * size) || (ice.at(x, z)?.depth ?? -1) > -DIVE.iceRoom) continue;
       if (fountain && Math.hypot(x - fountain.impactX, z - fountain.impactZ) < fountain.plungeRadius + DIVE.pourRoom) continue;
-      if (this.roomFromKoi(world, x, z, DIVE.koiDepth) < DIVE.koiRoom) continue;
+      if (this.roomFromKoi(world, x, z, DIVE.koiDepth) < DIVE.koiRoom + DIVE.koiSpare) continue;
       // Rather after one near the surface, and not right across the pond.
       const cost = far / k - fish.y * 1.5;
       if (cost >= best) continue;
@@ -3168,6 +3185,68 @@ export class CanopyBirds {
     bird.errand = 'dive';
     this.launch(world, bird, 1);
     return true;
+  }
+
+  /** Whether a koi comes too near the place it dives into within so many seconds. */
+  private koiBelow(world: FaunaWorld, { goal }: Bird, seconds: number): boolean {
+    return this.roomFromKoi(world, goal.x, goal.z, DIVE.koiDepth, seconds) < DIVE.koiRoom;
+  }
+
+  /**
+   * A koi or a pad has come where it dives: it opens its wings, levels out over the water, wheels round
+   * and flies back to its lookout, which was kept for it. Soon it tries again.
+   */
+  private abortDive(world: FaunaWorld, bird: Bird): void {
+    const { flock, spot, pos, to, route, goal, size, foothold } = bird;
+    bird.errand = null;
+    flock.hunt = randomIn(DIVE.retry);
+    if (!flock.here || !spot) return this.flyAway(world, bird);
+    foothold.copy(spot.stand);
+    to.copy(foothold);
+    to.y += standHeight(bird.kind) * size;
+    bird.legs = this.levelOut(bird);
+    const at = bird.legs > 0 ? route[0] : pos;
+    // Round to the side with more room.
+    const far = Math.max(Math.hypot(goal.x - foothold.x, goal.z - foothold.z), 1e-3);
+    const x = (WHEEL * this.scale * (goal.x - foothold.x)) / far;
+    const z = (WHEEL * this.scale * (goal.z - foothold.z)) / far;
+    const wheel = route[bird.legs++];
+    let most = -Infinity;
+    for (let side = -1; side <= 1; side += 2) {
+      const atX = at.x + x - z * side;
+      const atZ = at.z + z + x * side;
+      const room = underBoughs(world.bounds, atX, atZ) ? -1 : viewInset(world.bounds, atX, atZ);
+      if (room <= most) continue;
+      most = room;
+      wheel.set(atX, lerp(at.y, to.y, 0.4), atZ);
+    }
+    this.launch(world, bird, 1);
+  }
+
+  /**
+   * Dropping steeply it first levels out over the water, straight on and in as wide an arc as its height
+   * and its speed ask for: that is the first point of its way (1; 0 if it need not).
+   */
+  private levelOut({ pos, vel, route, size, flock }: Bird): number {
+    const flat = Math.hypot(vel.x, vel.z);
+    const speed = Math.hypot(flat, vel.y);
+    if (flat < 1e-3 || -vel.y < 0.5 * speed) return 0;
+    const drop = 1 - flat / speed;
+    const low = LEVEL_AT * size;
+    const arc = Math.min(Math.max(pos.y - low, 0) / drop, (speed * speed) / (flock.cfg.flight.grip * this.scale));
+    const on = Math.max((arc * -vel.y) / speed, 0.65 * size) / flat;
+    route[0].set(pos.x + vel.x * on, Math.max(pos.y - arc * drop, low), pos.z + vel.z * on);
+    return 1;
+  }
+
+  /**
+   * Whichever way it dropped, its new way never leads into the water. A curve like this one stays between its
+   * ends and the ends of their tangents (/ 3), so the first is only made short enough; its speed is kept (`startSpeed`).
+   */
+  private pullOut({ from, fromVel, bow, size }: Bird): void {
+    const drop = -fromVel.y * bow;
+    const most = 3 * Math.max(from.y - PULL_OUT * size, 0.01 * size);
+    if (drop > most) fromVel.multiplyScalar(most / drop);
   }
 
   /** Head first into the water: a crisp splash, and small fish scatter. */

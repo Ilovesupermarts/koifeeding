@@ -234,7 +234,7 @@ const KOI_FRAGMENT = /* glsl */ `
     float cFine  = -((fR.x - fL.x) + (fD.y - fU.y)) / max(uWaveSlope.y, 0.04);
     float focus = cMacro * 0.40 + cFine * 0.18;
     float focused = 1.0 / max(1.0 - focus * 0.52, 0.26) - 1.0;
-    return pow(clamp(focused * 0.50, 0.0, 1.4), 1.5);
+    return pow(clamp(focused * 0.50, 1e-5, 1.4), 1.5);
   }
 
   // A direction, or another one where there is none: on the edge of a fold two sides of a fin can
@@ -296,9 +296,9 @@ const KOI_FRAGMENT = /* glsl */ `
     float specDepthAtten = exp(-depth * 2.5);
     float shininess = mix(52.0, 92.0, uMetallic);
     float specAmt = mix(0.20, 0.36, uMetallic) * (1.0 - finFlat * 0.75) * specDepthAtten;
-    vec3 spec = uSunColor * pow(max(dot(N, H), 0.0), shininess) * specAmt * pondSunMask;
+    vec3 spec = uSunColor * pow(max(dot(N, H), 1e-5), shininess) * specAmt * pondSunMask;
     // Wet glassy eye bead: tight bright catchlight + soft sheen.
-    spec += uSunColor * vEye * (pow(max(dot(N, H), 0.0), 140.0) * 1.35 + pow(max(dot(N, H), 0.0), 18.0) * 0.12) * exp(-depth * 1.6);
+    spec += uSunColor * vEye * (pow(max(dot(N, H), 1e-5), 140.0) * 1.35 + pow(max(dot(N, H), 1e-5), 18.0) * 0.12) * exp(-depth * 1.6);
 
     // 3. Sunlit wave-driven caustics across submerged koi backs (0.08..1.75m), skipped at night.
     float causticMask = smoothstep(0.05, 0.24, depth) * (1.0 - smoothstep(1.35, 2.15, depth));
@@ -324,7 +324,7 @@ const KOI_FRAGMENT = /* glsl */ `
       float facing = clamp(dot(N, LAMP_DIR) * 0.6 + 0.4, 0.0, 1.0);
       vec3 bodyLight = lampTint * mix(facing * volumeShade, 0.82, finFlat * 0.5);
 
-      float ndh = max(dot(N, normalize(LAMP_DIR + V)), 0.0);
+      float ndh = max(dot(N, normalize(LAMP_DIR + V)), 1e-5);
       float sheen = (pow(ndh, mix(16.0, 28.0, uMetallic)) * 0.32 + pow(ndh, 96.0) * 0.85)
                   * mix(0.55, 1.2, uMetallic) * (1.0 - finFlat * 0.75);
       // Metallic skin reflects in its own hue; matte skin gives a clear white wet sheen.
@@ -361,8 +361,8 @@ const KOI_FRAGMENT = /* glsl */ `
     );
 
     // 5. Crisp wet surface-break sheen & meniscus rim when rising to gulp pellets.
-    float wetCrownSpec = pow(max(dot(N, H), 0.0), 120.0) * emergence * 0.42 * (1.0 - finFlat) * pondSunMask;
-    float meniscusRim = pow(1.0 - clamp(dot(Nbase, V), 0.0, 1.0), 2.8) * emergence * 0.18 * (1.0 - finFlat);
+    float wetCrownSpec = pow(max(dot(N, H), 1e-5), 120.0) * emergence * 0.42 * (1.0 - finFlat) * pondSunMask;
+    float meniscusRim = pow(1.0 - clamp(dot(Nbase, V), 0.0, 0.99999), 2.8) * emergence * 0.18 * (1.0 - finFlat);
     finalColor += uSunColor * (wetCrownSpec + meniscusRim);
 
     // Subtle soft body opacity blend in deepest water & luminous translucent fin blades.

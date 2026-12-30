@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import type { RockInstance } from '../pond/PondHabitat';
 import type { PondBounds } from '../types/pond';
-import { pondFrustumCenterZAtY, pondHalfWidthAtZ, pondViewScaleAtY } from '../utils/pondFrustum';
 import { PondHabitat } from '../pond/PondHabitat';
 import { StoneSurface, type SnowCover } from './StoneSurface';
 import { viewInset, viewInsetAtHeight, type FaunaWorld } from './faunaWorld';
@@ -40,18 +39,6 @@ export function underBoughs(bounds: PondBounds, x: number, z: number): boolean {
   const v = z < 0 ? -z / bounds.topZ : z / bounds.bottomZ;
   return portrait ? u < -0.35 && (v < -0.22 || v > 0.17) : u < -0.7 && (v < -0.2 || v > 0.14);
 }
-
-/** The location badge lies over the top-left of the picture: nobody sits down behind it. */
-export function underBadge(bounds: PondBounds, x: number, y: number, z: number, r: number): boolean {
-  const scale = pondViewScaleAtY(bounds, y);
-  const shown = (z - pondFrustumCenterZAtY(bounds, y)) / scale;
-  const portrait = bounds.halfHeight > bounds.halfWidth;
-  const right = portrait ? 0.2 : -0.45;
-  return x / scale - r < pondHalfWidthAtZ(bounds, shown) * right && shown - bounds.topZ < bounds.halfHeight * BADGE_SHARE[portrait ? 0 : 1] + r * 0.5;
-}
-
-/** Height of the badge with the phone's status bar above it (× half the visible height). */
-const BADGE_SHARE = [0.18, 0.27] as const;
 
 /** The boulders and lily pads the pond's animals sit on; laid out anew with the habitat. */
 export class Perches {
@@ -107,7 +94,6 @@ export class Perches {
         const z = rock.z + (j / 10 - 1) * rock.radius * 0.85;
         const y = surface.restOn(x, z, r, this.normal, 0);
         if (y < minHeight || this.normal.y < minLevel || underBoughs(bounds, x, z)) continue;
-        if (underBadge(bounds, x, y, z, r)) continue;
         const inset = viewInsetAtHeight(bounds, x, y, z);
         if (inset < minInset + r) continue;
         const score = this.normal.y * 2 + y * 1.4 + Math.min(inset, 0.6);

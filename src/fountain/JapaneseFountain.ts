@@ -319,7 +319,7 @@ export class JapaneseFountain {
     return this.disturbanceState;
   }
 
-  /** Live weather breeze swaying the bank greenery. */
+  /** Breeze swaying the bank greenery. */
   public setWind(strength: number, dirX: number, dirZ: number): void {
     this.windStrength = strength;
     this.windDirX = dirX;

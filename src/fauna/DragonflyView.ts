@@ -87,7 +87,7 @@ const FRAGMENT = /* glsl */ `
     vec3 V = normalize(cameraPosition - vWorldPos);
     vec3 H = normalize(normalize(uSunDir) + V);
     // Clear membrane: a glint of sun and a breath of sky.
-    float glint = pow(max(dot(N, H), 0.0), 48.0);
+    float glint = pow(max(dot(N, H), 1e-5), 48.0);
     vec3 col = wing.rgb * (uAmbient * 0.4 + uSun * 0.2) + uSun * glint * 0.1 * vec3(1.0, 0.97, 0.9);
     gl_FragColor = vec4(col, min(1.0, alpha * (1.0 + glint * 0.7)));
   }

@@ -47,47 +47,16 @@ export type WeatherCondition =
 /** Quick time-of-day presets for settings customization. */
 export type TimePresetId = 'dawn' | 'morning' | 'noon' | 'sunset' | 'evening' | 'night';
 
-/** Snapshot of real-time geolocation & live local weather fetched for the user. */
-export interface LiveLocationWeather {
-  /** Human-readable city / area label displayed in the HUD corner badge. */
-  readonly locationName: string;
-  /** How the location was resolved. */
-  readonly source: 'gps' | 'ip' | 'timezone';
-  /** Current air temperature in °C when live weather was fetched (`null` offline). */
-  readonly temperatureC: number | null;
-  /** Mapped pond weather condition. */
-  readonly weather: WeatherCondition;
-  /** The snow falling there now, as weather of the winter garden (absent: none; the other seasons show `weather`). */
-  readonly snowfall?: WeatherCondition;
-  /** Short weather label (e.g. "Clear", "Light Rain"). */
-  readonly weatherLabel: string;
-  /** Wind speed in km/h (used to scale breeze chop and leaf drift). */
-  readonly windSpeedKmh: number;
-  /** Meteorological wind direction in degrees (0 = North). */
-  readonly windDirectionDeg: number;
-  /** Fractional cloud cover (0..1). */
-  readonly cloudCover: number;
-  /** Local sunrise hour in decimal hours (e.g. 6.25 = 06:15). */
-  readonly sunriseHour: number;
-  /** Local sunset hour in decimal hours (e.g. 18.85 = 18:51). */
-  readonly sunsetHour: number;
-  /** Resolution status for UI feedback. */
-  readonly status: 'locating' | 'live' | 'fallback';
-  /** Epoch ms when this snapshot was produced. */
-  readonly updatedAt: number;
-}
-
 /** Active garden season theme: peak-kōyō autumn, Somei-Yoshino cherry blossom spring, or snow-viewing winter. */
 export type PondSeason = 'autumn' | 'sakura' | 'winter';
 
-/** User-customizable season, timing and weather settings (time and weather can be live or custom). */
+/** What the user has chosen in the settings: time of day, weather and season. */
 export interface EnvironmentSettings {
+  /** The clock of this device, or a time chosen by the user. */
   readonly timeMode: 'live' | 'custom';
   /** Custom local time in decimal hours [0, 24). */
   readonly customTimeHours: number;
-  readonly weatherMode: 'live' | 'custom';
-  readonly customWeather: WeatherCondition;
-  /** Active seasonal theme (independent of Live Local Time & Weather sync). */
+  readonly weather: WeatherCondition;
   readonly season: PondSeason;
 }
 
@@ -203,6 +172,8 @@ export interface Pellet {
   bobVelocity: number;
   /** Number of shallow water skips already performed during a fast flick throw. */
   skips: number;
+  /** How often it has bounced off a boulder on its way down. */
+  bounces: number;
   /** 3D orientation (pitch, yaw, roll) for airborne tumbling and surface wave rocking. */
   rotation: THREE.Vector3;
   /** 3D angular velocity (rad/s) for airborne tumbling and surface spin. */

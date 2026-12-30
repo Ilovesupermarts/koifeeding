@@ -4,7 +4,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { PondAudio } from '../audio/PondAudio';
-import { POND_CONFIG, SEASON_OPTIONS } from '../config/pondConfig';
+import { POND_CONFIG, SEASON_OPTIONS, WEATHER_OPTIONS } from '../config/pondConfig';
 import { BubbleSystem } from '../effects/BubbleSystem';
 import { DebrisPuffSystem } from '../effects/DebrisPuffSystem';
 import { ShoreIce } from '../pond/ShoreIce';
@@ -25,12 +25,12 @@ import type {
   AtmosphereState,
   EnvironmentSettings,
   ForageNibbleEvent,
-  LiveLocationWeather,
   MoodId,
   PondBounds,
   PondSeason,
   WeatherCondition,
 } from '../types/pond';
+import { getLocalDecimalHours } from '../utils/clock';
 import { createSeamlessNoiseTexture } from '../utils/noiseTexture';
 import {
   createOverheadLightUniforms,
@@ -50,7 +50,6 @@ import {
   type TimeTransitionMode,
 } from '../weather/PondAtmosphere';
 import { WeatherEffects } from '../weather/WeatherEffects';
-import { getLocalDecimalHours, WeatherService } from '../weather/WeatherService';
 
 const ENV_STORAGE_KEY = 'koi-pond:environment-v1';
 const PREFS_STORAGE_KEY = 'koi-pond:prefs-v1';
@@ -92,7 +91,6 @@ type RippleImpactHandler = (
 
 export interface PondEnvironmentSnapshot {
   readonly settings: EnvironmentSettings;
-  readonly live: LiveLocationWeather;
   readonly atmosphere: AtmosphereState;
 }
 
@@ -156,8 +154,6 @@ export class PondEngine {
   private readonly fountain: JapaneseFountain;
   private readonly bubbles: BubbleSystem;
   private readonly weatherEffects: WeatherEffects;
-  private readonly weatherService: WeatherService;
-  private readonly unsubscribeWeather: () => void;
   private readonly audio: PondAudio;
 
   private readonly raycaster = new THREE.Raycaster();
@@ -174,7 +170,6 @@ export class PondEngine {
   private waterSpanX: number;
   private waterSpanZ: number;
   private envSettings: EnvironmentSettings;
-  private liveWeather: LiveLocationWeather;
   private targetAtmosphereInputs: AtmosphereInputs;
   private targetAtmosphere: AtmosphereState;
   private readonly atmosphereBlender: AtmosphereBlender;
@@ -256,8 +251,6 @@ export class PondEngine {
     this.container = container;
     this.callbacks = callbacks;
 
-    this.weatherService = new WeatherService();
-    this.liveWeather = this.weatherService.current;
     this.envSettings = this.loadEnvironmentSettings();
     this.targetAtmosphereInputs = this.buildAtmosphereInputs();
     this.targetAtmosphere = evaluateAtmosphere(this.targetAtmosphereInputs);
@@ -564,7 +557,7 @@ export class PondEngine {
       supportsHalfFloat ? 1.04 : 0.88,
     );
     this.bloomPass.materialHighPassFilter.fragmentShader = BLOOM_HIGH_PASS;
-    this.bloomPass.enabled = this.targetAtmosphere.bloomStrength > 0.005;
+    this.bloomPass.enabled = supportsHalfFloat && this.targetAtmosphere.bloomStrength > 0.005;
     this.outputPass = new OutputPass();
     // RenderPass and bloom draw in place (needsSwap = false) and OutputPass draws to the canvas,
     // so a swap after it only alternated the composer's two HDR buffers frame to frame. Without
@@ -580,13 +573,6 @@ export class PondEngine {
     this.composer.addPass(this.rainOnGlass);
 
     this.lastResizeKey = this.resizeKey();
-
-    this.unsubscribeWeather = this.weatherService.subscribe((live) => {
-      this.liveWeather = live;
-      this.timeTransitionMode = 'preset';
-      this.refreshAtmosphere(true);
-    });
-    this.weatherService.start();
 
     this.bindEvents();
     this.startLoop();
@@ -604,16 +590,15 @@ export class PondEngine {
     return this.audio.isMuted;
   }
 
-  /** Returns the current live location/weather, user settings, and evaluated pond atmosphere. */
+  /** Returns the user's settings and the evaluated pond atmosphere. */
   public getEnvironmentState(): PondEnvironmentSnapshot {
     return {
       settings: this.envSettings,
-      live: this.liveWeather,
       atmosphere: this.targetAtmosphere,
     };
   }
 
-  /** Subscribes to live location/weather or user time/weather setting changes. */
+  /** Subscribes to changes of the time, weather and season settings. */
   public onEnvironmentChange(listener: (snapshot: PondEnvironmentSnapshot) => void): () => void {
     this.envListeners.add(listener);
     listener(this.getEnvironmentState());
@@ -650,32 +635,14 @@ export class PondEngine {
     this.refreshAtmosphere(true);
   }
 
-  /** Switches weather between live local weather and custom condition. */
-  public setWeatherMode(mode: 'live' | 'custom'): void {
-    this.envSettings = {
-      ...this.envSettings,
-      weatherMode: mode,
-      customWeather:
-        mode === 'custom' && this.envSettings.weatherMode === 'live'
-          ? this.weatherOutside
-          : this.envSettings.customWeather,
-    };
+  /** Sets the weather over the pond. */
+  public setWeather(weather: WeatherCondition): void {
+    this.envSettings = { ...this.envSettings, weather };
     this.saveEnvironmentSettings();
     this.refreshAtmosphere(true);
   }
 
-  /** Sets a custom weather condition and switches weather to custom mode. */
-  public setCustomWeather(weather: WeatherCondition): void {
-    this.envSettings = {
-      ...this.envSettings,
-      weatherMode: 'custom',
-      customWeather: weather,
-    };
-    this.saveEnvironmentSettings();
-    this.refreshAtmosphere(true);
-  }
-
-  /** Active garden season (kept on this device, independent of live time & weather). */
+  /** Active garden season (kept on this device, independent of time & weather). */
   public get season(): PondSeason {
     return this.envSettings.season;
   }
@@ -696,24 +663,6 @@ export class PondEngine {
     this.refreshAtmosphere(true);
   }
 
-  /** Resets both timing and weather to track the user's live local time & weather. */
-  public resetToLive(): void {
-    this.timeTransitionMode = 'preset';
-    this.envSettings = {
-      ...this.envSettings,
-      timeMode: 'live',
-      weatherMode: 'live',
-    };
-    this.saveEnvironmentSettings();
-    this.refreshAtmosphere(true);
-    void this.weatherService.refresh(true);
-  }
-
-  /** Requests a fresh geolocation & live weather lookup. */
-  public refreshLocation(): Promise<LiveLocationWeather> {
-    return this.weatherService.refresh(true);
-  }
-
   /** Legacy helper: smoothly transitions the pond to a curated lighting mood preset. */
   public setMood(moodId: MoodId): void {
     const mapped = moodIdToEnvironment(moodId);
@@ -722,8 +671,7 @@ export class PondEngine {
       ...this.envSettings,
       timeMode: 'custom',
       customTimeHours: mapped.timeHours,
-      weatherMode: 'custom',
-      customWeather: mapped.weather,
+      weather: mapped.weather,
     };
     this.saveEnvironmentSettings();
     this.refreshAtmosphere(true);
@@ -768,8 +716,6 @@ export class PondEngine {
   public dispose(): void {
     cancelAnimationFrame(this.rafId);
     this.unbindEvents();
-    this.unsubscribeWeather();
-    this.weatherService.dispose();
     this.envListeners.clear();
     this.ripples.dispose();
     this.noiseTexture.dispose();
@@ -1426,7 +1372,8 @@ export class PondEngine {
     this.shorelineBoulders.syncLight(this.surfaceAmbient, this.surfaceSun);
     this.renderer.toneMappingExposure = atm.exposure;
     this.bloomPass.strength = atm.bloomStrength;
-    this.bloomPass.enabled = atm.bloomStrength > 0.005;
+    // (It draws into half floats only.)
+    this.bloomPass.enabled = !this.ripples.isEncoded && atm.bloomStrength > 0.005;
 
     this.surfaceLamp.color.copy(this.overheadLight.uLampColor.value);
     const { surfaceIntensity, nightSurfaceGain } = POND_CONFIG.overheadLight;
@@ -1752,32 +1699,12 @@ export class PondEngine {
   // Environment, Time & Weather Helpers
   // =========================================================================
 
-  /** The live weather, as the garden's season shows it: real snow falls as snow in winter only. */
-  private get weatherOutside(): WeatherCondition {
-    const { weather, snowfall } = this.liveWeather;
-    return (this.season === 'winter' && snowfall) || weather;
-  }
-
   private buildAtmosphereInputs(): AtmosphereInputs {
     const timeHours =
       this.envSettings.timeMode === 'live'
         ? getLocalDecimalHours()
         : this.envSettings.customTimeHours;
-    const weather =
-      this.envSettings.weatherMode === 'live'
-        ? this.weatherOutside
-        : this.envSettings.customWeather;
-
-    return {
-      timeHours,
-      weather,
-      season: this.season,
-      sunriseHour: this.liveWeather.sunriseHour,
-      sunsetHour: this.liveWeather.sunsetHour,
-      liveWindSpeedKmh:
-        this.envSettings.weatherMode === 'live' ? this.liveWeather.windSpeedKmh : undefined,
-      windDirectionDeg: this.liveWeather.windDirectionDeg,
-    };
+    return { timeHours, weather: this.envSettings.weather, season: this.season };
   }
 
   private refreshAtmosphere(notifyListeners: boolean): void {
@@ -1806,22 +1733,28 @@ export class PondEngine {
     const defaults: EnvironmentSettings = {
       timeMode: 'live',
       customTimeHours: getLocalDecimalHours(),
-      weatherMode: 'live',
-      customWeather: 'clear',
+      weather: 'clear',
       season: 'autumn',
     };
     try {
+      // Left behind by versions that looked up the weather outside: it holds the user's city.
+      localStorage.removeItem('koi-pond:weather-cache-v1');
       const raw = localStorage.getItem(ENV_STORAGE_KEY);
       if (!raw) return defaults;
-      const parsed = JSON.parse(raw) as Partial<EnvironmentSettings>;
+      // Those versions kept the user's own choice of weather as `customWeather`.
+      const parsed = JSON.parse(raw) as Partial<EnvironmentSettings> & {
+        weatherMode?: string;
+        customWeather?: string;
+      };
+      const weather =
+        parsed.weather ?? (parsed.weatherMode === 'custom' ? parsed.customWeather : undefined);
       return {
         timeMode: parsed.timeMode === 'custom' ? 'custom' : 'live',
         customTimeHours:
           typeof parsed.customTimeHours === 'number' && Number.isFinite(parsed.customTimeHours)
             ? ((parsed.customTimeHours % 24) + 24) % 24
             : defaults.customTimeHours,
-        weatherMode: parsed.weatherMode === 'custom' ? 'custom' : 'live',
-        customWeather: parsed.customWeather ?? defaults.customWeather,
+        weather: WEATHER_OPTIONS.find(({ id }) => id === weather)?.id ?? defaults.weather,
         // Saved before there were seasons: autumn.
         season: SEASON_OPTIONS.find(({ id }) => id === parsed.season)?.id ?? 'autumn',
       };

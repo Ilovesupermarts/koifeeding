@@ -161,99 +161,6 @@ body {
   z-index: 20;
 }
 
-/* Top-left corner Location & Weather frosted-glass badge */
-.hud-location-badge {
-  position: absolute;
-  top: calc(0.9rem + var(--safe-top));
-  left: calc(0.9rem + env(safe-area-inset-left, 0px));
-  max-width: calc(100vw - 5rem);
-  display: inline-flex;
-  align-items: center;
-  gap: 0.36rem;
-  padding: 0.46rem 0.86rem;
-  border-radius: 999px;
-  border: 1px solid var(--glass-border);
-  background: var(--glass-bg);
-  box-shadow: var(--glass-shadow);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 0.74rem;
-  letter-spacing: 0.02em;
-  line-height: 1;
-  cursor: pointer;
-  pointer-events: auto;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  transition: background-color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
-}
-
-.hud-location-badge:hover {
-  background: var(--glass-bg-hover);
-}
-
-.hud-location-badge:active {
-  transform: scale(0.97);
-}
-
-.hud-location-badge--active {
-  border-color: rgba(226, 192, 122, 0.48);
-}
-
-.hud-loc__pin,
-.hud-loc__weather-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-primary);
-  opacity: 0.9;
-  flex-shrink: 0;
-}
-
-.hud-loc__name {
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 112px;
-}
-
-.hud-loc__dot {
-  width: 3px;
-  height: 3px;
-  margin: 0 0.1rem;
-  border-radius: 50%;
-  background: var(--text-muted);
-  flex-shrink: 0;
-}
-
-.hud-loc__name {
-  flex-shrink: 0;
-}
-
-/* On narrow phones the weather label gives way first, so the place name stays readable. */
-.hud-loc__weather-text {
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-
-.hud-loc__live-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #6ee7b7;
-  box-shadow: 0 0 6px rgba(110, 231, 183, 0.75);
-  margin-left: 0.12rem;
-  flex-shrink: 0;
-}
-
-.hud-loc__live-dot--custom {
-  background: var(--accent-warm);
-  box-shadow: 0 0 6px rgba(235, 208, 140, 0.65);
-}
-
 /* Quiet fade-away feeding invitation */
 .pond-hint {
   position: absolute;
@@ -360,7 +267,7 @@ body {
   right: calc(1rem + var(--hud-btn) + 0.65rem + env(safe-area-inset-right, 0px));
   bottom: calc(var(--panel-bottom) + env(safe-area-inset-bottom, 0px));
   width: 296px;
-  /* Stay clear of the top-left badge (it toggles the panel too) and the safe areas. */
+  /* Leave a strip of water above it (a tap there closes it), and stay clear of the safe areas. */
   max-height: calc(
     100dvh - var(--panel-bottom) - 3.4rem - var(--safe-top) - env(safe-area-inset-bottom, 0px)
   );
@@ -530,35 +437,6 @@ body {
   background: #6ee7b7;
   opacity: 1;
   box-shadow: 0 0 6px rgba(110, 231, 183, 0.8);
-}
-
-.hud-mini-btn {
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-  border: 1px solid rgba(235, 242, 232, 0.10);
-  background: rgba(255, 255, 255, 0.04);
-  color: var(--text-muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background-color 0.2s ease, color 0.2s ease;
-}
-
-.hud-mini-btn:hover {
-  background: rgba(255, 255, 255, 0.10);
-  color: var(--text-primary);
-}
-
-@keyframes hudSpin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-.hud-mini-btn--spin svg {
-  animation: hudSpin 0.6s linear infinite;
 }
 
 .hud-section {
