@@ -58,6 +58,9 @@ export const LENS_DISC_GLSL = /* glsl */ `
  * never have to change sides of flowers they are seen on.
  */
 export const CANOPY_ORDER = {
+  /** Falling snow under the boughs and in front of them. */
+  snowBelow: 25,
+  snowAbove: 31,
   wood: 28,
   leaves: 29,
   birds: 30,

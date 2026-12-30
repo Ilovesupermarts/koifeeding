@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { BlossomHost, FloatingPad, PadHost } from '../fauna/faunaWorld';
 import type { PondHabitat } from '../pond/PondHabitat';
+import type { IceSpot, ShoreIce } from '../pond/ShoreIce';
 import type { UnderwaterCurrent } from '../pond/UnderwaterCurrent';
 import type {
   AtmosphereState,
@@ -344,6 +345,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   private readonly lilyPads: LilyPadItem[] = [];
   /** Those there are in this season: all of them, or the two that are left in winter. */
   private afloat: readonly LilyPadItem[] = [];
+  /** The shore ice in winter, which keeps the pads off the frozen banks. */
+  public ice: Pick<ShoreIce, 'at'> | null = null;
   private readonly padDrift: LilyPadDrift;
   private readonly padShadows: LeafShadows;
   /** Pads and lotus buds, dimmed together at night. */
@@ -662,6 +665,15 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     return this.branches.windAt(x, z);
   }
 
+  /** Winter: depth of the snow on the boughs, and a random place on them (see `OverhangingBranches`). */
+  public setSnowDepth(depth: number): void {
+    this.branches.setSnowDepth(depth);
+  }
+
+  public snowyWood(dice: number, along: number, out: THREE.Vector3): THREE.Vector3 | null {
+    return this.branches.snowyWood(dice, along, out);
+  }
+
   /** Current of the pond's surface at a point. */
   public flowAt(x: number, z: number, out: SurfaceFlow): void {
     surfaceFlowAt(x, z, this.flowTime, this.current, out);
@@ -706,6 +718,11 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   /** Lets a leaf go from a branch, for `FallingLeaves` to carry on (`null` when none is ready). */
   public tryDetachBranchLeaf(preferredKind?: LeafKind): Readonly<BranchLeafDetachment> | null {
     return this.branches.tryDetachLeaf(preferredKind);
+  }
+
+  /** The shore ice at a point (`LilyPadHost`). */
+  public iceAt(x: number, z: number): Readonly<IceSpot> | null {
+    return this.ice?.at(x, z) ?? null;
   }
 
   /** Zero-allocation read-only positions and radii of floating lily pads for pellet deflection. */

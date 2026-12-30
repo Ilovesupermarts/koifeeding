@@ -138,6 +138,21 @@ export class Dragonflies {
     }
   }
 
+  /** Winter: there are none. They fly in again once `update()` goes on. */
+  public sleep(): void {
+    for (const fly of this.flies) {
+      fly.boulder = -1;
+      fly.pad = -1;
+      fly.homing = false;
+      fly.leaving = false;
+      fly.prey = null;
+      fly.dips = 0;
+      this.enter(fly, 'away', 2 + fly.who * 5);
+    }
+    this.view.begin();
+    this.view.end();
+  }
+
   /** A splash close by puts a resting one up. */
   public startle(x: number, z: number, reach: number): void {
     for (const fly of this.flies) {

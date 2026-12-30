@@ -7,6 +7,9 @@ import { PondAudio } from '../audio/PondAudio';
 import { POND_CONFIG, SEASON_OPTIONS } from '../config/pondConfig';
 import { BubbleSystem } from '../effects/BubbleSystem';
 import { DebrisPuffSystem } from '../effects/DebrisPuffSystem';
+import { ShoreIce } from '../pond/ShoreIce';
+import { WinterFog } from '../weather/WinterFog';
+import { SnowSystem } from '../weather/SnowSystem';
 import { ShorelineBoulders } from '../pond/ShorelineBoulders';
 import { PondFauna } from '../fauna/PondFauna';
 import type { PondFaunaEvents } from '../fauna/faunaWorld';
@@ -140,6 +143,9 @@ export class PondEngine {
   private readonly pondBed: PondBed;
   private readonly habitat: PondHabitat;
   private readonly shorelineBoulders: ShorelineBoulders;
+  private readonly shoreIce: ShoreIce;
+  private readonly snow: SnowSystem;
+  private readonly winterFog: WinterFog;
   private readonly debrisPuffs: DebrisPuffSystem;
   private readonly koiSystem: KoiSystem;
   private readonly waterSurface: WaterSurface;
@@ -387,6 +393,13 @@ export class PondEngine {
       this.shorelineBoulders.snowMaterial,
     );
     this.fountain.setSeason(this.season);
+    this.shoreIce = new ShoreIce(
+      this.habitat,
+      this.pondBed.shared,
+      this.shorelineBoulders.snowLight,
+      this.underwaterTarget.texture,
+    );
+    this.shoreIce.setSeason(this.season, this.bounds, this.fountain.getState());
     this.koiSystem = new KoiSystem(
       this.bounds,
       this.targetAtmosphere,
@@ -407,6 +420,23 @@ export class PondEngine {
       this.pondBed.current,
       this.foliageEvents,
     );
+    this.foliage.ice = this.shoreIce;
+    this.snow = new SnowSystem(this.pondBed.shared, this.shorelineBoulders.snowLight, {
+      windAt: this.windAt,
+      snowyWood: (dice, along, out) => this.foliage.snowyWood(dice, along, out),
+      boulders: this.habitat.getShorelineColliders(),
+      ice: this.shoreIce,
+      onDimple: this.onSnowDimple,
+    });
+    this.snow.setSeason(this.season);
+    this.winterFog = new WinterFog(
+      this.pondBed.shared,
+      this.shorelineBoulders.snowLight,
+      this.pondBed.plants.koiSphereSlots,
+      this.habitat.getShorelineColliders(),
+      this.shoreIce,
+    );
+    this.winterFog.resize(this.bounds);
     this.fauna = new PondFauna(
       this.bounds,
       this.habitat,
@@ -491,6 +521,7 @@ export class PondEngine {
 
     // Compose Surface Scene (Pass 2)
     this.surfaceScene.add(this.waterSurface.mesh);
+    this.surfaceScene.add(this.shoreIce.mesh);
     this.surfaceScene.add(this.pellets.shadowMesh);
     this.surfaceScene.add(this.foliage.surfaceGroup);
     this.surfaceScene.add(this.shorelineBoulders.mesh);
@@ -498,6 +529,8 @@ export class PondEngine {
     this.surfaceScene.add(this.pellets.mesh);
     this.surfaceScene.add(this.bubbles.mesh);
     this.surfaceScene.add(this.weatherEffects.group);
+    this.surfaceScene.add(this.snow.group);
+    this.surfaceScene.add(this.winterFog.group);
     this.surfaceScene.add(this.fauna.surfaceGroup);
 
     // Post-processing pipeline: linear HDR render -> selective diamond-glitter & lamp-glow bloom -> ACES Filmic sRGB output.
@@ -614,7 +647,7 @@ export class PondEngine {
       weatherMode: mode,
       customWeather:
         mode === 'custom' && this.envSettings.weatherMode === 'live'
-          ? this.liveWeather.weather
+          ? this.weatherOutside
           : this.envSettings.customWeather,
     };
     this.saveEnvironmentSettings();
@@ -644,6 +677,8 @@ export class PondEngine {
     this.saveEnvironmentSettings();
     this.pondBed.setSeason(season);
     this.shorelineBoulders.setSeason(season);
+    this.shoreIce.setSeason(season, this.bounds, this.fountain.getState());
+    this.snow.setSeason(season);
     this.fountain.setSeason(season);
     this.foliage.setSeason(season, this.targetAtmosphere);
     this.waterSurface.setSeason(season);
@@ -731,6 +766,9 @@ export class PondEngine {
     this.pondBed.dispose();
     this.habitat.dispose();
     this.shorelineBoulders.dispose();
+    this.shoreIce.dispose();
+    this.snow.dispose();
+    this.winterFog.dispose();
     this.debrisPuffs.dispose();
     this.koiSystem.dispose();
     this.waterSurface.dispose();
@@ -1065,11 +1103,14 @@ export class PondEngine {
     this.waterWaves.resize(this.waterSpanX, this.waterSpanZ);
     this.waterSurface.setUnderwaterTexture(this.underwaterTarget.texture);
     this.fountain.setUnderwaterTexture(this.underwaterTarget.texture);
+    this.shoreIce.setUnderwaterTexture(this.underwaterTarget.texture);
     this.fountain.resize(this.bounds);
     this.habitat.resize(this.bounds, this.fountain.getState());
     this.koiSystem.resize(boundsBefore, this.bounds, this.fountain.getState());
     this.pondBed.resize(this.bounds.halfWidth, this.bounds.halfHeight, this.waterSpanX, this.waterSpanZ);
     this.shorelineBoulders.syncGeometry();
+    this.shoreIce.sync(this.bounds, this.fountain.getState());
+    this.winterFog.resize(this.bounds);
     this.foliage.resize(this.bounds, this.fountain.getState(), this.habitat.getShorelineColliders());
     this.weatherEffects.resize(this.waterSpanX, this.waterSpanZ);
     this.atmosphereDirty = true;
@@ -1336,6 +1377,9 @@ export class PondEngine {
       this.debrisPuffs.applyMood(atm);
       this.koiSystem.applyMood(atm);
       this.waterSurface.applyMood(atm, 1);
+      this.shoreIce.applyMood(atm);
+      this.snow.applyAtmosphere(atm);
+      this.winterFog.applyAtmosphere(atm);
       this.fountain.applyMood(atm, 1);
       this.fountain.setWind(atm.windStrength, atm.windDirX, atm.windDirZ);
       this.foliage.applyMood(atm);
@@ -1379,12 +1423,12 @@ export class PondEngine {
     this.surfaceLamp.intensity =
       atm.lampLevel * surfaceIntensity * THREE.MathUtils.lerp(1, nightSurfaceGain, atm.lampWarmth);
 
-    // Bell crickets sing in the garden on dry, still autumn nights.
-    this.audio.setNight(atm.nightFactor, atm.rainStrength, atm.windStrength, atm.sakuraMix);
+    // Bell crickets sing in the garden on dry, still autumn nights (nobody sings while it snows either).
+    this.audio.setNight(atm.nightFactor, atm.rainStrength + atm.snowStrength, atm.windStrength, atm.sakuraMix);
     // The temple bell around sunrise and sunset, birds on dry days. They follow the time and weather
     // that hold now, not the glide of the light toward them, which can sweep through other hours.
-    const { solarHour, rainStrength, windStrength, mistStrength, sakuraMix } = this.targetAtmosphere;
-    this.audio.updateGarden(solarHour, rainStrength, windStrength, mistStrength, sakuraMix);
+    const { solarHour, rainStrength, snowStrength, windStrength, mistStrength, sakuraMix } = this.targetAtmosphere;
+    this.audio.updateGarden(solarHour, rainStrength + snowStrength, windStrength, mistStrength, sakuraMix);
 
     // Keep rain, breeze & mist Web Audio layers smoothly synchronized with the visual transition.
     if (
@@ -1425,6 +1469,7 @@ export class PondEngine {
       this.onPelletSplash,
       fountainState,
       this.habitat.getShorelineColliders(),
+      this.shoreIce,
     );
 
     // 4. Step koi school AI, steering, fountain reactions, wakes, and surface gulps.
@@ -1459,6 +1504,13 @@ export class PondEngine {
     this.foliage.setLightningFlash(flash);
     this.pondBed.current.update(dt, this.bounds, this.foliage.restingLeafCount);
     this.foliage.update(dt, this.elapsedTime, this.bounds, koiPositions, fountainState);
+    if (this.season === 'winter') {
+      this.snow.update(dt, this.bounds);
+      this.shorelineBoulders.setSnowDepth(this.snow.depth);
+      this.foliage.setSnowDepth(this.snow.depth);
+    }
+    // Still drifts while it fades away after winter was left.
+    this.winterFog.update(dt, this.bounds, fountainState);
     this.feelHand(performance.now());
     this.fauna.update(dt, this.elapsedTime, this.bounds, fountainState);
     this.rainOnGlass.update(dt, this.bounds, atm, this.windAt, this.hand);
@@ -1548,8 +1600,16 @@ export class PondEngine {
       if (splash.strength >= POND_CONFIG.foliage.sunken.slipSplash.strength) this.fauna.onLeafDown(wx, wz);
     },
     onSilt: (wx, wy, wz, strength) => this.debrisPuffs.spawn('silt', wx, wy, wz, strength),
-    onCanopyGust: (strength) =>
-      this.audio.playLeafRustle(strength, this.atmosphereBlender.current.sakuraMix),
+    onCanopyGust: (strength) => {
+      this.audio.playLeafRustle(strength, this.atmosphereBlender.current.sakuraMix);
+      this.snow.onGust(strength);
+    },
+  };
+
+  /** A thick snowflake on the water: the faintest dent, gone at once. */
+  private readonly onSnowDimple = (wx: number, wz: number): void => {
+    const { size, strength, durationScale } = POND_CONFIG.winter.snowfall.dimple;
+    this.injectWorldSplash(wx, wz, size, strength, { isAmbient: true, durationScale });
   };
 
   private readonly faunaEvents: PondFaunaEvents = {
@@ -1660,6 +1720,12 @@ export class PondEngine {
   // Environment, Time & Weather Helpers
   // =========================================================================
 
+  /** The live weather, as the garden's season shows it: real snow falls as snow in winter only. */
+  private get weatherOutside(): WeatherCondition {
+    const { weather, snowfall } = this.liveWeather;
+    return (this.season === 'winter' && snowfall) || weather;
+  }
+
   private buildAtmosphereInputs(): AtmosphereInputs {
     const timeHours =
       this.envSettings.timeMode === 'live'
@@ -1667,7 +1733,7 @@ export class PondEngine {
         : this.envSettings.customTimeHours;
     const weather =
       this.envSettings.weatherMode === 'live'
-        ? this.liveWeather.weather
+        ? this.weatherOutside
         : this.envSettings.customWeather;
 
     return {

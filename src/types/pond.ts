@@ -57,6 +57,8 @@ export interface LiveLocationWeather {
   readonly temperatureC: number | null;
   /** Mapped pond weather condition. */
   readonly weather: WeatherCondition;
+  /** The snow falling there now, as weather of the winter garden (absent: none; the other seasons show `weather`). */
+  readonly snowfall?: WeatherCondition;
   /** Short weather label (e.g. "Clear", "Light Rain"). */
   readonly weatherLabel: string;
   /** Wind speed in km/h (used to scale breeze chop and leaf drift). */
@@ -118,6 +120,10 @@ export interface AtmosphereState extends MoodPreset {
   readonly cloudShadowStrength: number;
   /** Rain strength (0 dry, 0.28 drizzle, 0.62 rain, 0.86 heavy rain, 1.0 storm); drop rate ∝ rainStrength². */
   readonly rainStrength: number;
+  /** Snowfall (0 none, 0.28 flurries, 0.62 snow, 0.86 heavy snow, 1.0 blizzard): in winter it takes the place of rain. */
+  readonly snowStrength: number;
+  /** Haze and steam rising off the winter pond (0 none .. 1): thick at dawn, burnt off by noon; 0 in the other seasons. */
+  readonly winterFogStrength: number;
   /** Atmospheric pond-skimming mist/fog veil density (0..1). */
   readonly mistStrength: number;
   /** Normalized surface breeze strength driving wave chop & leaf/pellet drift (0..1). */

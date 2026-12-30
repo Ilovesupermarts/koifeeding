@@ -97,6 +97,8 @@ export interface FaunaWorld {
   cloud: number;
   /** 0 autumn .. 1 cherry season. */
   spring: number;
+  /** 0 .. 1 as the garden turns to winter: from 0.5 on the animals of the warm seasons sleep out of sight. */
+  winter: number;
 }
 
 /** A turning wish on the water plane, not normalized. */

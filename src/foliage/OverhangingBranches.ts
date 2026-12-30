@@ -818,6 +818,8 @@ export class OverhangingBranches {
   /** Winter only: the finest shoots, and the places on the bare wood where a bird can sit. */
   private readonly sprigs: Sprig[] = [];
   private readonly perches: Perch[] = [];
+  private bare = false;
+  private snowDepth: number = SNOW.settled;
   private readonly leaves: CanopyLeaf[] = [];
   private readonly gusts: Gust[] = Array.from({ length: MAX_GUSTS }, () => ({
     start: -100,
@@ -1033,7 +1035,8 @@ export class OverhangingBranches {
     bark.uBarkLight.value.set(...look.barkLight);
     bark.uLenticelTint.value.set(...look.lenticelTint);
     bark.uLenticelStrength.value = look.lenticelStrength;
-    bark.uBranchSnow.value = look.bare ? SNOW.onBoughs : 0;
+    this.bare = look.bare;
+    this.setSnowDepth(this.snowDepth);
 
     this.shadowTexture = look.bare
       ? createBareTwigShadowTexture(WINTER.shadowBlurPx)
@@ -1212,6 +1215,26 @@ export class OverhangingBranches {
       if (Math.random() < left) hitBloom(blossoms[Math.floor(Math.random() * blossoms.length)]);
     }
     for (const bloom of blossoms) springBloom(bloom, dt);
+  }
+
+  /** How deep the snow lies in the garden (`winter.snow.settled` .. 1): on bare wood only. */
+  public setSnowDepth(depth: number): void {
+    this.snowDepth = depth;
+    const more = (depth - SNOW.settled) / (1 - SNOW.settled);
+    this.woodMaterial.uniforms.uBranchSnow.value = this.bare ? THREE.MathUtils.lerp(SNOW.onBoughs, 1, more) : 0;
+  }
+
+  /**
+   * A place on the snowy wood of the bare boughs (`null` where there is none): a random number `dice`
+   * in 0..1 picks the twig and a spot on it, `along` moves it by up to half the twig's length.
+   */
+  public snowyWood(dice: number, along: number, out: THREE.Vector3): THREE.Vector3 | null {
+    if (!this.bare || this.twigs.length === 0) return null;
+    const at = dice * this.twigs.length;
+    const twig = this.twigs[Math.min(Math.floor(at), this.twigs.length - 1)];
+    // Not off the corner sprigs: so close to the lens it would be a heap of white discs.
+    if (boughOf(twig).spec.foreground) return null;
+    return this.sampleNodes(twig.live, twig.live.length / 3, THREE.MathUtils.clamp(0.1 + 0.8 * (at % 1) + along, 0.03, 1), out);
   }
 
   /** Strength of a gust whose front has reached the boughs since the last call (0: none has). */

@@ -2472,6 +2472,188 @@ export const POND_CONFIG = {
       tint: [0.66, 0.68, 0.56] as readonly [number, number, number],
       tintMix: 0.55,
     },
+    /** Thin ice along the shore, clear enough to see koi beneath it (`ShoreIce`; world units). */
+    shoreIce: {
+      height: 0.004,
+      /** Grid on which it is laid out. */
+      cell: 0.05,
+      /** Width of the shelves round the boulders, and along the quiet banks (below 0: none in places). */
+      collar: [0.18, 0.46] as readonly [number, number],
+      bank: {
+        left: [0.1, 0.86] as readonly [number, number],
+        top: [-0.35, 0.5] as readonly [number, number],
+        bottom: [-0.3, 0.55] as readonly [number, number],
+      },
+      widthScale: 0.85,
+      /** How readily neighbouring shelves grow together. */
+      blend: 0.22,
+      /** Lobes of its edge: depth (share of the width) and size. */
+      scallop: 0.62,
+      scallopSize: 0.27,
+      /** None within this many plunge radii of the falling water; over this stretch it sets in. */
+      fountainClear: 2.2,
+      fountainBlend: 0.7,
+      /** How far from its edge things afloat take notice of it. */
+      reach: 1.2,
+      /** Pellets slide out onto water at most this far from the middle of the view (1: its edge). */
+      outWithin: 0.9,
+      /** World units one tile of the painted frost, cracks and bubbles covers. */
+      paintingSpan: 2.3,
+      /** What it lets through, how far it bends that, and how wide the frost scatters it. */
+      tint: [0.8, 0.92, 0.98] as readonly [number, number, number],
+      bend: 0.06,
+      blur: [0.006, 0.034] as readonly [number, number],
+      /** Whiteness: of the ice itself, frost ferns, cracks, bubbles, the lip (thawing, in hard frost) and the snow it is frozen on by. */
+      milk: 0.34,
+      ferns: 0.22,
+      cracks: 0.2,
+      bubbles: 0.28,
+      lip: [0.5, 0.86] as readonly [number, number],
+      crust: 0.7,
+      /** Width of the lip (share of the shelf's): here a hair, there broad. */
+      lipWidth: [0.08, 0.46] as readonly [number, number],
+      /** Older edges still seen in it: how many, how white. */
+      nights: 2.2,
+      olderEdges: 0.2,
+      /** Round rim down to the water (share of the width). */
+      rim: 0.16,
+      /** How much of the white gives way over a koi, so its colours stay bright. */
+      koiClear: 0.45,
+      sheen: 1.6,
+      glint: 0.5,
+      /** How much of its frost a warm noon sun takes. */
+      thaw: 0.6,
+      /** Speed and grip with which pellets slide off it onto open water, and how fast drifting ones and pads are kept off. */
+      slideSpeed: 0.55,
+      slideGrip: 2.6,
+      keepOffSpeed: 0.3,
+    },
+    /** Falling snow and the powder gusts shake from the boughs (`SnowSystem`; world units, seconds). */
+    snowfall: {
+      /** Flakes in view by `snowStrength`: Flurries, Snow, Heavy Snow, Blizzard. */
+      count: [[0, 0], [0.28, 45], [0.62, 120], [0.86, 210], [1, 280]] as readonly (readonly [number, number])[],
+      /** They come into view below this height, right under the lens. */
+      top: 8.6,
+      /** Flakes higher than this are in front of the boughs (whose snow lies up to 4.5). */
+      boughTop: 4.5,
+      size: [0.018, 0.036] as readonly [number, number],
+      clumpShare: 0.52,
+      clumpSize: [0.034, 0.082] as readonly [number, number],
+      /** The pond is smaller on the screen in landscape: flakes are this much larger there. */
+      landscapeSize: 1.5,
+      fallSpeed: [0.55, 1.35] as readonly [number, number],
+      /** Seconds one is in view on average, and how much faster than that a new snowfall fills the air. */
+      fallSec: 3.6,
+      refill: 3.2,
+      /** Speed of the air at wind 1, how readily a flake follows it, and how far and fast it swings. */
+      windSpeed: 1.7,
+      airGrip: 3.2,
+      flutter: 0.55,
+      flutterRate: 0.75,
+      /** Out of focus: up to this blur (in flake sizes) as opaque as in focus, then ever paler. */
+      bokehFull: 1.15,
+      bokehFade: 0.7,
+      /** Light it takes from sky, sun and the overhead light, and how a crystal flashes. */
+      sky: 0.62,
+      sun: 0.34,
+      lamp: 0.55,
+      flash: 1.1,
+      /** Time it takes to melt on the water and on the ice. */
+      meltSec: [0.25, 0.45] as readonly [number, number],
+      onIceSec: [1.2, 2.6] as readonly [number, number],
+      /** Only the largest clumps dent the water, and not all of them. */
+      dimpleFrom: 0.72,
+      dimpleShare: 0.5,
+      dimple: { size: 0.05, strength: 0.004, durationScale: 0.28 },
+      /** Snow lies fully deep from this strength on; share of the depth gained or lost per minute. */
+      deepFrom: 0.8,
+      growPerMinute: 0.36,
+      settlePerMinute: 0.12,
+      /** Powder and crumbs off the boughs. */
+      shed: {
+        max: 420,
+        /** Stretches of wood a full gust loosens snow from while it passes, and pieces per stretch. */
+        gustSec: 1.3,
+        places: 11,
+        pieces: [34, 64] as readonly [number, number],
+        scatter: 0.2,
+        /** How much of it is dust and crumbs; the rest is single grains. Then their sizes. */
+        share: { veil: 0.2, crumb: 0.09 },
+        grain: [0.006, 0.014] as readonly [number, number],
+        crumb: [0.012, 0.024] as readonly [number, number],
+        veil: [0.07, 0.15] as readonly [number, number],
+        life: [1.3, 2.8] as readonly [number, number],
+        throwSpeed: 0.9,
+        windSpeed: 1.5,
+      },
+    },
+    /** Haze and steam over the cold water (`AtmosphereState.winterFogStrength`, `WinterFog`). */
+    fog: {
+      /** How strongly it scatters light onward (0 evenly .. 1), and what it takes of sky, sun and the overhead light. */
+      forward: 0.46,
+      sky: 0.5,
+      sun: 0.95,
+      lamp: 0.3,
+      /** What a low sun makes of it, below the second height of the sun more and more, fully below the first. */
+      gold: [1.1, 0.99, 0.78] as readonly [number, number, number],
+      goldUnder: [0.3, 0.75] as readonly [number, number],
+      /** At night: how far it is pearl instead of the light's own colour. */
+      pearl: 0.6,
+      /** Low banks: heights of the three layers, drift (noise tiles per second at wind 1). */
+      haze: {
+        heights: [0.08, 0.34, 0.72] as readonly number[],
+        drift: 0.012,
+        /** Below the first there is open water, above the second the bank is closed. */
+        open: [0.4, 0.8] as readonly [number, number],
+        curl: 0.11,
+        landscapeGrain: 0.6,
+        opacity: 0.6,
+        /** Over a koi it is this much thinner, from the first distance fading to the second. */
+        koiClear: 0.5,
+        koiRoom: [0.3, 1.5] as readonly [number, number],
+      },
+      /** Steam rising off the water. */
+      steam: {
+        count: 34,
+        from: 0.02,
+        height: [0.7, 1.33] as readonly [number, number],
+        width: [0.2, 0.42] as readonly [number, number],
+        landscapeWidth: 1.6,
+        /** How far its top leans downwind at wind 1, and always away from the viewer. */
+        lean: 0.95,
+        leanAway: 0.42,
+        curl: [0.12, 0.34] as readonly [number, number],
+        /** Speed of the vapour in it (noise tiles per second), seconds it lasts. */
+        rise: [0.016, 0.03] as readonly [number, number],
+        life: [6, 11] as readonly [number, number],
+        footDrift: 0.16,
+        opacity: 0.8,
+        /** How many leave the water churned by the fountain. */
+        plungeShare: 0.16,
+      },
+      /** On a clear day: `[solar hour, strength]`. */
+      hours: [
+        [0, 0.26],
+        [3.8, 0.28],
+        [4.5, 0.4],
+        [5.9, 0.85],
+        [7.7, 0.85],
+        [8.5, 0.62],
+        [9.4, 0.3],
+        [10.6, 0.1],
+        [11.6, 0.06],
+        [14.6, 0.06],
+        [16.6, 0.13],
+        [18.4, 0.26],
+        [24, 0.26],
+      ] as ReadonlyArray<readonly [number, number]>,
+      /** At least this much under a closed sky, and in mist. */
+      overcast: 0.2,
+      mist: 0.95,
+      /** Share that a storm tears off, and the wind from which it begins to. */
+      windTears: 0.8,
+      windFrom: 0.62,
+    },
     /** The only two lily pads left (indices of `foliage.lilyPads`), without buds, and their size. */
     pads: { indices: [2, 6] as readonly number[], scale: 0.72 },
   },
@@ -2598,6 +2780,8 @@ export const POND_CONFIG = {
       /** Longest streak a raindrop leaves as it hits at a flat angle (logarithm of length over width). */
       streak: 1.1,
     },
+    /** Winter: from this `snowStrength` on flakes melt on the pane, like rain of this share of its strength. */
+    melt: { from: 0.15, share: 0.18 },
     /** Water on glass. */
     water: {
       /** Surface tension (µN/mm), weight (µN/mm³), viscosity (µN·s/mm²). */

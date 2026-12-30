@@ -231,6 +231,8 @@ Add `public setSeason(season: PondSeason): void` and `public setWinterMix(mix: n
 
 ## Phase W2 Specification — Warm-Season Fauna Hibernation, Refractive Translucent Shore Ice (*Usu-gōri*), Volumetric Multi-Layer Early-Morning Pond Fog (*Asagiri*), 3D Thin-Lens Falling Snow (*Yuki* / *Botan-yuki*), Branch Snow-Shedding (*Yuki-oroshi*) & Cold-Glass Snow-Melt Beads
 
+> **Status:** **BUILT (2026-12-30)**, waiting for Director review (D45 in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md)).
+>
 > **Gate:** **UNLOCKED (D44, 2026-12-30)** — Phase W1 is `APPROVED` in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md). Claude Code may implement Phase W2 on `claude/relaxed-dijkstra-u15v6c` (keep off `main` / no PR yet per D43).
 
 ### Objective

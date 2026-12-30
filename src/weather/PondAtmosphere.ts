@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG, WEATHER_OPTIONS } from '../config/pondConfig';
 import type { AtmosphereState, MoodId, PondSeason, WeatherCondition } from '../types/pond';
+import { hourCurve } from '../utils/hourCurve';
 import { LAMP_DIRECTION } from '../utils/overheadLightGlsl';
 
 interface TimePaletteKeyframe {
@@ -552,6 +553,8 @@ interface MutableAtmosphereState {
   cloudCover: number;
   cloudShadowStrength: number;
   rainStrength: number;
+  snowStrength: number;
+  winterFogStrength: number;
   mistStrength: number;
   windStrength: number;
   windDirX: number;
@@ -575,6 +578,19 @@ interface MutableAtmosphereState {
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = THREE.MathUtils.clamp((x - edge0) / Math.max(0.0001, edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
+}
+
+/**
+ * Haze and steam over the cold pond on a winter's day: thick from before dawn into the morning, gone
+ * by noon, a breath of it at night. It hangs on under a closed sky, fills the pond in mist and is
+ * torn off by strong wind.
+ */
+function winterFog(solarHour: number, w: Readonly<ContinuousWeatherState>): number {
+  const cfg = POND_CONFIG.winter.fog;
+  const overcast = cfg.overcast * smoothstep(0.42, 0.9, w.cloudCover);
+  const mist = cfg.mist * smoothstep(0.38, 0.86, w.mistStrength);
+  const torn = 1 - cfg.windTears * smoothstep(cfg.windFrom, 1, w.windStrength);
+  return Math.max(hourCurve(cfg.hours, solarHour), overcast, mist) * torn;
 }
 
 function resolveTargetWindStrength(mod: WeatherModifier, liveWindSpeedKmh?: number): number {
@@ -840,12 +856,15 @@ function evaluateInto(
   out.glareRoughness = glareRoughness;
   out.cloudCover = w.cloudCover;
   out.cloudShadowStrength = w.cloudShadow * (1 - nightFactor * 0.75);
-  out.rainStrength = w.rainStrength;
+  // What falls in winter is snow, and there is no lightning in it.
+  out.rainStrength = w.rainStrength * (1 - winterMix);
+  out.snowStrength = w.rainStrength * winterMix;
+  out.winterFogStrength = winterMix > 0 ? winterMix * winterFog(canonicalHour, w) : 0;
   out.mistStrength = mistStrength;
   out.windStrength = w.windStrength;
   out.windDirX = windDirX;
   out.windDirZ = windDirZ;
-  out.thunderStrength = w.thunderStrength;
+  out.thunderStrength = w.thunderStrength * (1 - winterMix);
   out.darkness = darkness;
   out.skyLight = skyLight;
   out.lampLevel = lampLevel;
@@ -917,6 +936,8 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
     cloudCover: 0.08,
     cloudShadowStrength: 0.06,
     rainStrength: 0,
+    snowStrength: 0,
+    winterFogStrength: 0,
     mistStrength: 0,
     windStrength: 0.16,
     windDirX: 0.707,

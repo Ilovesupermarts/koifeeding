@@ -151,6 +151,8 @@ export class ShorelineBoulders {
   public readonly snowMesh: THREE.Mesh;
   /** Worn by all snow lying on stones and bamboo; its light comes from `syncLight()`. */
   public readonly snowMaterial: THREE.ShaderMaterial;
+  /** Its uniforms for the surface scene's light and the depth of the snow, for others that lie in the same light. */
+  public readonly snowLight: SnowUniforms;
   private readonly ambient = new THREE.Color();
   private readonly sun = new THREE.Color();
   private builtVersion = -1;
@@ -159,11 +161,11 @@ export class ShorelineBoulders {
   private snowVersion = -1;
 
   constructor(private readonly habitat: PondHabitat, shared: UnderwaterShadingUniforms) {
-    const light: SnowUniforms = {
+    const light: SnowUniforms = (this.snowLight = {
       uAmbient: { value: this.ambient },
       uSun: { value: this.sun },
       uSnowAccum: { value: POND_CONFIG.winter.snow.settled },
-    };
+    });
     this.material = new THREE.ShaderMaterial({
       vertexShader: BOULDER_VERTEX,
       fragmentShader: BOULDER_FRAGMENT,
@@ -195,6 +197,11 @@ export class ShorelineBoulders {
     this.snowMesh.geometry = this.snowMesh.visible
       ? buildSnowCapGeometry(this.snowGrounds(), { wetLine: CFG.wetLine })
       : new THREE.BufferGeometry();
+  }
+
+  /** How deep the snow lies on boulders, fountain and bamboo (`winter.snow.settled` .. 1). */
+  public setSnowDepth(depth: number): void {
+    this.snowLight.uSnowAccum.value = depth;
   }
 
   private snowGrounds(): SnowGround[] {

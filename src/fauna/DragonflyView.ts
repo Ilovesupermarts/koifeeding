@@ -129,6 +129,7 @@ export class DragonflyView {
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly scale = new THREE.Vector3();
   private compiled = false;
+  private sheetInUse = false;
 
   constructor(shading: UnderwaterShadingUniforms, light: FaunaLight, hdr: boolean, samples: number) {
     const dynamic = (size: number): THREE.InstancedBufferAttribute =>
@@ -188,11 +189,17 @@ export class DragonflyView {
     if (this.models.count > 0) this.models.instanceMatrix.needsUpdate = this.held.needsUpdate = this.tint.needsUpdate = true;
   }
 
-  /** Takes the pictures; once a frame, before the surface pass. */
-  public render(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
+  /** Takes the pictures; once a frame, before the surface pass. `expected`: they may come in this season. */
+  public render(renderer: THREE.WebGLRenderer, camera: THREE.Camera, expected: boolean): void {
     // The first frame takes them even of nobody, so that the shader is compiled at start-up.
-    if (this.models.count === 0 && this.compiled) return;
-    this.compiled = true;
+    if (this.models.count === 0 && this.compiled) {
+      if (this.sheetInUse && !expected) {
+        this.pictures.release();
+        this.sheetInUse = false;
+      }
+      return;
+    }
+    this.compiled = this.sheetInUse = true;
     this.pictures.render(renderer, camera, this.studio);
   }
 
