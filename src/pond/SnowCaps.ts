@@ -5,7 +5,7 @@ import { SNOW_GLSL } from '../utils/snowShadingGlsl';
 import { UNDERWATER_SHADING_GLSL, type UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
 import { fbm3 } from './rockGeometry';
 
-const CFG = POND_CONFIG.winter.caps;
+const { caps: CFG, snow: SNOW } = POND_CONFIG.winter;
 const NOISE_SEED = 907;
 
 /** What snow needs to know of the light, beside the pond floor's uniforms: one set for all snow. */
@@ -70,15 +70,20 @@ const SNOW_FRAGMENT = /* glsl */ `
     vec3 w = N * N;
     w *= w;
     w /= w.x + w.y + w.z;
-    vec3 n = normalize(N + looseness(p * ${f(CFG.reliefScale)}, w) * ${f(CFG.relief)} + looseness(p * ${f(CFG.grainScale)} + 0.37, w) * ${f(CFG.grain)});
+    vec3 lumps = looseness(p * ${f(CFG.reliefScale)}, w);
+    vec3 grain = looseness(p * ${f(CFG.grainScale)} + 0.37, w);
+    vec3 n = normalize(N + lumps * ${f(CFG.relief)} + grain * ${f(CFG.grain)});
 
     vec3 slanted = slantedSun(L);
     vec3 sun = uSun * mix(1.0, cloudSunMaskAt(p.xz), 0.6);
     // Its rim lies in the crease against the dark stone, its hollows see less of the sky.
     float open = mix(${f(CFG.crease)}, 1.0, smoothstep(0.0, ${f(CFG.creaseWidth)}, vSnowEdge)) * mix(0.82, 1.0, vOcc);
     vec3 col = snowLight(n, snowWrap(n, slanted), uAmbient, sun, open);
+    // Between the grains it is a little darker and bluer, in full sun too.
+    float pit = 1.0 - smoothstep(-0.32, 0.2, 0.4 * lumps.y + 0.6 * grain.x);
+    col *= 1.0 - pit * (1.0 - 0.5 * uNight) * vec3(${CFG.pits.map(f).join(', ')});
     col += snowSparkle(p.xz, n, V, slanted) * sun * 0.31831;
-    col += snowSparkle(p.xz + 3.7, n, V, LAMP_DIR) * uLampColor * (uLampLevel * LAMP_SURFACE);
+    col += snowSparkle(p.xz + 3.7, n, V, LAMP_DIR) * uLampColor * (uLampLevel * LAMP_SURFACE * ${f(SNOW.sparkleLamp)});
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -93,18 +98,17 @@ export function createSnowCapMaterial(shared: UnderwaterShadingUniforms, snow: S
   });
 }
 
-/** One stone that snow can lie on: part of a mesh, moved by (x, y, z). Water is at y = 0. */
+/** One stone that snow can lie on: part of a mesh. Water is at y = 0. */
 export interface SnowGround {
   readonly position: THREE.BufferAttribute;
   readonly normal: THREE.BufferAttribute;
   readonly occlusion: ArrayLike<number>;
+  /** Gets, per point of the mesh, how near its snow is: 1 at the rim and under it .. 0 far away. */
+  readonly frost: THREE.BufferAttribute;
   readonly index: THREE.BufferAttribute;
-  /** Its triangles: first index and number of indices (all, if left out). */
-  readonly from?: number;
-  readonly count?: number;
-  readonly x?: number;
-  readonly y?: number;
-  readonly z?: number;
+  /** Its triangles: first index and number of indices. */
+  readonly from: number;
+  readonly count: number;
   /** Its radius on the waterline and height above the water. */
   readonly radius: number;
   readonly height: number;
@@ -160,12 +164,15 @@ class SnowPatch {
   /** The stone's own normals, and the field whose zero line is the rim. */
   private readonly stoneNormal: number[] = [];
   private field: number[] = [];
+  /** Which of the mesh's points went into this patch, and as which. */
+  private readonly taken = new Map<number, number>();
 
   constructor(ground: SnowGround, options: SnowCapOptions) {
     const triangles = this.takeStone(ground, options);
     const fine = this.subdivide(triangles);
     this.smoothField(fine, CFG.outlineSmooth);
     this.tearOutline(ground);
+    this.dustStone(ground, options);
     this.cutAtRim(fine);
     this.pileUp(ground);
     this.dropLoose();
@@ -173,19 +180,16 @@ class SnowPatch {
 
   /** Copies the stone's upper part and works out where snow can stay. */
   private takeStone(ground: SnowGround, options: SnowCapOptions): number[] {
-    const { position, normal, occlusion, index, x = 0, y = 0, z = 0 } = ground;
-    const from = ground.from ?? 0;
-    const count = ground.count ?? index.count;
+    const { position, normal, occlusion, index, from, count } = ground;
     // Low stones hardly rise out of the wet band: there it reaches further down.
     const melt = Math.min(options.wetLine + CFG.aboveWet, ground.height * CFG.lowStone);
-    const taken = new Map<number, number>();
     const take = (k: number): number => {
-      const known = taken.get(k);
+      const known = this.taken.get(k);
       if (known !== undefined) return known;
       const id = this.occ.length;
-      const px = position.getX(k) + x;
-      const py = position.getY(k) + y;
-      const pz = position.getZ(k) + z;
+      const px = position.getX(k);
+      const py = position.getY(k);
+      const pz = position.getZ(k);
       const n = [normal.getX(k), normal.getY(k), normal.getZ(k)];
       this.position.push(px, py, pz);
       this.stoneNormal.push(...n);
@@ -197,7 +201,7 @@ class SnowPatch {
         field = softMin(field, (away - CFG.plungeFrom) / (CFG.plungeTo - CFG.plungeFrom));
       }
       this.field.push(field);
-      taken.set(k, id);
+      this.taken.set(k, id);
       return id;
     };
     const triangles: number[] = [];
@@ -205,7 +209,7 @@ class SnowPatch {
       const a = index.getX(t);
       const b = index.getX(t + 1);
       const c = index.getX(t + 2);
-      if (Math.max(position.getY(a), position.getY(b), position.getY(c)) + y < 0) continue;
+      if (Math.max(position.getY(a), position.getY(b), position.getY(c)) < 0) continue;
       triangles.push(take(a), take(b), take(c));
     }
     return triangles;
@@ -272,6 +276,18 @@ class SnowPatch {
     });
   }
 
+  /** Tells the stone where powder lies on it: round the snow, but not where water drips. */
+  private dustStone({ frost, position }: SnowGround, { wetted = [] }: SnowCapOptions): void {
+    this.taken.forEach((id, k) => {
+      let powder = THREE.MathUtils.clamp(1 + this.field[id] / CFG.powderReach, 0, 1);
+      for (const { x, z, radius } of wetted) {
+        powder *= THREE.MathUtils.smoothstep(Math.hypot(position.getX(k) - x, position.getZ(k) - z) / radius, CFG.plungeFrom, 1.1);
+      }
+      frost.setX(k, powder);
+    });
+    frost.needsUpdate = true;
+  }
+
   /** Keeps what lies inside the zero line of the field. */
   private cutAtRim(triangles: readonly number[]): void {
     const cuts = new Map<number, number>();
@@ -335,7 +351,7 @@ class SnowPatch {
       const drift = lerp(
         CFG.driftLeast,
         1,
-        THREE.MathUtils.clamp(0.5 + 0.9 * fbm3(px * CFG.driftScale, py * CFG.driftScale, pz * CFG.driftScale, NOISE_SEED + 5, 2), 0, 1),
+        THREE.MathUtils.clamp(0.5 + 0.9 * fbm3(px * CFG.driftScale, py * CFG.driftScale, pz * CFG.driftScale, NOISE_SEED + 5, CFG.driftOctaves), 0, 1),
       );
       const near = 1 - away[i] / lipWidth;
       const load = 1 - near * near;

@@ -440,48 +440,79 @@ export const SPRAY_FRAGMENT = /* glsl */ `
 // ------------------------------------------------------------------------------------------------
 
 export const ICICLE_VERTEX = /* glsl */ `
-  attribute vec2 aIce; // 0 at its root .. 1 at its tip, seed
+  uniform sampler2D uPond; // as fine as the screen
+  attribute vec3 aIce; // 0 at its root .. 1 at its tip, seed, radius here (world units)
   varying vec3 vWorldPos;
   varying vec3 vNormal;
   varying vec2 vIce;
+  varying vec2 vThin; // its radius in pixels as drawn, and as it is
 
   void main() {
     vec4 world = modelMatrix * vec4(position, 1.0);
-    vWorldPos = world.xyz;
+    // A needle ends finer than a pixel. It is drawn a pixel wide to its tip and fades out instead,
+    // or it would break up into dots; half a pixel more leaves room for a soft outline.
+    float pixel = 2.0 * (projectionMatrix * viewMatrix * world).w / (projectionMatrix[1][1] * float(textureSize(uPond, 0).y));
+    vThin = vec2(max(aIce.z / pixel, 0.6) + 0.5, aIce.z / pixel);
     vNormal = mat3(modelMatrix) * normal;
-    vIce = aIce;
+    world.xyz += vNormal * (vThin.x * pixel - aIce.z);
+    vWorldPos = world.xyz;
+    vIce = aIce.xy;
     gl_Position = projectionMatrix * viewMatrix * world;
   }
 `;
 
-/** Clear ice: the same optics as the water it froze from, milky with air only where it began. */
+/**
+ * Clear ice, with the optics of the water it froze from: a dark, glassy shaft that lets the wet stone
+ * show through, drawn by its bright edges and the light caught in it. Frosted only where it began.
+ * It is a few pixels wide: whatever is narrower than one is widened to one and dimmed.
+ */
 export const ICICLE_FRAGMENT = /* glsl */ `
   precision highp float;
   varying vec3 vWorldPos;
   varying vec3 vNormal;
   varying vec2 vIce;
+  varying vec2 vThin;
   ${WATER_OPTICS_GLSL}
+
+  // An upright rod gathers light from any height into one thin line down its length, where it faces
+  // halfway between the light and the viewer. 'across': place on the shaft (-1 .. 1).
+  float lineOfLight(float across, vec3 side, vec3 v, vec3 l) {
+    vec2 h = l.xz / max(length(l.xz), 1e-3) + v.xz / max(length(v.xz), 1e-3);
+    float off = (across - dot(h / max(length(h), 1e-3), side.xz)) * vThin.x;
+    float width = max(${f(ICE.lineWidth)} * vThin.x, 0.7);
+    return exp(-off * off / (width * width)) * min(${f(ICE.lineWidth)} * vThin.x / width + 0.35, 1.0);
+  }
 
   void main() {
     vec3 v = normalize(cameraPosition - vWorldPos);
     vec3 n = normalize(vNormal);
-    float facing = clamp(dot(n, v), 0.0, 1.0);
-    float mirror = mirrorShare(facing);
+    vec3 side = vec3(v.z, 0.0, -v.x) / max(length(v.xz), 1e-4);
+    float across = clamp(dot(n, side), -1.0, 1.0);
+    vec3 sky = uSkyReflectColor * nightDim() + uLampColor * uLampLevel;
 
-    vec3 clear = pondThrough(lensLean(n, v), ${f(ICE.bend)}) * vec3(0.94, 0.99, 1.02);
-    // Light runs down inside it and leaves along its rims.
-    float rim = pow(1.0 - facing, 1.5);
-    clear += (uSkyReflectColor * ${f(ICE.rim)} * nightDim() + uLampColor * (uLampLevel * ${f(ICE.rim * 0.8)})) * (0.45 + 0.55 * rim);
-    vec3 color = mix(clear, surroundings(reflect(-v, n)), clamp(mirror * 0.7 + 0.04, 0.0, 0.4));
+    vec3 color = pondThrough(lensLean(n, v), ${f(ICE.bend)}) * vec3(0.9, 0.97, 1.0);
+    // Along its edges the whole sky is bent into a narrow bright seam.
+    float outer = min(abs(across) + 0.5 / vThin.x, 1.0);
+    float facing = length(v.xz) * sqrt(1.0 - outer * outer);
+    float rim = pow(max(1.0 - facing, 1e-5), ${f(ICE.rimSharpness)});
+    color = mix(color, surroundings(reflect(-v, n)), clamp(mirrorShare(min(facing, 0.999)), 0.0, 0.5));
+    color += sky * (${f(ICE.rim)} * rim);
 
-    float air = texture2D(uNoiseTex, vec2(vIce.y * 7.3, vIce.x * 0.7 + vIce.y)).g;
-    float milk = ${f(ICE.milk)} * (1.0 - smoothstep(0.02, 0.4, vIce.x + (air - 0.5) * 0.3));
-    milk = max(milk, 0.3 * smoothstep(0.7, 0.95, facing) * smoothstep(0.45, 0.7, air));
-    color = mix(color, airyWater(n, 0.85), milk);
-    color += glint(n, v, 140.0) * ${f(ICE.glint)};
+    // Air frozen in where it began: a frosted collar.
+    float air = texture2D(uNoiseTex, vec2(vIce.y * 7.3, vIce.x * 0.6 + vIce.y)).g;
+    float milk = ${f(ICE.milk)} * (1.0 - smoothstep(${f(ICE.collar * 0.35)}, ${f(ICE.collar)}, vIce.x + (air - 0.5) * 0.08));
+    color = mix(color, airyWater(n, 0.8), milk);
 
-    // Never quite solid: what stands behind it above the water is not in the picture it bends.
-    float seen = clamp(${f(ICE.body)} + rim * 0.35 + mirror * 0.6 + milk * 0.6, 0.0, 1.0);
-    gl_FragColor = vec4(color, seen * smoothstep(0.0, 0.05, 1.0 - vIce.x));
+    vec3 sunward = normalize(uSunDir) + vec3(${f(-POND_CONFIG.koi.shadowSlant[0])}, 0.0, ${f(-POND_CONFIG.koi.shadowSlant[1])});
+    vec3 light = uSunColor * (lineOfLight(across, side, v, sunward) * nightDim());
+    light += uLampColor * (lineOfLight(across, side, v, LAMP_DIR) * uLampLevel);
+    // Stronger here and weaker there, by the rings that drop after drop has left.
+    light *= ${f(ICE.line)} * (0.35 + 0.9 * smoothstep(0.3, 0.7, air));
+    color += light;
+
+    float seen = clamp(${f(ICE.body)} + rim * ${f(ICE.edge)} + milk * 0.75 + dot(light, vec3(0.3)), 0.0, 1.0);
+    // Soft outline, and less of it where it is finer than a pixel.
+    seen *= clamp((1.0 - abs(across)) * vThin.x, 0.0, 1.0) * min(vThin.y / 0.6, 1.0);
+    gl_FragColor = vec4(color, seen);
   }
 `;

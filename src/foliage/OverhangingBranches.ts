@@ -563,6 +563,7 @@ interface Perch {
   readonly twig: Twig | Bough;
   readonly t: number;
 }
+const NO_SEATS: readonly Perch[] = [];
 
 /** One leaf, or one cluster of blossoms: it hangs, shades and moves the same. */
 interface CanopyLeaf {
@@ -711,7 +712,7 @@ const WOOD_FRAGMENT = /* glsl */ `
       load = mix(0.8, load, parts);
       float pile = mix(1.0, 0.45 + 1.1 * mix(lumps.b, drift.g, 0.55), parts);
       float h = vSnow.x * uBranchSnow * load * pile;
-      float ridge = max((0.6 * r + 0.32 * vSnow.x * uBranchSnow * (0.4 + 0.6 * pile)) * pow(load, 0.6), 1e-5);
+      float ridge = max((0.6 * r + 0.32 * vSnow.x * uBranchSnow * (0.4 + 0.6 * pile)) * (load > 0.0 ? pow(load, 0.6) : 0.0), 1e-5);
       float up = r + h - ridge; // from the middle of the bark to that of the ridge
 
       // Where the snow lies on it: how far to its side, and toward the viewer.
@@ -1340,7 +1341,8 @@ export class OverhangingBranches {
   }
 
   private get seats(): readonly Perch[] {
-    return this.look === LOOKS.sakura ? this.leaves : this.perches;
+    if (this.look === LOOKS.sakura) return this.leaves;
+    return this.look.bare ? this.perches : NO_SEATS;
   }
 
   /** On a corner sprig close to the lens: too near the viewer for anyone to sit there. */
@@ -1450,6 +1452,7 @@ export class OverhangingBranches {
     this.twigs.length = 0;
     this.sprigs.length = 0;
     this.leaves.length = 0;
+    this.perches.length = 0;
     const { boughs, count: total, backing } = this.look;
     const rng = createRng(7741);
     const bent = createRng(4409);

@@ -6,7 +6,7 @@ import { SHORELINE_STONE_COLORS } from '../pond/PondHabitat';
 import { createRockShape, type RockShape } from '../pond/rockGeometry';
 import { glslFloat as f, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import { createPaintedTexture } from '../utils/paintedTexture';
-import { buildWinterDress, type StonePart } from './winterDress';
+import { buildFountainSnow, buildIcicles, type StonePart, type WinterDressParts } from './winterDress';
 import {
   BOIL_FRAGMENT,
   BOIL_VERTEX,
@@ -108,6 +108,7 @@ class StoneMerger {
     geo.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
     geo.setAttribute('aOcc', new THREE.Float32BufferAttribute(this.occ, 1));
     geo.setAttribute('aStone', new THREE.Float32BufferAttribute(this.stone, 4));
+    geo.setAttribute('aFrost', new THREE.Float32BufferAttribute(new Float32Array(this.occ.length), 1));
     geo.setAttribute('aBaseY', new THREE.Float32BufferAttribute(this.baseY, 1));
     geo.setIndex(this.indices);
     geo.computeVertexNormals();
@@ -183,6 +184,7 @@ export class JapaneseFountain {
   /** The corner stones one by one, for the snow. */
   private stoneParts: readonly StonePart[] = [];
   private spoutGroup!: THREE.Group;
+  private isPortrait = true;
   /** Snow on stones and bamboo, and icicles: built when winter comes, gone when it leaves. */
   private readonly snowMesh = new THREE.Mesh(new THREE.BufferGeometry());
   private readonly icicleMesh = new THREE.Mesh(new THREE.BufferGeometry());
@@ -329,6 +331,13 @@ export class JapaneseFountain {
     this.bedDepth = bounds.bedDepth;
     const aspect = bounds.halfWidth / Math.max(bounds.halfHeight, 0.01);
     const isPortrait = aspect < 0.85;
+    if (isPortrait !== this.isPortrait) {
+      this.isPortrait = isPortrait;
+      if (this.icicleMesh.visible) {
+        this.icicleMesh.geometry.dispose();
+        this.icicleMesh.geometry = buildIcicles(this.winterParts(), isPortrait);
+      }
+    }
 
     // Tuck naturally into the top-right (+X, -Z) corner; aim slightly steeper downward on narrow phones
     // so the spout and splash stay cleanly on the right side without crowding the center line.
@@ -516,20 +525,18 @@ export class JapaneseFountain {
     if (this.snowMesh.visible === winter) return;
     this.snowMesh.geometry.dispose();
     this.icicleMesh.geometry.dispose();
-    if (winter) {
-      this.spoutGroup.updateMatrix();
-      const { snow, icicles } = buildWinterDress({
-        stones: this.stoneParts,
-        spout: { ...SPOUT, nodes: BAMBOO_NODES, matrix: this.spoutGroup.matrix },
-        plungeZ: this.localImpactZ,
-      });
-      this.snowMesh.geometry = snow;
-      this.icicleMesh.geometry = icicles;
-    } else {
-      this.snowMesh.geometry = new THREE.BufferGeometry();
-      this.icicleMesh.geometry = new THREE.BufferGeometry();
-    }
+    this.snowMesh.geometry = winter ? buildFountainSnow(this.winterParts()) : new THREE.BufferGeometry();
+    this.icicleMesh.geometry = winter ? buildIcicles(this.winterParts(), this.isPortrait) : new THREE.BufferGeometry();
     this.snowMesh.visible = this.icicleMesh.visible = winter;
+  }
+
+  private winterParts(): WinterDressParts {
+    this.spoutGroup.updateMatrix();
+    return {
+      stones: this.stoneParts,
+      spout: { ...SPOUT, nodes: BAMBOO_NODES, matrix: this.spoutGroup.matrix },
+      plungeZ: this.localImpactZ,
+    };
   }
 
   /** Hoarfrost on the bank's grass and ferns (0 .. 1). */

@@ -2310,11 +2310,12 @@ export const POND_CONFIG = {
       sky: 1.3,
       sun: 1.5,
       lamp: 0.8,
-      /** Ice crystals: cells per world unit, strength, tightness of a glint, share of cells that have one. */
+      /** Ice crystals: cells per world unit, strength in the sun and what is left of it under the overhead light, tightness of a glint, share of cells that have one. */
       sparkleCells: 68,
-      sparkle: 1.6,
-      sparkleSharpness: 48,
-      sparkleFrom: 0.92,
+      sparkle: 5,
+      sparkleLamp: 0.4,
+      sparkleSharpness: 36,
+      sparkleFrom: 0.86,
       sparkleFull: 0.99,
     },
     /** Snow cushions on the boulders (world units). */
@@ -2342,9 +2343,12 @@ export const POND_CONFIG = {
       upright: 0.74,
       /** Width of the round lip (x depth), and how often its surface is smoothed over the stone's bumps. */
       lipWidth: 1.6,
-      pillowSmooth: 9,
+      pillowSmooth: 5,
       driftScale: 2.4,
+      driftOctaves: 4,
       driftLeast: 0.65,
+      /** How far beyond its rim powder lies on the stone (in units of the field that draws the rim). */
+      powderReach: 0.45,
       /** The rim is tucked this far into the stone. */
       tuck: 0.006,
       /**
@@ -2356,10 +2360,12 @@ export const POND_CONFIG = {
       plungeFrom: 0.75,
       plungeTo: 1.35,
       /** Blown relief of its surface, and how much darker the crease at the stone is. */
-      relief: 0.15,
-      reliefScale: 0.42,
-      grain: 0.11,
+      relief: 0.3,
+      reliefScale: 1.3,
+      grain: 0.22,
       grainScale: 2.3,
+      /** Light lost in the pits between the grains (red, green, blue). */
+      pits: [0.24, 0.2, 0.14] as readonly [number, number, number],
       crease: 0.76,
       creaseWidth: 0.22,
     },
@@ -2372,49 +2378,83 @@ export const POND_CONFIG = {
       collar: 0.16,
       collarDarken: 0.6,
       collarSheen: 0.6,
+      /** Powder snow on the granite just outside the caps: cover, colour, scale of its grain and how close to the rim it closes. */
+      powder: 0.8,
+      powderColor: [0.74, 0.81, 0.9] as readonly [number, number, number],
+      powderScale: 2.3,
+      powderFrom: 0.66,
     },
     /**
      * Snow on the bamboo spout: half its angle round the culm (degrees), depth, length left bare
-     * behind the lip, how it sinks in at the knuckles, how uneven its sides are, how far it leans
-     * from the culm's own upward direction to the true one, and the length of its rounded end.
+     * behind the lip, how it sinks in at the knuckles and how far it leans from the culm's own upward
+     * direction to the true one.
      */
-    bamboo: { halfAngle: 55, depth: 0.085, behindLip: 0.16, nodeDip: 0.4, nodeWidth: 0.07, ragged: 0.24, upright: 0.45, tongue: 0.14 },
+    bamboo: {
+      halfAngle: 54,
+      depth: 0.085,
+      behindLip: 0.14,
+      nodeDip: 0.4,
+      nodeWidth: 0.07,
+      upright: 0.45,
+      /** How uneven it is: its sides, its depth along the culm, lumps on it, and its crest to either side. */
+      ragged: 0.42,
+      drift: 0.55,
+      lumps: 0.5,
+      crest: 0.6,
+      /** Length of the thawed end, and how far to the side it is drawn out (share of `halfAngle`). */
+      tongue: 0.3,
+      tongueAside: 0.5,
+    },
     /** Icicles (*tsurara*), hanging straight down. */
     icicles: {
       /**
        * Round the spout: [degrees from its lowest line, distance behind the lip, length, radius].
-       * Three at the mouth beside the water (never in it), one where the culm drips further back.
+       * Always on the side where they are seen clear of the pour and in front of dark wet stone: on
+       * an upright screen that is right of it, on a wide one, where they lie along the pour, left.
        */
-      spout: [
-        [-80, 0.05, 0.3, 0.024],
-        [50, 0, 0.34, 0.026],
-        [76, 0.05, 0.2, 0.02],
-        [70, 0.34, 0.26, 0.022],
-      ] as readonly (readonly [number, number, number, number])[],
+      spout: {
+        portrait: [
+          [45, 0, 0.3, 0.016],
+          [63, 0.01, 0.2, 0.013],
+          [80, 0.05, 0.28, 0.015],
+          [90, 0.12, 0.19, 0.012],
+        ],
+        landscape: [
+          [-52, 0, 0.3, 0.016],
+          [-68, 0.02, 0.21, 0.014],
+          [-84, 0.07, 0.3, 0.016],
+          [-92, 0.16, 0.22, 0.014],
+        ],
+      } as Readonly<Record<'portrait' | 'landscape', readonly (readonly [number, number, number, number])[]>>,
       /** Under the corner boulder's ledge: [degrees from the way the water flows, length, radius], and where the ledge is. */
-      ledge: [[78, 0.16, 0.02]] as readonly (readonly [number, number, number])[],
+      ledge: [[78, 0.18, 0.013]] as readonly (readonly [number, number, number])[],
       ledgeHeight: [0.09, 0.24] as readonly [number, number],
       /** Rings left by freezing drops: depth (share of the radius) and number per unit of length. */
-      ringDepth: 0.05,
+      ringDepth: 0.07,
+      ringsPerUnit: 13,
       /** Swelling at its root. */
-      rootFlare: 0.5,
-      ringsPerUnit: 34,
+      rootFlare: 0.28,
       /** Flutes along it: number and depth. */
-      flutes: 5,
-      fluteDepth: 0.14,
-      /** Refraction of what lies behind it, milky ice at its root, and strength of its glints. */
+      flutes: 3,
+      fluteDepth: 0.06,
+      /** Refraction of what lies behind it, and how solid its clear body and its edges look. */
       bend: 0.05,
-      milk: 0.62,
+      body: 0.17,
+      edge: 0.85,
+      /** Brightness and narrowness of its edges; brightness and width (share of its radius) of the line of light down it. */
       rim: 0.8,
-      glint: 2.2,
-      /** How solid its clear body looks from straight on; its rims are always denser. */
-      body: 0.4,
+      rimSharpness: 2.8,
+      line: 0.45,
+      lineWidth: 0.14,
+      /** Milky ice at its root, and the share of its length that has it. */
+      milk: 0.45,
+      collar: 0.18,
     },
     /** Hoarfrost on the bank's grass and ferns. */
     greenery: {
       tint: [0.62, 0.8, 0.74] as readonly [number, number, number],
-      rime: 0.62,
-      rimeFrom: 0.55,
+      rime: 0.4,
+      rimeFrom: 0.64,
       rimeColor: [0.7, 0.8, 0.88] as readonly [number, number, number],
     },
     /** The sleeping floor: algae left, cooler silt, and a few black old leaves. */

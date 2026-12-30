@@ -40,6 +40,7 @@ export const SNOW_GLSL = /* glsl */ `
     vec3 facet = normalize(n + vec3(lie.x, 0.0, lie.y) * 0.9);
     vec2 off = at * ${f(SNOW.sparkleCells)} - cell - 0.5 - lie * 0.4;
     float speck = 1.0 - smoothstep(0.02, 0.12, dot(off, off));
-    return ${f(SNOW.sparkle)} * has * speck * pow(max(dot(facet, normalize(l + v)), 0.0), ${f(SNOW.sparkleSharpness)});
+    float lit = dot(facet, normalize(l + v));
+    return lit > 0.0 ? ${f(SNOW.sparkle)} * has * speck * pow(lit, ${f(SNOW.sparkleSharpness)}) : 0.0;
   }
 `;

@@ -16,11 +16,13 @@ const TRIM_Y = -0.015;
 const BOULDER_VERTEX = /* glsl */ `
   attribute float aOcc;
   attribute vec4 aStone;
+  attribute float aFrost; // winter: 1 at the rim of its snow and under it .. 0 well away from it
 
   varying vec3 vWorldPos;
   varying vec3 vNormal;
   varying float vOcc;
   varying vec4 vStone;
+  varying float vFrost;
 
   void main() {
     // The shoreline boulders are already in world space; the fountain's stones bring a transform.
@@ -29,6 +31,7 @@ const BOULDER_VERTEX = /* glsl */ `
     vNormal = mat3(modelMatrix) * normal;
     vOcc = aOcc;
     vStone = aStone;
+    vFrost = aFrost;
     gl_Position = projectionMatrix * viewMatrix * world;
   }
 `;
@@ -46,6 +49,7 @@ const BOULDER_FRAGMENT = /* glsl */ `
   varying vec3 vNormal;
   varying float vOcc;
   varying vec4 vStone;
+  varying float vFrost;
 
   void main() {
     vec3 p = vWorldPos;
@@ -79,10 +83,17 @@ const BOULDER_FRAGMENT = /* glsl */ `
     // Winter: the moss sleeps, dark and blue-green, with rime on its tips; the snow above keeps the
     // stone below it soaked.
     float melt = 0.0;
+    float powder = 0.0;
     if (uWinterMix > 0.0) {
       mossColor *= mix(vec3(1.0), ${v3(WINTER.mossTint)}, uWinterMix);
       mossColor = mix(mossColor, ${v3(WINTER.rimeColor)}, uWinterMix * ${f(WINTER.rime)} * smoothstep(0.65, 0.92, N.y) * smoothstep(0.48, 0.7, relief));
       melt = uWinterMix * (1.0 - smoothstep(${f(CFG.wetLine)}, ${f(CFG.wetLine + WINTER.collar)}, height + ragged * 1.6));
+      // Powder blown off the snow lies round it: closed at its rim, then only in the pits of the stone.
+      if (vFrost > 0.0) {
+        vec4 grains = mix(texture2D(uNoiseTex, vec2(p.x + p.z, p.y) * ${f(WINTER.powderScale)}), texture2D(uNoiseTex, p.xz * ${f(WINTER.powderScale)}), N.y * N.y);
+        powder = vFrost + (0.5 * grains.g + 0.5 * grains.b - 0.5) * 1.5;
+        powder = uWinterMix * ${f(WINTER.powder)} * smoothstep(${f(WINTER.powderFrom)}, ${f(WINTER.powderFrom + 0.5)}, powder) * smoothstep(0.02, 0.4, N.y);
+      }
     }
 
     // Dark lines where the granite is cracked and dented.
@@ -98,6 +109,11 @@ const BOULDER_FRAGMENT = /* glsl */ `
     if (melt > 0.0) {
       albedo *= mix(1.0, ${f(WINTER.collarDarken)}, melt * (1.0 - 0.5 * wet));
       wet = max(wet, melt * ${f(WINTER.collarSheen)});
+    }
+    if (powder > 0.0) {
+      powder *= 1.0 - 0.65 * melt;
+      albedo = mix(albedo, ${v3(WINTER.powderColor)}, powder);
+      wet *= 1.0 - powder;
     }
 
     vec3 n = normalize(N - vec3(slope.x, 0.0, slope.y) * mix(1.1, 2.2, moss));
@@ -138,6 +154,8 @@ export class ShorelineBoulders {
   private readonly ambient = new THREE.Color();
   private readonly sun = new THREE.Color();
   private builtVersion = -1;
+  /** Where each boulder's triangles are in `mesh`. */
+  private readonly parts: { from: number; count: number }[] = [];
   private snowVersion = -1;
 
   constructor(private readonly habitat: PondHabitat, shared: UnderwaterShadingUniforms) {
@@ -180,20 +198,17 @@ export class ShorelineBoulders {
   }
 
   private snowGrounds(): SnowGround[] {
-    const outlines = this.habitat.getShorelineColliders();
-    return this.habitat.rocks
-      .filter(({ rock }) => rock.kind === 'shoreline')
-      .map(({ rock, geometry, occlusion }, i) => ({
-        position: geometry.attributes.position as THREE.BufferAttribute,
-        normal: geometry.attributes.normal as THREE.BufferAttribute,
-        index: geometry.index!,
-        occlusion,
-        x: rock.x,
-        y: rock.baseY,
-        z: rock.z,
-        radius: outlines[i].radius,
-        height: outlines[i].height,
-      }));
+    const { attributes, index } = this.mesh.geometry;
+    return this.habitat.getShorelineColliders().map(({ radius, height }, i) => ({
+      position: attributes.position as THREE.BufferAttribute,
+      normal: attributes.normal as THREE.BufferAttribute,
+      occlusion: attributes.aOcc.array,
+      frost: attributes.aFrost as THREE.BufferAttribute,
+      index: index!,
+      ...this.parts[i],
+      radius,
+      height,
+    }));
   }
 
   /** Same light as the rest of the surface scene (call each frame: lightning is in the sun). */
@@ -204,9 +219,9 @@ export class ShorelineBoulders {
 
   /** Rebuilds the merged mesh after the habitat was re-laid (resize). */
   public syncGeometry(): void {
-    this.syncSnow();
     if (this.builtVersion === this.habitat.version) return;
     this.builtVersion = this.habitat.version;
+    this.parts.length = 0;
 
     const positions: number[] = [];
     const normals: number[] = [];
@@ -230,6 +245,7 @@ export class ShorelineBoulders {
       };
       // Only the triangles reaching above the water.
       const index = geometry.index;
+      const from = indices.length;
       for (let t = 0; t < index.count; t += 3) {
         const a = index.getX(t);
         const b = index.getX(t + 1);
@@ -237,6 +253,7 @@ export class ShorelineBoulders {
         if (Math.max(pos.getY(a), pos.getY(b), pos.getY(c)) + rock.baseY < TRIM_Y) continue;
         indices.push(vertex(a), vertex(b), vertex(c));
       }
+      this.parts.push({ from, count: indices.length - from });
     }
 
     const geo = new THREE.BufferGeometry();
@@ -244,9 +261,11 @@ export class ShorelineBoulders {
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
     geo.setAttribute('aOcc', new THREE.Float32BufferAttribute(occ, 1));
     geo.setAttribute('aStone', new THREE.Float32BufferAttribute(stone, 4));
+    geo.setAttribute('aFrost', new THREE.Float32BufferAttribute(new Float32Array(occ.length), 1));
     geo.setIndex(indices);
     this.mesh.geometry.dispose();
     this.mesh.geometry = geo;
+    this.syncSnow();
   }
 
   public dispose(): void {

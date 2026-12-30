@@ -1731,10 +1731,12 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
 
   /** The season's paintings alternate over the pads that are there. `firstLayer`: as for `buildLilyPads()`. */
   private paintPads(firstLayer: number): void {
-    this.afloat.forEach(({ pools }, i) => {
-      const painting = i % this.padTextures.length;
+    let next = 0;
+    for (const { pools, afloat } of this.lilyPads) {
+      // The hidden ones too, or they would go on holding a painting that is about to be disposed.
+      const painting = afloat ? next++ % this.padTextures.length : 0;
       pools.setPainting(this.padTextures[painting], firstLayer + painting);
-    });
+    }
   }
 
   /**

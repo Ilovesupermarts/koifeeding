@@ -39,13 +39,10 @@ export interface WinterDressParts {
 }
 
 /**
- * What winter puts on the fountain, in the fountain's own axes: snow on the corner stones and along
- * the bamboo (one mesh, attributes of `buildSnowCapGeometry()`), and the icicles (one mesh).
+ * Winter's snow on the corner stones and along the bamboo, in the fountain's own axes (one mesh,
+ * attributes of `buildSnowCapGeometry()`).
  */
-export function buildWinterDress(parts: WinterDressParts): {
-  snow: THREE.BufferGeometry;
-  icicles: THREE.BufferGeometry;
-} {
+export function buildFountainSnow(parts: WinterDressParts): THREE.BufferGeometry {
   const lip = new THREE.Vector3(0, 0, parts.spout.frontZ).applyMatrix4(parts.spout.matrix);
   const stones = buildSnowCapGeometry(
     parts.stones.map(({ geometry, ...stone }) => ({
@@ -53,9 +50,7 @@ export function buildWinterDress(parts: WinterDressParts): {
       position: geometry.attributes.position as THREE.BufferAttribute,
       normal: geometry.attributes.normal as THREE.BufferAttribute,
       index: geometry.index!,
-      // They are in place already.
-      x: 0,
-      z: 0,
+      frost: geometry.attributes.aFrost as THREE.BufferAttribute,
     })),
     {
       wetLine: POND_CONFIG.habitat.shoreline.wetLine,
@@ -69,13 +64,16 @@ export function buildWinterDress(parts: WinterDressParts): {
   const snow = mergeGeometries([stones, ridge]);
   stones.dispose();
   ridge.dispose();
-  return { snow, icicles: hangIcicles(parts) };
+  return snow;
 }
 
-/** A loaf of snow along the top of the culm, ending in a round tongue well behind the wet mouth. */
+/**
+ * Snow drifted along the top of the culm: of uneven depth, its crest now on this side and now on
+ * that, with torn edges, and thawed off aslant well behind the wet mouth.
+ */
 function snowOnBamboo(spout: SpoutShape): THREE.BufferGeometry {
-  const ROWS = 120;
-  const COLUMNS = 18;
+  const ROWS = 150;
+  const COLUMNS = 24;
   const from = spout.frontZ - spout.length;
   const to = spout.frontZ - spout.bevel - BAMBOO.behindLip;
   const half = THREE.MathUtils.degToRad(BAMBOO.halfAngle);
@@ -88,37 +86,48 @@ function snowOnBamboo(spout: SpoutShape): THREE.BufferGeometry {
   const index: number[] = [];
   const radial = new THREE.Vector3();
   const rise = new THREE.Vector3();
-  for (let i = 0; i <= ROWS; i++) {
+  const add = (z: number, angle: number, load: number, depth: number): void => {
+    radial.set(Math.sin(angle), Math.cos(angle), 0);
+    const height = load > 0 ? depth * Math.pow(load, CAPS.lip) : -CAPS.tuck;
+    rise.copy(radial).lerp(up, BAMBOO.upright).normalize().multiplyScalar(height);
+    const at = [radial.x * spout.radius, radial.y * spout.radius, z];
+    position.push(...at);
+    lift.push(rise.x, rise.y, rise.z);
+    top.push(at[0] + rise.x, at[1] + rise.y, at[2] + rise.z);
+    edge.push(Math.max(load, 0));
+    occ.push(1);
+  };
+  for (let i = 0; i < ROWS; i++) {
     const z = THREE.MathUtils.lerp(from, to, i / ROWS);
-    // The tongue: rounded off in plan and in height.
+    // Its end: narrower and lower, drawn out to one side.
     const near = 1 - Math.min((to - z) / BAMBOO.tongue, 1);
-    const round = Math.sqrt(Math.max(1 - near * near, 0));
+    const round = Math.sqrt(1 - near * near);
+    const aside = near * near * BAMBOO.tongueAside * half;
     let dip = 0;
     for (const share of spout.nodes) {
       const off = (z - (spout.frontZ - share * spout.length)) / BAMBOO.nodeWidth;
       dip = Math.max(dip, Math.exp(-off * off));
     }
-    const drift = 0.82 + 0.34 * fbm3(z * 3.1, 0.7, 0.2, NOISE_SEED, 2);
+    const drift = (1 + BAMBOO.drift * fbm3(z * 2.7, 0.7, 0.2, NOISE_SEED, 3)) * (1 - BAMBOO.nodeDip * dip);
+    const crest = BAMBOO.crest * fbm3(z * 2.1, 5.3, 0.4, NOISE_SEED + 11, 2);
     for (let j = 0; j <= COLUMNS; j++) {
       const u = (j / COLUMNS) * 2 - 1;
-      const ragged = 1 + BAMBOO.ragged * fbm3(z * 5.3, Math.sign(u) * 4, 1.9, NOISE_SEED + 7, 3);
-      const angle = u * half * ragged * round;
-      radial.set(Math.sin(angle), Math.cos(angle), 0);
-      const load = (1 - u * u) * round;
-      const height = load > 0 ? BAMBOO.depth * drift * (1 - BAMBOO.nodeDip * dip) * Math.pow(load, CAPS.lip) : -CAPS.tuck;
-      rise.copy(radial).lerp(up, BAMBOO.upright).normalize().multiplyScalar(height);
-      const at = [radial.x * spout.radius, radial.y * spout.radius, z];
-      position.push(...at);
-      lift.push(rise.x, rise.y, rise.z);
-      top.push(at[0] + rise.x, at[1] + rise.y, at[2] + rise.z);
-      edge.push(load);
-      occ.push(1);
+      const ragged = 1 + BAMBOO.ragged * fbm3(z * 6.5, Math.sign(u) * 4, 1.9, NOISE_SEED + 7, 4);
+      const angle = aside + u * half * ragged * round;
+      // Steeper on the side its crest lies on.
+      const off = (u - crest) / (1 - crest * Math.sign(u - crest));
+      const lumps = 1 + BAMBOO.lumps * fbm3(z * 9, angle * spout.radius * 9, 3.3, NOISE_SEED + 3, 3);
+      add(z, angle, j === 0 || j === COLUMNS ? 0 : (1 - off * off) * round, BAMBOO.depth * drift * lumps);
       if (i === 0 || j === 0) continue;
       const d = i * (COLUMNS + 1) + j;
       const b = d - COLUMNS - 1;
       index.push(b - 1, d - 1, b, b, d - 1, d);
     }
   }
+  // One point at its very end: a row of them there would make triangles without a normal.
+  add(to, BAMBOO.tongueAside * half, 0, 0);
+  const end = edge.length - 1;
+  for (let j = 1; j <= COLUMNS; j++) index.push(end - COLUMNS - 2 + j, end, end - COLUMNS - 1 + j);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(top, 3));
   geo.setIndex(index);
@@ -131,11 +140,14 @@ function snowOnBamboo(spout: SpoutShape): THREE.BufferGeometry {
   return geo.applyMatrix4(spout.matrix);
 }
 
-/** Icicles hang plumb, however the thing they hang from slopes. */
-function hangIcicles({ stones, spout }: WinterDressParts): THREE.BufferGeometry {
+/**
+ * Winter's icicles under the spout and the corner boulder's ledge (one mesh, for `ICICLE_VERTEX`).
+ * They hang plumb, however the thing they hang from slopes.
+ */
+export function buildIcicles({ stones, spout }: WinterDressParts, isPortrait: boolean): THREE.BufferGeometry {
   const pieces: THREE.BufferGeometry[] = [];
   const root = new THREE.Vector3();
-  ICE.spout.forEach(([degrees, behind, length, radius], i) => {
+  ICE.spout[isPortrait ? 'portrait' : 'landscape'].forEach(([degrees, behind, length, radius], i) => {
     const a = THREE.MathUtils.degToRad(degrees);
     // On the culm's outer skin; at the mouth, just behind the slanted cut.
     const r = spout.radius + radius * 0.5;
@@ -171,38 +183,49 @@ function ledgeAt(stone: StonePart, direction: number, out: THREE.Vector3): void 
   }
 }
 
-/** One icicle: a slim cone with flutes, ringed where drop after drop has frozen, never quite straight. */
+/** One icicle: a slim needle, faintly fluted, ringed where drop after drop has frozen, never quite straight. */
 function icicle(root: THREE.Vector3, length: number, radius: number, seed: number): THREE.BufferGeometry {
-  const RINGS = 34;
-  const SIDES = 14;
+  // Enough of both that every ring gets six rows or more, and every flute five corners.
+  const ROWS = 40;
+  const SIDES = ICE.flutes * 5;
   const position: number[] = [];
   const ice: number[] = [];
   const index: number[] = [];
   const turn = seed * 2.1;
-  for (let i = 0; i <= RINGS; i++) {
-    const t = i / RINGS;
-    // Wide where it holds on, then a slender body that ends in a needle.
-    const taper = Math.pow(1 - t, 0.72) * (1 + ICE.rootFlare * Math.exp(-t * 14));
-    const rings = 1 + ICE.ringDepth * Math.sin(t * length * ICE.ringsPerUnit * Math.PI * 2 + fbm3(t * 5, seed, 0, NOISE_SEED, 2) * 4);
+  const hue = (seed * 0.137) % 1;
+  const top = root.y + radius * 0.6;
+  const full = length + radius * 0.6;
+  // Closed at both ends by a single point, so that no triangle is without a normal.
+  position.push(root.x, top, root.z);
+  ice.push(0, hue, 0);
+  for (let i = 1; i < ROWS; i++) {
+    const t = Math.pow(i / ROWS, 1.25);
+    // Rounded where it holds on, a little stouter there, then a slender body that ends in a needle.
+    const shoulder = 1 - Math.min((t * full) / radius, 1);
+    const taper = Math.sqrt(1 - shoulder * shoulder) * Math.pow(1 - t, 0.72) * (1 + ICE.rootFlare * Math.exp(-t * 14));
+    const rings = 1 + ICE.ringDepth * Math.sin(t * length * ICE.ringsPerUnit * Math.PI * 2 + fbm3(t * 3, seed, 0, NOISE_SEED, 2) * 1.5);
     const sway = length * 0.04 * t;
     const cx = root.x + Math.sin(t * 3.1 + turn) * sway;
     const cz = root.z + Math.cos(t * 2.6 + turn) * sway;
-    const y = root.y + radius * 0.6 - t * (length + radius * 0.6);
-    for (let j = 0; j <= SIDES; j++) {
+    for (let j = 0; j < SIDES; j++) {
       const a = (j / SIDES) * Math.PI * 2;
       const flute = 1 + ICE.fluteDepth * Math.cos(a * ICE.flutes + turn + t * 1.4) * (1 - t * 0.5);
       const r = radius * taper * rings * flute;
-      position.push(cx + Math.cos(a) * r, y, cz + Math.sin(a) * r);
-      ice.push(t, (seed * 0.137) % 1);
-      if (i === 0 || j === 0) continue;
-      const d = i * (SIDES + 1) + j;
-      const b = d - SIDES - 1;
-      index.push(b - 1, b, d - 1, b, d, d - 1);
+      position.push(cx + Math.cos(a) * r, top - t * full, cz + Math.sin(a) * r);
+      ice.push(t, hue, r);
+      const next = (j + 1) % SIDES;
+      const row = 1 + (i - 1) * SIDES;
+      if (i === 1) index.push(0, row + next, row + j);
+      else index.push(row - SIDES + j, row - SIDES + next, row + j, row - SIDES + next, row + next, row + j);
     }
   }
+  const tip = position.length / 3;
+  position.push(root.x + Math.sin(3.1 + turn) * length * 0.04, top - full, root.z + Math.cos(2.6 + turn) * length * 0.04);
+  ice.push(1, hue, 0);
+  for (let j = 0; j < SIDES; j++) index.push(tip - SIDES + j, tip - SIDES + ((j + 1) % SIDES), tip);
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
-  geo.setAttribute('aIce', new THREE.Float32BufferAttribute(ice, 2));
+  geo.setAttribute('aIce', new THREE.Float32BufferAttribute(ice, 3));
   geo.setIndex(index);
   geo.computeVertexNormals();
   return geo;
