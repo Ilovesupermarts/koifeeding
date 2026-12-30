@@ -2531,22 +2531,25 @@ export const POND_CONFIG = {
     /** Falling snow and the powder gusts shake from the boughs (`SnowSystem`; world units, seconds). */
     snowfall: {
       /** Flakes in view by `snowStrength`: Flurries, Snow, Heavy Snow, Blizzard. */
-      count: [[0, 0], [0.28, 45], [0.62, 120], [0.86, 210], [1, 280]] as readonly (readonly [number, number])[],
+      count: [[0, 0], [0.28, 40], [0.62, 105], [0.86, 190], [1, 284]] as readonly (readonly [number, number])[],
       /** They come into view below this height, right under the lens. */
       top: 8.6,
       /** Flakes higher than this are in front of the boughs (whose snow lies up to 4.5). */
       boughTop: 4.5,
       size: [0.018, 0.036] as readonly [number, number],
       clumpShare: 0.52,
-      clumpSize: [0.034, 0.082] as readonly [number, number],
+      clumpSize: [0.034, 0.072] as readonly [number, number],
       /** The pond is smaller on the screen in landscape: flakes are this much larger there. */
-      landscapeSize: 1.5,
+      landscapeSize: 1.3,
       fallSpeed: [0.55, 1.35] as readonly [number, number],
-      /** Seconds one is in view on average, and how much faster than that a new snowfall fills the air. */
+      /** Seconds one takes to come down (the wind may carry it off sooner), and how much faster than they leave new ones may come in. */
       fallSec: 3.6,
       refill: 3.2,
-      /** Speed of the air at wind 1, how readily a flake follows it, and how far and fast it swings. */
+      /** Speed of the air at wind 1. */
       windSpeed: 1.7,
+      /** From this strength on the air gets faster and more flakes are clumps, up to this in a full blizzard. */
+      blizzard: { from: 0.86, windSpeed: 2.2, clumpShare: 0.68 },
+      /** How readily a flake follows it, and how far and fast it swings. */
       airGrip: 3.2,
       flutter: 0.55,
       flutterRate: 0.75,
@@ -2571,17 +2574,24 @@ export const POND_CONFIG = {
       settlePerMinute: 0.12,
       /** Powder and crumbs off the boughs. */
       shed: {
-        max: 420,
+        max: 640,
         /** Stretches of wood a full gust loosens snow from while it passes, and pieces per stretch. */
         gustSec: 1.3,
         places: 11,
-        pieces: [34, 64] as readonly [number, number],
-        scatter: 0.2,
+        pieces: [70, 120] as readonly [number, number],
+        scatter: 0.3,
         /** How much of it is dust and crumbs; the rest is single grains. Then their sizes. */
-        share: { veil: 0.2, crumb: 0.09 },
-        grain: [0.006, 0.014] as readonly [number, number],
-        crumb: [0.012, 0.024] as readonly [number, number],
-        veil: [0.07, 0.15] as readonly [number, number],
+        share: { veil: 0.07, crumb: 0.05 },
+        grain: [0.004, 0.011] as readonly [number, number],
+        crumb: [0.01, 0.018] as readonly [number, number],
+        veil: [0.035, 0.065] as readonly [number, number],
+        /** The dust: how faint, and how much wider it grows. */
+        veilAlpha: [0.04, 0.08] as readonly [number, number],
+        veilSpread: [1.3, 1.8] as readonly [number, number],
+        /** How brightly a tumbling grain catches the light. */
+        glitter: 1.8,
+        /** How much it pales out of focus. */
+        fine: 1.4,
         life: [1.3, 2.8] as readonly [number, number],
         throwSpeed: 0.9,
         windSpeed: 1.5,
@@ -2597,6 +2607,8 @@ export const POND_CONFIG = {
       /** What a low sun makes of it, below the second height of the sun more and more, fully below the first. */
       gold: [1.1, 0.99, 0.78] as readonly [number, number, number],
       goldUnder: [0.3, 0.75] as readonly [number, number],
+      /** Over a koi haze and steam thin out: fully up to the first distance from it, no more beyond the second. */
+      koiRoom: [0.55, 1.6] as readonly [number, number],
       /** At night: how far it is pearl instead of the light's own colour. */
       pearl: 0.6,
       /** Low banks: heights of the three layers, drift (noise tiles per second at wind 1). */
@@ -2604,32 +2616,43 @@ export const POND_CONFIG = {
         heights: [0.08, 0.34, 0.72] as readonly number[],
         drift: 0.012,
         /** Below the first there is open water, above the second the bank is closed. */
-        open: [0.4, 0.8] as readonly [number, number],
+        open: [0.48, 0.84] as readonly [number, number],
         curl: 0.11,
         landscapeGrain: 0.6,
-        opacity: 0.6,
-        /** Over a koi it is this much thinner, from the first distance fading to the second. */
-        koiClear: 0.5,
-        koiRoom: [0.3, 1.5] as readonly [number, number],
+        /** How thick a bank is, and the most any one layer may cover. */
+        opacity: 0.34,
+        most: 0.35,
+        /** Over a koi it is this much thinner. */
+        koiClear: 0.75,
       },
       /** Steam rising off the water. */
       steam: {
-        count: 34,
+        count: 32,
         from: 0.02,
-        height: [0.7, 1.33] as readonly [number, number],
-        width: [0.2, 0.42] as readonly [number, number],
-        landscapeWidth: 1.6,
-        /** How far its top leans downwind at wind 1, and always away from the viewer. */
+        height: [0.95, 1.33] as readonly [number, number],
+        width: [0.42, 0.74] as readonly [number, number],
+        /** The pond is smaller on the screen in landscape: plumes are this much wider and lean over this much further there. */
+        landscapeSize: 1.9,
+        /** At most this wide (half) for its height as seen. */
+        slim: 0.52,
+        /** How far its top leans downwind at wind 1, at most in a direction of its own, and always away from the viewer. */
         lean: 0.95,
-        leanAway: 0.42,
+        stray: 0.45,
+        leanAway: 0.75,
         curl: [0.12, 0.34] as readonly [number, number],
-        /** Speed of the vapour in it (noise tiles per second), seconds it lasts. */
-        rise: [0.016, 0.03] as readonly [number, number],
+        /** Its billows: noise tiles per world unit, how they fold over, how ragged they leave its outline. */
+        billow: 0.34,
+        fold: 0.17,
+        ragged: 0.9,
+        /** Speed at which they climb (half noise tiles per second), seconds the plume lasts. */
+        rise: [0.026, 0.045] as readonly [number, number],
         life: [6, 11] as readonly [number, number],
         footDrift: 0.16,
-        opacity: 0.8,
+        opacity: 0.45,
+        /** Over a koi it is this much thinner. */
+        koiClear: 0.6,
         /** How many leave the water churned by the fountain. */
-        plungeShare: 0.16,
+        plungeShare: 0.11,
       },
       /** On a clear day: `[solar hour, strength]`. */
       hours: [
@@ -2638,9 +2661,9 @@ export const POND_CONFIG = {
         [4.5, 0.4],
         [5.9, 0.85],
         [7.7, 0.85],
-        [8.5, 0.62],
-        [9.4, 0.3],
-        [10.6, 0.1],
+        [8.5, 0.58],
+        [9.4, 0.24],
+        [10.6, 0.09],
         [11.6, 0.06],
         [14.6, 0.06],
         [16.6, 0.13],

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { createRng } from '../pond/rockGeometry';
 
 const SIZE = 128;
-/** Layers: ice crystals, clumps of several stuck together (*botan-yuki*), and a puff of powder. */
+/** Layers: ice crystals, clumps of several stuck together (*botan-yuki*), and a wisp of powder. */
 export const FLAKE_LAYERS = { crystals: [0, 1, 2], clumps: [3, 4], powder: 5 } as const;
 /** Share of the picture's half side a flake reaches out to: the rest is room for its blur. */
 export const FLAKE_SHARE = 0.86;
@@ -94,17 +94,31 @@ export function createSnowflakeTexture(): THREE.DataArrayTexture {
         ctx.restore();
       }
     } else {
-      // Powder: a cloud of grains, dense inside, gone before the rim.
-      const veil = ctx.createRadialGradient(0, 0, 0, 0, 0, reach);
-      for (let s = 0; s <= 8; s++) veil.addColorStop(s / 8, `rgba(255,255,255,${0.62 * (1 - s / 8) ** 2 * (1 + s / 4)})`);
-      ctx.fillStyle = veil;
-      ctx.fillRect(-SIZE / 2, -SIZE / 2, SIZE, SIZE);
-      for (let i = 0; i < 260; i++) {
+      // Powder: thin wisps that wind past one another with gaps between them, and single grains. No round cloud.
+      for (let i = 0; i < 9; i++) {
+        let angle = rng() * Math.PI * 2;
+        let x = Math.cos(angle) * reach * 0.55 * rng();
+        let y = Math.sin(angle) * reach * 0.42 * rng();
+        angle = rng() * Math.PI * 2;
+        for (let step = 0; step < 16; step++) {
+          const size = 4 + 7 * rng();
+          const alpha = 0.17 * Math.sin((Math.PI * (step + 1)) / 17) * Math.max(0, 1 - Math.hypot(x, y) / (0.86 * reach));
+          const puff = ctx.createRadialGradient(x, y, 0, x, y, size);
+          puff.addColorStop(0, `rgba(255,255,255,${alpha})`);
+          puff.addColorStop(1, 'rgba(255,255,255,0)');
+          ctx.fillStyle = puff;
+          ctx.fillRect(x - size, y - size, 2 * size, 2 * size);
+          angle += (rng() - 0.5) * 1.1;
+          x += Math.cos(angle) * 4.2;
+          y += Math.sin(angle) * 4.2;
+        }
+      }
+      for (let i = 0; i < 70; i++) {
         const angle = rng() * Math.PI * 2;
-        const off = reach * 0.94 * rng() ** 0.8;
-        ctx.fillStyle = `rgba(255,255,255,${(0.25 + 0.5 * rng()) * (1 - off / reach)})`;
+        const off = reach * 0.94 * rng() ** 0.7;
+        ctx.fillStyle = `rgba(255,255,255,${(0.2 + 0.5 * rng()) * (1 - off / reach)})`;
         ctx.beginPath();
-        ctx.arc(Math.cos(angle) * off, Math.sin(angle) * off, 0.8 + rng() * 2.2, 0, 6.3);
+        ctx.arc(Math.cos(angle) * off, Math.sin(angle) * off, 0.7 + rng() * 1.1, 0, 6.3);
         ctx.fill();
       }
     }

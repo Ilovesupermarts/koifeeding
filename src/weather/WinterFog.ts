@@ -41,11 +41,21 @@ const VAPOUR_LIGHT_GLSL = /* glsl */ `
     lamp = mix(lamp, vec3(dot(lamp, vec3(0.3, 0.55, 0.15))) * vec3(0.93, 0.97, 1.08), ${f(CFG.pearl)});
     return day + lamp * (LAMP_SURFACE * ${f(CFG.lamp)} * mix(0.75, 1.15, rim));
   }
+`;
 
-  // Dense where the noise passes through its middle: curling threads, soft on both sides (no crease).
-  float thread(float n) {
-    float d = 2.0 * n - 1.0;
-    return exp(-4.5 * d * d);
+/** How much a koi is right under `p` as the viewer sees it (0..1): vapour thins there, so the fish stays clear. */
+const OVER_KOI_GLSL = /* glsl */ `
+  uniform vec4 uKoiSpheres[KOI_SLOTS];
+
+  float overKoi(vec3 p) {
+    float koi = 0.0;
+    for (int i = 0; i < KOI_SLOTS; i++) {
+      vec4 k = uKoiSpheres[i];
+      if (k.w <= 0.0) continue;
+      vec2 seen = mix(cameraPosition.xz, k.xz, (cameraPosition.y - p.y) / (cameraPosition.y - k.y));
+      koi = max(koi, 1.0 - smoothstep(${f(CFG.koiRoom[0])}, ${f(CFG.koiRoom[1])}, distance(seen, p.xz)));
+    }
+    return koi;
   }
 `;
 
@@ -53,7 +63,7 @@ const HAZE_VERTEX = /* glsl */ `
   attribute float aStone; // height of the stone standing there (0: none)
   attribute vec2 aLayer; // its height, and its number
   uniform vec4 uTrapezoid; // the water in view: half width far and near, z far and near
-  uniform vec4 uKoiSpheres[KOI_SLOTS];
+  ${OVER_KOI_GLSL}
   varying vec3 vWorldPos;
   varying float vLayer;
   varying float vRoom;
@@ -66,15 +76,8 @@ const HAZE_VERTEX = /* glsl */ `
     vWorldPos = p;
     vLayer = aLayer.y;
 
-    // It opens a little over the koi, and flows round the stones that rise above it.
-    float koi = 0.0;
-    for (int i = 0; i < KOI_SLOTS; i++) {
-      vec4 k = uKoiSpheres[i];
-      if (k.w <= 0.0) continue;
-      vec2 seen = mix(cameraPosition.xz, k.xz, (cameraPosition.y - p.y) / (cameraPosition.y - k.y));
-      koi = max(koi, 1.0 - smoothstep(${f(HAZE.koiRoom[0])}, ${f(HAZE.koiRoom[1])}, distance(seen, p.xz)));
-    }
-    vRoom = (1.0 - ${f(HAZE.koiClear)} * koi) * (1.0 - 0.8 * smoothstep(p.y - 0.12, p.y + 0.12, aStone) * step(0.01, aStone));
+    // It opens over the koi, and flows round the stones that rise above it.
+    vRoom = (1.0 - ${f(HAZE.koiClear)} * overKoi(p)) * (1.0 - 0.8 * smoothstep(p.y - 0.12, p.y + 0.12, aStone) * step(0.01, aStone));
     gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
   }
 `;
@@ -88,12 +91,12 @@ const HAZE_FRAGMENT = /* glsl */ `
   varying float vLayer;
   varying float vRoom;
 
-  // The banks: broad swells, drawn out into threads that curl round one another.
+  // The banks: broad swells with smaller ones on them, drawn out where they curl round one another.
+  // No lines anywhere: a ridge drawn along the noise reads as combed hair.
   float banks(vec2 p, vec2 off, vec4 broad, vec2 curl) {
     vec4 fine = texture2D(uNoiseTex, vec2(0.31 * p.x - 0.95 * p.y, 0.95 * p.x + 0.31 * p.y) * vec2(0.056, 0.084) - off * 2.0 + curl);
-    float body = 0.62 * broad.r + 0.38 * fine.r;
-    float threads = thread(fine.g) * 0.6 + thread(fine.b) * 0.4;
-    return smoothstep(${f(HAZE.open[0])}, ${f(HAZE.open[1])}, body + 0.16 * (threads - 0.6)) * (0.5 + 0.5 * threads);
+    float body = 0.52 * broad.r + 0.3 * fine.r + 0.18 * fine.g;
+    return smoothstep(${f(HAZE.open[0])}, ${f(HAZE.open[1])}, body) * (0.62 + 0.38 * smoothstep(0.15, 0.85, 0.6 * fine.g + 0.4 * fine.b));
   }
 
   void main() {
@@ -110,7 +113,7 @@ const HAZE_FRAGMENT = /* glsl */ `
     vec2 sunward = uSunDir.xz / max(length(uSunDir.xz), 1e-3);
     float before = banks(p + sunward * 0.3, off, broad, curl);
     float rim = clamp(0.45 + (density - before) * 1.5, 0.0, 1.0);
-    gl_FragColor = vec4(vapourLight(vWorldPos, rim), min(alpha, 0.6));
+    gl_FragColor = vec4(vapourLight(vWorldPos, rim), min(alpha, ${f(HAZE.most)}));
   }
 `;
 
@@ -120,31 +123,36 @@ const STEAM_VERTEX = /* glsl */ `
   attribute vec4 aGrain; // place in the noise (x), way it has risen through it, age 0..1
   varying vec3 vWorldPos;
   varying vec2 vAt; // across it -1..1, and up it 0..1
+  varying vec2 vCloud; // the same as far apart as they look: its billows are as wide as they are long
   varying vec4 vGrain;
   varying float vStrength;
   varying float vSunSide;
-  varying float vAside; // 0 where one looks along the wisp, 1 where it is seen from the side
+  varying float vAside; // 0 where one looks along the plume, 1 where it is seen from the side
   uniform vec3 uSunDir;
+  uniform float uGrain;
+  ${OVER_KOI_GLSL}
 
   void main() {
     float h = position.y;
     float over = h * sqrt(h + 1e-4);
-    float swing = sin(h * 4.2 + aGrain.x * 40.0) * h * aDrift.z;
-    // It leans a little away from the viewer, or one would look straight down on it near the bank.
-    vec2 lean = aDrift.xy + vec2(0.0, -${f(STEAM.leanAway)});
+    float swing = sin(h * 3.4 + aGrain.x * 40.0) * h * aDrift.z;
+    vec2 lean = aDrift.xy;
     vec2 across = vec2(-lean.y, lean.x) / max(length(lean), 1e-3);
     vec3 p = vec3(aFoot.x, ${f(STEAM.from)}, aFoot.y) + vec3(lean.x * over, aFoot.z * h, lean.y * over);
     p.xz += across * swing;
     vec3 along = vec3(lean.x, aFoot.z, lean.y);
     vec3 side = cross(along, normalize(cameraPosition - p));
-    vAside = length(side) / max(length(along), 1e-3);
-    side /= max(length(side), 1e-3);
-    // A fresh wisp is a thin thread of vapour; it spreads as it climbs.
-    p += side * (position.x * aFoot.w * (0.4 + 1.25 * h) * (0.6 + 0.4 * smoothstep(0.1, 0.7, aGrain.z)));
+    float tall = length(side); // as the viewer sees it
+    vAside = tall / max(length(along), 1e-3);
+    side /= max(tall, 1e-3);
+    // It leaves the water as a breath and billows out as it climbs, never wider than it looks tall.
+    float wide = position.x * min(aFoot.w, ${f(STEAM.slim)} * tall) * (0.5 + 0.85 * sqrt(h + 1e-4)) * (0.65 + 0.35 * smoothstep(0.05, 0.6, aGrain.z));
+    p += side * wide;
     vWorldPos = p;
     vAt = vec2(position.x, h);
+    vCloud = vec2(wide, h * tall) * uGrain;
     vGrain = aGrain;
-    vStrength = aDrift.w;
+    vStrength = aDrift.w * (1.0 - ${f(STEAM.koiClear)} * overKoi(p));
     vSunSide = dot(side, normalize(uSunDir)) * position.x;
     gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
   }
@@ -155,39 +163,38 @@ const STEAM_FRAGMENT = /* glsl */ `
   ${VAPOUR_LIGHT_GLSL}
   varying vec3 vWorldPos;
   varying vec2 vAt;
+  varying vec2 vCloud;
   varying vec4 vGrain;
   varying float vStrength;
   varying float vSunSide;
   varying float vAside;
 
   void main() {
-    float h = vAt.y;
-    // The vapour streams upwards through the wisp and curls more the higher it gets.
-    vec4 slow = texture2D(uNoiseTex, vec2(vGrain.x + vAt.x * 0.035, vGrain.x * 3.0 + h * 0.09 - vGrain.y));
-    vec2 curl = (slow.gb - 0.5) * (0.25 + 0.75 * h);
-    vec4 fine = texture2D(uNoiseTex, vec2(vGrain.x * 5.0 + vAt.x * 0.11, h * 0.1 - vGrain.y * 2.0) + curl * 0.16);
-    float x = vAt.x + curl.x * 1.3;
+    // A cloud, not strands: round billows of three sizes, folded over one another, climbing through the plume.
+    vec2 at = vCloud * ${f(STEAM.billow)};
+    vec4 slow = texture2D(uNoiseTex, at * 0.5 + vec2(vGrain.x, vGrain.x * 3.0 - vGrain.y));
+    vec2 fold = (slow.ga - 0.5) * ${f(STEAM.fold)};
+    vec4 fine = texture2D(uNoiseTex, at + vec2(vGrain.x * 5.0, -2.0 * vGrain.y) + fold);
+    float cloud = 0.34 * slow.r + 0.36 * fine.r + 0.2 * fine.g + 0.1 * fine.b;
 
-    // Narrow and closed at the water, torn into threads above.
-    float edge = 1.0 - smoothstep(0.0, 0.9, abs(x));
-    edge *= edge;
-    float threads = 0.55 * thread(fine.g) + 0.45 * thread(fine.b);
+    // Thick in the middle, its outline eaten away by the billows, the more the higher and older it is.
+    float h = vAt.y;
     float age = vGrain.z;
-    float torn = 0.16 + 0.54 * h + 0.55 * smoothstep(0.45, 1.0, age);
-    float body = edge * smoothstep(torn - 0.1, torn + 0.75, 0.2 + 0.8 * threads);
-    body *= 1.0 - smoothstep(0.75, 1.0, abs(vAt.x));
+    float middle = 1.0 - smoothstep(0.0, 1.0, abs(vAt.x) + ${f(STEAM.ragged)} * (slow.b - 0.5) * (1.0 - vAt.x * vAt.x));
+    float torn = 0.3 + 0.12 * h + 0.2 * smoothstep(0.45, 1.0, age);
+    float body = middle * smoothstep(torn - 0.06, torn + 0.32, cloud + 0.14 * middle) * (1.0 - smoothstep(0.7, 1.0, abs(vAt.x)));
 
     // It climbs off the water, lets go of it, and dissolves.
-    float front = 1.0 - smoothstep(-0.55, 0.0, h - 1.55 * smoothstep(0.0, 0.62, age));
-    float loose = smoothstep(-0.02, 0.3, h - 0.95 * smoothstep(0.5, 1.0, age));
-    float ends = smoothstep(0.0, 0.12, h) * (1.0 - smoothstep(0.5, 1.0, h));
+    float front = 1.0 - smoothstep(-0.6, 0.0, h - 1.6 * smoothstep(0.0, 0.62, age));
+    float loose = smoothstep(-0.02, 0.45, h - 0.95 * smoothstep(0.5, 1.0, age));
+    float ends = smoothstep(0.0, 0.25, h) * (1.0 - smoothstep(0.45, 1.0, h));
     // Thin while it is young, and where one looks along it: there it would pile up into a solid blob.
-    float thin = (0.35 + 0.65 * smoothstep(0.1, 0.55, age)) * smoothstep(0.08, 0.62, vAside);
+    float thin = (0.35 + 0.65 * smoothstep(0.1, 0.55, age)) * smoothstep(0.04, 0.5, vAside);
     float alpha = body * front * loose * ends * thin * vStrength * uFog * ${f(STEAM.opacity)};
     if (alpha < 0.003) discard;
 
-    float rim = clamp(0.5 + 0.75 * vSunSide + 0.35 * (threads - 0.5), 0.0, 1.0);
-    gl_FragColor = vec4(vapourLight(vWorldPos, rim), alpha / (1.0 + 0.55 * alpha));
+    float rim = clamp(0.5 + 0.5 * vSunSide + 1.8 * (cloud - 0.5), 0.0, 1.0);
+    gl_FragColor = vec4(vapourLight(vWorldPos, rim), alpha);
   }
 `;
 
@@ -201,6 +208,9 @@ interface Wisp {
   grain: number;
   risen: number;
   speed: number;
+  /** Which way it leans of its own accord. */
+  leanX: number;
+  leanZ: number;
   age: number;
   life: number;
   lane: number;
@@ -221,6 +231,7 @@ export class WinterFog {
   private readonly steamData: readonly THREE.InstancedBufferAttribute[];
   private readonly offsets = HAZE.heights.map((_, i) => new THREE.Vector2(0.17 + i * 0.31, 0.59 - i * 0.23));
   private readonly fog: THREE.IUniform<number> = { value: 0 };
+  private readonly grain: THREE.IUniform<number> = { value: 1 };
   private readonly wisps: Wisp[];
   private readonly rng = createRng(3307);
   private readonly spot = { x: 0, z: 0 };
@@ -237,19 +248,16 @@ export class WinterFog {
     private readonly boulders: readonly ShorelineCollider[],
     private readonly ice: Pick<ShoreIce, 'at'>,
   ) {
-    const uniforms = { ...shared, uAmbient: light.uAmbient, uSun: light.uSun, uFog: this.fog };
-    const options = { transparent: true, depthWrite: false, depthTest: false } as const;
+    const uniforms = { ...shared, uAmbient: light.uAmbient, uSun: light.uSun, uFog: this.fog, uGrain: this.grain, uKoiSpheres: { value: koiSpheres } };
+    const options = { transparent: true, depthWrite: false, depthTest: false, defines: { KOI_SLOTS: koiSpheres.length } } as const;
     this.hazeMaterial = new THREE.ShaderMaterial({
       ...options,
-      defines: { KOI_SLOTS: koiSpheres.length },
       vertexShader: HAZE_VERTEX,
       fragmentShader: HAZE_FRAGMENT,
       uniforms: {
         ...uniforms,
         uTrapezoid: { value: new THREE.Vector4() },
-        uKoiSpheres: { value: koiSpheres },
         uFogOffsets: { value: this.offsets },
-        uGrain: { value: 1 },
       },
     });
     const sheet = new THREE.PlaneGeometry(2, 2, GRID_X, GRID_Z).rotateX(-Math.PI / 2);
@@ -269,7 +277,7 @@ export class WinterFog {
       fragmentShader: STEAM_FRAGMENT,
       uniforms,
     });
-    const ribbon = new THREE.PlaneGeometry(2, 1, 2, STEPS).translate(0, 0.5, 0);
+    const ribbon = new THREE.PlaneGeometry(2, 1, 4, STEPS).translate(0, 0.5, 0);
     this.steamData = ['aFoot', 'aDrift', 'aGrain'].map((name) => {
       const attribute = new THREE.InstancedBufferAttribute(new Float32Array(STEAM.count * 4), 4);
       attribute.setUsage(THREE.DynamicDrawUsage);
@@ -280,7 +288,7 @@ export class WinterFog {
     this.steam.renderOrder = 19.4;
 
     this.wisps = Array.from({ length: STEAM.count }, (_, i) => ({
-      x: 0, z: 0, height: 0, width: 0, curl: 0, strength: 0, grain: 0, risen: 0, speed: 0, age: -1, life: 1, lane: i,
+      x: 0, z: 0, height: 0, width: 0, curl: 0, strength: 0, grain: 0, risen: 0, speed: 0, leanX: 0, leanZ: 0, age: -1, life: 1, lane: i,
     }));
     for (const mesh of [this.haze, this.steam]) {
       mesh.frustumCulled = false;
@@ -308,7 +316,7 @@ export class WinterFog {
     trapezoid.set(topHalfWidth * beyond, bottomHalfWidth * beyond, topZ * beyond, bottomZ * beyond);
     // On a wide screen the pond is smaller: broader swells and wisps, or they shrink to hairs.
     this.wide = THREE.MathUtils.smoothstep(bounds.halfWidth / bounds.halfHeight, 0.7, 1.7);
-    this.hazeMaterial.uniforms.uGrain.value = THREE.MathUtils.lerp(1, HAZE.landscapeGrain, this.wide);
+    this.grain.value = THREE.MathUtils.lerp(1, HAZE.landscapeGrain, this.wide);
     const { position } = this.haze.geometry.attributes;
     for (let i = 0; i < position.count; i++) {
       const t = 0.5 + 0.5 * position.getZ(i);
@@ -346,13 +354,13 @@ export class WinterFog {
       wisp.risen = wrap(wisp.risen + wisp.speed * dt);
       wisp.x += this.windX * this.wind * STEAM.footDrift * dt;
       wisp.z += this.windZ * this.wind * STEAM.footDrift * dt;
-      const breath = 0.1 + STEAM.lean * this.wind * (1 + 0.35 * wander(this.time * 0.3 + wisp.lane * 7, 2));
+      const breath = STEAM.lean * this.wind * (1 + 0.35 * wander(this.time * 0.3 + wisp.lane * 7, 2));
       const aside = 0.16 * wander(this.time * 0.22 + wisp.lane * 11, 3);
       foot.setXYZW(i, wisp.x, wisp.z, wisp.height, wisp.width);
       drift.setXYZW(
         i,
-        this.windX * breath - this.windZ * aside,
-        this.windZ * breath + this.windX * aside,
+        this.windX * breath - this.windZ * aside + wisp.leanX,
+        this.windZ * breath + this.windX * aside + wisp.leanZ,
         wisp.curl * wander(this.time * 0.35 + wisp.lane * 5, 4),
         wisp.strength * Math.min(1, wisp.age * 8, (1 - wisp.age) * 2.4),
       );
@@ -392,14 +400,21 @@ export class WinterFog {
     }
     wisp.x = spot.x;
     wisp.z = spot.z;
-    const grown = rng();
-    wisp.height = STEAM.height[0] + (STEAM.height[1] - STEAM.height[0]) * grown;
-    wisp.width = between(STEAM.width) * (0.8 + 0.4 * grown) * THREE.MathUtils.lerp(1, STEAM.landscapeWidth, this.wide);
+    // Those at the plunge stay small, or they would veil the falling water.
+    const grown = churned ? 1 : THREE.MathUtils.lerp(1, STEAM.landscapeSize, this.wide);
+    const tall = rng();
+    wisp.height = STEAM.height[0] + (STEAM.height[1] - STEAM.height[0]) * tall;
+    wisp.width = between(STEAM.width) * (0.8 + 0.4 * tall) * grown;
     wisp.curl = between(STEAM.curl);
     wisp.strength = 0.6 + 0.4 * rng();
     wisp.grain = rng();
     wisp.risen = rng();
     wisp.speed = between(STEAM.rise);
+    // Each goes its own way, a little more away from the viewer than towards: one would look straight down on it.
+    const way = rng() * Math.PI * 2;
+    const far = STEAM.stray * Math.sqrt(rng());
+    wisp.leanX = Math.sin(way) * far * grown;
+    wisp.leanZ = (Math.cos(way) * far - STEAM.leanAway) * grown;
     wisp.life = between(STEAM.life);
     wisp.age = age;
   }
