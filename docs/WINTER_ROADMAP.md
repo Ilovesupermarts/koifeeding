@@ -59,8 +59,8 @@ Executing in **4 gated phases** guarantees:
 | Phase | Scope | Visual Review Gate | Status |
 | :--- | :--- | :--- | :--- |
 | **Phase W1** | **Winter Season Foundation, 3-Segment HUD, 3-Level Bare Snow-Laden Overhanging Trees, 3D Extruded Boulder & Fountain Snow Caps, Bamboo Snow & 3D Crystal Icicles, Frosted Bank Greenery, Dormant Floor/Plants & Hibernating Pads** | Portrait & Landscape Clear Noon + enlarged crops of bare snow-laden 3-tier boughs (thin-lens DoF), 3D boulder snow cushions & melt rims, bamboo snow + icicles, dormant floor/pads + HUD fit (`320×568`, `390×844`, `667×375`) + Autumn & Sakura pixel-invariance + 6× 3-season toggle zero-leak audit | **APPROVED (D44, 2026-12-30)** |
-| **Phase W2** | **Warm-Season Fauna Hibernation (D42), Refractive Translucent Shore Ice (*Usu-gōri*), Volumetric Rising Early-Morning Pond Haze & Steam Fog (*Asagiri* / *Kearashi*), 3D Thin-Lens Falling Snow (*Yuki* / *Botan-yuki*), Branch Snow-Shedding (*Yuki-oroshi*) & Cold-Glass Snow-Melt Beads** | Dawn/Morning fog progression (`05:45`, `07:30`, `09:30`, `12:45`) vs `winter-morning-reference.jpg`, 4-tier snowfall sequence (`Flurries`/`Snow`/`Heavy Snow`/`Blizzard`) vs `winter-snow-reference.jpg`, koi visible beneath frosted shore ice, branch gust spindrift, warm-season animals absent in winter + draw-call (`≤ 115`) & DoF audit | **FIXES IN, WAITING FOR SIGN-OFF (D46) — the four visual fixes of D45 are built; W3 stays locked until then** |
-| **Phase W3** | ***Yukimi* (雪見) Night Snow-Lantern Illumination, Mirrored Bare Snow-Bough Water Reflections (Day, Dark Days & Night), Winter 24h Atmosphere, Calm Cold-Water Koi & Snow-Hushed Soundscape** *(PR held off `main` until at least W3 is approved — D43)* | Full 24h & weather matrix (`Dawn`, `Morning`, `Noon`, `Overcast`, `Mist`, `Snow`, `Heavy Snow`, `Blizzard`, `Sunset`, `Evening`, `Night`) in Portrait & Landscape vs `winter-night-reference.jpg` + Contract 7 clean koi skin audit + GPU crash/restore & UnsignedByte audit | `_locked (pending W2 approval)_` |
+| **Phase W2** | **Warm-Season Fauna Hibernation (D42), Refractive Translucent Shore Ice (*Usu-gōri*), Volumetric Rising Early-Morning Pond Haze & Steam Fog (*Asagiri* / *Kearashi*), 3D Thin-Lens Falling Snow (*Yuki* / *Botan-yuki*), Branch Snow-Shedding (*Yuki-oroshi*) & Cold-Glass Snow-Melt Beads** | Dawn/Morning fog progression (`05:45`, `07:30`, `09:30`, `12:45`) vs `winter-morning-reference.jpg`, 4-tier snowfall sequence (`Flurries`/`Snow`/`Heavy Snow`/`Blizzard`) vs `winter-snow-reference.jpg`, koi visible beneath frosted shore ice, branch gust spindrift, warm-season animals absent in winter + draw-call (`≤ 115`) & DoF audit | **APPROVED (D46, 2026-12-30)** |
+| **Phase W3** | ***Yukimi* (雪見) Night Snow-Lantern Illumination, Mirrored Bare Snow-Bough Water Reflections (Day, Dark Days & Night), Winter 24h Atmosphere, Calm Cold-Water Koi & Snow-Hushed Soundscape** *(PR held off `main` until at least W3 is approved — D43)* | Full 24h & weather matrix (`Dawn`, `Morning`, `Noon`, `Overcast`, `Mist`, `Snow`, `Heavy Snow`, `Blizzard`, `Sunset`, `Evening`, `Night`) in Portrait & Landscape vs `winter-night-reference.jpg` + Contract 7 clean koi skin audit + GPU crash/restore & UnsignedByte audit | **UNLOCKED — IN PROGRESS (D46)** |
 | **Phase W4** | **Living Winter Pond Ecosystem: *Enaga* ("Snow Fairy" Long-tailed Tit) Flock, Solitary *Kawasemi* (Japanese Kingfisher) & Calm Overwintering Fish Shoals** | Behavioral review sheets (`winter-w4-birds.jpg`, portrait & landscape): *Enaga* huddling, twig snow-puff shedding & shore drinking; *Kawasemi* perching, arrow-flight & plunge-diving with spray/ripples; calm deep overwintering shoals + Contract 12 backs-up & zero-collision audit | `_locked (pending W3 approval)_` |
 
 ---
@@ -231,7 +231,7 @@ Add `public setSeason(season: PondSeason): void` and `public setWinterMix(mix: n
 
 ## Phase W2 Specification — Warm-Season Fauna Hibernation, Refractive Translucent Shore Ice (*Usu-gōri*), Volumetric Multi-Layer Early-Morning Pond Fog (*Asagiri*), 3D Thin-Lens Falling Snow (*Yuki* / *Botan-yuki*), Branch Snow-Shedding (*Yuki-oroshi*) & Cold-Glass Snow-Melt Beads
 
-> **Status:** **FIXES IN, WAITING FOR SIGN-OFF (D46, 2026-12-30)** — the 4 visual fixes requested under D45 (thinner 07:15 haze, billowing steam, fine gust spindrift, Blizzard flake density) are built; see [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md). Phase W3 stays locked until D46 is answered.
+> **Status:** **APPROVED (D46, 2026-12-30)** in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md). Phase W3 is now unlocked.
 >
 > **Gate:** **UNLOCKED (D44, 2026-12-30)** — Phase W1 is `APPROVED` in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md). Claude Code may implement Phase W2 on `claude/relaxed-dijkstra-u15v6c` (keep off `main` / no PR yet per D43).
 
@@ -293,7 +293,7 @@ Silence the warm-season pond life at the start of winter (D42) so frogs, terrapi
 
 ## Phase W3 Specification — *Yukimi* (雪見) Night Snow-Lantern Illumination, Mirrored Bare Snow-Bough Water Reflections, Winter 24h Atmosphere, Calm Cold-Water Koi & Snow-Hushed Soundscape
 
-> **Gate:** **LOCKED** — Do not start until Phase W2 is `APPROVED` in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md).
+> **Gate:** **UNLOCKED (D46, 2026-12-30)** — Phase W2 is `APPROVED` in [DIRECTOR_CHANNEL.md](./DIRECTOR_CHANNEL.md). Claude Code may implement Phase W3 on `claude/relaxed-dijkstra-u15v6c`.
 > **Release gate (D43 = `A`):** Keep the Winter branch off `main` until at least Phase W3 is approved (so users never see snow without winter lighting/reflections/sound). After W3 approval, the User decides whether to open a PR and ship W1–W3 or hold until Phase W4's winter birds are ready.
 
 ### Objective
@@ -301,15 +301,16 @@ Unify all 24 hours and all 9 weather conditions of the Winter theme into one coh
 
 ### Strict Scope Lock for Phase W3
 - **DO implement in Phase W3:**
-  1. **Winter 24-Hour Atmosphere & *Yukimi* Overhead Light (`PondAtmosphere.ts`, `overheadLightGlsl.ts`, `pondConfig.ts`):**
+  1. **Winter 24-Hour Atmosphere & *Yukimi* Overhead Light (`PondAtmosphere.ts`, `overheadLightGlsl.ts`, `OverhangingBranches.ts`, `pondConfig.ts`):**
      - Add `WINTER` palette keyframes in `PondAtmosphere.ts` (blended smoothly by `winterMix`, leaving `Autumn` and `SPRING` 100 % unchanged!):
        - **Water palette:** ultra-clear mineral slate-jade by day (`waterDeep ~0x0e2c30`, `waterShallow ~0x214f4d`), deep velvety winter midnight-navy at night (`0x05091d` / `0x111f46`).
        - **Sky & Sun:** pale golden-apricot low Dawn sun (`0xffd8b4`), crisp porcelain-azure winter Midday (`0xd4ecfc` sky, `0xfff8ee` clean white-ivory sun), steel-silver Overcast/Snow (`0xc8d8e4`), pale rose-violet winter Sunset (`0xeeb8a8`), deep crystal indigo Night.
+       - **Cool blue-white winter snow-storm light:** neutralize autumn's brownish/warm-amber rain & storm cast when `winterMix > 0` (both sky/ambient and daytime overhead light in `Snow` / `Heavy Snow` / `Blizzard`), so heavy winter snowfall reads as crisp cool silver-blue rather than muddy brown-grey autumn storm light.
        - **Subtle winter mist boost at Dawn:** keep clear daytime water bright and crisp while letting Dawn/Morning fog shine luminously.
      - Add `POND_CONFIG.overheadLight.winter`:
        - `nightColor: 0xffe0b8` (warm candlelit Japanese *yukimi-dōrō* snow-lantern ivory-gold — keeps fresh snow glowing softly warm ivory, cool sapphire in snow crevices, and koi whites pure white!)
        - `nightDeepColor: 0x4c68b8` (velvety winter sapphire-indigo on the floor)
-       - `snowGlow: 0.32` (calibrated so snow ridges on overhanging night boughs and boulders glow luminously under ACES + Bloom without ever clipping to flat `#ffffff`!)
+       - `snowGlow: 0.32` (calibrated so snow ridges on overhanging night boughs and boulders glow luminously under ACES + Bloom without ever clipping to flat `#ffffff`!; also tune night branch-snow brightness in `OverhangingBranches.ts` per D41 non-blocking note so night snow on boughs matches boulder caps instead of dropping dim/brown!)
        - `waterMirror`: winter-tuned `glow`, `leaves` (snow-crested bare boughs), and `backlit` gains matching `docs/review/winter-night-reference.jpg`.
      - Update `lampTintInto()` in `overheadLightGlsl.ts` to blend cleanly across `autumn`, `sakura` (`sakuraMix`), and `winter` (`winterMix`) — bit-for-bit identical when `winterMix == 0`!
   2. **Mirrored Bare Snow-Crested Boughs (`src/water/gardenAboveTexture.ts` & `src/water/WaterSurface.ts`):**
@@ -332,7 +333,7 @@ Unify all 24 hours and all 9 weather conditions of the Winter theme into one coh
        - **Sparse crisp winter birdsong:** Greatly lower birdsong frequency (`~0.35×` rate, hushed during snow & heavy fog, zero spring dawn chorus) — leaving space for the winter stillness and temple bell.
      - Keep all offline synthesis fallbacks complete with **0 mandatory new MB of MP3 bloat**!
   5. **WMO Snow Weather Code Mapping (`src/weather/WeatherService.ts` / `PondEngine.ts`):**
-     - Expose raw WMO snow tier on `LiveLocationWeather` (or resolve WMO `71–77`, `85–86` to `drizzle` / `rain` / `heavyRain` when `season === 'winter'`, while keeping `mist` in Autumn & Sakura so existing seasons never change!).
+     - *(Already completed in Phase W2 via `snowfallOf()` & `PondEngine.weatherOutside` — keep intact and verified!)*
 - **Do NOT implement in Phase W3 (saved for W4):**
   - **Do NOT** add *Enaga* or *Kawasemi* birds or overwintering `FishShoals` pace tuning yet (Phase W4; warm-season fauna hibernation is already in place from Phase W2 per D42).
 
