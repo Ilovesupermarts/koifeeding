@@ -68,6 +68,7 @@ export class RainOnGlass extends Pass {
   private readonly weather: PaneWeather = {
     rainRate: 0,
     catchShare: 0,
+    melting: false,
     drySec: CFG.drySec,
     windAt: (x, y, out) => {
       const u = THREE.MathUtils.clamp(x / this.water.width, 0, 1) * (WIND_COLS - 1);
@@ -206,12 +207,16 @@ export class RainOnGlass extends Pass {
 
   public applyAtmosphere(atm: Readonly<AtmosphereState>): void {
     const { look, rain } = CFG;
-    this.weather.rainRate = atm.rainStrength > 0.004 ? rain.rateMax * atm.rainStrength ** rain.rateExponent : 0;
+    // Snowflakes melt where they touch the pane: as little water as a faint drizzle, in round beads.
+    const melt = atm.snowStrength > CFG.melt.from ? CFG.melt.share * atm.snowStrength : 0;
+    const water = Math.max(atm.rainStrength, melt);
+    this.weather.melting = melt > atm.rainStrength;
+    this.weather.rainRate = water > 0.004 ? rain.rateMax * water ** rain.rateExponent : 0;
     this.weather.catchShare = rain.catchCalm + rain.catchWind * atm.windStrength;
     // Dry air, drizzle (strength 0.28), rain (0.62) and more.
     const { lerp, smoothstep } = THREE.MathUtils;
-    const drizzle = lerp(CFG.drySec, CFG.drySecInDrizzle, smoothstep(atm.rainStrength, 0.02, 0.16));
-    this.weather.drySec = lerp(drizzle, CFG.drySecInRain, smoothstep(atm.rainStrength, 0.3, 0.6));
+    const drizzle = lerp(CFG.drySec, CFG.drySecInDrizzle, smoothstep(water, 0.02, 0.16));
+    this.weather.drySec = lerp(drizzle, CFG.drySecInRain, smoothstep(water, 0.3, 0.6));
 
     // Above the far bank the sky, at night the lit-up garden; toward the viewer it is dark.
     const { uLampColor, uLampLevel, uNight } = this.overheadLight;

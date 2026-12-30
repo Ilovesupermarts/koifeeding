@@ -1,11 +1,13 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { FountainDisturbance, PondBounds, ShorelineCollider } from '../types/pond';
+import type { IceSpot } from '../pond/ShoreIce';
 import { pondHalfWidthAtZ, pondXZFromNorm } from '../utils/pondFrustum';
 import { wander } from '../utils/wander';
 import type { SurfaceFlow } from './surfaceFlow';
 
 const CFG = POND_CONFIG.foliage.lilyPadDrift;
+const ICE = POND_CONFIG.winter.shoreIce;
 
 /** Streams of `wander()`: shared veering of the wind, and the first of one per pad. */
 const VEER_LANE = 30;
@@ -24,14 +26,18 @@ export interface LilyPadHost {
   readonly windDirZ: number;
   /** Wind felt at a point, gusts and lulls included (≈ 0 still .. 1.6 storm gust). */
   windAt(x: number, z: number): number;
+  /** The shore ice at a point (`null`: there is none). */
+  iceAt(x: number, z: number): Readonly<IceSpot> | null;
   /** Current of the pond's surface at a point. */
   flowAt(x: number, z: number, out: SurfaceFlow): void;
 }
 
 /** One pad as a round raft: position, velocity (units/s) and turn on the water. */
 export interface LilyPadBody {
-  readonly radius: number;
-  readonly mass: number;
+  /** Both change with the season, like whether it is there at all (else nothing moves it, nor it anything). */
+  radius: number;
+  mass: number;
+  afloat: boolean;
   x: number;
   z: number;
   velX: number;
@@ -99,6 +105,7 @@ export class LilyPadDrift {
   /** A splash or gulp at a point pushes the pads around it away. */
   public push(x: number, z: number, intensity: number): void {
     for (const pad of this.pads) {
+      if (!pad.afloat) continue;
       const dx = pad.x - x;
       const dz = pad.z - z;
       const dist = Math.hypot(dx, dz);
@@ -117,6 +124,7 @@ export class LilyPadDrift {
 
     for (let i = 0; i < pads.length; i++) {
       const pad = pads[i];
+      if (!pad.afloat) continue;
       const wind = this.host.windAt(pad.x, pad.z);
       this.driftAt(pad.x, pad.z, flow);
       // Small eddies of its own: no two pads keep step, and none stands still in calm weather.
@@ -139,6 +147,8 @@ export class LilyPadDrift {
         pad.velX += (dx / dist) * push;
         pad.velZ += (dz / dist) * push;
       }
+
+      this.keepOffIce(pad, dt);
 
       const turn = CFG.turnRate * (0.4 + wind) * wander(this.time * CFG.turnChange, SPIN_LANE + i);
       pad.spin += (turn - pad.spin) * turnGrip;
@@ -216,7 +226,7 @@ export class LilyPadDrift {
       // The pads lying against it have to go along, or they keep it in.
       this.pads.forEach((other, i) => {
         const room = Math.hypot(other.x - pad.x, other.z - pad.z) - other.radius - pad.radius;
-        if (i !== index && room > CFG.gatherReach) return;
+        if (i !== index && (!other.afloat || room > CFG.gatherReach)) return;
         this.courses[i].heldFor = 0;
         this.courses[i].detour = CFG.detourTime;
         this.courses[i].side = side;
@@ -229,6 +239,21 @@ export class LilyPadDrift {
     const { x, z } = flow;
     flow.x = (-0.5 * x - 0.87 * course.side * z) * pace;
     flow.z = (-0.5 * z + 0.87 * course.side * x) * pace;
+  }
+
+  /** The edge of the shore ice stops a pad softly, and one that is on it slides off. */
+  private keepOffIce(pad: LilyPadBody, dt: number): void {
+    const ice = this.host.iceAt(pad.x, pad.z);
+    if (!ice) return;
+    const room = -ice.depth - pad.radius;
+    if (room > CFG.steerReach) return;
+    const near = 1 - THREE.MathUtils.smoothstep(room, 0, CFG.steerReach);
+    const outward = pad.velX * ice.outX + pad.velZ * ice.outZ;
+    const wanted = ICE.keepOffSpeed * THREE.MathUtils.clamp(-room / pad.radius, 0, 1);
+    if (outward >= wanted) return;
+    const push = (wanted - outward) * (1 - Math.exp(-CFG.cushion * near * dt));
+    pad.velX += ice.outX * push;
+    pad.velZ += ice.outZ * push;
   }
 
   /** Water flows round a stone: turns the part of `flow` heading into one off to its side. */
@@ -269,6 +294,7 @@ export class LilyPadDrift {
       for (let j = i + 1; j < pads.length; j++) {
         const a = pads[i];
         const b = pads[j];
+        if (!a.afloat || !b.afloat) continue;
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const dist = Math.hypot(dx, dz) || 1e-5;
@@ -294,8 +320,10 @@ export class LilyPadDrift {
     const { pads } = this;
     for (let i = 0; i < pads.length; i++) {
       const a = pads[i];
+      if (!a.afloat) continue;
       for (let j = i + 1; j < pads.length; j++) {
         const b = pads[j];
+        if (!b.afloat) continue;
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const reach = a.radius + b.radius;
@@ -355,8 +383,10 @@ export class LilyPadDrift {
     const { pads } = this;
     for (let i = 0; i < pads.length; i++) {
       const a = pads[i];
+      if (!a.afloat) continue;
       for (let j = i + 1; j < pads.length; j++) {
         const b = pads[j];
+        if (!b.afloat) continue;
         const dx = b.x - a.x;
         const dz = b.z - a.z;
         const reach = (a.radius + b.radius) * spacing;
@@ -374,6 +404,7 @@ export class LilyPadDrift {
       }
     }
     for (const pad of pads) {
+      if (!pad.afloat) continue;
       for (const stone of this.obstacles) {
         const dx = pad.x - stone.x;
         const dz = pad.z - stone.z;
@@ -439,11 +470,14 @@ export class LilyPadDrift {
 
   private isFree(index: number, x: number, z: number): boolean {
     const { radius } = this.pads[index];
+    // Not where the bank is frozen.
+    const ice = this.host.iceAt(x, z);
+    if (ice && ice.depth > -radius) return false;
     for (const stone of this.obstacles) {
       if (Math.hypot(x - stone.x, z - stone.z) < stone.radius + radius + CFG.stoneGap) return false;
     }
     return this.pads.every(
-      (pad, i) => i === index || Math.hypot(x - pad.x, z - pad.z) > pad.radius + radius + CFG.stoneGap,
+      (pad, i) => i === index || !pad.afloat || Math.hypot(x - pad.x, z - pad.z) > pad.radius + radius + CFG.stoneGap,
     );
   }
 

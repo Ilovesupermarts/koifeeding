@@ -17,6 +17,10 @@ const NIGHT_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.nightColor);
 const NIGHT_DEEP_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.nightDeepColor);
 const SAKURA_NIGHT_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.sakura.nightColor);
 const SAKURA_NIGHT_DEEP_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.sakura.nightDeepColor);
+const WINTER_DAY_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.winter.color);
+const WINTER_DAY_DEEP_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.winter.deepColor);
+const WINTER_NIGHT_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.winter.nightColor);
+const WINTER_NIGHT_DEEP_COLOR: Readonly<THREE.Color> = new THREE.Color(OL.winter.nightDeepColor);
 const tmpNight = new THREE.Color();
 
 /** Neutral white on dark days, turning into the season's colour for the night. */
@@ -25,14 +29,21 @@ function lampTintInto(
   atm: Readonly<AtmosphereState>,
   autumn: Readonly<THREE.Color>,
   sakura: Readonly<THREE.Color>,
+  winter: Readonly<THREE.Color>,
+  winterDay: Readonly<THREE.Color>,
 ): THREE.Color {
   tmpNight.copy(autumn).lerp(sakura, atm.sakuraMix);
-  return out.copy(DAY_COLOR).lerp(tmpNight, atm.lampWarmth);
+  out.copy(DAY_COLOR);
+  if (atm.winterMix > 0) {
+    tmpNight.lerp(winter, atm.winterMix);
+    out.lerp(winterDay, atm.winterMix);
+  }
+  return out.lerp(tmpNight, atm.lampWarmth);
 }
 
-/** Colour of the overhead light now: white, lantern amber on autumn nights, moonlit ivory in spring. */
+/** Colour of the overhead light now: white, lantern amber on autumn nights, moonlit ivory in spring, ivory gold in winter. */
 export function lampColorInto(out: THREE.Color, atm: Readonly<AtmosphereState>): THREE.Color {
-  return lampTintInto(out, atm, NIGHT_COLOR, SAKURA_NIGHT_COLOR);
+  return lampTintInto(out, atm, NIGHT_COLOR, SAKURA_NIGHT_COLOR, WINTER_NIGHT_COLOR, WINTER_DAY_COLOR);
 }
 
 /**
@@ -78,7 +89,14 @@ export function updateOverheadLight(uniforms: OverheadLightUniforms, atm: Atmosp
   uniforms.uLampShare.value = atm.lampShare;
   uniforms.uSkyLight.value = atm.skyLight;
   lampColorInto(uniforms.uLampColor.value, atm);
-  lampTintInto(uniforms.uLampDeepColor.value, atm, NIGHT_DEEP_COLOR, SAKURA_NIGHT_DEEP_COLOR);
+  lampTintInto(
+    uniforms.uLampDeepColor.value,
+    atm,
+    NIGHT_DEEP_COLOR,
+    SAKURA_NIGHT_DEEP_COLOR,
+    WINTER_NIGHT_DEEP_COLOR,
+    WINTER_DAY_DEEP_COLOR,
+  );
   uniforms.uLampWarmth.value = atm.lampWarmth;
   uniforms.uNight.value = atm.nightFactor;
   uniforms.uShadowDir.value.set(...atm.shadowDirection);

@@ -252,6 +252,16 @@ export class FishShoals {
     }
   }
 
+  /** One of the small fish (`dice`: 0..1), as a kingfisher sees it from above; null if there are none. */
+  public oneOf(dice: number): Readonly<THREE.Vector3> | null {
+    let left = Math.floor(dice * this.shoals.reduce((sum, { fish }) => sum + fish.length, 0));
+    for (const { fish } of this.shoals) {
+      if (left < fish.length) return fish[left].pos;
+      left -= fish.length;
+    }
+    return null;
+  }
+
   /** A koi grazes here: silt and algae drift up, and the nearest shoal may come to pick through it. */
   public onStirred(world: FaunaWorld, x: number, y: number, z: number): void {
     if (Math.random() > CFG.followChance || world.night > 0.6) return;
@@ -297,6 +307,8 @@ export class FishShoals {
     const depth = CFG.schools[k].depth;
     shoal.rockId = -1;
     if (world.night > 0.55) shoal.mood = 'rest';
+    // In the cold they mostly hang about in shelter.
+    else if (world.winter > 0.5 && Math.random() < CFG.winter.shelter) shoal.mood = 'rest';
     // The surface fish pick at the floor less often.
     else shoal.mood = Math.random() < (k === 0 ? 0.25 : 0.55) ? 'graze' : 'roam';
     if (shoal.mood === 'graze' && habitat.forageSpots.length > 0) {
@@ -375,7 +387,8 @@ export class FishShoals {
     const { pos, vel, length } = fish;
     const { habitat, time } = world;
     const calm = shoal.mood === 'graze' || shoal.mood === 'rest' || shoal.mood === 'follow' || shoal.mood === 'crumbs';
-    const cruise = THREE.MathUtils.lerp(CFG.cruiseSpeed, CFG.restSpeed, world.night * 0.85) * (0.8 + 1.4 * length);
+    const cold = world.winter > 0.5 ? CFG.winter.cruise : 1;
+    const cruise = THREE.MathUtils.lerp(CFG.cruiseSpeed, CFG.restSpeed, world.night * 0.85) * (0.8 + 1.4 * length) * cold;
 
     // Its own drifting place in the shoal, looser while feeding.
     const spread = length * CFG.spread * (calm ? 1.15 : 0.85);

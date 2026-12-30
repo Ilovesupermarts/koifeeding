@@ -1,4 +1,11 @@
-import { POND_CONFIG, SEASON_OPTIONS, TIME_PRESETS, WEATHER_OPTIONS } from '../config/pondConfig';
+import {
+  POND_CONFIG,
+  SEASON_OPTIONS,
+  TIME_PRESETS,
+  WEATHER_OPTIONS,
+  WINTER_WEATHER_LABELS,
+  type WeatherOptionMeta,
+} from '../config/pondConfig';
 import type { PondEngine, PondEnvironmentSnapshot } from '../core/PondEngine';
 import type { PondSeason, WeatherCondition } from '../types/pond';
 import { getTimePeriodLabel } from '../weather/PondAtmosphere';
@@ -12,7 +19,7 @@ import { formatDecimalHours } from '../weather/WeatherService';
  * - A gentle first-load prompt that dissolves permanently after the first tap on the water
  * - Bottom-right smoked-glass column: sound waveform toggle above the settings popover button
  * - Settings popover: Live Local sync, 24h Time of Day slider & quick presets, 9 Weather conditions
- *   (snow excluded), garden Season (Autumn / Sakura), and Koi School count (6–10)
+ *   (in winter snow instead of rain), garden Season (Autumn / Sakura / Winter), and Koi School count (6–10)
  */
 export class HudOverlay {
   private readonly root: HTMLElement;
@@ -42,6 +49,9 @@ export class HudOverlay {
   private readonly clockTickTimer: number;
   private menuOpen = false;
   private seasonTimer = 0;
+  private readonly weatherGridEl = document.createElement('div');
+  /** Whether the weather chips read as snow. */
+  private snowChips = false;
 
   constructor(private readonly engine: PondEngine) {
     this.root = document.createElement('div');
@@ -204,7 +214,7 @@ export class HudOverlay {
 
     timeSection.append(timeHeader, this.timeSliderEl, timePresetGrid);
 
-    // 4c. Weather customization (snow excluded)
+    // 4c. Weather customization
     const weatherSection = document.createElement('div');
     weatherSection.className = 'hud-section hud-section--weather';
 
@@ -221,7 +231,7 @@ export class HudOverlay {
 
     weatherHeader.append(weatherLabel, this.weatherReadoutEl);
 
-    const weatherGrid = document.createElement('div');
+    const weatherGrid = this.weatherGridEl;
     weatherGrid.className = 'hud-chip-grid hud-chip-grid--3';
 
     for (const opt of WEATHER_OPTIONS) {
@@ -229,10 +239,6 @@ export class HudOverlay {
       btn.id = `btn-weather-${opt.id}`;
       btn.type = 'button';
       btn.className = 'hud-chip-btn hud-weather-btn';
-      btn.innerHTML = `
-        <span class="hud-weather-btn__icon" aria-hidden="true">${renderWeatherSvg(opt.id, false)}</span>
-        <span class="hud-chip-btn__title">${opt.shortLabel}</span>
-      `;
       btn.addEventListener('click', () => {
         this.engine.setCustomWeather(opt.id);
       });
@@ -240,6 +246,7 @@ export class HudOverlay {
       weatherGrid.appendChild(btn);
     }
 
+    this.renderWeatherChips(false);
     weatherSection.append(weatherHeader, weatherGrid);
 
     // 4d. Garden season
@@ -385,6 +392,18 @@ export class HudOverlay {
     }
   }
 
+  /** Icons and names of the weather chips: rain, or in winter snow. */
+  private renderWeatherChips(snow: boolean): void {
+    this.snowChips = snow;
+    this.weatherGridEl.classList.toggle('hud-chip-grid--snow', snow);
+    for (const [id, btn] of this.weatherButtons) {
+      btn.innerHTML = `
+        <span class="hud-weather-btn__icon" aria-hidden="true">${renderWeatherSvg(id, false, snow)}</span>
+        <span class="hud-chip-btn__title">${weatherNames(id, snow)?.shortLabel ?? ''}</span>
+      `;
+    }
+  }
+
   private renderKoiCount(): void {
     const count = this.engine.koiCount;
     this.countValueEl.textContent = String(count);
@@ -409,14 +428,14 @@ export class HudOverlay {
     const { settings, live, atmosphere } = snapshot;
     const isAllLive = settings.timeMode === 'live' && settings.weatherMode === 'live';
     const isNight = atmosphere.nightFactor >= 0.55;
-    const activeWeatherMeta = WEATHER_OPTIONS.find((w) => w.id === atmosphere.weather);
-    const weatherShort = activeWeatherMeta?.label ?? 'Clear';
+    const isWinter = settings.season === 'winter';
+    const weatherShort = weatherNames(atmosphere.weather, isWinter)?.label ?? 'Clear';
     const timeStr = formatDecimalHours(atmosphere.timeHours);
     const period = getTimePeriodLabel(atmosphere.timeHours);
 
     // 1. Update top-left corner Location & Weather badge.
     this.locationNameEl.textContent = live.locationName;
-    this.weatherIconEl.innerHTML = renderWeatherSvg(atmosphere.weather, isNight);
+    this.weatherIconEl.innerHTML = renderWeatherSvg(atmosphere.weather, isNight, isWinter);
 
     const tempPart =
       settings.weatherMode === 'live' && live.temperatureC !== null
@@ -449,6 +468,7 @@ export class HudOverlay {
     }
 
     // 4. Weather chips.
+    if (isWinter !== this.snowChips) this.renderWeatherChips(isWinter);
     this.weatherReadoutEl.textContent =
       settings.weatherMode === 'live' ? `Live · ${weatherShort}` : weatherShort;
     for (const [id, btn] of this.weatherButtons) {
@@ -475,16 +495,40 @@ export class HudOverlay {
   }
 }
 
-/** Maple leaf and notched cherry blossom, in the button's own colour. */
+/** Maple leaf, notched cherry blossom and snow crystal, in the button's own colour. */
 const SEASON_ICONS: Readonly<Record<PondSeason, string>> = {
   autumn:
     '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.3 15.9L6.7 16.6L8.3 14.4L7 14.1L5.8 13.5L2.1 11.6L6.2 10.8L7.5 10.6L6.3 9L4.5 4.7L8.6 6.9L10.2 8.2L10.3 5.8L12 1L13.7 5.8L13.8 8.2L15.4 6.9L19.5 4.7L17.7 9L16.5 10.6L17.8 10.8L21.9 11.6L18.2 13.5L17 14.1L15.7 14.4L17.3 16.6L14.7 15.9L12.8 16.6L12.6 23.4L11.4 23.4L11.2 16.6Z"></path></svg>',
   sakura:
     '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 10.3C8 7.9 5.8 3.8 9.8 1.6L12 3.4L14.2 1.6C18.2 3.8 16 7.9 12 10.3ZM14 11.8C15.1 7.2 18.3 3.9 21.6 7L20.6 9.6L22.9 11.1C22.1 15.6 17.5 14.8 14 11.8ZM13.2 14.1C17.9 13.7 22.1 15.8 20.1 19.8L17.3 19.7L16.6 22.4C12.1 23 11.5 18.4 13.2 14.1ZM10.8 14.1C12.5 18.4 11.9 23 7.4 22.4L6.7 19.7L3.9 19.8C1.9 15.8 6.1 13.7 10.8 14.1ZM10 11.8C6.5 14.8 1.9 15.6 1.1 11.1L3.4 9.6L2.4 7C5.7 3.9 8.9 7.2 10 11.8Z"></path></svg>',
+  winter:
+    '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v20M3.34 7l17.32 10M3.34 17l17.32-10M9.2 3.6L12 6.4l2.8-2.8M9.2 20.4l2.8-2.8 2.8 2.8M3.4 11.2l3.8-1-1-3.8M20.6 12.8l-3.8 1 1 3.8M6.2 17.6l1-3.8-3.8-1M17.8 6.4l-1 3.8 3.8 1"></path></svg>',
 };
 
-/** Crisp minimalist inline SVG icons for each supported pond weather condition (no snow). */
-function renderWeatherSvg(weather: WeatherCondition, isNight: boolean): string {
+/** What a kind of weather is called: in winter the wet ones are snow. */
+function weatherNames(
+  weather: WeatherCondition,
+  isWinter: boolean,
+): Pick<WeatherOptionMeta, 'label' | 'shortLabel'> | undefined {
+  return (isWinter ? WINTER_WEATHER_LABELS[weather] : undefined) ?? WEATHER_OPTIONS.find((w) => w.id === weather);
+}
+
+/** Winter's snow, from a few flakes to a squall, in place of the four kinds of rain. */
+const SNOW_ICONS: Readonly<Partial<Record<WeatherCondition, string>>> = {
+  drizzle: '<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"></path><path stroke-width="2.4" d="M8.5 18.5h.01M13 21h.01M16 17.5h.01"></path>',
+  rain: '<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"></path><path stroke-width="2.4" d="M8 16.5h.01M8 21h.01M12 18.5h.01M16 16.5h.01M16 21h.01"></path>',
+  heavyRain:
+    '<path d="M12 2.5v19M3.77 7.25l16.46 9.5M3.77 16.75l16.46-9.5M9.4 4.4L12 7l2.6-2.6M9.4 19.6L12 17l2.6 2.6M3.6 11.1l3.5-1-.9-3.5M20.4 12.9l-3.5 1 .9 3.5M6.2 17.4l.9-3.5-3.5-1M17.8 6.6l-.9 3.5 3.5 1"></path>',
+  thunderstorm:
+    '<path d="M3 8.5h10.5a2.6 2.6 0 1 0-2.5-3.3M3 13h15.5a2.6 2.6 0 1 1-2.5 3.3"></path><path stroke-width="2.4" d="M4.5 18h.01M9 20.5h.01M10.5 16.7h.01M18.5 7.5h.01"></path>',
+};
+
+/** Crisp minimalist inline SVG icons for each supported pond weather condition. */
+function renderWeatherSvg(weather: WeatherCondition, isNight: boolean, isWinter: boolean): string {
+  const snow = isWinter ? SNOW_ICONS[weather] : undefined;
+  if (snow) {
+    return `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${snow}</svg>`;
+  }
   switch (weather) {
     case 'clear':
       return isNight

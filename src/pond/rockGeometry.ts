@@ -37,7 +37,8 @@ function valueNoise3(x: number, y: number, z: number, seed: number): number {
   return lerp(lerp(x00, x10, sy), lerp(x01, x11, sy), sz) * 2 - 1;
 }
 
-function fbm3(x: number, y: number, z: number, seed: number, octaves: number): number {
+/** Fractal sum of `valueNoise3()`, in [-1, 1]. */
+export function fbm3(x: number, y: number, z: number, seed: number, octaves: number): number {
   let sum = 0;
   let amp = 0.5;
   let freq = 1;

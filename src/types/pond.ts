@@ -57,6 +57,8 @@ export interface LiveLocationWeather {
   readonly temperatureC: number | null;
   /** Mapped pond weather condition. */
   readonly weather: WeatherCondition;
+  /** The snow falling there now, as weather of the winter garden (absent: none; the other seasons show `weather`). */
+  readonly snowfall?: WeatherCondition;
   /** Short weather label (e.g. "Clear", "Light Rain"). */
   readonly weatherLabel: string;
   /** Wind speed in km/h (used to scale breeze chop and leaf drift). */
@@ -75,8 +77,8 @@ export interface LiveLocationWeather {
   readonly updatedAt: number;
 }
 
-/** Active garden season theme: peak-kōyō autumn or Somei-Yoshino cherry blossom spring. */
-export type PondSeason = 'autumn' | 'sakura';
+/** Active garden season theme: peak-kōyō autumn, Somei-Yoshino cherry blossom spring, or snow-viewing winter. */
+export type PondSeason = 'autumn' | 'sakura' | 'winter';
 
 /** User-customizable season, timing and weather settings (time and weather can be live or custom). */
 export interface EnvironmentSettings {
@@ -102,6 +104,8 @@ export interface AtmosphereState extends MoodPreset {
   /** The garden's season, and how far its light has turned from autumn (0) to cherry blossom (1). */
   readonly season: PondSeason;
   readonly sakuraMix: number;
+  /** How far the garden has turned to winter (0 autumn or cherry blossom .. 1 winter). */
+  readonly winterMix: number;
   /** Normalized solar elevation (-1 midnight .. +1 zenith). */
   readonly sunElevation: number;
   /** Smooth 0 (day) -> 1 (full night) factor across twilight. */
@@ -116,6 +120,10 @@ export interface AtmosphereState extends MoodPreset {
   readonly cloudShadowStrength: number;
   /** Rain strength (0 dry, 0.28 drizzle, 0.62 rain, 0.86 heavy rain, 1.0 storm); drop rate ∝ rainStrength². */
   readonly rainStrength: number;
+  /** Snowfall (0 none, 0.28 flurries, 0.62 snow, 0.86 heavy snow, 1.0 blizzard): in winter it takes the place of rain. */
+  readonly snowStrength: number;
+  /** Haze and steam rising off the winter pond (0 none .. 1): thick at dawn, burnt off by noon; 0 in the other seasons. */
+  readonly winterFogStrength: number;
   /** Atmospheric pond-skimming mist/fog veil density (0..1). */
   readonly mistStrength: number;
   /** Normalized surface breeze strength driving wave chop & leaf/pellet drift (0..1). */

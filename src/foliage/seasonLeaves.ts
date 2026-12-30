@@ -70,6 +70,18 @@ export const SEASON_LEAVES: Readonly<Record<PondSeason, SeasonLeaves>> = {
     },
     rafts: true,
   },
+  // Asleep under the snow: nothing falls, floats or sinks.
+  winter: {
+    kinds: ['ginkgo', 'momiji'],
+    firstShare: 0.5,
+    size: [1, 1],
+    afloat: [0, 0],
+    falling: { ...falling, maxAirborne: 0, maxFloating: 0 },
+    sunken: { ...sunken, maxLeaves: 0, restingAtStart: 0 },
+    branchShare: [0, 0],
+    flurry: null,
+    rafts: false,
+  },
 };
 
 /** How large a season's loose leaves are in this view: in the air, afloat and under water alike. */
@@ -105,4 +117,5 @@ export const LEAF_SCALES: Readonly<Record<LeafKind, readonly [number, number]>> 
 export const SUNKEN_SCALES: Readonly<Record<PondSeason, readonly [number, number]>> = {
   autumn: [0.7, 0.35],
   sakura: LEAF_SCALES.sakuraPetal,
+  winter: [0.7, 0.35],
 };

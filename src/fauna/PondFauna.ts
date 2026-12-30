@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { PondHabitat } from '../pond/PondHabitat';
+import type { ShoreIce } from '../pond/ShoreIce';
 import type { ShorelineBoulders } from '../pond/ShorelineBoulders';
 import type { AtmosphereState, FountainDisturbance, ForageNibbleEvent, PondBounds } from '../types/pond';
 import type { UnderwaterShadingUniforms } from '../utils/underwaterShadingGlsl';
@@ -43,13 +44,22 @@ export class PondFauna {
   private readonly striders: WaterStriders;
   private readonly snails: PondSnails;
   private readonly lastKoi: THREE.Vector3[] = [];
+  /** The animals of the warm seasons, under and above the water: frogs, terrapins, skaters, dragonflies, mayflies. */
+  private readonly warmBelow = new THREE.Group();
+  private readonly warmAbove = new THREE.Group();
+  /** They sleep through the winter, out of sight: nothing drawn, no place taken, no random number used. */
+  private asleep = false;
+  /** The snow on the boulders as the birds' ground knows it. */
+  private snowOnStones: THREE.BufferGeometry | null = null;
+  private firstFrame = true;
 
   constructor(
     bounds: PondBounds,
     habitat: PondHabitat,
     foliage: PadHost & BlossomHost,
     shading: UnderwaterShadingUniforms,
-    boulders: ShorelineBoulders,
+    private readonly boulders: ShorelineBoulders,
+    ice: Pick<ShoreIce, 'at'>,
     koiSpheres: readonly THREE.Vector4[],
     events: PondFaunaEvents,
     /** Whether the GPU can render to half floats, and samples per pixel of off-screen pictures. */
@@ -77,11 +87,14 @@ export class PondFauna {
       sunElevation: 1,
       night: 0,
       rain: 0,
+      snow: 0,
+      ice,
       wind: 0,
       windDirX: 1,
       windDirZ: 0,
       cloud: 0,
       spring: 0,
+      winter: 0,
     };
     for (let i = 0; i < this.world.koiSpeed.length; i++) this.lastKoi.push(new THREE.Vector3());
     this.light = {
@@ -94,33 +107,26 @@ export class PondFauna {
     const sitters = most(CFG.frogs.count) + most(CFG.terrapins.count);
     this.shadows = new FaunaShadows(
       fish + sitters + most(CFG.dragonflies.count) + most(CFG.striders.count) + most(CFG.birds.whiteEye.count) + most(CFG.birds.bulbul.count),
-      sitters + most(CFG.dragonflies.count) + most(CFG.birds.whiteEye.count) + most(CFG.birds.bulbul.count),
+      sitters + most(CFG.dragonflies.count) + 2 * (most(CFG.birds.whiteEye.count) + most(CFG.birds.bulbul.count)),
     );
     this.shoals = new FishShoals(shading, this.light);
     this.frogs = new Frogs(this.perches, shading, this.light);
     this.terrapins = new Terrapins(this.perches, this.world.swimmers, shading, this.light);
     this.dragonflies = new Dragonflies(this.perches, shading, this.light, hdr, samples);
     this.mayflies = new Mayflies(shading, this.light);
-    this.birds = new CanopyBirds(this.perches, this.mayflies, shading, this.light, hdr, samples);
+    this.birds = new CanopyBirds(this.perches, this.mayflies, this.shoals, shading, this.light, hdr, samples);
     this.striders = new WaterStriders(shading, this.light);
     this.snails = new PondSnails(shading, this.light);
-    this.underwaterGroup.add(
-      this.shadows.floor,
-      this.snails.mesh,
-      this.shoals.mesh,
-      this.frogs.skin.sunkenMesh,
-      this.terrapins.skin.sunkenMesh,
-    );
-    this.surfaceGroup.add(
+    this.warmBelow.add(this.frogs.skin.sunkenMesh, this.terrapins.skin.sunkenMesh);
+    this.underwaterGroup.add(this.shadows.floor, this.snails.mesh, this.shoals.mesh, this.warmBelow);
+    this.warmAbove.add(
       this.striders.mesh,
-      this.shadows.contact,
       this.frogs.skin.surfaceMesh,
       this.terrapins.skin.surfaceMesh,
       this.dragonflies.view.group,
       this.mayflies.mesh,
-      this.birds.view.group,
-      this.birds.spray.mesh,
     );
+    this.surfaceGroup.add(this.shadows.contact, this.warmAbove, this.birds.group);
   }
 
   public applyMood(atm: AtmosphereState): void {
@@ -129,11 +135,13 @@ export class PondFauna {
     world.sunElevation = atm.sunElevation;
     world.night = atm.nightFactor;
     world.rain = atm.rainStrength;
+    world.snow = atm.snowStrength;
     world.wind = atm.windStrength;
     world.windDirX = atm.windDirX;
     world.windDirZ = atm.windDirZ;
     world.cloud = atm.cloudCover;
     world.spring = atm.sakuraMix;
+    world.winter = atm.winterMix;
     this.dragonflies.view.dress(atm.sakuraMix);
     this.light.uExposure.value = atm.exposure;
     this.birds.applyMood(atm);
@@ -147,7 +155,7 @@ export class PondFauna {
     this.terrapins.jolt(x, z, Math.min(1, 0.25 + reach * 0.85), FRIGHT.reach, true);
     this.dragonflies.startle(x, z, reach);
     this.birds.startle(this.world, x, z, CFG.birds.startleReach);
-    this.striders.startle(x, z, reach);
+    if (!this.asleep) this.striders.startle(x, z, reach);
   }
 
   /** Your hand comes down to the water or sweeps across it: only the terrapins look up that much, and birds right under it. */
@@ -185,31 +193,62 @@ export class PondFauna {
     world.bounds = bounds;
     world.fountain = fountain;
     this.measureKoi(dt);
-    if (this.perches.refresh(world)) {
+    const moved = this.perches.refresh(world);
+    this.dressStones(moved);
+    const winter = world.winter > 0.5;
+    if (winter && !this.asleep) this.fallAsleep();
+    const awake = !winter;
+    if (awake && (moved || this.asleep)) {
       // The terrapins first: few stones are broad enough for them.
       this.terrapins.settle(world);
       this.frogs.settle(world);
       this.dragonflies.settle(world);
+    }
+    this.asleep = winter;
+    if (moved) {
       this.mayflies.clear();
       this.birds.settle();
     }
+    // The first frame draws them in winter too, so that their shaders compile at start-up.
+    this.warmBelow.visible = this.warmAbove.visible = awake || this.firstFrame;
+    this.firstFrame = false;
     this.shadows.begin();
     this.shoals.update(dt, world, this.shadows);
-    this.frogs.update(dt, world, this.shadows);
-    this.terrapins.update(dt, world, this.shadows);
-    this.striders.update(dt, world, this.shadows);
-    this.dragonflies.update(dt, world, this.shadows);
-    this.mayflies.update(dt, world);
+    if (awake) {
+      this.frogs.update(dt, world, this.shadows);
+      this.terrapins.update(dt, world, this.shadows);
+      this.striders.update(dt, world, this.shadows);
+      this.dragonflies.update(dt, world, this.shadows);
+      this.mayflies.update(dt, world);
+    }
     this.birds.update(dt, world, this.shadows);
-    this.mayflies.show(world.bounds);
+    if (awake) this.mayflies.show(world.bounds);
     this.snails.update(dt, world);
     this.shadows.end();
   }
 
+  /** Winter: birds stand on top of the snow and on the ice, wherever these lie now. */
+  private dressStones(moved: boolean): void {
+    const { snowMesh, snowLight } = this.boulders;
+    const geometry = snowMesh.visible ? snowMesh.geometry : null;
+    if (geometry === this.snowOnStones && !(moved && geometry)) return;
+    this.snowOnStones = geometry;
+    this.perches.dress(geometry && { geometry, depth: snowLight.uSnowAccum }, geometry && this.world.ice);
+  }
+
+  /** Everyone gives up its place; `settle()` finds them new ones when the winter is over. */
+  private fallAsleep(): void {
+    this.frogs.sleep();
+    this.terrapins.sleep();
+    this.dragonflies.sleep();
+    this.striders.sleep();
+    this.mayflies.clear();
+  }
+
   /** Off-screen pictures the surface pass needs; once a frame, before the two passes. */
   public renderPictures(renderer: THREE.WebGLRenderer, camera: THREE.Camera): void {
-    this.dragonflies.view.render(renderer, camera);
-    this.birds.view.render(renderer, camera, this.world.spring > 0.01);
+    this.dragonflies.view.render(renderer, camera, !this.asleep);
+    this.birds.renderPictures(renderer, camera);
   }
 
   public dispose(): void {

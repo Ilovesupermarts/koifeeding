@@ -29,8 +29,37 @@ interface Crowns {
   readonly shadeDepth: number;
   /** Cover round a place that makes it an opening (none too bare, none closed). */
   readonly gapCover: readonly [number, number];
+  /** Openings on a tile at most, how far apart, and the radius and scatter of the glows in each. */
+  readonly gaps: {
+    readonly count: number;
+    readonly apart: number;
+    readonly glow: readonly [number, number];
+    readonly scatter: number;
+    /** How much larger or smaller one opening is than another (0 all alike). */
+    readonly uneven: number;
+  };
   /** How much the trees further off darken the openings. */
   readonly farther: number;
+  /** Bare trees only: how the wood grows, and the snow on it. */
+  readonly bare?: BareWood;
+}
+
+/** Bare, gnarled trees: limbs that fork again and again, down to twigs as fine as hair. */
+interface BareWood {
+  readonly limbs: number;
+  readonly length: readonly [number, number];
+  readonly width: readonly [number, number];
+  /** Chance that a side shoot leaves the limb at each step, and how wide it forks (radians). */
+  readonly shoots: number;
+  readonly fork: readonly [number, number];
+  /** Thinnest twig that is still drawn, and how far one step bends (more in thin wood). */
+  readonly thinnest: number;
+  readonly gnarl: number;
+  /** Snow: its colour, depth (share of the wood's width, and at least so much), and how often it has slid off. */
+  readonly snow: string;
+  readonly depth: number;
+  readonly least: number;
+  readonly fallen: number;
 }
 
 const CROWNS: Readonly<Record<PondSeason, Crowns>> = {
@@ -55,6 +84,7 @@ const CROWNS: Readonly<Record<PondSeason, Crowns>> = {
     shade: '10, 2, 4',
     shadeDepth: 0.6,
     gapCover: [0.36, 0.68],
+    gaps: { count: 13, apart: 215, glow: [115, 215], scatter: 150, uneven: 0 },
     farther: 0.8,
   },
   // Old cherry trees in full bloom: clouds of blossom round dark, gnarled boughs.
@@ -73,7 +103,40 @@ const CROWNS: Readonly<Record<PondSeason, Crowns>> = {
     shade: '74, 38, 46',
     shadeDepth: 0.7,
     gapCover: [0.36, 0.68],
+    gaps: { count: 13, apart: 215, glow: [115, 215], scatter: 150, uneven: 0 },
     farther: 0.8,
+  },
+  // Bare, gnarled boughs crested with snow, and wide open sky between them.
+  winter: {
+    paint: () => [],
+    boughKinds: [0],
+    mixedKinds: 1,
+    mixed: 1,
+    aloneKind: -1,
+    wood: '#0c0a0c',
+    winding: 0,
+    bearing: 0,
+    density: 0,
+    scatter: 0,
+    side: [0, 0],
+    shade: '0, 0, 0',
+    shadeDepth: 0,
+    gapCover: [0.16, 0.5],
+    gaps: { count: 9, apart: 250, glow: [85, 195], scatter: 135, uneven: 0.55 },
+    farther: 0.9,
+    bare: {
+      limbs: 9,
+      length: [380, 600],
+      width: [17, 28],
+      shoots: 0.4,
+      fork: [0.45, 1.0],
+      thinnest: 2.1,
+      gnarl: 0.2,
+      snow: '#f4f8ff',
+      depth: 0.62,
+      least: 2.4,
+      fallen: 0.2,
+    },
   },
 };
 
@@ -81,13 +144,14 @@ const CROWNS: Readonly<Record<PondSeason, Crowns>> = {
 export const CROWN_BLUE: Readonly<Record<PondSeason, readonly [number, number]>> = {
   autumn: [0, 0.2],
   sakura: [0.45, 0.55],
+  winter: [0.52, 0.54],
 };
 
 /**
  * What the pond looks up at: the crowns of maples and ginkgo, sprays of leaves on dark twigs (or
- * cherry boughs in bloom), and how bright it is behind them.
+ * cherry boughs in bloom, or bare boughs under snow), and how bright it is behind them.
  *
- * R, G = red and green of the leaves when lit up, already multiplied by their cover and stored as
+ * R, G = red and green of the leaves (or the snow) when lit up, already multiplied by their cover and stored as
  * square roots (blue follows from both: `CROWN_BLUE`); B = brightness behind the trees (0 dark .. 1 the middle
  * of a gap); A = cover (0 open .. 1 leaf or wood). Tiles without a seam (`RepeatWrapping`).
  */
@@ -170,7 +234,8 @@ export function createGardenAboveTexture(season: PondSeason): THREE.Texture {
       }
     }
   };
-  const boughs = 13;
+  if (crowns.bare) growBareTrees(ctx, crowns.bare, crowns.wood, rng, tiled);
+  const boughs = crowns.bare ? 0 : 13;
   for (let i = 0; i < boughs; i++) {
     // Spread over the tile, or they leave it half empty.
     const x = ((i * 0.618034) % 1) * SIZE;
@@ -214,18 +279,21 @@ export function createGardenAboveTexture(season: PondSeason): THREE.Texture {
   };
   // The brightness behind them: soft glows, evenly spread, each with leaves in front of part of it.
   const gaps: { x: number; y: number }[] = [];
-  for (let tries = 0; tries < 900 && gaps.length < 13; tries++) {
+  const glows = crowns.gaps.glow;
+  const scatter = crowns.gaps.scatter * S;
+  for (let tries = 0; tries < 900 && gaps.length < crowns.gaps.count; tries++) {
     const x = rng() * SIZE;
     const y = rng() * SIZE;
     const cover = coverAround(x, y);
     if (cover < crowns.gapCover[0] || cover > crowns.gapCover[1]) continue;
     const apart = (a: number, b: number): number => Math.min(Math.abs(a - b), SIZE - Math.abs(a - b));
-    if (gaps.some((g) => Math.hypot(apart(g.x, x), apart(g.y, y)) < 215 * S)) continue;
+    if (gaps.some((g) => Math.hypot(apart(g.x, x), apart(g.y, y)) < crowns.gaps.apart * S)) continue;
     gaps.push({ x, y });
+    const wide = crowns.gaps.uneven > 0 ? between(1 - crowns.gaps.uneven, 1 + crowns.gaps.uneven) : 1;
     // Several overlapping bells: an uneven opening, no disc and no rim.
     for (let i = 0; i < 12; i++) {
-      const r = between(115 * S, 215 * S);
-      tiled(x + between(-150 * S, 150 * S), y + between(-150 * S, 150 * S), r, () => {
+      const r = between(glows[0] * S, glows[1] * S) * (0.5 + 0.5 * wide);
+      tiled(x + between(-scatter, scatter) * wide, y + between(-scatter, scatter) * wide, r, () => {
         const g = glow.createRadialGradient(0, 0, 0, 0, 0, r);
         for (let k = 0; k <= 10; k++) {
           const bell = Math.max(Math.exp(-((k / 10) ** 2) * 4.2) - 0.015, 0);
@@ -272,6 +340,86 @@ export function createGardenAboveTexture(season: PondSeason): THREE.Texture {
   tex.generateMipmaps = true;
   tex.needsUpdate = true;
   return tex;
+}
+
+/** One straight piece of a bare limb: start, way, width of the wood and of the snow on it (0: none). */
+interface WoodPiece {
+  readonly x: number;
+  readonly y: number;
+  readonly dx: number;
+  readonly dy: number;
+  readonly width: number;
+  readonly snow: number;
+}
+
+/**
+ * Paints bare trees with snow along their boughs, thin wood behind and thick wood in front. The
+ * snow shows along the side of a bough that lies lower in the picture: a mirror image is upside down.
+ */
+function growBareTrees(
+  ctx: CanvasRenderingContext2D,
+  cfg: BareWood,
+  wood: string,
+  rng: () => number,
+  tiled: (x: number, y: number, reach: number, draw: () => void) => void,
+): void {
+  const between = (a: number, b: number): number => a + (b - a) * rng();
+  const limbs: { width: number; pieces: WoodPiece[] }[] = [];
+  const grow = (x: number, y: number, angle: number, length: number, width: number): void => {
+    const pieces: WoodPiece[] = [];
+    const steps = Math.max(4, Math.round(length / (13 * S)));
+    const step = length / steps;
+    let a = angle;
+    let bend = 0;
+    // Snow lies in drifts: here deep, there thin, slid off in places, most of all on thin twigs.
+    let load = between(0.6, 1);
+    limbs.push({ width, pieces });
+    for (let i = 0; i < steps; i++) {
+      const w = width * (1 - (0.8 * i) / steps);
+      const thin = 1 - Math.min(w / (10 * S), 1);
+      // It grows on in one sweep, with a sharp knee now and then.
+      bend = bend * 0.55 + between(-cfg.gnarl, cfg.gnarl) * (0.7 + 0.5 * thin);
+      a += bend + (rng() < 0.12 ? between(-0.5, 0.5) : 0);
+      const dx = Math.cos(a) * step;
+      const dy = Math.sin(a) * step;
+      load += (between(0.35, 1.15) - load) * 0.4;
+      const bare = rng() < cfg.fallen * (0.5 + thin);
+      // Nothing stays on a steep bough.
+      const level = Math.abs(Math.cos(a));
+      const deep = bare ? 0 : load * (0.35 + 0.65 * level);
+      pieces.push({ x, y, dx, dy, width: Math.max(w, 1), snow: deep > 0.3 ? deep * Math.max(w * cfg.depth, cfg.least * S) : 0 });
+      x += dx;
+      y += dy;
+      const next = w * between(0.42, 0.62);
+      if (i > 0 && next > cfg.thinnest * S && rng() < cfg.shoots) {
+        const side = rng() < 0.5 ? -1 : 1;
+        grow(x, y, a + side * between(cfg.fork[0], cfg.fork[1]), length * between(0.34, 0.56) * (1 - (0.35 * i) / steps), next);
+      }
+    }
+  };
+  for (let i = 0; i < cfg.limbs; i++) {
+    const x = ((i * 0.618034) % 1) * SIZE;
+    const y = ((i + 0.5) / cfg.limbs) * SIZE;
+    // A bough passes overhead: thickest in the middle, running out in twigs both ways.
+    const angle = rng() * Math.PI * 2;
+    const width = between(cfg.width[0] * S, cfg.width[1] * S);
+    for (const way of [0, Math.PI + between(-0.35, 0.35)]) grow(x, y, angle + way, between(cfg.length[0] * S, cfg.length[1] * S), width);
+  }
+  limbs.sort((a, b) => a.width - b.width);
+  const line = (p: WoodPiece, width: number, down: number, colour: string): void => {
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(0, down);
+    ctx.lineTo(p.dx, p.dy + down);
+    ctx.stroke();
+  };
+  for (const { pieces } of limbs) {
+    for (const p of pieces) tiled(p.x, p.y, 48 * S, () => line(p, p.width, 0, wood));
+    for (const p of pieces) {
+      if (p.snow > 0) tiled(p.x, p.y, 48 * S, () => line(p, p.snow, 0.5 * p.width - 0.12 * p.snow, cfg.snow));
+    }
+  }
 }
 
 /** A few darker copies of each leaf, for those that hang in the shade of others. */

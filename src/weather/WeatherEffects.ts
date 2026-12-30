@@ -245,7 +245,7 @@ const MIST_FRAGMENT = /* glsl */ `
  * - Drifting low-lying garden mist / fog wisps (lit softly from above at night)
  * - Thunderstorm sheet-lightning flash envelope & delayed distant thunder trigger
  *
- * Snow is intentionally excluded. All GPU meshes are pooled (`InstancedMesh`, `frustumCulled = false`)
+ * Snow and the haze of the winter garden have systems of their own (`SnowSystem`, `WinterFog`). All GPU meshes are pooled (`InstancedMesh`, `frustumCulled = false`)
  * with zero per-frame heap allocations.
  */
 export class WeatherEffects {
@@ -429,7 +429,9 @@ export class WeatherEffects {
 
   public applyAtmosphere(atmosphere: AtmosphereState, lerpFactor = 1): void {
     this.rainStrength = THREE.MathUtils.lerp(this.rainStrength, atmosphere.rainStrength, lerpFactor);
-    this.mistStrength = THREE.MathUtils.lerp(this.mistStrength, atmosphere.mistStrength, lerpFactor);
+    // In winter the mist is made of banks and rising steam (`WinterFog`), not of this veil.
+    const veil = atmosphere.mistStrength * (1 - atmosphere.winterMix);
+    this.mistStrength = THREE.MathUtils.lerp(this.mistStrength, veil, lerpFactor);
     this.windStrength = THREE.MathUtils.lerp(this.windStrength, atmosphere.windStrength, lerpFactor);
     this.windDirX = THREE.MathUtils.lerp(this.windDirX, atmosphere.windDirX, lerpFactor);
     this.windDirZ = THREE.MathUtils.lerp(this.windDirZ, atmosphere.windDirZ, lerpFactor);

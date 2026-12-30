@@ -119,6 +119,7 @@ export class WeatherService {
           source: coords.source,
           temperatureC: weatherResult.temperatureC,
           weather: weatherResult.weather,
+          snowfall: weatherResult.snowfall,
           weatherLabel: weatherResult.weatherLabel,
           windSpeedKmh: weatherResult.windSpeedKmh,
           windDirectionDeg: weatherResult.windDirectionDeg,
@@ -277,6 +278,7 @@ export class WeatherService {
   ): Promise<{
     temperatureC: number | null;
     weather: WeatherCondition;
+    snowfall?: WeatherCondition;
     weatherLabel: string;
     windSpeedKmh: number;
     windDirectionDeg: number;
@@ -310,6 +312,7 @@ export class WeatherService {
       temperatureC:
         typeof cur.temperature_2m === 'number' ? Math.round(cur.temperature_2m) : null,
       weather,
+      snowfall: snowfallOf(code),
       weatherLabel: meta?.label ?? 'Clear',
       windSpeedKmh,
       windDirectionDeg,
@@ -400,9 +403,20 @@ export class WeatherService {
 }
 
 /**
+ * Snow as weather of the winter garden, where the wet kinds of weather are flurries, snow and heavy
+ * snow (WMO codes 71..77, 85, 86); `undefined` when none is falling.
+ */
+function snowfallOf(wmoCode: number): WeatherCondition | undefined {
+  if (wmoCode === 71 || wmoCode === 77 || wmoCode === 85) return 'drizzle';
+  if (wmoCode === 73) return 'rain';
+  if (wmoCode === 75 || wmoCode === 86) return 'heavyRain';
+  return undefined;
+}
+
+/**
  * Maps WMO Weather Interpretation Codes (0..99) + wind/precipitation into our 9 pond weather
- * conditions. Snow codes (71..77, 85..86) are excluded per design and gracefully mapped to
- * misty overcast or gentle cold drizzle so the pond never renders snow.
+ * conditions. In autumn and in the cherry season it never snows: there the snow codes (71..77,
+ * 85..86) are gracefully mapped to mist or gentle cold drizzle (in winter see `snowfallOf()`).
  */
 export function mapWmoToWeatherCondition(
   wmoCode: number,
@@ -437,7 +451,7 @@ export function mapWmoToWeatherCondition(
   // Fog & rime mist (45, 48)
   if (wmoCode === 45 || wmoCode === 48) return 'mist';
 
-  // Snow codes excluded for now -> map softly to serene winter mist / overcast.
+  // Snow codes outside the winter garden -> map softly to serene mist.
   if ((wmoCode >= 71 && wmoCode <= 77) || wmoCode === 85 || wmoCode === 86) {
     return 'mist';
   }

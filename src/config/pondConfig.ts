@@ -305,6 +305,11 @@ export const POND_CONFIG = {
     eatPitch: [1.0, 0.86, 0.62, 0.38, 0.18, 0.06],
     /** Soft personal space radius for natural jostling without hard clipping. */
     separationRadius: 0.96,
+    /**
+     * In the cold water of winter koi save their strength: calm cruising is slower, rests come more
+     * often and last longer, and they keep a little deeper (world units). Food wakes them as ever.
+     */
+    winter: { cruiseSpeed: 0.72, effort: 0.86, restDuration: 1.35, restChance: 1.25, depth: -0.18 },
     /** Free water a koi keeps from a swimming terrapin (beyond its shell). */
     companionRoom: 0.55,
     /**
@@ -564,9 +569,9 @@ export const POND_CONFIG = {
         // Shoulder stone below the fountain.
         [0.94, -0.44, 0.56, 0.36, 0.5, 74, 'portrait'],
         [0.965, -0.4, 0.5, 0.3, 0.8, 74, 'landscape'],
-        // Mid-left pair in the gap between the maple and ginkgo boughs.
-        [-0.9, 0.13, 0.66, 0.4, 0.65, 65, 'portrait'],
-        [-0.92, -0.16, 0.6, 0.38, 0.6, 66, 'portrait'],
+        // Mid-left pair in the gap between the maple and ginkgo boughs: round, water-worn granite.
+        [-0.9, 0.13, 0.66, 0.4, 0.65, 79, 'portrait'],
+        [-0.92, -0.16, 0.6, 0.38, 0.6, 218, 'portrait'],
         [-0.95, 0.06, 0.62, 0.36, 0.85, 65, 'landscape'],
         [-0.965, -0.2, 0.46, 0.22, 0.75, 66, 'landscape'],
         // Lower left, under the ginkgo; right shoulder; bottom edge.
@@ -1099,6 +1104,90 @@ export const POND_CONFIG = {
     },
 
     /**
+     * The same trees asleep in winter: no leaf hides the wood, so it grows one generation further
+     * (limb, twig, fine sprig) and carries the snow. Places, reach and wind are those of `branches`.
+     */
+    winterBranches: {
+      /** Gnarl of the limbs (world units), and length of the twigs against leafy ones. */
+      gnarl: 0.03,
+      leaderStretch: 1.35,
+      twigStretch: 1.5,
+      /**
+       * Bare wood sweeps further out over the water than foliage, which would hide the koi: share of the
+       * visible width in portrait and in landscape, and a world-unit cap.
+       */
+      reach: [0.66, 0.32, 3.6] as readonly [number, number, number],
+      /** Limbs meander (share of their length, and at most of their band's breadth), and all wood turns at its nodes (radians). */
+      meander: 0.055,
+      meanderShare: 0.12,
+      kinks: 0.26,
+      /** Side twigs that are nearly limbs themselves: which on each bough, their length against the others, thickness (share of the limb there). */
+      stoutTwigs: [1, 4] as readonly number[],
+      stoutStretch: 1.7,
+      stoutThickness: 0.62,
+      sprigsPerStout: 6,
+      /** Side twigs and sprigs leave their wood at a sharper angle than under foliage (radians). */
+      twigFork: [0.42, 0.78] as readonly [number, number],
+      /** Room kept past the twigs for the sprigs growing out of them (world units). */
+      sprigReach: 0.1,
+      /** Third generation: how many grow on a twig, and on the leader at the end of a limb. */
+      sprigsPerTwig: [2, 4] as readonly [number, number],
+      sprigsPerLeader: 4,
+      /** The first grows this far up its twig (0 foot .. 1 tip), the last this far. */
+      sprigFrom: 0.26,
+      sprigTo: 0.9,
+      /** Length (world units low over the water), fork angle and crook (radians), room between them. */
+      sprigLength: [0.18, 0.34] as readonly [number, number],
+      sprigFork: [0.4, 0.74] as readonly [number, number],
+      sprigCrook: 0.34,
+      /** How far twigs, sprigs and the short shoots close to the lens bend to find room (1: as under foliage). */
+      twigSupple: 0.75,
+      sprigSupple: 0.55,
+      foregroundSupple: 0.3,
+      sprigRoom: 0.075,
+      /** Radius at its foot, as a share of the twig there. */
+      sprigThickness: 0.55,
+      /** Its own trembling in the wind, on top of its twig's sway (radians per unit of wind). */
+      sprigFlex: 0.1,
+      wood: { limb: 1, twig: 0.5, twigMax: 0.0115, tip: 0.002, taper: 0.62, landscape: 1.08 },
+      /** Damp charcoal bark, and the silvery lichen on it. */
+      barkDark: [0.022, 0.02, 0.022] as readonly [number, number, number],
+      barkLight: [0.095, 0.088, 0.084] as readonly [number, number, number],
+      /** Young shoots against old bark. */
+      shootTint: [2.8, 2.25, 1.95] as readonly [number, number, number],
+      /** Dormant buds: a crimson-umber swelling at the end of every shoot (radius × the tip's, length in units). */
+      budTint: [0.2, 0.034, 0.03] as readonly [number, number, number],
+      budSwell: 1.9,
+      budLength: 0.017,
+      /**
+       * Snow lying along the wood: how high it is piled (world units, plus a share of the wood's
+       * radius), and how much more of it lies in a fork.
+       */
+      snowBase: 0.0045,
+      snowPerRadius: 0.82,
+      snowInForks: 0.55,
+      /** Radius of wood too thin to hold any, and from which it holds all it can: fine shoots stay bare. */
+      snowHolds: [0.0042, 0.0085] as readonly [number, number],
+      /**
+       * It was blown there: how far it leans off the top of the wood (x and z per unit of height). Less far
+       * back where the eye looks from the side and sees the bark anyway (z: per unit of its slant).
+       */
+      snowLean: [-0.32, -1.15, 0.9] as readonly [number, number, number],
+      /** Slope (rise over length) from which it begins to slide off, and at which none stays. */
+      snowSlope: [0.45, 0.95] as readonly [number, number],
+      /** How closed the cover is on a limb and at the tip of a twig (1 never broken .. 0 only tufts). */
+      snowCover: [0.95, 0.08] as readonly [number, number],
+      /** Room beside a strand for its snow (× the snow's height). */
+      snowRoom: 1.35,
+      /** Perches: only on wood at least this thick (radius in units), and this far apart. */
+      perchRadius: 0.0055,
+      perchApart: 0.16,
+      /** Lacy shade of bare twigs on the pond floor. */
+      shadowOpacity: 0.34,
+      shadowBlurPx: 1.5,
+    },
+
+    /**
      * Cherry petals and whole blossoms on their way down and afloat. Whatever is not named here is as
      * for the autumn leaves (`falling`).
      */
@@ -1483,6 +1572,8 @@ export const POND_CONFIG = {
       followChance: 0.05,
       followReach: 4.2,
       followTime: [6, 13],
+      /** In the cold: share of their pace as they cruise, and how often a shoal hangs beside cover instead of roaming. Frightened they dart as ever. */
+      winter: { cruise: 0.58, shelter: 0.55 },
     },
 
     /** Pond frogs on the lily pads and boulders (`Frogs`). */
@@ -1614,8 +1705,9 @@ export const POND_CONFIG = {
     },
 
     /**
-     * Birds that come for the nectar of the cherry blossom (`CanopyBirds`), only in the cherry
-     * season: a small flock of Japanese white-eyes (mejiro) and brown-eared bulbuls (hiyodori).
+     * Birds in the boughs and at the water (`CanopyBirds`). In the cherry season a small flock of
+     * Japanese white-eyes (mejiro) and brown-eared bulbuls (hiyodori) that come for the nectar, in
+     * winter a flock of long-tailed tits (enaga) and one kingfisher (kawasemi).
      * Lengths are world units up in the boughs, some 3.5 cm of real blossom to 0.14.
      */
     birds: {
@@ -1701,6 +1793,92 @@ export const POND_CONFIG = {
         landingPetals: 0.55,
         sipPetals: 0.12,
       },
+      /** The northern long-tailed tit with its white face (shima-enaga), "snow fairy". */
+      enaga: {
+        /** How many come at most, and at least. */
+        count: [4, 5],
+        /** 14 cm, more than half of it tail. */
+        size: [0.48, 0.51],
+        stay: [55, 115],
+        away: [12, 30],
+        rainMax: 0.1,
+        windMax: 0.45,
+        flitSpeed: 1.65,
+        travelSpeed: 2.25,
+        touchdown: 0.35,
+        flight: { thrust: 18, brake: 14, grip: 24, fall: 0.3, stray: 0.32, swoop: 0, glide: 0 },
+        follow: [0.2, 0.65],
+        hop: [0.25, 0.85],
+        /** In winter: buds and bark it picks at. */
+        flowers: [1, 3],
+        sipTime: [0.35, 0.9],
+        lookTime: [0.2, 0.8],
+        foothold: 0.82,
+        margin: 0.24,
+        hangChance: 0.4,
+        hang: [0.35, 0.9],
+        beat: 13,
+        bound: 0.5,
+        boundClosed: 0.34,
+        weight: 0.95,
+        twigKick: 0.34,
+        twigPress: 0.36,
+        boughShare: 0.09,
+        landingPetals: 0,
+        sipPetals: 0,
+      },
+      /** The kingfisher: always alone. */
+      kawasemi: {
+        count: [1, 1],
+        /** 17 cm, almost a quarter of it bill. */
+        size: [0.62, 0.62],
+        stay: [90, 170],
+        away: [30, 65],
+        rainMax: 0.1,
+        windMax: 0.45,
+        /** Fast and straight, on whirring wings. */
+        flitSpeed: 2.7,
+        travelSpeed: 4,
+        touchdown: 0.3,
+        flight: { thrust: 15, brake: 12, grip: 24, fall: 0.5, stray: 0.05, swoop: 0, glide: 0 },
+        follow: [0.1, 0.2],
+        hop: [0.7, 1.8],
+        /** How often it looks round before it changes its perch, and for how long each time. */
+        flowers: [4, 8],
+        sipTime: [0, 0],
+        lookTime: [1.8, 3.6],
+        foothold: 0.6,
+        margin: 0.34,
+        hangChance: 0,
+        hang: [0, 0],
+        beat: 12,
+        bound: 1.5,
+        boundClosed: 0.1,
+        weight: 1.6,
+        twigKick: 0.5,
+        twigPress: 0.5,
+        boughShare: 0.16,
+        landingPetals: 0,
+        sipPetals: 0,
+      },
+      /** When the birds of winter are out: calm, light days without more than a flurry of snow. */
+      winter: {
+        activity: [
+          [7, 0],
+          [7.6, 1],
+          [11, 1],
+          [13, 0.7],
+          [15, 0.95],
+          [16.5, 0],
+        ],
+        nightMax: 0.15,
+        snowMax: 0.35,
+        /** Chance that one of the long-tailed tits is missing from the flock. */
+        oneMissing: 0.5,
+        /** Pieces of snow that come loose as one lands on a twig, leaves it and picks at it: for a white-eye's weight, where the wood is this thick (radius) and snowy. */
+        shake: { land: [12, 22], leave: [7, 13], pick: [1, 4] },
+        shakeFrom: [0.0035, 0.009],
+      },
       /**
        * A wing beat (radians): the wings swing `sweep` up and down from `middle`, are drawn in (`flex`,
        * 0..1) and droop at the wrist on their way up, and `twist` leading edge down on their way down.
@@ -1724,12 +1902,14 @@ export const POND_CONFIG = {
       ],
       nightMax: 0.3,
       /** Seconds until the first of a kind comes after the start or when the weather clears. */
-      firstAfter: { whiteEye: [3, 6], bulbul: [14, 28] },
+      firstAfter: { whiteEye: [3, 6], bulbul: [14, 28], enaga: [2, 5], kawasemi: [9, 18] },
       /**
        * How far a sitting bird may turn over to either side, measured from where its back squarely faces
        * the viewer (radians). Farther over it shows them its belly, and looks as if it lay on its back.
        */
-      backToViewer: 0.75,
+      backToViewer: { whiteEye: 0.75, bulbul: 0.75, enaga: 0.34, kawasemi: 0.34 },
+      /** White bellies show sooner: a winter bird leans out less, the further its bill or its tail already points at the viewer (radians, from .. to). */
+      tippedToViewer: [0.6, 1.15],
       /** Room between the places of two birds in the boughs (× their mean length): so that each can turn and lean without touching the other, and at the least. */
       seatRoom: { wanted: 1, least: 0.8 },
       /** Seconds until one that was frightened off comes back to its flock. */
@@ -1749,13 +1929,13 @@ export const POND_CONFIG = {
       /** Seconds after which the flock moves on to another bough. */
       shiftEvery: [9, 20],
       /**
-       * White-eyes resting side by side on one twig (mejiro-oshi): chance per move, seconds, distance
-       * (× length), and how far from the other the one that joins it comes down before it shuffles up
-       * to it: at least, and where the twig is long enough for open wings.
+       * Small birds resting side by side on one twig (mejiro-oshi; enaga-dango, also in threes): chance
+       * per move, seconds, distance (× length), and how far from the other the one that joins it comes
+       * down before it shuffles up to it: at least, and where the twig is long enough for open wings.
        */
-      huddleChance: 0.2,
-      huddleTime: [6, 12],
-      huddleGap: 0.3,
+      huddleChance: { whiteEye: 0.2, bulbul: 0, enaga: 0.42, kawasemi: 0 },
+      huddleTime: { whiteEye: [6, 12], bulbul: [6, 12], enaga: [11, 20], kawasemi: [6, 12] },
+      huddleGap: { whiteEye: 0.3, bulbul: 0.3, enaga: 0.31, kawasemi: 0.3 },
       huddleLanding: [0.48, 0.85],
       /** A bulbul drives white-eyes off this near its perch, and often picks theirs. */
       bullyReach: 0.75,
@@ -1763,7 +1943,7 @@ export const POND_CONFIG = {
       /** A tap or splash this close (as seen on the water) puts them up. */
       startleReach: 0.6,
       /** Side of the picture each is drawn into (pixels). */
-      pictureSize: { whiteEye: 256, bulbul: 512 },
+      pictureSize: { whiteEye: 256, bulbul: 512, enaga: 256, kawasemi: 512 },
       /** Their brightness beside the blossoms, and the light the canopy takes from one that sits in it. */
       lightGain: 1.25,
       canopyShade: 0.1,
@@ -1781,17 +1961,17 @@ export const POND_CONFIG = {
        */
       water: {
         /** Seconds until one of a flock is thirsty: after it came, and after the last time. */
-        thirstFirst: { whiteEye: [9, 20], bulbul: [8, 17] },
-        thirstAgain: { whiteEye: [32, 60], bulbul: [24, 44] },
+        thirstFirst: { whiteEye: [9, 20], bulbul: [8, 17], enaga: [12, 24], kawasemi: [1e6, 1e6] },
+        thirstAgain: { whiteEye: [32, 60], bulbul: [24, 44], enaga: [28, 52], kawasemi: [1e6, 1e6] },
         /** They keep to the trees in heavier rain than this. */
         rainMax: 0.14,
         /** How many go down together, and seconds from one to the next. */
-        party: { whiteEye: [2, 3], bulbul: [1, 1] },
+        party: { whiteEye: [2, 3], bulbul: [1, 1], enaga: [2, 3], kawasemi: [1, 1] },
         follow: [0.25, 0.9],
         /** They drink within this of each other, at one stone or the next. */
         partyReach: 1.7,
         /** Heights: skimming the water, and where they pass the edge of the boughs, down and up. */
-        skim: { whiteEye: 0.32, bulbul: 0.36 },
+        skim: { whiteEye: 0.32, bulbul: 0.36, enaga: 0.34, kawasemi: 0.3 },
         passDown: 2.3,
         passUp: 3.3,
         /** Clear way they keep beside the boughs. */
@@ -1800,8 +1980,8 @@ export const POND_CONFIG = {
         waryTime: [0.6, 1.5],
         lookTime: [0.25, 0.9],
         /** Gulps, and seconds each takes: bending down, bill in the water, head up to swallow. */
-        gulps: { whiteEye: [3, 5], bulbul: [2, 4] },
-        gulpTime: { whiteEye: [1.15, 1.5], bulbul: [1.5, 2] },
+        gulps: { whiteEye: [3, 5], bulbul: [2, 4], enaga: [3, 5], kawasemi: [0, 0] },
+        gulpTime: { whiteEye: [1.15, 1.5], bulbul: [1.5, 2], enaga: [1.1, 1.5], kawasemi: [1, 1] },
         /** Hops on the stone (× length): how far, how high, and seconds each takes. */
         hop: { reach: 0.38, height: 0.13, time: 0.17 },
         /**
@@ -1809,8 +1989,8 @@ export const POND_CONFIG = {
          * water, this far from the stone; white-eyes hop in from the rim of one boulder, two or three
          * side by side, and straight out again.
          */
-        bathChance: { whiteEye: 0.5, bulbul: 0.6 },
-        baths: { whiteEye: [3, 5], bulbul: [2, 3] },
+        bathChance: { whiteEye: 0.5, bulbul: 0.6, enaga: 0, kawasemi: 0 },
+        baths: { whiteEye: [3, 5], bulbul: [2, 3], enaga: [0, 0], kawasemi: [0, 0] },
         bathReach: [0.8, 1.6],
         /**
          * It keeps clear of koi, and of where they will be so many seconds on. It waits for them to pass,
@@ -1822,35 +2002,41 @@ export const POND_CONFIG = {
         /** Looks round at most, while the others of its party are not there yet. */
         partyWaits: 9,
         /** Seconds it is in the water, and how fast the water slows it (1/s). */
-        washTime: { whiteEye: [0.6, 1.15], bulbul: [0.32, 0.5] },
-        washDrag: { whiteEye: 9, bulbul: 6.5 },
+        washTime: { whiteEye: [0.6, 1.15], bulbul: [0.32, 0.5], enaga: [0.6, 1.15], kawasemi: [0.32, 0.5] },
+        washDrag: { whiteEye: 9, bulbul: 6.5, enaga: 9, kawasemi: 6.5 },
         /** Ducks of a white-eye's head and breast per second: under, and up again, water over its back. */
         ducks: 2.7,
         /** Seconds of shaking its feathers dry after the last bath, and between two, and of preening after the last. */
         shakeTime: [0.6, 1],
         shakeBetween: [0.24, 0.45],
         preenTime: [2.5, 5.5],
-        /** Chance that a bulbul comes or goes low over the water. */
-        lowPassChance: 0.45,
+        /** Chance that one comes or goes low over the water. */
+        lowPassChance: { whiteEye: 0, bulbul: 0.45, enaga: 0, kawasemi: 1 },
         /** Rings: a bill dipping in, a bird dropping into the water and beating it, a drop falling back. */
         sipSplash: {
           whiteEye: { size: 0.44, strength: 0.03, durationScale: 0.45 },
           bulbul: { size: 0.52, strength: 0.052, durationScale: 0.55 },
+          enaga: { size: 0.44, strength: 0.03, durationScale: 0.45 },
+          kawasemi: { size: 0.44, strength: 0.03, durationScale: 0.45 },
         },
         bathSplash: {
           whiteEye: { size: 0.62, strength: 0.095, durationScale: 0.65 },
           bulbul: { size: 1, strength: 0.19, durationScale: 1 },
+          enaga: { size: 0.62, strength: 0.095, durationScale: 0.65 },
+          kawasemi: { size: 0.86, strength: 0.21, durationScale: 1 },
         },
         washSplash: {
           whiteEye: { size: 0.5, strength: 0.05, durationScale: 0.48 },
           bulbul: { size: 0.62, strength: 0.08, durationScale: 0.6 },
+          enaga: { size: 0.5, strength: 0.05, durationScale: 0.48 },
+          kawasemi: { size: 0.7, strength: 0.11, durationScale: 0.7 },
         },
         dropSplash: { size: 0.42, strength: 0.006, durationScale: 0.3 },
         /** Drops thrown up: radius, how many as it goes in, per second in the water and while it shakes, share that ring. */
         dropRadius: [0.006, 0.019],
-        bathDrops: { whiteEye: 11, bulbul: 26 },
-        washDrops: { whiteEye: 52, bulbul: 70 },
-        shakeDrops: { whiteEye: 16, bulbul: 42 },
+        bathDrops: { whiteEye: 11, bulbul: 26, enaga: 11, kawasemi: 30 },
+        washDrops: { whiteEye: 52, bulbul: 70, enaga: 52, kawasemi: 70 },
+        shakeDrops: { whiteEye: 16, bulbul: 42, enaga: 16, kawasemi: 48 },
         dropRings: 0.4,
         /**
          * Now and then (share of its trips down) a bulbul hovers beside the fountain's falling water and
@@ -1873,6 +2059,32 @@ export const POND_CONFIG = {
         watch: [0.55, 1.1],
         /** Its pace as it takes one (× its way there). */
         snatch: 0.5,
+      },
+      /**
+       * The kingfisher's dive after small fish: up from its stone or twig, over, and head first into
+       * open water; a moment later it is out again and back on its perch.
+       */
+      dive: {
+        /** Seconds until the first after it came, from one to the next, and until it tries again if no water is clear. */
+        first: [11, 20],
+        again: [35, 70],
+        retry: [2, 5],
+        /** How far off (as seen on the water) it goes for a fish, and how high it rises for that. */
+        reach: [0.9, 5.4],
+        rise: 1.45,
+        /** Its pace in the dive (× its flight), and how long and deep it is under. */
+        pace: 1.35,
+        under: 0.45,
+        depth: 0.34,
+        /** Room it wants: to ice (`ShoreIce.at()`), to the falling water, and to every koi above this depth, where it will be in `water.koiAhead` seconds. */
+        iceRoom: 0.25,
+        pourRoom: 0.8,
+        koiRoom: 0.62,
+        koiDepth: -1.6,
+        /** Small fish this near bolt. */
+        fright: 1.9,
+        /** Chance that it takes its next perch on a stone rather than in the boughs. */
+        stoneChance: 0.68,
       },
     },
 
@@ -1917,7 +2129,7 @@ export const POND_CONFIG = {
     },
 
     /** Pond snails (kawanina) grazing over the mossy stones at a snail's pace (`PondSnails`). */
-    snails: { count: 9, size: [0.075, 0.11], speed: 0.009 },
+    snails: { count: 9, size: [0.075, 0.11], speed: 0.009, winterPace: 0.45 },
 
     /** Overhead light on animals under water (the koi's is `overheadLight.koiGain`). */
     lampGain: 0.4,
@@ -1951,6 +2163,9 @@ export const POND_CONFIG = {
       clearCutoffHz: 14000,
       mistCutoffHz: 3500,
       rainCutoffHz: 4400,
+      /** Fresh snow swallows sound: what comes from afar is muffled while it falls, and under winter's fog. */
+      snowCutoffHz: 1900,
+      winterFogCutoffHz: 2900,
     },
     /** Three-tier rain soundstage (`rain-drizzle.mp3`, `rain-leaves.mp3`, `rain-heavy.mp3` when present). */
     rain: {
@@ -1973,6 +2188,22 @@ export const POND_CONFIG = {
       gustCooldownSec: 1.4,
       /** Duration range (s) of one synthesized or sampled leaf-rustle swell. */
       gustDuration: [1.9, 3.2] as readonly [number, number],
+      /**
+       * Winter: no leaf is left to rustle. A gust sighs through bare boughs (a soft band of noise that
+       * rises and sinks with it, Hz), with a faint whistle on thin twigs over it. The breeze itself is
+       * mostly that sigh too: share of the recorded trees that is left, and level of the noise.
+       */
+      bare: {
+        sigh: [330, 780] as readonly [number, number],
+        sighQ: 1.7,
+        whistle: [980, 1520] as readonly [number, number],
+        whistleQ: 15,
+        whistleShare: 0.34,
+        level: 0.17,
+        duration: [2.8, 4.8] as readonly [number, number],
+        bedShare: 0.3,
+        synthBed: 0.1,
+      },
     },
     /** Rolling distant thunder (`thunder-rolls.mp3` when present, else dual-band harmonic synthesis). */
     thunder: {
@@ -2040,6 +2271,11 @@ export const POND_CONFIG = {
       mistQuietShare: 0.62,
       /** Chance to pick the solo spring songbird (`birds-spring.mp3`) during the Sakura season. */
       sakuraSpringShare: 0.38,
+      /**
+       * Winter: a wren or a few garden birds now and then, about a third as often as in autumn, and a
+       * little softer; never a dawn chorus, and nobody sings while the fog lies thick (from .. to).
+       */
+      winter: { rate: 0.35, level: 0.8, fogHush: [0.3, 0.62] as readonly [number, number] },
       firstAfter: [2, 6],
       /** Seconds one piece of the recording lasts, and the pause after it at chorus 1 and 0. */
       piece: [6, 10],
@@ -2228,6 +2464,440 @@ export const POND_CONFIG = {
         sheen: 0.05,
       },
     },
+    /**
+     * *Yukimi* in winter instead (blended by `AtmosphereState.winterMix`): the ivory gold of snow
+     * lanterns above the water, midnight blue under it. By day the light is as cool as the snow
+     * clouds, without the trace of amber that autumn's dark days have.
+     */
+    winter: {
+      color: 0xe2ebfb,
+      deepColor: 0xb8c8f4,
+      dayWarmth: 0,
+      nightColor: 0xffe0b8,
+      nightDeepColor: 0x4c68b8,
+      /** Lantern light that has wandered through the snow: it glows a little on every side, wherever it lies. */
+      snowGlow: 0.32,
+      /** The same for the snow along the boughs, which is mostly seen on its shaded flank. */
+      boughGlow: 0.62,
+      waterMirror: {
+        glow: 40,
+        backlit: 0.3,
+        leaves: 5,
+        /** At night the near water lies velvety dark, and the lanterns shine in the far part of it: what is left of them near the viewer, and where (share of the screen, from its lower edge) that ends. */
+        velvet: [0.2, 0.16, 0.66] as readonly [number, number, number],
+        /** Snow on the mirrored boughs by day (share of the sky's light in an open gap). */
+        daySnow: 0.55,
+        /** Silvery sheen of the snowy boughs mirrored along the left bank by day, and how much of the pond they hide. */
+        sheen: 0.012,
+        hides: 0.4,
+      },
+    },
+  },
+
+  /** Winter garden: snow and ice on stones and bamboo, and what sleeps under the water (its trees: `foliage.winterBranches`). */
+  winter: {
+    /** How snow answers to light, wherever it lies (linear colours). */
+    snow: {
+      /** Settled snow in dry weather: depth of the caps, and cover of the boughs (1: fresh and deep). */
+      settled: 0.76,
+      onBoughs: 0.85,
+      /** Lit by the sun, and what is left in its own shade by day and at night: ice blue, never grey. */
+      crown: [0.95, 0.97, 1.0] as readonly [number, number, number],
+      shade: [0.52, 0.66, 0.88] as readonly [number, number, number],
+      shadeNight: [0.2, 0.3, 0.56] as readonly [number, number, number],
+      shadeGain: 0.86,
+      /** How far sunlight reaches round a drift. */
+      wrap: 0.12,
+      /** Strength of the sky, the sun and the overhead light on it: short of flat white. */
+      sky: 1.3,
+      sun: 1.5,
+      lamp: 0.8,
+      /** Ice crystals: cells per world unit, strength in the sun and what is left of it under the overhead light, tightness of a glint, share of cells that have one. */
+      sparkleCells: 68,
+      sparkle: 5,
+      sparkleLamp: 0.4,
+      sparkleSharpness: 36,
+      sparkleFrom: 0.86,
+      sparkleFull: 0.99,
+    },
+    /** Daylight under cold, clear water: its colour, and how far (0..1) what it lights fades to a mineral teal. */
+    water: {
+      filter: [0.72, 1.0, 1.14] as readonly [number, number, number],
+      grey: [0.78, 1.08, 1.16] as readonly [number, number, number],
+      fade: 0.18,
+    },
+    /** Snow cushions on the boulders (world units). */
+    caps: {
+      /** Height of the melt line above the wet band, and over which height snow gets full. */
+      aboveWet: 0.045,
+      meltBand: 0.14,
+      /** On low stones the melt line lies at this share of their height. */
+      lowStone: 0.45,
+      /** Slope (y of the normal) from which snow stays, and where it lies in full. */
+      slopeFrom: 0.32,
+      slopeFull: 0.72,
+      /** How softly these limits run into each other, and how often the outline is smoothed over the stone's edges. */
+      blend: 0.35,
+      outlineSmooth: 8,
+      /** Its bays and tongues: depth (less on stones lower than `raggedFrom`) and number per world unit. */
+      outlineRagged: 0.62,
+      outlineScale: 3.6,
+      raggedFrom: 0.3,
+      /** Depth of a drift on a small and on a broad boulder, and the waterline radius of each. */
+      thickness: [0.105, 0.165] as readonly [number, number],
+      radius: [0.36, 0.7] as readonly [number, number],
+      /** Steepness of the pillow's lip (exponent of the load), and how far it leans over (0 along the stone .. 1 straight up). */
+      lip: 0.62,
+      upright: 0.74,
+      /** Width of the round lip (x depth), and how often its surface is smoothed over the stone's bumps. */
+      lipWidth: 1.6,
+      pillowSmooth: 5,
+      driftScale: 2.4,
+      driftOctaves: 4,
+      driftLeast: 0.65,
+      /** How far beyond its rim powder lies on the stone (in units of the field that draws the rim). */
+      powderReach: 0.45,
+      /** The rim is tucked this far into the stone. */
+      tuck: 0.006,
+      /**
+       * Splashes keep the snow off round the fountain's plunge, and drops off its lip the rock below
+       * (dark stone, against which the icicles show): radii (world units), from .. to shares of them.
+       */
+      plungeRadius: 1.1,
+      dripRadius: 0.62,
+      plungeFrom: 0.75,
+      plungeTo: 1.35,
+      /** Blown relief of its surface, and how much darker the crease at the stone is. */
+      relief: 0.42,
+      reliefScale: 0.85,
+      grain: 0.17,
+      grainScale: 2.3,
+      /** Light lost in the pits between the grains (red, green, blue). */
+      pits: [0.24, 0.2, 0.14] as readonly [number, number, number],
+      crease: 0.76,
+      creaseWidth: 0.22,
+    },
+    /** What winter does to the granite and its moss (`ShorelineBoulders`). */
+    stone: {
+      mossTint: [0.62, 0.78, 0.86] as readonly [number, number, number],
+      rime: 0.42,
+      rimeColor: [0.62, 0.72, 0.8] as readonly [number, number, number],
+      /** Dark collar of melt water under the snow: its height above the wet band, and what it leaves of the light. */
+      collar: 0.16,
+      collarDarken: 0.46,
+      collarSheen: 0.6,
+      /** Powder snow on the granite just outside the caps: cover, colour, scale of its grain and how close to the rim it closes. */
+      powder: 0.8,
+      powderColor: [0.74, 0.81, 0.9] as readonly [number, number, number],
+      powderScale: 2.3,
+      powderFrom: 0.66,
+    },
+    /**
+     * Snow on the bamboo spout: half its angle round the culm (degrees), depth, length left bare
+     * behind the lip, how it sinks in at the knuckles and how far it leans from the culm's own upward
+     * direction to the true one.
+     */
+    bamboo: {
+      halfAngle: 54,
+      depth: 0.085,
+      behindLip: 0.14,
+      nodeDip: 0.4,
+      nodeWidth: 0.07,
+      upright: 0.45,
+      /** How uneven it is: its sides, its depth along the culm, lumps on it, and its crest to either side. */
+      ragged: 0.42,
+      drift: 0.55,
+      lumps: 0.5,
+      crest: 0.6,
+      /** Length of the thawed end, and how far to the side it is drawn out (share of `halfAngle`). */
+      tongue: 0.3,
+      tongueAside: 0.5,
+    },
+    /** Icicles (*tsurara*), hanging straight down. */
+    icicles: {
+      /**
+       * Round the spout: [degrees from its lowest line, distance behind the lip, length, radius].
+       * Always on the side where they are seen clear of the pour and in front of dark wet stone: on
+       * an upright screen that is right of it, on a wide one, where they lie along the pour, left.
+       */
+      spout: {
+        portrait: [
+          [45, 0, 0.3, 0.016],
+          [63, 0.01, 0.2, 0.013],
+          [80, 0.05, 0.28, 0.015],
+          [90, 0.12, 0.19, 0.012],
+        ],
+        landscape: [
+          [-52, 0, 0.3, 0.016],
+          [-68, 0.02, 0.21, 0.014],
+          [-84, 0.07, 0.3, 0.016],
+          [-92, 0.16, 0.22, 0.014],
+        ],
+      } as Readonly<Record<'portrait' | 'landscape', readonly (readonly [number, number, number, number])[]>>,
+      /** Under the corner boulder's ledge: [degrees from the way the water flows, length, radius], and where the ledge is. */
+      ledge: [[78, 0.18, 0.013]] as readonly (readonly [number, number, number])[],
+      ledgeHeight: [0.09, 0.24] as readonly [number, number],
+      /** Rings left by freezing drops: depth (share of the radius) and number per unit of length. */
+      ringDepth: 0.07,
+      ringsPerUnit: 13,
+      /** Swelling at its root. */
+      rootFlare: 0.28,
+      /** Flutes along it: number and depth. */
+      flutes: 3,
+      fluteDepth: 0.06,
+      /** Refraction of what lies behind it, and how solid its clear body and its edges look. */
+      bend: 0.05,
+      body: 0.17,
+      edge: 0.85,
+      /** Brightness and narrowness of its edges; brightness and width (share of its radius) of the line of light down it. */
+      rim: 0.8,
+      rimSharpness: 2.8,
+      line: 0.45,
+      lineWidth: 0.14,
+      /** Milky ice at its root, and the share of its length that has it. */
+      milk: 0.45,
+      collar: 0.18,
+    },
+    /** Hoarfrost on the bank's grass and ferns. */
+    greenery: {
+      tint: [0.26, 0.42, 0.42] as readonly [number, number, number],
+      rime: 0.62,
+      rimeFrom: 0.74,
+      rimeColor: [0.7, 0.8, 0.88] as readonly [number, number, number],
+    },
+    /** The sleeping floor: algae left, cooler silt, and a few black old leaves. */
+    floor: {
+      algae: 0.4,
+      siltTint: [0.86, 0.94, 1.02] as readonly [number, number, number],
+      siltMix: 0.35,
+      leafColor: [0.09, 0.08, 0.065] as readonly [number, number, number],
+      leafAlpha: 0.28,
+    },
+    /** Water plants die back: height, sway and colour left. */
+    plants: {
+      height: 0.74,
+      sway: 0.75,
+      tint: [0.62, 0.86, 0.72] as readonly [number, number, number],
+      tintMix: 0.7,
+    },
+    /** Thin ice along the shore, clear enough to see koi beneath it (`ShoreIce`; world units). */
+    shoreIce: {
+      height: 0.004,
+      /** Grid on which it is laid out. */
+      cell: 0.05,
+      /** Width of the shelves round the boulders, and along the quiet banks (below 0: none in places). */
+      collar: [0.16, 0.44] as readonly [number, number],
+      /** What is left of it on the side of a boulder that faces the open pond. */
+      exposed: 0.12,
+      bank: {
+        left: [0.1, 0.86] as readonly [number, number],
+        top: [-0.35, 0.5] as readonly [number, number],
+        bottom: [-0.3, 0.55] as readonly [number, number],
+      },
+      widthScale: 0.85,
+      /** How readily neighbouring shelves grow together. */
+      blend: 0.22,
+      /** Lobes of its edge: depth (share of the width) and size. */
+      scallop: 0.62,
+      scallopSize: 0.27,
+      /** Pieces smaller than this (square units) are not there. */
+      crumb: 0.07,
+      /** None within this many plunge radii of the falling water; over this stretch it sets in. */
+      fountainClear: 2.2,
+      fountainBlend: 0.7,
+      /** How far from its edge things afloat take notice of it. */
+      reach: 1.2,
+      /** Pellets slide out onto water at most this far from the middle of the view (1: its edge). */
+      outWithin: 0.9,
+      /** World units one tile of the painted frost, cracks and bubbles covers. */
+      paintingSpan: 2.3,
+      /** What it lets through, how far it bends that, and how wide the frost scatters it. */
+      tint: [0.86, 0.96, 1.0] as readonly [number, number, number],
+      tintNight: [0.6, 0.66, 0.8] as readonly [number, number, number],
+      bend: 0.045,
+      blur: [0.002, 0.011] as readonly [number, number],
+      /** Whiteness: of the ice itself, frost ferns, cracks, bubbles, the lip (thawing, in hard frost) and the snow it is frozen on by. */
+      milk: 0.09,
+      ferns: 0.1,
+      cracks: 0.42,
+      bubbles: 0.36,
+      lip: [0.62, 0.9] as readonly [number, number],
+      /** At night: how much of its frost and shine goes, what is left of the lip, and the lantern light along it. */
+      nightCalm: 0.55,
+      lipNight: 0.2,
+      thread: 0.22,
+      /** Soft reflections of the sky on its level places. */
+      pane: 0.055,
+      crust: 0.7,
+      /** Width of the lip (share of the shelf's): here a hair, there broad. */
+      lipWidth: [0.14, 0.4] as readonly [number, number],
+      /** Older edges still seen in it: how many, how white. */
+      nights: 2.2,
+      olderEdges: 0.06,
+      /** Round rim down to the water (share of the width). */
+      rim: 0.16,
+      /** How much of the white gives way over a koi, so its colours stay bright. */
+      koiClear: 0.6,
+      sheen: 1.6,
+      glint: 0.5,
+      /** How much of its frost a warm noon sun takes. */
+      thaw: 0.6,
+      /** Speed and grip with which pellets slide off it onto open water, and how fast drifting ones and pads are kept off. */
+      slideSpeed: 0.55,
+      slideGrip: 2.6,
+      keepOffSpeed: 0.3,
+    },
+    /** Falling snow and the powder gusts shake from the boughs (`SnowSystem`; world units, seconds). */
+    snowfall: {
+      /** Flakes in view by `snowStrength`: Flurries, Snow, Heavy Snow, Blizzard. */
+      count: [[0, 0], [0.28, 40], [0.62, 105], [0.86, 190], [1, 284]] as readonly (readonly [number, number])[],
+      /** They come into view below this height, right under the lens. */
+      top: 8.6,
+      /** Flakes higher than this are in front of the boughs (whose snow lies up to 4.5). */
+      boughTop: 4.5,
+      size: [0.018, 0.036] as readonly [number, number],
+      clumpShare: 0.52,
+      clumpSize: [0.034, 0.072] as readonly [number, number],
+      /** The pond is smaller on the screen in landscape: flakes are this much larger there. */
+      landscapeSize: 1.3,
+      fallSpeed: [0.55, 1.35] as readonly [number, number],
+      /** Seconds one takes to come down (the wind may carry it off sooner), and how much faster than they leave new ones may come in. */
+      fallSec: 3.6,
+      refill: 3.2,
+      /** Speed of the air at wind 1. */
+      windSpeed: 1.7,
+      /** From this strength on the air gets faster and more flakes are clumps, up to this in a full blizzard. */
+      blizzard: { from: 0.86, windSpeed: 2.2, clumpShare: 0.68 },
+      /** How readily a flake follows it, and how far and fast it swings. */
+      airGrip: 3.2,
+      flutter: 0.55,
+      flutterRate: 0.75,
+      /** Out of focus: up to this blur (in flake sizes) as opaque as in focus, then ever paler. */
+      bokehFull: 0.95,
+      bokehFade: 0.95,
+      /** Light it takes from sky, sun and the overhead light, and how a crystal flashes. */
+      sky: 0.62,
+      sun: 0.34,
+      lamp: 0.55,
+      flash: 1.1,
+      /** Time it takes to melt on the water and on the ice. */
+      meltSec: [0.25, 0.45] as readonly [number, number],
+      onIceSec: [1.2, 2.6] as readonly [number, number],
+      /** Only the largest clumps dent the water, and not all of them. */
+      dimpleFrom: 0.72,
+      dimpleShare: 0.5,
+      dimple: { size: 0.05, strength: 0.004, durationScale: 0.28 },
+      /** Snow lies fully deep from this strength on; share of the depth gained or lost per minute. */
+      deepFrom: 0.8,
+      growPerMinute: 0.36,
+      settlePerMinute: 0.12,
+      /** Powder and crumbs off the boughs. */
+      shed: {
+        max: 640,
+        /** Stretches of wood a full gust loosens snow from while it passes, and pieces per stretch. */
+        gustSec: 1.3,
+        places: 11,
+        pieces: [70, 120] as readonly [number, number],
+        scatter: 0.3,
+        /** How much of it is dust and crumbs; the rest is single grains. Then their sizes. */
+        share: { veil: 0.07, crumb: 0.05 },
+        grain: [0.004, 0.011] as readonly [number, number],
+        crumb: [0.01, 0.018] as readonly [number, number],
+        veil: [0.035, 0.065] as readonly [number, number],
+        /** The dust: how faint, and how much wider it grows. */
+        veilAlpha: [0.04, 0.08] as readonly [number, number],
+        veilSpread: [1.3, 1.8] as readonly [number, number],
+        /** How brightly a tumbling grain catches the light. */
+        glitter: 1.8,
+        /** How much it pales out of focus. */
+        fine: 1.4,
+        life: [1.3, 2.8] as readonly [number, number],
+        throwSpeed: 0.9,
+        windSpeed: 1.5,
+      },
+    },
+    /** Haze and steam over the cold water (`AtmosphereState.winterFogStrength`, `WinterFog`). */
+    fog: {
+      /** How strongly it scatters light onward (0 evenly .. 1), and what it takes of sky, sun and the overhead light. */
+      forward: 0.46,
+      sky: 0.5,
+      sun: 0.95,
+      lamp: 0.3,
+      /** What a low sun makes of it, below the second height of the sun more and more, fully below the first. */
+      gold: [1.1, 0.99, 0.78] as readonly [number, number, number],
+      goldUnder: [0.3, 0.75] as readonly [number, number],
+      /** Over a koi haze and steam thin out: fully up to the first distance from it, no more beyond the second. */
+      koiRoom: [0.55, 1.6] as readonly [number, number],
+      /** At night: how far it is pearl instead of the light's own colour. */
+      pearl: 0.6,
+      /** Low banks: heights of the three layers, drift (noise tiles per second at wind 1). */
+      haze: {
+        heights: [0.08, 0.34, 0.72] as readonly number[],
+        drift: 0.012,
+        /** Below the first there is open water, above the second the bank is closed. */
+        open: [0.48, 0.84] as readonly [number, number],
+        curl: 0.11,
+        landscapeGrain: 0.6,
+        /** How thick a bank is, and the most any one layer may cover. */
+        opacity: 0.34,
+        most: 0.35,
+        /** Over a koi it is this much thinner. */
+        koiClear: 0.75,
+      },
+      /** Steam rising off the water. */
+      steam: {
+        count: 32,
+        from: 0.02,
+        height: [0.95, 1.33] as readonly [number, number],
+        width: [0.42, 0.74] as readonly [number, number],
+        /** The pond is smaller on the screen in landscape: plumes are this much wider and lean over this much further there. */
+        landscapeSize: 1.9,
+        /** At most this wide (half) for its height as seen. */
+        slim: 0.52,
+        /** How far its top leans downwind at wind 1, at most in a direction of its own, and always away from the viewer. */
+        lean: 0.95,
+        stray: 0.45,
+        leanAway: 0.75,
+        curl: [0.12, 0.34] as readonly [number, number],
+        /** Its billows: noise tiles per world unit, how they fold over, how ragged they leave its outline. */
+        billow: 0.34,
+        fold: 0.17,
+        ragged: 0.9,
+        /** Speed at which they climb (half noise tiles per second), seconds the plume lasts. */
+        rise: [0.026, 0.045] as readonly [number, number],
+        life: [6, 11] as readonly [number, number],
+        footDrift: 0.16,
+        opacity: 0.45,
+        /** Over a koi it is this much thinner. */
+        koiClear: 0.6,
+        /** How many leave the water churned by the fountain. */
+        plungeShare: 0.11,
+      },
+      /** On a clear day: `[solar hour, strength]`. */
+      hours: [
+        [0, 0.26],
+        [3.8, 0.28],
+        [4.5, 0.4],
+        [5.9, 0.85],
+        [7.7, 0.85],
+        [8.5, 0.58],
+        [9.4, 0.24],
+        [10.6, 0.09],
+        [11.6, 0.06],
+        [14.6, 0.06],
+        [16.6, 0.13],
+        [18.4, 0.26],
+        [24, 0.26],
+      ] as ReadonlyArray<readonly [number, number]>,
+      /** At least this much under a closed sky, and in mist. */
+      overcast: 0.2,
+      mist: 0.95,
+      /** Share that a storm tears off, and the wind from which it begins to. */
+      windTears: 0.8,
+      windFrom: 0.62,
+    },
+    /** The only two lily pads left (indices of `foliage.lilyPads`), without buds, and their size. */
+    pads: { indices: [2, 6] as readonly number[], scale: 0.72 },
   },
 
   /** Weather effects (3D falling raindrops, splash crowns, mist, wind, lightning). */
@@ -2352,6 +3022,8 @@ export const POND_CONFIG = {
       /** Longest streak a raindrop leaves as it hits at a flat angle (logarithm of length over width). */
       streak: 1.1,
     },
+    /** Winter: from this `snowStrength` on flakes melt on the pane, like rain of this share of its strength. */
+    melt: { from: 0.15, share: 0.18 },
     /** Water on glass. */
     water: {
       /** Surface tension (µN/mm), weight (µN/mm³), viscosity (µN·s/mm²). */
@@ -2512,6 +3184,7 @@ export const SEASON_OPTIONS: ReadonlyArray<{
 }> = [
   { id: 'autumn', label: 'Autumn', jpLabel: '紅葉' },
   { id: 'sakura', label: 'Sakura', jpLabel: '桜' },
+  { id: 'winter', label: 'Winter', jpLabel: '冬' },
 ];
 
 export interface WeatherOptionMeta {
@@ -2532,6 +3205,16 @@ export const WEATHER_OPTIONS: readonly WeatherOptionMeta[] = [
   { id: 'heavyRain', label: 'Heavy Rain', shortLabel: 'Downpour', jpLabel: '大雨' },
   { id: 'thunderstorm', label: 'Thunderstorm', shortLabel: 'Storm', jpLabel: '雷雨' },
 ];
+
+/** In winter what falls is snow: names of the four wet kinds of weather in that season. */
+export const WINTER_WEATHER_LABELS: Readonly<
+  Partial<Record<WeatherCondition, Pick<WeatherOptionMeta, 'label' | 'shortLabel' | 'jpLabel'>>>
+> = {
+  drizzle: { label: 'Flurries', shortLabel: 'Flurries', jpLabel: '小雪' },
+  rain: { label: 'Snow', shortLabel: 'Snow', jpLabel: '雪' },
+  heavyRain: { label: 'Heavy Snow', shortLabel: 'Heavy Snow', jpLabel: '大雪' },
+  thunderstorm: { label: 'Blizzard', shortLabel: 'Blizzard', jpLabel: '吹雪' },
+};
 
 export interface TimePresetMeta {
   readonly id: TimePresetId;

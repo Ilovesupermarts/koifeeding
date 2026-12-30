@@ -199,6 +199,17 @@ export class Frogs {
     }
   }
 
+  /** Winter: they sleep in the mud, out of sight, and give up their places. `settle()` wakes them. */
+  public sleep(): void {
+    for (const frog of this.frogs) {
+      this.release(frog.goal, frog);
+      this.release(frog.next, frog);
+      frog.calling = 0;
+      frog.fright = -1;
+    }
+    this.active = 0;
+  }
+
   /** Something splashed at the surface. */
   public startle(x: number, z: number, reach: number): void {
     for (const frog of this.frogs) {

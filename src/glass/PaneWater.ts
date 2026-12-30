@@ -78,6 +78,8 @@ export interface PaneWeather {
   /** Rain rate (mm/h), and the share of it that meets the pane. */
   rainRate: number;
   catchShare: number;
+  /** It is melting snow: it lies down in round beads, without streaks, splashes or rivulets. */
+  melting: boolean;
   /** Seconds in which a drop of 1 mm radius dries up. */
   drySec: number;
   /** Wind along the pane (m/s; right and down) at a point, written to `out`. */
@@ -496,6 +498,7 @@ export class PaneWater {
       this.hit(Math.random() * w - m, Math.random() * h - m, diameter, weather);
     }
 
+    if (weather.melting) return;
     // Rivulets from the glass above.
     this.fromAbove += RAIN.fromAbove * (w / 100) * (rainRate / RAIN.rateMax) * dt;
     if (this.fromAbove >= 1) {
@@ -527,9 +530,9 @@ export class PaneWater {
       this.wobble[i] = Math.min(0.12 + diameter * 0.07, 0.34);
       weather.windAt(x, y, this.wind);
       this.point(i, this.wind.x + (Math.random() - 0.5) * 2, Math.max(fallSpeed(diameter), 2));
-      this.stretch[i] = RAIN.streak * Math.random() ** 1.5;
+      this.stretch[i] = weather.melting ? 0 : RAIN.streak * Math.random() ** 1.5;
     }
-    if (diameter < RAIN.splashFrom) return;
+    if (diameter < RAIN.splashFrom || weather.melting) return;
     const r = PaneWater.radiusOf(volume);
     const drops = Math.floor(Math.random() * (RAIN.splashDrops + 1));
     for (let k = 0; k < drops; k++) {

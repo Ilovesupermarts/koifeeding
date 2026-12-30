@@ -3,6 +3,8 @@ import { POND_CONFIG } from '../config/pondConfig';
 import type { MoodPreset } from '../types/pond';
 import { OVERHEAD_LIGHT_GLSL, glslFloat as f, type OverheadLightUniforms } from './overheadLightGlsl';
 
+const COLD = POND_CONFIG.winter.water;
+
 /**
  * Uniforms shared (by reference) by every pond-floor material: the natural pond bed, the
  * submerged rocks and the water plants. `PondBed` owns them and updates them once per frame /
@@ -32,6 +34,8 @@ export interface UnderwaterShadingUniforms extends OverheadLightUniforms {
   uCloudShadowStrength: THREE.IUniform<number>;
   uCloudOffset: THREE.IUniform<THREE.Vector2>;
   uLightningFlash: THREE.IUniform<number>;
+  /** 0 .. 1 as the garden turns to winter (`AtmosphereState.winterMix`); declared only by shaders that use it. */
+  uWinterMix: THREE.IUniform<number>;
 }
 
 export function createUnderwaterShadingUniforms(
@@ -73,9 +77,31 @@ export function createUnderwaterShadingUniforms(
     // Shared by reference with PondEngine so water & floor cloud shadows stay in sync.
     uCloudOffset: { value: sharedCloudOffset },
     uLightningFlash: { value: 0.0 },
+    uWinterMix: { value: 0 },
     ...overheadLight,
   };
 }
+
+/** Bit-exact cell hash `hash22()` (no sin/fract hashes: they leave seams on phones). */
+export const CELL_HASH_GLSL = /* glsl */ `
+  // Exact power-of-2 integer-polynomial hash (0.00390625 = 2^-8 is bit-exact in binary float,
+  // all intermediates stay exact integers << 2^24 -> zero FMA/precision cell-boundary seams).
+  float mod256(float x) {
+    return x - floor(x * 0.00390625) * 256.0;
+  }
+
+  vec2 hash22(vec2 p) {
+    float px = mod256(p.x);
+    float py = mod256(p.y);
+    float u = mod256(2.0 * px * px + 37.0 * px + 17.0);
+    float v = mod256(2.0 * py * py + 53.0 * py + 29.0);
+    float uvSum = u + v;
+    float uvDiff = u - v;
+    float m1 = mod256(2.0 * uvSum * uvSum + 71.0 * u + 113.0 * v + 41.0);
+    float m2 = mod256(2.0 * uvDiff * uvDiff + 97.0 * v + 43.0 * u + 83.0);
+    return vec2(m1, m2) * 0.00390625;
+  }
+`;
 
 /**
  * Shared GLSL for everything lying on or growing from the pond floor. Declares the uniforms of
@@ -113,25 +139,9 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
   uniform float uCloudShadowStrength;
   uniform vec2 uCloudOffset;
   uniform float uLightningFlash;
+  uniform float uWinterMix; // 0 .. 1 winter
   ${OVERHEAD_LIGHT_GLSL}
-
-  // Exact power-of-2 integer-polynomial hash (0.00390625 = 2^-8 is bit-exact in binary float,
-  // all intermediates stay exact integers << 2^24 -> zero FMA/precision cell-boundary seams).
-  float mod256(float x) {
-    return x - floor(x * 0.00390625) * 256.0;
-  }
-
-  vec2 hash22(vec2 p) {
-    float px = mod256(p.x);
-    float py = mod256(p.y);
-    float u = mod256(2.0 * px * px + 37.0 * px + 17.0);
-    float v = mod256(2.0 * py * py + 53.0 * py + 29.0);
-    float uvSum = u + v;
-    float uvDiff = u - v;
-    float m1 = mod256(2.0 * uvSum * uvSum + 71.0 * u + 113.0 * v + 41.0);
-    float m2 = mod256(2.0 * uvDiff * uvDiff + 97.0 * v + 43.0 * u + 83.0);
-    return vec2(m1, m2) * 0.00390625;
-  }
+  ${CELL_HASH_GLSL}
 
   // Hardware-filtered C2-smooth periodic FBM from shared uNoiseTex (zero grid-cutoff artifacts).
   float texFbm(vec2 p) {
@@ -287,6 +297,12 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
     float clarity = mix(0.84, 0.64, smoothstep(0.4, 2.6, depth));
     // Spring water keeps the green of daylight best.
     vec3 filtered = albedo * light * mix(vec3(0.88, 1.0, 0.86), vec3(1.0), uNight);
+    if (uWinterMix > 0.0) {
+      // Cold, clear water: less green, and paler for what sleeps on the floor.
+      vec3 cold = albedo * light * vec3(${COLD.filter.map(f).join(', ')});
+      cold = mix(cold, dot(cold, vec3(0.3, 0.55, 0.15)) * vec3(${COLD.grey.map(f).join(', ')}), ${f(COLD.fade)});
+      filtered = mix(filtered, cold, uWinterMix * (1.0 - uNight));
+    }
     filtered *= mix(vec3(1.0), vec3(${POND_CONFIG.overheadLight.nightSkyTint.map(f).join(', ')}), uLampWarmth);
     return mix(waterTint * (0.62 + 0.2 * ao), filtered, clarity) * uSkyLight;
   }

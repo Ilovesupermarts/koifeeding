@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG, WEATHER_OPTIONS } from '../config/pondConfig';
 import type { AtmosphereState, MoodId, PondSeason, WeatherCondition } from '../types/pond';
+import { hourCurve } from '../utils/hourCurve';
 import { LAMP_DIRECTION } from '../utils/overheadLightGlsl';
 
 interface TimePaletteKeyframe {
@@ -270,6 +271,62 @@ const SPRING: readonly (readonly [THREE.Color, THREE.Color, THREE.Color])[] = (
     [0x1c1630, 0x3a4a94, 0xb4c4ff],
   ] as const
 ).map(([canopy, sky, sun]) => [new THREE.Color(canopy), new THREE.Color(sky), new THREE.Color(sun)] as const);
+
+/**
+ * The colours of a winter day, one entry for each of the `KEYFRAMES`: cold, clear water of slate
+ * jade under a pale sky, apricot gold on the snow at sunrise, a rosy dusk, and nights of midnight
+ * blue. Bare trees take the place of the green (and at night of the red) in the mirror image.
+ */
+const WINTER: readonly WinterPalette[] = (
+  [
+    // deep water, shallow, trees, sky, sun or moon, light all round, background
+    [0x05091d, 0x111f46, 0x14141f, 0x35468c, 0xc2ceff, 0x4c5ea4, 0x050919], // midnight
+    [0x081128, 0x182b56, 0x20222e, 0x666fa6, 0xe4c8c4, 0x6874a6, 0x081026],
+    [0x0f2a38, 0x244d58, 0x3c4048, 0xf4ccb0, 0xffd8b4, 0xd8c2b4, 0x0d2430], // dawn
+    [0x0b2a33, 0x1c4f57, 0x36474a, 0xcfe7f8, 0xfff2e0, 0xcde0ea, 0x0b2429],
+    [0x0b2b33, 0x1a5056, 0x354a4c, 0xd4ecfc, 0xfff8ee, 0xd8ebf3, 0x0b2528], // midday
+    [0x0c2a34, 0x1e4a54, 0x3a474a, 0xdbe7f1, 0xffefd8, 0xd3dfe6, 0x0c242a],
+    [0x10283a, 0x27455a, 0x3a3a48, 0xeeb8a8, 0xffc8a4, 0xc8aeb2, 0x0d2030], // sunset
+    [0x0b173a, 0x1d3266, 0x2c2632, 0x7c78b8, 0xffbca0, 0x868abc, 0x0a1432],
+    [0x081029, 0x16285a, 0x201e2a, 0x5c68b0, 0xffd2a8, 0x6c78b4, 0x090f29],
+    [0x05091d, 0x111f46, 0x14141f, 0x35468c, 0xc2ceff, 0x4c5ea4, 0x050919], // night
+    [0x05091d, 0x111f46, 0x14141f, 0x35468c, 0xc2ceff, 0x4c5ea4, 0x050919],
+  ] as const
+).map(([deep, shallow, canopy, sky, sun, ambient, background]) => ({
+  deep: new THREE.Color(deep),
+  shallow: new THREE.Color(shallow),
+  canopy: new THREE.Color(canopy),
+  sky: new THREE.Color(sky),
+  sun: new THREE.Color(sun),
+  ambient: new THREE.Color(ambient),
+  background: new THREE.Color(background),
+}));
+
+type WinterPalette = Readonly<
+  Record<'deep' | 'shallow' | 'canopy' | 'sky' | 'sun' | 'ambient' | 'background', Readonly<THREE.Color>>
+>;
+
+/** Snow clouds are steel and silver, and paler than rain clouds: the snow below lights them. */
+const SNOW_CLOUD: Readonly<THREE.Color> = new THREE.Color(0xc8d8e4);
+const SNOW_CLOUD_BRIGHTNESS = brightness(SNOW_CLOUD);
+/** What the water turns to under them. */
+const SNOW_WATER_DEEP: Readonly<THREE.Color> = new THREE.Color(0x102a40);
+const SNOW_WATER_SHALLOW: Readonly<THREE.Color> = new THREE.Color(0x284762);
+
+function brightness(c: Readonly<THREE.Color>): number {
+  return c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
+}
+
+/** Moves `out` to the winter's colour between two keyframes. */
+function towardWinter(
+  out: THREE.Color,
+  part: keyof WinterPalette,
+  from: number,
+  t: number,
+  winterMix: number,
+): void {
+  out.lerp(tmpTint.copy(WINTER[from][part]).lerp(WINTER[from + 1][part], t), winterMix);
+}
 
 interface WeatherModifier {
   readonly cloudCover: number;
@@ -544,6 +601,7 @@ interface MutableAtmosphereState {
   weather: WeatherCondition;
   season: PondSeason;
   sakuraMix: number;
+  winterMix: number;
   sunElevation: number;
   nightFactor: number;
   directLightStrength: number;
@@ -551,6 +609,8 @@ interface MutableAtmosphereState {
   cloudCover: number;
   cloudShadowStrength: number;
   rainStrength: number;
+  snowStrength: number;
+  winterFogStrength: number;
   mistStrength: number;
   windStrength: number;
   windDirX: number;
@@ -574,6 +634,19 @@ interface MutableAtmosphereState {
 function smoothstep(edge0: number, edge1: number, x: number): number {
   const t = THREE.MathUtils.clamp((x - edge0) / Math.max(0.0001, edge1 - edge0), 0, 1);
   return t * t * (3 - 2 * t);
+}
+
+/**
+ * Haze and steam over the cold pond on a winter's day: thick from before dawn into the morning, gone
+ * by noon, a breath of it at night. It hangs on under a closed sky, fills the pond in mist and is
+ * torn off by strong wind.
+ */
+function winterFog(solarHour: number, w: Readonly<ContinuousWeatherState>): number {
+  const cfg = POND_CONFIG.winter.fog;
+  const overcast = cfg.overcast * smoothstep(0.42, 0.9, w.cloudCover);
+  const mist = cfg.mist * smoothstep(0.38, 0.86, w.mistStrength);
+  const torn = 1 - cfg.windTears * smoothstep(cfg.windFrom, 1, w.windStrength);
+  return Math.max(hourCurve(cfg.hours, solarHour), overcast, mist) * torn;
 }
 
 function resolveTargetWindStrength(mod: WeatherModifier, liveWindSpeedKmh?: number): number {
@@ -616,6 +689,7 @@ function evaluateInto(
   weatherTag: WeatherCondition,
   season: PondSeason,
   sakuraMix: number,
+  winterMix: number,
   w: Readonly<ContinuousWeatherState>,
   windDirX: number,
   windDirZ: number,
@@ -658,11 +732,27 @@ function evaluateInto(
     tmpSky.lerp(tmpTint.copy(skyA).lerp(skyB, t), sakuraMix);
     tmpSun.lerp(tmpTint.copy(sunA).lerp(sunB, t), sakuraMix);
   }
+  if (winterMix > 0) {
+    towardWinter(tmpWaterDeep, 'deep', from, t, winterMix);
+    towardWinter(tmpWaterShallow, 'shallow', from, t, winterMix);
+    towardWinter(tmpCanopy, 'canopy', from, t, winterMix);
+    towardWinter(tmpSky, 'sky', from, t, winterMix);
+    towardWinter(tmpSun, 'sun', from, t, winterMix);
+    towardWinter(tmpAmbient, 'ambient', from, t, winterMix);
+    towardWinter(tmpBg, 'background', from, t, winterMix);
+    const clouded = winterMix * smoothstep(0.45, 1, w.cloudCover) * (1 - THREE.MathUtils.lerp(a.nightFactor, b.nightFactor, t));
+    tmpWaterDeep.lerp(SNOW_WATER_DEEP, clouded * 0.85);
+    tmpWaterShallow.lerp(SNOW_WATER_SHALLOW, clouded * 0.85);
+  }
 
   const nightFactor = THREE.MathUtils.lerp(a.nightFactor, b.nightFactor, t);
 
   // Blend sky & water colors with weather mood (darker storm tint at night stays cohesive).
   tmpTint.setRGB(w.skyTintR, w.skyTintG, w.skyTintB);
+  if (winterMix > 0) {
+    const pale = (brightness(tmpTint) / SNOW_CLOUD_BRIGHTNESS) ** 0.6;
+    tmpTint.lerp(tmpGray.copy(SNOW_CLOUD).multiplyScalar(pale), winterMix);
+  }
   if (nightFactor > 0.01) {
     tmpTint.multiplyScalar(THREE.MathUtils.lerp(1.0, 0.42, nightFactor));
     // Clouds and rain stay indigo at night, not grey.
@@ -725,7 +815,7 @@ function evaluateInto(
   // Dawn/early-morning dew adds a delicate touch of mist even on calm days.
   const dawnDew =
     canonicalHour >= 5.0 && canonicalHour <= 7.2
-      ? Math.sin(((canonicalHour - 5.0) / 2.2) * Math.PI) * 0.12
+      ? Math.sin(((canonicalHour - 5.0) / 2.2) * Math.PI) * THREE.MathUtils.lerp(0.12, 0.17, winterMix)
       : 0;
   const mistStrength = THREE.MathUtils.clamp(
     Math.max(w.mistStrength, dawnDew * (1 - w.rainStrength)),
@@ -744,7 +834,9 @@ function evaluateInto(
     Math.max(0, (darkness - lamp.darknessOff) / (1 - lamp.darknessOff)) ** lamp.darknessCurve;
   // The colours of the night illumination: all of them after sunset, a trace on dark days.
   const nightWarmth = smoothstep(lamp.nightColorFrom, lamp.nightColorFull, nightFactor);
-  const dayWarmth = lamp.dayWarmth * smoothstep(lamp.dayWarmthFrom, lamp.dayWarmthFull, darkness);
+  const dayWarmth =
+    THREE.MathUtils.lerp(lamp.dayWarmth, lamp.winter.dayWarmth, winterMix) *
+    smoothstep(lamp.dayWarmthFrom, lamp.dayWarmthFull, darkness);
   const lampWarmth = THREE.MathUtils.lerp(dayWarmth, 1, nightWarmth);
   // Without direct sun, shadows and shade are those of the overhead light, however strong it is.
   const directDaylight = (1 - nightFactor) * Math.min(1, w.directMult);
@@ -831,18 +923,22 @@ function evaluateInto(
   out.weather = weatherTag;
   out.season = season;
   out.sakuraMix = sakuraMix;
+  out.winterMix = winterMix;
   out.sunElevation = sunElevation;
   out.nightFactor = nightFactor;
   out.directLightStrength = directLightStrength;
   out.glareRoughness = glareRoughness;
   out.cloudCover = w.cloudCover;
   out.cloudShadowStrength = w.cloudShadow * (1 - nightFactor * 0.75);
-  out.rainStrength = w.rainStrength;
+  // What falls in winter is snow, and there is no lightning in it.
+  out.rainStrength = w.rainStrength * (1 - winterMix);
+  out.snowStrength = w.rainStrength * winterMix;
+  out.winterFogStrength = winterMix > 0 ? winterMix * winterFog(canonicalHour, w) : 0;
   out.mistStrength = mistStrength;
   out.windStrength = w.windStrength;
   out.windDirX = windDirX;
   out.windDirZ = windDirZ;
-  out.thunderStrength = w.thunderStrength;
+  out.thunderStrength = w.thunderStrength * (1 - winterMix);
   out.darkness = darkness;
   out.skyLight = skyLight;
   out.lampLevel = lampLevel;
@@ -906,6 +1002,7 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
     weather: 'clear',
     season: 'autumn',
     sakuraMix: 0,
+    winterMix: 0,
     sunElevation: 0.7,
     nightFactor: 0,
     directLightStrength: 1,
@@ -913,6 +1010,8 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
     cloudCover: 0.08,
     cloudShadowStrength: 0.06,
     rainStrength: 0,
+    snowStrength: 0,
+    winterFogStrength: 0,
     mistStrength: 0,
     windStrength: 0.16,
     windDirX: 0.707,
@@ -955,6 +1054,7 @@ export function evaluateAtmosphere(inputs: AtmosphereInputs): AtmosphereState {
     inputs.weather,
     inputs.season,
     inputs.season === 'sakura' ? 1 : 0,
+    inputs.season === 'winter' ? 1 : 0,
     tmpInstantWeather,
     Math.sin(windRad),
     Math.cos(windRad),
@@ -1040,6 +1140,8 @@ export class AtmosphereBlender {
 
   /** 0 autumn .. 1 cherry season. */
   private readonly sakuraMix: DampedScalar;
+  /** 0 autumn or cherry season .. 1 winter. */
+  private readonly winterMix: DampedScalar;
 
   private readonly cloudCover: DampedScalar;
   private readonly cloudShadow: DampedScalar;
@@ -1081,6 +1183,7 @@ export class AtmosphereBlender {
     const initWindRad = THREE.MathUtils.degToRad((initialInputs.windDirectionDeg ?? 225) + 180);
     this.windAngleRad = makeDamped(initWindRad);
     this.sakuraMix = makeDamped(initialInputs.season === 'sakura' ? 1 : 0);
+    this.winterMix = makeDamped(initialInputs.season === 'winter' ? 1 : 0);
 
     const w = this.currentWeather;
     this.cloudCover = makeDamped(w.cloudCover);
@@ -1105,6 +1208,7 @@ export class AtmosphereBlender {
     this.koiDepthBias = makeDamped(w.koiDepthBias);
     this.springs = [
       this.timeHours, this.sunriseHour, this.sunsetHour, this.windAngleRad, this.sakuraMix,
+      this.winterMix,
       this.cloudCover, this.cloudShadow, this.daylight, this.directMult, this.glitterMult, this.causticMult,
       this.reflectionMult, this.glareRoughness, this.exposureMult, this.skyDesat,
       this.skyTintR, this.skyTintG, this.skyTintB, this.skyTintWeight, this.waterDarken,
@@ -1119,6 +1223,7 @@ export class AtmosphereBlender {
       initialInputs.weather,
       initialInputs.season,
       this.sakuraMix.value,
+      this.winterMix.value,
       this.currentWeather,
       Math.sin(this.windAngleRad.value),
       Math.cos(this.windAngleRad.value),
@@ -1171,6 +1276,12 @@ export class AtmosphereBlender {
     const curSakura = stepDamped(
       this.sakuraMix,
       targetInputs.season === 'sakura' ? 1 : 0,
+      tCfg.seasonSmoothSec,
+      dt,
+    );
+    const curWinter = stepDamped(
+      this.winterMix,
+      targetInputs.season === 'winter' ? 1 : 0,
       tCfg.seasonSmoothSec,
       dt,
     );
@@ -1235,6 +1346,7 @@ export class AtmosphereBlender {
       targetInputs.weather,
       targetInputs.season,
       curSakura,
+      curWinter,
       cur,
       Math.sin(curWindAngle),
       Math.cos(curWindAngle),

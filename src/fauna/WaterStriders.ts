@@ -106,6 +106,12 @@ export class WaterStriders {
     }
   }
 
+  /** Winter: there are none. `update()` puts them on the water again. */
+  public sleep(): void {
+    this.mesh.count = 0;
+    this.version = -1;
+  }
+
   private settle(world: FaunaWorld): void {
     this.version = world.habitat.version;
     this.homes.forEach((_, k) => this.moveHome(world, k));

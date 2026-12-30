@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { BlossomHost, FloatingPad, PadHost } from '../fauna/faunaWorld';
 import type { PondHabitat } from '../pond/PondHabitat';
+import type { IceSpot, ShoreIce } from '../pond/ShoreIce';
 import type { UnderwaterCurrent } from '../pond/UnderwaterCurrent';
 import type {
   AtmosphereState,
@@ -181,6 +182,24 @@ const PAD_PAINTINGS: Readonly<Record<PondSeason, readonly PadPainting[]>> = {
       seed: 1187,
     },
   ],
+  winter: [
+    {
+      // Last of the year: leathery, dark olive, russet along the rim.
+      gradient: ['#4c5232', '#3f4629', '#3b3b24', '#423420'],
+      margin: 'rgba(72, 50, 28, 0.55)',
+      mottle: 'rgba(110, 106, 66, 0.16)',
+      bronze: 'rgba(60, 52, 30, 0.3)',
+      seed: 2029,
+    },
+    {
+      // Further gone: sepia, with brown blotches.
+      gradient: ['#474a2f', '#3d4028', '#393622', '#403420'],
+      margin: 'rgba(66, 52, 30, 0.5)',
+      mottle: 'rgba(108, 96, 62, 0.16)',
+      bronze: 'rgba(58, 48, 30, 0.34)',
+      seed: 1433,
+    },
+  ],
 };
 
 /** Everything painted for one season. */
@@ -215,6 +234,9 @@ export interface PondFoliageEvents {
   onCanopyGust?(strength: number): void;
 }
 
+/** Inset of a pad that is not there this season: far out of view, so nobody sits on it. */
+const NOT_AFLOAT = -10;
+
 /** Stalk to tip (× pad scale). */
 const LOTUS_BUD_HEIGHT = 0.315;
 
@@ -222,7 +244,8 @@ interface LilyPadItem extends LilyPadBody {
   readonly mesh: THREE.Mesh;
   readonly pools: LilyPadPools;
   readonly rocking: Rocking;
-  readonly scale: number;
+  /** Its size in this season. */
+  scale: number;
   readonly phase: number;
 }
 
@@ -320,6 +343,10 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   public readonly shadowGroup = new THREE.Group();
 
   private readonly lilyPads: LilyPadItem[] = [];
+  /** Those there are in this season: all of them, or the two that are left in winter. */
+  private afloat: readonly LilyPadItem[] = [];
+  /** The shore ice in winter, which keeps the pads off the frozen banks. */
+  public ice: Pick<ShoreIce, 'at'> | null = null;
   private readonly padDrift: LilyPadDrift;
   private readonly padShadows: LeafShadows;
   /** Pads and lotus buds, dimmed together at night. */
@@ -383,6 +410,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     const wet = PondFoliage.wetCanvases(art);
     this.wetness = new LeafWetness(wet);
     this.buildLilyPads(art.pads, PondFoliage.firstPadLayer(wet));
+    this.dressPads(season);
+    this.paintPads(PondFoliage.firstPadLayer(wet));
     const padShadowTexture = this.createSoftCircleShadowTexture(0.55);
     this.disposableTextures.push(padShadowTexture);
     this.padShadows = new LeafShadows(padShadowTexture, this.lilyPads.length);
@@ -438,6 +467,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
    */
   public setSeason(season: PondSeason, atm: AtmosphereState): void {
     this.season = SEASON_LEAVES[season];
+    this.dressPads(season);
     const art = PondFoliage.paintSeason(season);
     const looseLeaves = Object.values(art.leaves).flat();
     const wet = PondFoliage.wetCanvases(art);
@@ -446,10 +476,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
 
     const old = [...this.padTextures, this.loose.uLoose.value];
     this.padTextures = PondFoliage.createPadTextures(art.pads);
-    this.lilyPads.forEach(({ pools }, i) => {
-      const painting = i % this.padTextures.length;
-      pools.setPainting(this.padTextures[painting], PondFoliage.firstPadLayer(wet) + painting);
-    });
+    this.paintPads(PondFoliage.firstPadLayer(wet));
 
     while (this.leaves.length > 0) this.removeFloatingLeaf(this.leaves.length - 1);
     this.paintings = this.paintingsOf(art);
@@ -485,7 +512,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     for (const stone of this.shorelineColliders) {
       if (Math.hypot(x - stone.x, z - stone.z) < stone.radius + radius + 0.3) return false;
     }
-    for (const pad of this.lilyPads) {
+    for (const pad of this.afloat) {
       if (Math.hypot(x - pad.x, z - pad.z) < pad.radius + radius) return false;
     }
     for (const leaf of this.leaves) {
@@ -530,7 +557,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
       leaf.courseAngle = Math.atan2(leaf.velocity.y, leaf.velocity.x);
     }
 
-    for (const pad of this.lilyPads) {
+    for (const pad of this.afloat) {
       if (Math.hypot(position.x - pad.x, position.z - pad.z) < pad.radius) return;
     }
     // Its low edge touches first, the blade slaps down a moment later (`update()`).
@@ -584,7 +611,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
         return leaf.pose.position.y + 0.01;
       }
     }
-    for (const pad of this.lilyPads) {
+    for (const pad of this.afloat) {
       const dx = x - pad.x;
       const dz = z - pad.z;
       const { scale, yaw } = pad;
@@ -638,6 +665,15 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     return this.branches.windAt(x, z);
   }
 
+  /** Winter: depth of the snow on the boughs, and a random place on them (see `OverhangingBranches`). */
+  public setSnowDepth(depth: number): void {
+    this.branches.setSnowDepth(depth);
+  }
+
+  public snowyWood(dice: number, along: number, out: THREE.Vector3): THREE.Vector3 | null {
+    return this.branches.snowyWood(dice, along, out);
+  }
+
   /** Current of the pond's surface at a point. */
   public flowAt(x: number, z: number, out: SurfaceFlow): void {
     surfaceFlowAt(x, z, this.flowTime, this.current, out);
@@ -684,6 +720,11 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     return this.branches.tryDetachLeaf(preferredKind);
   }
 
+  /** The shore ice at a point (`LilyPadHost`). */
+  public iceAt(x: number, z: number): Readonly<IceSpot> | null {
+    return this.ice?.at(x, z) ?? null;
+  }
+
   /** Zero-allocation read-only positions and radii of floating lily pads for pellet deflection. */
   public getLilyPadColliders(): ReadonlyArray<{ x: number; z: number; radius: number }> {
     return this.lilyPadColliders;
@@ -696,14 +737,15 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
 
   /** How far inside the view the middle of a pad is (world units, negative outside). */
   public padInset(index: number): number {
-    return this.padDrift.insetOf(this.lilyPads[index]);
+    const pad = this.lilyPads[index];
+    return pad.afloat ? this.padDrift.insetOf(pad) : NOT_AFLOAT;
   }
 
   /** Tip of the lotus bud on a pad in world space; false if it carries none. */
   public budTip(index: number, out: THREE.Vector3): boolean {
     const { mesh } = this.lilyPads[index];
     const bud = mesh.children[0];
-    if (!bud) return false;
+    if (!bud?.visible || !mesh.visible) return false;
     out.set(0, LOTUS_BUD_HEIGHT, 0).applyQuaternion(bud.quaternion).add(bud.position);
     out.multiplyScalar(mesh.scale.x).applyQuaternion(mesh.quaternion).add(mesh.position);
     return true;
@@ -718,6 +760,10 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   /** The blossoming boughs, for the birds (`BlossomHost`). */
   public get boughsVersion(): number {
     return this.branches.version;
+  }
+
+  public get inBloom(): boolean {
+    return this.branches.inBloom;
   }
 
   public get clusterCount(): number {
@@ -1100,8 +1146,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
       for (let i = 0; i < leafCount; i++) {
         const leaf = this.leaves[i];
         const circles = leaf.worldCircles;
-        for (let pIdx = 0; pIdx < this.lilyPads.length; pIdx++) {
-          const pad = this.lilyPads[pIdx];
+        for (let pIdx = 0; pIdx < this.afloat.length; pIdx++) {
+          const pad = this.afloat[pIdx];
           const bdx = leaf.position.x - pad.x;
           const bdz = leaf.position.y - pad.z;
           const maxBroad = leaf.boundRadius + pad.radius;
@@ -1362,7 +1408,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     const swaying = drift.rockCalm + drift.rockStorm * rough;
     const sunReach = this.bounds.bedDepth * 0.36;
     this.padShadows.begin();
-    for (const pad of this.lilyPads) {
+    for (const pad of this.afloat) {
       const { mesh, rocking, phase, yaw } = pad;
       mesh.position.set(pad.x, 0.026 + bobbing * Math.sin(time * 1.3 + phase), pad.z);
       PondFoliage.rock(rocking, wetness.padHz, wetness.padDecay, dt);
@@ -1392,9 +1438,9 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   }
 
   private syncPadColliders(): void {
-    for (let i = 0; i < this.lilyPads.length; i++) {
-      this.lilyPadColliders[i].x = this.lilyPads[i].x;
-      this.lilyPadColliders[i].z = this.lilyPads[i].z;
+    for (let i = 0; i < this.afloat.length; i++) {
+      this.lilyPadColliders[i].x = this.afloat[i].x;
+      this.lilyPadColliders[i].z = this.afloat[i].z;
     }
   }
 
@@ -1695,9 +1741,44 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
         velZ: 0,
         yaw,
         spin: 0,
+        afloat: true,
       });
-      this.lilyPadColliders.push({ x: 0, z: 0, radius: 0.54 * scale });
     });
+  }
+
+  /** The season's paintings alternate over the pads that are there. `firstLayer`: as for `buildLilyPads()`. */
+  private paintPads(firstLayer: number): void {
+    let next = 0;
+    for (const { pools, afloat } of this.lilyPads) {
+      // The hidden ones too, or they would go on holding a painting that is about to be disposed.
+      const painting = afloat ? next++ % this.padTextures.length : 0;
+      pools.setPainting(this.padTextures[painting], firstLayer + painting);
+    }
+  }
+
+  /**
+   * All pads with their buds in the warm seasons. In winter two small, weathered ones without; the
+   * others wait out of sight where they are, and nothing on the pond minds them.
+   */
+  private dressPads(season: PondSeason): void {
+    const { indices, scale: share } = POND_CONFIG.winter.pads;
+    const winter = season === 'winter';
+    const before = this.afloat.length;
+    this.lilyPads.forEach((pad, i) => {
+      const [, , full, , bud] = POND_CONFIG.foliage.lilyPads[i];
+      pad.afloat = !winter || indices.includes(i);
+      pad.scale = winter ? full * share : full;
+      pad.radius = pad.afloat ? POND_CONFIG.foliage.lilyPadCollisionRadius * pad.scale : 0;
+      pad.mass = pad.scale * pad.scale;
+      pad.mesh.visible = pad.afloat;
+      pad.mesh.scale.setScalar(pad.scale);
+      if (bud) pad.mesh.children[0].visible = !winter;
+    });
+    this.afloat = this.lilyPads.filter((pad) => pad.afloat);
+    this.lilyPadColliders.length = 0;
+    for (const { x, z, scale } of this.afloat) this.lilyPadColliders.push({ x, z, radius: 0.54 * scale });
+    // Back in the water, they may lie on one of the two that have drifted on.
+    if (before > 0 && before !== this.afloat.length) this.padDrift.settle(1, 0);
   }
 
   /** Where the pads float when the app opens, clear of each other, the fountain and the boulders. */
@@ -1769,6 +1850,13 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
       return {
         canopy: { ginkgo: [], momiji: [], sakura: paintSakuraClusterCanvases(), blooms: paintSakuraBloomCanvases() },
         leaves: { ginkgo: [], momiji: [], sakuraPetal: petal, sakuraBlossom: blossom },
+        pads,
+      };
+    }
+    if (season === 'winter') {
+      return {
+        canopy: { ginkgo: [], momiji: [], sakura: [], blooms: [] },
+        leaves: { ginkgo: [], momiji: [], sakuraPetal: [], sakuraBlossom: [] },
         pads,
       };
     }
@@ -1965,7 +2053,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
       for (const stone of this.shorelineColliders) {
         if (Math.hypot(cx - stone.x, cz - stone.z) < stone.radius + boundRadius + margin) return false;
       }
-      for (const pad of this.lilyPads) {
+      for (const pad of this.afloat) {
         if (Math.hypot(cx - pad.x, cz - pad.z) < pad.radius + boundRadius + margin) {
           return false;
         }

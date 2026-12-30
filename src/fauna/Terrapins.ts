@@ -203,6 +203,16 @@ export class Terrapins {
     }
   }
 
+  /** Winter: they sleep on the floor, out of sight, and give up their stones. `settle()` wakes them. */
+  public sleep(): void {
+    for (const t of this.terrapins) {
+      if (t.boulder?.sitter === t) t.boulder.sitter = null;
+      t.boulder = null;
+      this.swimmers[t.who].w = 0;
+    }
+    this.active = 0;
+  }
+
   /**
    * Something sudden at a spot on the water, up to `reach` away: heads go in. `force` 0..1 is how
    * frightening it is right beside them. `threat`: in the end they flee from it.

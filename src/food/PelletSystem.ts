@@ -8,6 +8,7 @@ import type {
   PondBounds,
   ShorelineCollider,
 } from '../types/pond';
+import type { ShoreIce } from '../pond/ShoreIce';
 import { pondHalfWidthAtZ } from '../utils/pondFrustum';
 
 interface SurfaceWaveRing {
@@ -46,6 +47,9 @@ const SHADOW_FRAGMENT = /* glsl */ `
 `;
 
 const MAX_WAVE_RINGS = 24;
+/** Height at which a pellet lies on the shore ice, and how far from its edge a floating one is kept. */
+const ICE_TOP = 0.022;
+const ICE_ROOM = 0.05;
 
 /**
  * Manages koi food pellets with real-world 3D airborne and floating water-surface physics:
@@ -340,6 +344,7 @@ export class PelletSystem {
     onSplash: (event: PelletSplashEvent) => void,
     fountain: Readonly<FountainDisturbance> | undefined,
     boulders: readonly ShorelineCollider[],
+    ice: Pick<ShoreIce, 'at'>,
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
     this.lastElapsedTime = elapsedTime;
@@ -421,14 +426,17 @@ export class PelletSystem {
             const q = dist / stone.radius;
             const surface = stone.height * Math.sqrt(1 - q * q);
             if (p.airHeight > surface + 0.02) continue;
+            // In winter the shore ice knows the way out; with ice behind the stone it just slides off it.
+            const shelf = ice.at(p.position.x, p.position.z);
+            const frozen = shelf !== null && shelf.depth > 0;
             const toMiddle = Math.hypot(stone.x, stone.z) || 1;
-            let nx = (dist > 0.001 ? dx / dist : 0) - (stone.x / toMiddle) * 0.7;
-            let nz = (dist > 0.001 ? dz / dist : 0) - (stone.z / toMiddle) * 0.7;
+            let nx = (dist > 0.001 ? dx / dist : 0) + (shelf ? shelf.outX * 0.9 : -(stone.x / toMiddle) * 0.7);
+            let nz = (dist > 0.001 ? dz / dist : 0) + (shelf ? shelf.outZ * 0.9 : -(stone.z / toMiddle) * 0.7);
             const nLen = Math.hypot(nx, nz) || 1;
             nx /= nLen;
             nz /= nLen;
             p.airHeight = surface + 0.03;
-            p.airVelocity = Math.max(0.85, Math.abs(p.airVelocity) * 0.34);
+            p.airVelocity = Math.max(frozen ? 0 : 0.85, Math.abs(p.airVelocity) * 0.34);
             p.velocity.x = p.velocity.x * 0.35 + nx * 1.2;
             p.velocity.y = p.velocity.y * 0.35 + nz * 1.2;
             p.angularVelocity.set(
@@ -463,7 +471,23 @@ export class PelletSystem {
           }
         }
 
-        if (p.airHeight <= 0) {
+        // On the shore ice it knocks once or twice, then slides out onto open water, where it can be eaten.
+        const shelf = p.airHeight <= ICE_TOP && p.airVelocity < 0 ? ice.at(p.position.x, p.position.z) : null;
+        if (shelf && shelf.depth > 0) {
+          p.airHeight = ICE_TOP;
+          if (p.airVelocity < -0.7) {
+            p.airVelocity *= -0.3;
+            p.velocity.multiplyScalar(0.6);
+          } else {
+            const { slideSpeed, slideGrip } = POND_CONFIG.winter.shoreIce;
+            const grip = 1 - Math.exp(-slideGrip * dt);
+            p.airVelocity = 0;
+            p.velocity.x += (shelf.outX * slideSpeed - p.velocity.x) * grip;
+            p.velocity.y += (shelf.outZ * slideSpeed - p.velocity.y) * grip;
+            p.angularVelocity.multiplyScalar(Math.exp(-6 * dt));
+          }
+          p.position.y = ICE_TOP;
+        } else if (p.airHeight <= 0) {
           const impactSpeed = Math.abs(p.airVelocity);
           const horizSpeed = Math.hypot(p.velocity.x, p.velocity.y);
           // Shallow fast flicked pellets can skip once across the water surface.
@@ -712,6 +736,18 @@ export class PelletSystem {
           if (vn < 0) {
             p.velocity.x -= nx * vn * 1.25;
             p.velocity.y -= nz * vn * 1.25;
+          }
+        }
+
+        // It does not drift under the shore ice either.
+        const shelf = ice.at(p.position.x, p.position.z);
+        if (shelf && shelf.depth > -ICE_ROOM) {
+          const outward = p.velocity.x * shelf.outX + p.velocity.y * shelf.outZ;
+          const wanted = POND_CONFIG.winter.shoreIce.keepOffSpeed * Math.min(1, (shelf.depth + ICE_ROOM) / ICE_ROOM);
+          if (outward < wanted) {
+            const push = (wanted - outward) * (1 - Math.exp(-8 * dt));
+            p.velocity.x += shelf.outX * push;
+            p.velocity.y += shelf.outZ * push;
           }
         }
 

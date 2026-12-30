@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import { PondHabitat } from '../pond/PondHabitat';
+import type { ShoreIce } from '../pond/ShoreIce';
 import type { FountainDisturbance, PondBounds } from '../types/pond';
 import { pondHalfWidthAtZ } from '../utils/pondFrustum';
 
@@ -23,6 +24,8 @@ export interface PondFaunaEvents {
   onFrogCall(x: number, z: number, voice: number, croaks: number): void;
   /** Feet or a snout stir up the floor. */
   onSilt(x: number, y: number, z: number, strength: number): void;
+  /** Winter: a bird shakes `count` pieces of snow off a bough at `at`; they start out with `push` (units/s). */
+  onBranchSnow(at: Readonly<THREE.Vector3>, push: Readonly<THREE.Vector3>, count: number): void;
 }
 
 /** A lily pad an animal can sit on (moves and rocks with the water). */
@@ -45,11 +48,13 @@ export interface PadHost {
   pressPad(index: number, x: number, z: number, kick: number): void;
 }
 
-/** The blossoming boughs as the birds see them; all places are where the wind holds them now. */
+/** The boughs as the birds see them; all places are where the wind holds them now. */
 export interface BlossomHost {
   /** Goes up whenever the boughs are laid out anew. */
   readonly boughsVersion: number;
-  /** Blossom clusters on the boughs (0 in autumn). */
+  /** Whether there is blossom on the boughs. */
+  readonly inBloom: boolean;
+  /** Places to sit: blossom clusters in spring, spots on the bare wood in winter (0 in autumn). */
   readonly clusterCount: number;
   /** On a corner sprig close to the lens, where nobody can sit. */
   isSprig(cluster: number): boolean;
@@ -89,12 +94,18 @@ export interface FaunaWorld {
   sunElevation: number;
   night: number;
   rain: number;
+  /** How hard it snows, 0..1. */
+  snow: number;
+  /** Thin ice along the banks (nowhere but in winter). */
+  readonly ice: Pick<ShoreIce, 'at'>;
   wind: number;
   windDirX: number;
   windDirZ: number;
   cloud: number;
   /** 0 autumn .. 1 cherry season. */
   spring: number;
+  /** 0 .. 1 as the garden turns to winter: from 0.5 on the animals of the warm seasons sleep out of sight. */
+  winter: number;
 }
 
 /** A turning wish on the water plane, not normalized. */
@@ -134,10 +145,11 @@ export function viewInset(bounds: PondBounds, x: number, z: number): number {
   return Math.min(pondHalfWidthAtZ(bounds, z) - Math.abs(x), z - bounds.topZ, bounds.bottomZ - z);
 }
 
-/** Left of this (±1 at the edges) the overhanging boughs may be in the way. */
-export function canopyEdge(bounds: PondBounds): number {
-  const { landscapeReachFrac, portraitReachFrac } = POND_CONFIG.foliage.branches;
-  return (bounds.halfWidth > bounds.halfHeight ? landscapeReachFrac : portraitReachFrac) * 2 - 1;
+/** Left of this (±1 at the edges) the overhanging boughs may be in the way. In winter they are longer (`bare`). */
+export function canopyEdge(bounds: PondBounds, bare = false): number {
+  const { branches, winterBranches } = POND_CONFIG.foliage;
+  const [portrait, landscape] = bare ? winterBranches.reach : [branches.portraitReachFrac, branches.landscapeReachFrac];
+  return (bounds.halfWidth > bounds.halfHeight ? landscape : portrait) * 2 - 1;
 }
 
 /** Moves a point on the water plane at least `room` inside the view. */

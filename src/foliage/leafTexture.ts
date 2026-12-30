@@ -716,6 +716,7 @@ function finishLeafTexture(tex: THREE.DataTexture | THREE.DataArrayTexture): voi
 /** Every loose leaf at full size as one layer of a single texture, for those in the air and afloat. */
 export function createLooseLeafTexture(leaves: readonly HTMLCanvasElement[]): THREE.DataArrayTexture {
   const layerBytes = LEAF_CANVAS_SIZE * LEAF_CANVAS_SIZE * 4;
+  if (leaves.length === 0) return noLeafTexture();
   const data = new Uint8Array(layerBytes * leaves.length);
   leaves.forEach((leaf, i) => data.set(bledLeafPixels(leaf), i * layerBytes));
   const tex = new THREE.DataArrayTexture(data, LEAF_CANVAS_SIZE, LEAF_CANVAS_SIZE, leaves.length);
@@ -724,8 +725,16 @@ export function createLooseLeafTexture(leaves: readonly HTMLCanvasElement[]): TH
   return tex;
 }
 
+/** Stands in where a season has no loose leaves at all: one clear pixel (a texture needs a layer). */
+function noLeafTexture(): THREE.DataArrayTexture {
+  const tex = new THREE.DataArrayTexture(new Uint8Array(4), 1, 1, 1);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /** The same, smaller, for all leaves under water. */
 export function createLeafArrayTexture(leaves: readonly HTMLCanvasElement[]): THREE.DataArrayTexture {
+  if (leaves.length === 0) return noLeafTexture();
   const size = SUNKEN_LEAF_SIZE;
   const data = new Uint8Array(size * size * 4 * leaves.length);
   const ctx = createScratchCanvas(size);
@@ -768,6 +777,49 @@ export function createBokehLeafTexture(
     BOKEH_SIZE,
     leaves.length * blurRadiiPx.length,
   );
+  finishLeafTexture(tex);
+  return tex;
+}
+
+/**
+ * Shade of one bare twig on the pond floor: a lace of forking lines, thinner with every fork, instead
+ * of a cluster of leaves. Laid out like `createCanopyShadowClusterTexture()`: foot below, tip above.
+ */
+export function createBareTwigShadowTexture(blurRadiusPx: number): THREE.DataTexture {
+  const S = CLUSTER_SIZE;
+  const ctx = createScratchCanvas(S);
+  ctx.strokeStyle = '#000';
+  ctx.lineCap = 'round';
+  const shoot = (x: number, y: number, heading: number, length: number, width: number, bend: number, forks: number): void => {
+    const steps = 9;
+    const first = bend > 0 ? 1 : -1;
+    for (let i = 0; i < steps; i++) {
+      const angle = heading + bend * Math.sin((i / steps) * 4.4);
+      const nx = x + (Math.sin(angle) * length) / steps;
+      const ny = y - (Math.cos(angle) * length) / steps;
+      ctx.lineWidth = width * (1 - (0.62 * i) / steps);
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(nx, ny);
+      ctx.stroke();
+      x = nx;
+      y = ny;
+      if (forks > 0 && i > 0 && i % 2 === 1) {
+        const side = first * (i % 4 === 1 ? 1 : -1);
+        const share = 1 - i / (steps + 3);
+        shoot(x, y, angle + side * (0.62 + 0.1 * (i % 3)), length * 0.46 * share, width * 0.6, -0.24 * side, forks - 1);
+      }
+    }
+  };
+  shoot(S * 0.47, S * 0.95, 0.05, S * 0.84, 3.4, 0.16, 2);
+  shoot(S * 0.5, S * 0.74, -0.72, S * 0.4, 2.2, 0.2, 1);
+  const data = discBlur(ctx.canvas, blurRadiusPx);
+  for (let i = 0; i < data.length; i += 4) {
+    data[i] = 3;
+    data[i + 1] = 6;
+    data[i + 2] = 7;
+  }
+  const tex = new THREE.DataTexture(data, S, S);
   finishLeafTexture(tex);
   return tex;
 }

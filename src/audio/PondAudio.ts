@@ -146,6 +146,10 @@ export class PondAudio {
   private rainStrength = 0;
   private windStrength = 0.16;
   private mistStrength = 0;
+  /** How far it is winter, how hard it snows, and how thick the winter fog lies (0..1 each). */
+  private winter = 0;
+  private snowStrength = 0;
+  private fogStrength = 0;
   private ambientStarted = false;
   private muted = false;
   private readonly thunderTimers: number[] = [];
@@ -288,6 +292,16 @@ export class PondAudio {
   }
 
   /**
+   * Winter's share in the sound: bare trees instead of leaves in the wind, and a garden hushed by
+   * falling snow and fog. Heard from the next `setWeather()` on.
+   */
+  public setWinter(winterMix: number, snowStrength: number, fogStrength: number): void {
+    this.winter = clamp01(winterMix);
+    this.snowStrength = clamp01(snowStrength);
+    this.fogStrength = clamp01(fogStrength);
+  }
+
+  /**
    * Smoothly adjusts 3-tier rainfall, garden breeze, storm fountain ducking, and the far-field
    * mist/rain acoustic low-pass filter.
    */
@@ -347,15 +361,16 @@ export class PondAudio {
     }
 
     // Garden breeze bed (recorded loop when present, else LFO-swept bandpass pink noise).
+    const bare = POND_CONFIG.sound.wind.bare;
     if (this.windLoopGain) {
       this.windLoopGain.gain.setTargetAtTime(
-        Math.pow(w / 0.78, 0.9) * POND_CONFIG.sound.wind.bedLevel,
+        Math.pow(w / 0.78, 0.9) * POND_CONFIG.sound.wind.bedLevel * (1 + (bare.bedShare - 1) * this.winter),
         now,
         tc * 1.15,
       );
     }
     if (this.windGain) {
-      const synthWind = this.windLoopGain ? 0 : w * 0.14;
+      const synthWind = (this.windLoopGain ? 0 : w * 0.14) * (1 - this.winter) + w * bare.synthBed * this.winter;
       this.windGain.gain.setTargetAtTime(synthWind, now, tc * 1.15);
     }
     if (this.windFilter) {
@@ -379,24 +394,28 @@ export class PondAudio {
         atmCfg.clearCutoffHz * Math.pow(atmCfg.mistCutoffHz / atmCfg.clearCutoffHz, m);
       const rainCut =
         atmCfg.clearCutoffHz * Math.pow(atmCfg.rainCutoffHz / atmCfg.clearCutoffHz, r * 0.9);
-      this.farMistFilter.frequency.setTargetAtTime(Math.min(mistCut, rainCut), now, tc * 1.1);
+      const snowCut =
+        atmCfg.clearCutoffHz * Math.pow(atmCfg.snowCutoffHz / atmCfg.clearCutoffHz, this.snowStrength ** 0.5);
+      const fogCut =
+        atmCfg.clearCutoffHz * Math.pow(atmCfg.winterFogCutoffHz / atmCfg.clearCutoffHz, this.fogStrength);
+      this.farMistFilter.frequency.setTargetAtTime(Math.min(mistCut, rainCut, snowCut, fogCut), now, tc * 1.1);
     }
 
     this.syncFountainLevel(tc * 1.2);
   }
 
   /**
-   * How much the night invites the crickets to sing: dark, dry, still and autumn (`spring`: 0
-   * autumn .. 1 cherry season, when there are none). Call every frame.
+   * How much the night invites the crickets to sing: dark, dry, still and autumn (`otherSeason`: 0
+   * autumn .. 1 cherry season or winter, when there are none). Call every frame.
    */
-  public setNight(night: number, rain: number, wind: number, spring: number): void {
+  public setNight(night: number, rain: number, wind: number, otherSeason: number): void {
     this.night = night;
     this.syncFountainLevel(1.5);
     const level =
       Math.max(0, (night - 0.45) / 0.55) *
       Math.max(0, 1 - rain * 6) *
       Math.max(0, Math.min(1, (0.75 - wind) / 0.35)) *
-      (1 - spring);
+      Math.max(0, 1 - otherSeason);
     if (level > 0 && !this.cricketGain) this.startCrickets();
     if (!this.ctx || Math.abs(level - this.cricketLevel) < 0.01) return;
     this.cricketLevel = level;
@@ -435,6 +454,8 @@ export class PondAudio {
     wind: number,
     mist = 0,
     sakuraMix = 0,
+    winterMix = 0,
+    winterFog = 0,
   ): void {
     if (!this.ctx || !this.ambientStarted || this.ctx.state !== 'running') return;
     const cfg = POND_CONFIG.sound;
@@ -447,7 +468,13 @@ export class PondAudio {
     if (!bellHour(solarHour)) this.bellAt = -1;
     else if (this.bellAt < 0 && !this.muted) this.bellAt = now + between(cfg.bell.firstAfter);
 
-    const chorus = rain < cfg.birds.rainMax && wind < cfg.birds.windMax ? hourCurve(cfg.birds.chorus, solarHour) : 0;
+    let chorus = rain < cfg.birds.rainMax && wind < cfg.birds.windMax ? hourCurve(cfg.birds.chorus, solarHour) : 0;
+    const inWinter = winterMix > 0.5;
+    if (inWinter) {
+      const { fogHush } = cfg.birds.winter;
+      chorus *= 1 - smoothstep(fogHush[0], fogHush[1], winterFog);
+      if (chorus < 0.05) chorus = 0;
+    }
     if (chorus <= 0) {
       this.birdsAt = -1;
       if (this.birds) this.fadeAway(this.birds, now);
@@ -461,15 +488,25 @@ export class PondAudio {
         this.birdsAt = Math.max(this.birdsAt, this.bell.ends + cfg.pauseAfterBell);
       }
     } else if (this.birdsAt >= 0 && now >= this.birdsAt) {
-      const picked = this.pickBirdRecording(solarHour, sakuraMix);
+      const picked = inWinter ? this.pickWinterBird() : this.pickBirdRecording(solarHour, sakuraMix);
       if (!picked) return;
-      this.birds = this.singBirds(picked.buffer, now, chorus, mist, picked.fullPhrase);
+      const share = inWinter ? cfg.birds.winter.level : 1;
+      this.birds = this.singBirds(picked.buffer, now, chorus, mist, picked.fullPhrase, share);
       const mistStretch = 1 + clamp01(mist) * 0.45;
-      const pause =
+      let pause =
         (cfg.birds.pauseQuiet + (cfg.birds.pauseBusy - cfg.birds.pauseQuiet) * chorus) *
         mistStretch;
+      // A third as often: the piece itself does not get any longer.
+      if (inWinter) pause += (this.birds.ends - now + pause) * (1 / cfg.birds.winter.rate - 1);
       this.birdsAt = this.birds.ends + pause * (0.7 + Math.random() * 0.6);
     }
+  }
+
+  /** Winter: mostly the wren's clear solo phrases, seldom a few garden birds; no chorus of dawn or spring. */
+  private pickWinterBird(): { buffer: AudioBuffer; fullPhrase: boolean } | null {
+    const r = this.recordings;
+    const buffer = Math.random() < 0.72 ? (r.birdsDay ?? r.birds) : (r.birds ?? r.birdsDay);
+    return buffer ? { buffer, fullPhrase: false } : null;
   }
 
   /** Selects the birdsong recording that best fits the current solar hour and season. */
@@ -521,7 +558,7 @@ export class PondAudio {
    * Left-panned foliage rustle swell synced to a travelling gust hitting `OverhangingBranches`.
    * Uses `leaf-rustle.mp3` when present, else a seasonal multi-band fluttered synthesis fallback.
    */
-  public playLeafRustle(strength: number, sakuraMix = 0): void {
+  public playLeafRustle(strength: number, sakuraMix = 0, winterMix = 0): void {
     if (this.muted || !this.ctx || !this.midBus || this.ctx.state !== 'running') return;
     const cfg = POND_CONFIG.sound.wind;
     const s = clamp01(strength);
@@ -530,6 +567,10 @@ export class PondAudio {
     const now = this.ctx.currentTime;
     if (now - this.lastGustAt < cfg.gustCooldownSec) return;
     this.lastGustAt = now;
+    if (winterMix > 0.5) {
+      this.playBareGust(s, now);
+      return;
+    }
 
     const duration = between(cfg.gustDuration);
     const pan = cfg.gustPan + (Math.random() - 0.5) * 0.16;
@@ -607,6 +648,45 @@ export class PondAudio {
     src.start(now, Math.random() * this.pinkNoise.duration, duration + 0.08);
     flutter.start(now);
     flutter.stop(now + duration + 0.08);
+  }
+
+  /** A winter gust: a soft sigh through bare boughs that rises and sinks, with a thin whistle on the twigs. */
+  private playBareGust(strength: number, now: number): void {
+    if (!this.ctx || !this.pinkNoise) return;
+    const { ctx } = this;
+    const { bare, gustPan } = POND_CONFIG.sound.wind;
+    const duration = between(bare.duration);
+    const crest = now + duration * (0.36 + Math.random() * 0.14);
+    const end = now + duration;
+    const src = ctx.createBufferSource();
+    src.buffer = this.pinkNoise;
+    src.loop = true;
+
+    /** One band of the noise; its pitch follows the wind up and down again. */
+    const band = ([low, high]: readonly [number, number], q: number, share: number, pan: number): void => {
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.value = q;
+      const top = low + (high - low) * (0.45 + 0.55 * strength) * (0.9 + Math.random() * 0.2);
+      filter.frequency.setValueAtTime(low, now);
+      filter.frequency.linearRampToValueAtTime(top, crest);
+      filter.frequency.linearRampToValueAtTime(low * 0.92, end);
+      const gain = ctx.createGain();
+      const level = bare.level * share * (0.35 + 0.65 * strength);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(level * 0.55, now + (crest - now) * 0.6);
+      gain.gain.linearRampToValueAtTime(level, crest);
+      gain.gain.linearRampToValueAtTime(level * 0.4, crest + (end - crest) * 0.5);
+      gain.gain.linearRampToValueAtTime(0.0001, end);
+      src.connect(filter);
+      this.connectWithPan(filter, gain, pan, this.midBus ?? this.masterGain!);
+    };
+    band(bare.sigh, bare.sighQ, 1, gustPan + (Math.random() - 0.5) * 0.2);
+    // Only a stronger gust whistles.
+    const whistle = bare.whistleShare * smoothstep(0.35, 0.9, strength);
+    if (whistle > 0.01) band(bare.whistle, bare.whistleQ, whistle, gustPan * 0.6);
+
+    src.start(now, Math.random() * this.pinkNoise.duration, duration + 0.08);
   }
 
   /**
@@ -753,6 +833,7 @@ export class PondAudio {
     chorus: number,
     mist: number,
     fullPhrase = false,
+    share = 1,
   ): PlayingPiece {
     const ctx = this.ctx as AudioContext;
     const cfg = POND_CONFIG.sound.birds;
@@ -765,7 +846,7 @@ export class PondAudio {
     }
     if (!fullPhrase) this.birdsOffset = offset;
     const mistScale = 1 - clamp01(mist) * (1 - cfg.mistQuietShare);
-    const level = cfg.level * mistScale * (0.6 + 0.4 * chorus) * (0.75 + Math.random() * 0.25);
+    const level = cfg.level * share * mistScale * (0.6 + 0.4 * chorus) * (0.75 + Math.random() * 0.25);
     const fade = fullPhrase ? Math.min(0.18, length * 0.2) : Math.min(cfg.fade, length / 2);
 
     const source = ctx.createBufferSource();
