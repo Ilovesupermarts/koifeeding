@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { POND_CONFIG } from '../config/pondConfig';
+import type { SnowUniforms } from '../pond/SnowCaps';
 import type { AtmosphereState, PondBounds } from '../types/pond';
 import type { OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import { pondXZFromNorm } from '../utils/pondFrustum';
@@ -18,6 +19,7 @@ import {
 import { PaneWater, type Fingertip, type PaneWeather } from './PaneWater';
 import { MAX_TRAIL_PIECES, type TrailPicture } from './Rivulets';
 import type { WipingHand } from './WipingHand';
+import { WinterPane, type PaneUniforms } from './WinterPane';
 
 const CFG = POND_CONFIG.glass;
 
@@ -31,7 +33,8 @@ const WIND_ROWS = 4;
  *
  * `PaneWater` moves the drops; this draws them into a map and shows the finished picture through
  * them. It takes the place of the composer's `OutputPass` while there is water on the glass
- * (`wet`); a dry pane costs nothing and leaves the picture untouched.
+ * (`wet`); a dry pane costs nothing and leaves the picture untouched. In winter the window fogs up,
+ * and snow and icicles gather on its frame (`WinterPane`): then it is in place all the time.
  */
 export class RainOnGlass extends Pass {
   private readonly water = new PaneWater();
@@ -52,6 +55,9 @@ export class RainOnGlass extends Pass {
   private readonly trailMaterial: THREE.ShaderMaterial;
   private readonly viewMaterial: THREE.ShaderMaterial;
   private readonly paneMaterial: THREE.RawShaderMaterial;
+  /** The same, seen through fog. */
+  private readonly foggedMaterial: THREE.RawShaderMaterial;
+  private readonly winter: WinterPane;
   private readonly fullScreen = new FullScreenQuad();
 
   private readonly windX = new Float32Array(WIND_COLS * WIND_ROWS);
@@ -92,7 +98,8 @@ export class RainOnGlass extends Pass {
     camera: THREE.PerspectiveCamera,
     private readonly overheadLight: OverheadLightUniforms,
     noiseTexture: THREE.Texture,
-    private readonly supported: boolean,
+    public readonly supported: boolean,
+    snowLight: SnowUniforms,
   ) {
     super();
     // Draws to the canvas like `OutputPass`: the composer's second buffer is never needed.
@@ -178,31 +185,45 @@ export class RainOnGlass extends Pass {
       depthTest: false,
       depthWrite: false,
     });
-    this.paneMaterial = new THREE.RawShaderMaterial({
-      glslVersion: THREE.GLSL3,
-      vertexShader: PANE_VERTEX,
-      fragmentShader: PANE_FRAGMENT,
-      uniforms: {
-        tDiffuse: { value: null },
-        uDrops: { value: this.dropTarget.texture },
-        uView: { value: this.viewTarget.texture },
-        uNoiseTex: { value: noiseTexture },
-        uTexel: { value: new THREE.Vector2(1, 1) },
-        uPane: pane,
-        uMapPerMm: { value: new THREE.Vector2(1, 1) },
-        uReach: { value: 0.5 / Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5) },
-        uSky: { value: new THREE.Color() },
-        uBank: { value: new THREE.Color() },
-        toneMappingExposure: { value: 1 },
+    const uniforms = {
+      tDiffuse: { value: null },
+      uDrops: { value: this.dropTarget.texture },
+      uView: { value: this.viewTarget.texture },
+      uNoiseTex: { value: noiseTexture },
+      uTexel: { value: new THREE.Vector2(1, 1) },
+      uPane: pane,
+      uMapPerMm: { value: new THREE.Vector2(1, 1) },
+      uReach: { value: 0.5 / Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5) },
+      uSky: { value: new THREE.Color() },
+      uBank: { value: new THREE.Color() },
+      toneMappingExposure: { value: 1 },
+    } satisfies PaneUniforms;
+    const seenThrough = (more: Record<string, THREE.IUniform>, defines: Record<string, string>): THREE.RawShaderMaterial =>
+      new THREE.RawShaderMaterial({
+        glslVersion: THREE.GLSL3,
+        vertexShader: PANE_VERTEX,
+        fragmentShader: PANE_FRAGMENT,
+        defines,
+        uniforms: { ...uniforms, ...more },
+        depthTest: false,
+        depthWrite: false,
+      });
+    this.paneMaterial = seenThrough({}, {});
+    this.winter = new WinterPane(uniforms, snowLight, overheadLight);
+    this.foggedMaterial = seenThrough(
+      {
+        uFog: { value: this.winter.fog.texture },
+        uFogLight: { value: this.winter.fogLight },
+        uFogged: { value: 0 },
       },
-      depthTest: false,
-      depthWrite: false,
-    });
+      { WINTER: '' },
+    );
+    this.dropScene.add(this.winter.icicles.ice);
   }
 
-  /** There is water on the pane, or its shaders still have to be compiled (first frame). */
+  /** There is water, fog or snow on the pane, or its shaders still have to be compiled (first frame). */
   public get wet(): boolean {
-    return this.supported && (!this.compiled || !this.water.isDry);
+    return this.supported && (!this.compiled || !this.water.isDry || this.winter.shown);
   }
 
   public applyAtmosphere(atm: Readonly<AtmosphereState>): void {
@@ -217,6 +238,8 @@ export class RainOnGlass extends Pass {
     const { lerp, smoothstep } = THREE.MathUtils;
     const drizzle = lerp(CFG.drySec, CFG.drySecInDrizzle, smoothstep(water, 0.02, 0.16));
     this.weather.drySec = lerp(drizzle, CFG.drySecInRain, smoothstep(water, 0.3, 0.6));
+    // Damp air at a fogged-up window.
+    if (atm.winterMix > 0.5) this.weather.drySec = Math.max(this.weather.drySec, CFG.winter.fog.drySec);
 
     // Above the far bank the sky, at night the lit-up garden; toward the viewer it is dark.
     const { uLampColor, uLampLevel, uNight } = this.overheadLight;
@@ -225,6 +248,7 @@ export class RainOnGlass extends Pass {
     sky.multiplyScalar(look.sky * THREE.MathUtils.lerp(atm.skyLight, 0.5, uNight.value));
     sky.add(this.tmpColor.copy(uLampColor.value).multiplyScalar(uLampLevel.value * uNight.value * 0.4));
     (uniforms.uBank.value as THREE.Color).copy(sky).multiplyScalar(look.bank);
+    this.winter.applyAtmosphere(atm);
   }
 
   /**
@@ -238,7 +262,9 @@ export class RainOnGlass extends Pass {
     windAt: (x: number, z: number) => number,
     hand: WipingHand,
   ): void {
-    if (!this.supported || (this.weather.rainRate === 0 && this.water.isDry)) {
+    if (this.supported) this.winter.update(dt);
+    this.water.fog = this.winter.shown ? this.winter.fog : null;
+    if (!this.supported || (this.weather.rainRate === 0 && this.water.isDry && !this.winter.shown)) {
       hand.arrive();
       return;
     }
@@ -251,7 +277,7 @@ export class RainOnGlass extends Pass {
   private wipe(hand: WipingHand): void {
     for (let k = 0; k < hand.fingers.length; k++) {
       const finger = hand.fingers[k];
-      const tip = (this.tips[k] ??= { down: false, fromX: 0, fromY: 0, toX: 0, toY: 0, smear: 0, streakIn: 0 });
+      const tip = (this.tips[k] ??= { down: false, fromX: 0, fromY: 0, toX: 0, toY: 0, smear: 0, streakIn: 0, gathered: 0 });
       tip.down = finger.id >= 0;
       if (!tip.down) continue;
       tip.fromX = finger.fromX * this.mmPerPx;
@@ -309,6 +335,8 @@ export class RainOnGlass extends Pass {
     this.dropTarget.setSize(mapW, mapH);
     this.viewTarget.setSize(Math.max(2, Math.round((look.viewHeight * width) / height)), look.viewHeight);
 
+    this.winter.resize(paneW, paneH, 1 / pixelsPerMm, shortMm / shortSideMm);
+
     const uniforms = this.paneMaterial.uniforms;
     (uniforms.uPane.value as THREE.Vector2).set(paneW, paneH);
     (uniforms.uTexel.value as THREE.Vector2).set(1 / mapW, 1 / mapH);
@@ -327,8 +355,12 @@ export class RainOnGlass extends Pass {
     writeBuffer: THREE.WebGLRenderTarget,
     readBuffer: THREE.WebGLRenderTarget,
   ): void {
+    const { winter } = this;
+    const first = !this.compiled;
     this.compiled = true;
     this.writeDrops();
+    winter.icicles.ice.visible = winter.shown || first;
+    if (winter.shown) winter.write();
     // The drops add up from nothing, whatever colour the pond is cleared to.
     renderer.getClearColor(this.clearColor);
     const clearAlpha = renderer.getClearAlpha();
@@ -340,17 +372,45 @@ export class RainOnGlass extends Pass {
     renderer.autoClear = autoClear;
     renderer.setClearColor(this.clearColor, clearAlpha);
 
-    this.viewMaterial.uniforms.tDiffuse.value = readBuffer.texture;
+    this.drawView(renderer, readBuffer);
+    const pane = winter.shown ? this.foggedMaterial : this.paneMaterial;
+    pane.uniforms.tDiffuse.value = readBuffer.texture;
+    pane.uniforms.toneMappingExposure.value = renderer.toneMappingExposure;
+    if (first) this.compileOther(renderer, winter.shown ? this.paneMaterial : this.foggedMaterial);
+    if (winter.shown) {
+      // Snow and icicles belong to the picture that fog and drops show: the ice needs the small copy
+      // without them, the pane the one with them.
+      this.foggedMaterial.uniforms.uFogged.value = winter.presence;
+      renderer.autoClear = false;
+      renderer.setRenderTarget(readBuffer);
+      renderer.render(winter.outside, this.dropCamera);
+      renderer.autoClear = autoClear;
+      this.drawView(renderer, readBuffer);
+    }
+
+    this.fullScreen.material = pane;
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    this.fullScreen.render(renderer);
+  }
+
+  private drawView(renderer: THREE.WebGLRenderer, picture: THREE.WebGLRenderTarget): void {
+    this.viewMaterial.uniforms.tDiffuse.value = picture.texture;
     this.fullScreen.material = this.viewMaterial;
     renderer.setRenderTarget(this.viewTarget);
     this.fullScreen.render(renderer);
+  }
 
-    const uniforms = this.paneMaterial.uniforms;
-    uniforms.tDiffuse.value = readBuffer.texture;
-    uniforms.toneMappingExposure.value = renderer.toneMappingExposure;
-    this.fullScreen.material = this.paneMaterial;
-    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+  /** Compiles what this season does not need, so that the first winter (or rain) comes without a hitch. */
+  private compileOther(renderer: THREE.WebGLRenderer, pane: THREE.RawShaderMaterial): void {
+    const nowhere = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false });
+    renderer.setRenderTarget(nowhere);
+    this.fullScreen.material = pane;
     this.fullScreen.render(renderer);
+    if (!this.winter.shown) {
+      renderer.render(this.winter.outside, this.dropCamera);
+      this.winter.release();
+    }
+    nowhere.dispose();
   }
 
   private writeDrops(): void {
@@ -392,6 +452,8 @@ export class RainOnGlass extends Pass {
     this.trailMaterial.dispose();
     this.viewMaterial.dispose();
     this.paneMaterial.dispose();
+    this.foggedMaterial.dispose();
+    this.winter.dispose();
     this.fullScreen.dispose();
   }
 }

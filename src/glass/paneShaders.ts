@@ -1,20 +1,17 @@
 import { glslFloat as f } from '../utils/overheadLightGlsl';
 import { POND_CONFIG } from '../config/pondConfig';
+import { DOME, EDGE, REACH } from './dropField';
 import { DROP_HEIGHT } from './PaneWater';
+import { FOG_GLSL } from './winterPaneShaders';
 
 const LOOK = POND_CONFIG.glass.look;
-
-/** A drop's field fades out at this many times its radius; its outline is where the field is EDGE. */
-const REACH = 1.5;
-const EDGE = (1 - 1 / REACH ** 2) ** 2;
-/** A drop's dome ends at this many times its radius: beyond every pixel its outline can reach. */
-const DOME = 1.2;
 
 /**
  * Drop map: every drop adds its field (r: drops whose fields overlap grow a neck and flow together)
  * and the cube of its height (g, half millimetres). The cube root of that sum is the height of the
  * water: where drops overlap the higher one shows, without a crease, and one that is being
- * swallowed does not stand out of the other as a second dome.
+ * swallowed does not stand out of the other as a second dome. In winter the ice outside the window
+ * adds up in the same way in the other two channels (`ON_ICE`: a drop of water on an icicle).
  */
 export const DROP_VERTEX = /* glsl */ `
   attribute vec4 aSpot;  // middle (mm), unit vector toward its head
@@ -58,7 +55,11 @@ export const DROP_FRAGMENT = /* glsl */ `
       ? dome * ${f(DROP_HEIGHT)} * vShape.z * slim * vShape.w * (1.0 + 0.45 * dot(side, vLean))
       : 0.0;
     height *= 2.0;
-    gl_FragColor = vec4(field * field, height * height * height, 0.0, 1.0);
+    #ifdef ON_ICE
+      gl_FragColor = vec4(0.0, 0.0, field * field, height * height * height);
+    #else
+      gl_FragColor = vec4(field * field, height * height * height, 0.0, 0.0);
+    #endif
   }
 `;
 
@@ -104,7 +105,7 @@ export const TRAIL_FRAGMENT = /* glsl */ `
     float level = 1.0 - r2 * abs(s) * ${f(1 / DOME ** 3)};
     float bead = 1.0 - r2 * ${f(1 / DOME ** 2)};
     float height = 2.0 * max(mix(bead, level, (1.0 - vGirth.y) * smoothstep(0.4, 1.2, wide)), 0.0) * vPhase.y * smoothstep(0.1, 0.6, wide) * wide;
-    gl_FragColor = vec4(field * field, height * height * height, 0.0, 1.0);
+    gl_FragColor = vec4(field * field, height * height * height, 0.0, 0.0);
   }
 `;
 
@@ -165,6 +166,11 @@ export const PANE_FRAGMENT = /* glsl */ `
   uniform float uReach;      // picture heights per tangent of the angle of view
   uniform vec3 uSky;         // light from above the far bank, and from the near one
   uniform vec3 uBank;
+  #ifdef WINTER
+    uniform sampler2D uFog;  // thickness; its first row is the top of the pane
+    uniform vec3 uFogLight;  // what it catches of the light outside
+    uniform float uFogged;   // it comes and goes with the season (0..1)
+  #endif
   in vec2 vUv;
   out vec4 outColor;
 
@@ -220,6 +226,10 @@ export const PANE_FRAGMENT = /* glsl */ `
     return color;
   }
 
+  #ifdef WINTER
+  ${FOG_GLSL}
+  #endif
+
   void main() {
     vec4 color = texture(tDiffuse, vUv);
 
@@ -227,6 +237,9 @@ export const PANE_FRAGMENT = /* glsl */ `
     vec2 mm = vUv * uPane;
     vec4 dirt = texture(uNoiseTex, mm / ${f(LOOK.warpTile)});
     vec2 at = vUv + (vec2(dirt.g + 0.5 * dirt.b, dirt.a - 0.5 * dirt.b + 0.5) - 0.75) * ${f(LOOK.warp * 2)} / uPane;
+    #ifdef WINTER
+      color.rgb = throughFog(color.rgb, at, mm);
+    #endif
     vec2 here = texture(uDrops, at).rg;
     if (here.r > ${f(EDGE * 0.45)}) {
       vec2 e = water(texture(uDrops, at + vec2(uTexel.x, 0.0)).rg);

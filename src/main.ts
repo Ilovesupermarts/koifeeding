@@ -11,6 +11,7 @@ if (!appRoot) {
 let hud: HudOverlay | null = null;
 const engine = new PondEngine(appRoot, {
   onFirstInteract: () => hud?.dismissHint(),
+  onWipe: () => hud?.dismissWipeHint(),
   // A tap on the water while settings are open only closes them.
   shouldIgnorePointer: () => hud?.isMenuOpen ?? false,
 });

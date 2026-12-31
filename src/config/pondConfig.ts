@@ -3180,6 +3180,167 @@ export const POND_CONFIG = {
       darkTiny: 0.12,
       clearOnDark: 0.2,
     },
+    /**
+     * The window in winter: it fogs up on the inside, snow piles up round its edges outside, and
+     * icicles hang from its upper frame. Millimetres on a phone; snow and icicles grow with the
+     * pane on larger screens.
+     */
+    winter: {
+      /** Condensation (`WindowFog`). */
+      fog: {
+        /** Size of its grid (mm), and most cells of it on a large screen. */
+        cell: 0.4,
+        maxCells: 90000,
+        /** Water on fogged-up glass (mm³ per mm²): what a finger or a running drop picks up. */
+        film: 0.009,
+        /**
+         * How thick it gets (1: only light and dark are seen through it): in the middle, at the sill
+         * and the sides, and at the top, where the warm air of the room keeps the glass clearer.
+         */
+        middle: 0.6,
+        rim: 0.95,
+        top: 0.3,
+        /** How far it reaches in from the sides and from the sill, and down to where the top ends (share of the height). */
+        sideReach: 9,
+        sillReach: 17,
+        topReach: 0.34,
+        /** Patches, where the glass is a little colder or cleaner: depth and size. */
+        patches: 0.17,
+        patchSize: 15,
+        /** Fog by how cold it is (0: sunny noon, 1: blizzard or night): share of the above. */
+        level: [0.72, 1] as readonly [number, number],
+        /**
+         * Speed at which it comes back (1/s; mild and cold), and how much it starts from on clear
+         * glass. It grows on what is there: a wiped place stays clear for about half a minute, then
+         * fogs up within a minute, first in the streaks the fingers have left.
+         */
+        pace: [0.055, 0.085] as readonly [number, number],
+        seed: 0.018,
+        /** Share of the full fog there is when winter begins or the app opens. */
+        start: 0.62,
+        /** Streaks of water a finger leaves in it: at most this thick. */
+        streaks: 0.13,
+        /** How fast it hides the sharp picture behind it (per unit of thickness), and how much of what it shows instead is blurred far (0..1). */
+        hides: 3.1,
+        far: 0.4,
+        blur: 1.55,
+        blurFar: 4.4,
+        /**
+         * Light it catches: of the winter sky by day (its own colour, and how much of the sky's), and
+         * of the lanterns at night; share of the picture that gives way to it.
+         */
+        sky: 0.7,
+        pearl: [0.86, 1.02, 1.12] as readonly [number, number, number],
+        skyTint: 0.3,
+        lantern: 0.035,
+        lanternTint: [0.6, 0.8, 1.15] as readonly [number, number, number],
+        veil: 0.5,
+        /** Its grain of tiny drops: depth, and size of one tile of noise (mm). */
+        grain: 0.16,
+        grainTile: 7,
+        /** Beads that grow in it: seconds between two, how large (radius, mm), and how many there may be. */
+        beadEvery: 0.55,
+        beadRadius: [0.2, 0.62] as readonly [number, number],
+        beads: 190,
+        /** One of them at a time swells (mm³/s) until it runs; seconds until the next begins. */
+        swell: 1.1,
+        swellEvery: [7, 24] as readonly [number, number],
+        /** Water a finger gathers before it stands as a drop at its rim (mm³). */
+        gather: 0.22,
+        /** Seconds in which a drop of 1 mm radius dries up on the damp glass. */
+        drySec: 150,
+      },
+      /** Snow on the frame (`WindowSnow`). */
+      snow: {
+        /** How deep it lies: middle of the sill, its corners, the sides (at the top, at the sill) and under the upper frame. */
+        sill: 8.5,
+        corner: 9.5,
+        cornerReach: 14,
+        side: [3.2, 7.5] as readonly [number, number],
+        lintel: 5,
+        /** On a wide pane less: share of the above. */
+        wide: 0.78,
+        /** The wind packs more of it against the side it blows to (mm). */
+        lee: 2.6,
+        /** Drifts along it: how uneven, and how long. */
+        drift: 0.42,
+        driftLength: 17,
+        /** How round the corners fill up. */
+        fillet: 9,
+        /** Snow lies back from the outline above by this much for each part of `depth` that is missing. */
+        retreat: 11,
+        /** Depth in dry weather, by `snowStrength` 1, and when winter begins; change per minute. */
+        settled: 0.72,
+        blizzard: 1.16,
+        start: 0.5,
+        growPerMinute: 0.24,
+        settlePerMinute: 0.05,
+        /** Seconds in which it first gathers up to `settled`. */
+        gatherSec: 45,
+        /** Lumps and crumbs of its outline (mm). */
+        lumps: 2.4,
+        crumbs: 1.1,
+        /** Its round lip (mm), and how high it stands over its depth. */
+        lip: 3.4,
+        lipRise: 0.8,
+        /** Rolls and grain of its surface, and depth of the hollows between the flakes at the glass. */
+        relief: 0.5,
+        grain: 0.1,
+        pits: 0.75,
+        /** Flakes stuck to the glass beyond its rim: how far they reach (mm), and size of a cell that may hold one. */
+        stuckReach: 8,
+        stuckCell: 1.7,
+        /**
+         * Its face is turned to the viewer, away from the sky: how far the light finds round its crest
+         * all the same, how much of the sun comes through it, and what more through its thin rim.
+         */
+        lift: 0.62,
+        through: 0.46,
+        rim: 0.2,
+        /** Behind it the glass is warmer: share of the fog there. */
+        fog: 0.16,
+      },
+      /** Icicles under the upper frame (`WindowIcicles`). */
+      icicles: {
+        /** Room between two (mm; most, least), length of the longest on an upright and on a wide pane, and of the shortest. */
+        spacing: [8.4, 3.6] as readonly [number, number],
+        longest: [29, 15] as readonly [number, number],
+        shortest: 4,
+        /** Half their width at the root and at the tip (mm). */
+        root: [1.05, 2.1] as readonly [number, number],
+        tip: 0.34,
+        /** The sheet of ice they hang from (mm), and how uneven it is. */
+        sheet: 2.6,
+        sheetWaves: 0.7,
+        /** Rings left by freezing drops: depth (share of the width) and length (mm). */
+        rings: 0.075,
+        ringLength: 2.1,
+        /** Share of its full length an icicle has when winter begins. */
+        start: [0.4, 0.72] as readonly [number, number],
+        /** Length in a mild sun, share of that in the cold. */
+        thaw: 0.8,
+        /** Seconds between two beads of water that run down one icicle (cold, mild), and how fast they run (mm/s). */
+        beadEvery: [13, 5] as readonly [number, number],
+        beadSpeed: 11,
+        bead: [0.42, 0.62] as readonly [number, number],
+        /** Water in one (mm³), counting the film that runs with it. */
+        beadWater: 1.3,
+        /** Radius at which the drop at the tip falls (mm), and how fast the cold freezes it (mm³/s). */
+        drop: 0.98,
+        freeze: 0.2,
+        /** Length a frozen mm³ adds to the tip (mm). */
+        growth: 1.5,
+        /** Refractive index of ice; how strongly the picture in it is shifted. */
+        refraction: 1.31,
+        shift: 0.55,
+        /** Milky ice at the root, air streaks in the core, brightness of the edges and of the line of light down it. */
+        milk: 0.85,
+        streaks: 0.34,
+        rim: 0.62,
+        rimSharpness: 2.6,
+        line: 0.85,
+      },
+    },
   },
 } as const;
 

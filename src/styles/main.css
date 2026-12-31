@@ -212,6 +212,11 @@ body {
   transform: translate(-50%, 10px);
 }
 
+/* Comes in when the hint before it has faded. */
+.pond-hint--later:not(.pond-hint--hidden, .pond-hint--suppressed) {
+  transition-delay: 1.4s;
+}
+
 /* Corner controls: sound above settings */
 .hud-controls {
   position: absolute;

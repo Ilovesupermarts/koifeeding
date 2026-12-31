@@ -96,6 +96,8 @@ export interface PondEnvironmentSnapshot {
 
 export interface PondEngineCallbacks {
   onFirstInteract?: () => void;
+  /** Two fingers wipe the window (called for as long as they do). */
+  onWipe?: () => void;
   /**
    * Return true to ignore a tap on the water (no feeding), e.g. while the settings panel is
    * open: that tap only closes the panel.
@@ -564,7 +566,13 @@ export class PondEngine {
     // it the composer's second (cloned) buffer is never used, so it is never allocated.
     this.outputPass.needsSwap = false;
 
-    this.rainOnGlass = new RainOnGlass(this.camera, this.overheadLight, this.noiseTexture, supportsHalfFloat);
+    this.rainOnGlass = new RainOnGlass(
+      this.camera,
+      this.overheadLight,
+      this.noiseTexture,
+      supportsHalfFloat,
+      this.shorelineBoulders.snowLight,
+    );
     this.rainOnGlass.pixelRatio = dpr;
 
     this.composer.addPass(renderPass);
@@ -605,6 +613,11 @@ export class PondEngine {
     return () => {
       this.envListeners.delete(listener);
     };
+  }
+
+  /** Whether the window can fog up in winter: not where the GPU cannot draw water on it. */
+  public get windowFogsUp(): boolean {
+    return this.rainOnGlass.supported;
   }
 
   /** Switches timing between live local clock and custom hour. */
@@ -917,6 +930,7 @@ export class PondEngine {
       this.hand.move(e.pointerId, e.clientX - rect.left, e.clientY - rect.top);
       if (this.hand.wiping) {
         this.takeHandOutOfWater();
+        this.callbacks.onWipe?.();
         return;
       }
     }

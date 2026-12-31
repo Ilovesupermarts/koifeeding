@@ -1,0 +1,355 @@
+import { POND_CONFIG } from '../config/pondConfig';
+import { glslFloat as f, OVERHEAD_LIGHT_GLSL } from '../utils/overheadLightGlsl';
+import { SNOW_GLSL, SNOW_GLOW } from '../utils/snowShadingGlsl';
+import { CELL_HASH_GLSL } from '../utils/underwaterShadingGlsl';
+import { DOME, EDGE, REACH } from './dropField';
+
+const { fog: FOG, snow: SNOW, icicles: ICE } = POND_CONFIG.glass.winter;
+const WINTER = POND_CONFIG.winter;
+
+/**
+ * For `PANE_FRAGMENT`: the picture through a fogged-up window. Fine drops scatter the light: what
+ * still comes straight through is sharp, the rest is a blur, some of it from far around, under a
+ * veil of the light outside.
+ */
+export const FOG_GLSL = /* glsl */ `
+  // The small picture without the diamonds of a plain bilinear blow-up (cubic B-spline in 4 taps).
+  vec3 softView(vec2 at, float lod) {
+    float level = floor(lod);
+    vec2 texel = 1.0 / vec2(textureSize(uView, int(level)));
+    vec2 p = at / texel - 0.5;
+    vec2 i = floor(p);
+    vec2 t = p - i;
+    vec2 t2 = t * t;
+    vec2 t3 = t2 * t;
+    vec2 w0 = (1.0 - 3.0 * t + 3.0 * t2 - t3) / 6.0;
+    vec2 w1 = (4.0 - 6.0 * t2 + 3.0 * t3) / 6.0;
+    vec2 w3 = t3 / 6.0;
+    vec2 g0 = w0 + w1;
+    vec2 g1 = 1.0 - g0;
+    vec2 a = (i - 0.5 + w1 / g0) * texel;
+    vec2 b = (i + 1.5 + w3 / g1) * texel;
+    return (textureLod(uView, vec2(a.x, a.y), level).rgb * g0.x + textureLod(uView, vec2(b.x, a.y), level).rgb * g1.x) * g0.y
+      + (textureLod(uView, vec2(a.x, b.y), level).rgb * g0.x + textureLod(uView, vec2(b.x, b.y), level).rgb * g1.x) * g1.y;
+  }
+
+  vec3 throughFog(vec3 sharp, vec2 at, vec2 mm) {
+    float thick = texture(uFog, vec2(at.x, 1.0 - at.y)).r * uFogged;
+    if (thick < 0.004) return sharp;
+    // Drops too small to see, but not quite even: a breath of grain, and mottled where they are
+    // larger. (Turned against each other, or the squares of the noise show.)
+    vec2 a = mat2(0.829, 0.559, -0.559, 0.829) * mm;
+    vec2 b = mat2(0.454, -0.891, 0.891, 0.454) * mm;
+    float grain = 0.5 * (texture(uNoiseTex, a / ${f(FOG.grainTile)}).b + texture(uNoiseTex, b / ${f(FOG.grainTile * 1.37)} + 0.4).b - 1.0)
+      + 0.8 * (texture(uNoiseTex, b / ${f(FOG.grainTile * 9)} + 0.7).g + texture(uNoiseTex, a / ${f(FOG.grainTile * 6.3)} + 0.2).g - 1.0);
+    float veiled = thick * (1.0 + grain * ${f(FOG.grain)});
+    float straight = exp(-${f(FOG.hides)} * veiled);
+    vec3 near = softView(vUv, ${f(FOG.blur)});
+    vec3 far = softView(vUv, ${f(FOG.blurFar)});
+    vec3 scattered = mix(near, far, ${f(FOG.far)} + 0.25 * thick);
+    float caught = veiled * ${f(FOG.veil)};
+    scattered = scattered * (1.0 - caught) + uFogLight * caught * (1.0 + 0.5 * grain);
+    return mix(scattered, sharp, straight);
+  }
+`;
+
+// ---- Ice, into the drop map ---------------------------------------------------------------------
+
+/** One icicle: its field and the cube of its height, for the drop map's third and fourth channel. */
+export const ICICLE_VERTEX = /* glsl */ `
+  attribute vec4 aRoot; // x of its middle, length, half width at the root and at the tip (mm)
+  attribute vec3 aGrown; // how far it leans per mm, its own number (0..1), size of the pane
+  uniform vec2 uPane;   // mm
+  varying vec2 vAt;     // from its root (mm)
+  flat varying vec4 vRoot;
+  flat varying vec3 vGrown;
+  void main() {
+    vRoot = aRoot;
+    vGrown = aGrown;
+    float wide = (aRoot.z * 1.75 + 0.6 * aGrown.z) * ${f(REACH)};
+    vAt.x = position.x * wide + (position.y * 0.5 + 0.5) * aRoot.y * aGrown.x;
+    vAt.y = mix(-1.0, aRoot.y + aRoot.w * ${f(REACH)}, position.y * 0.5 + 0.5);
+    vec2 at = vec2(aRoot.x + vAt.x, vAt.y) / uPane;
+    gl_Position = vec4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0);
+  }
+`;
+
+export const ICICLE_FRAGMENT = /* glsl */ `
+  precision highp float;
+  varying vec2 vAt;
+  flat varying vec4 vRoot;
+  flat varying vec3 vGrown;
+  void main() {
+    float down = max(vAt.y, 0.0);
+    float share = clamp(down / vRoot.y, 0.0, 1.0);
+    float size = vGrown.z;
+    float mark = vGrown.y * 40.0;
+    // Water that froze on its way down: rings, never quite even, and a root that widens into the sheet.
+    float wide = mix(vRoot.z, vRoot.w, pow(max(share, 1.0e-5), 0.8)) + vRoot.z * 0.6 * exp(-down / (1.9 * size));
+    float turn = down / size;
+    float ring = sin(turn * ${f((2 * Math.PI) / ICE.ringLength)} + mark + 1.6 * sin(turn * 0.83 + mark)) + 0.6 * sin(turn * 1.31 + mark * 2.0);
+    wide *= 1.0 + ${f(ICE.rings)} * ring * smoothstep(0.0, 5.0, turn) * (1.0 - 0.5 * share);
+    float middle = vGrown.x * down + (sin(turn * 0.36 + mark) - sin(mark)) * 0.16 * size * share;
+    float across = vAt.x - middle;
+    float past = max(vAt.y - vRoot.y, 0.0);
+    float r2 = (across * across + past * past) / (wide * wide);
+    float field = max(1.0 - r2 * ${f(1 / REACH ** 2)}, 0.0);
+    // Round like a candle, with a flat or two along it.
+    float height = 2.0 * wide * sqrt(max(${f(DOME ** 2)} - r2, 0.0)) * (0.92 + 0.08 * sin(across / wide * 5.0 + mark));
+    gl_FragColor = vec4(0.0, 0.0, field * field, height * height * height);
+  }
+`;
+
+/** The sheet of ice under the upper frame. */
+export const ICE_SHEET_VERTEX = /* glsl */ `
+  attribute float aDepth; // mm
+  uniform vec2 uPane;
+  varying vec2 vMm;
+  varying float vDepth;
+  void main() {
+    vMm = position.xy;
+    vDepth = aDepth;
+    vec2 at = position.xy / uPane;
+    gl_Position = vec4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0);
+  }
+`;
+
+export const ICE_SHEET_FRAGMENT = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uNoiseTex;
+  varying vec2 vMm;
+  varying float vDepth;
+  void main() {
+    float down = max(vMm.y, 0.0) / max(vDepth, 0.05);
+    float r2 = down * down;
+    float field = max(1.0 - r2 * ${f(1 / REACH ** 2)}, 0.0);
+    // It ran down as water and froze in folds.
+    float fold = texture2D(uNoiseTex, vec2(vMm.x / 47.0, vMm.y / 210.0)).g * 0.65 + texture2D(uNoiseTex, vec2(vMm.x / 41.0, vMm.y / 90.0) + 0.2).b * 0.35;
+    float height = 2.0 * min(vDepth, 3.0) * (0.34 + 0.62 * fold) * sqrt(max(${f(DOME ** 2)} - r2, 0.0));
+    gl_FragColor = vec4(0.0, 0.0, field * field, height * height * height);
+  }
+`;
+
+// ---- What lies outside the window, into the picture -----------------------------------------------
+
+/** For all of it: positions in mm on the pane. */
+export const OUTSIDE_VERTEX = /* glsl */ `
+  uniform vec2 uPane;
+  varying vec2 vMm;
+  varying vec2 vUv;
+  void main() {
+    vMm = position.xy;
+    vec2 at = position.xy / uPane;
+    vUv = vec2(at.x, 1.0 - at.y);
+    gl_Position = vec4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0);
+  }
+`;
+
+/**
+ * The ice, seen: a thick clear lens in front of the garden, dark and glassy in the shaft, bright
+ * along its edges, with a thin line of light down it, milky where it hangs from the frame.
+ */
+export const ICE_FRAGMENT = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uDrops;
+  uniform sampler2D uView;
+  uniform sampler2D uNoiseTex;
+  uniform vec2 uTexel;    // of the drop map
+  uniform vec2 uPane;     // mm
+  uniform vec2 uMapPerMm;
+  uniform float uReach;
+  uniform float uMelt;    // how wet it is (0..1)
+  uniform float uSize;    // of the pane
+  uniform vec3 uAmbient;
+  uniform vec3 uSun;
+  uniform vec3 uSky;
+  varying vec2 vMm;
+  varying vec2 vUv;
+  ${OVERHEAD_LIGHT_GLSL}
+  ${CELL_HASH_GLSL}
+  ${SNOW_GLSL}
+
+  vec2 ice(vec2 at) {
+    vec2 map = texture2D(uDrops, at).ba;
+    return vec2(map.r, map.g > 0.0 ? 0.5 * pow(max(map.g, 1.0e-12), 1.0 / 3.0) : 0.0);
+  }
+
+  void main() {
+    vec2 here = ice(vUv);
+    if (here.r < ${f(EDGE * 0.5)}) discard;
+    vec2 e = ice(vUv + vec2(uTexel.x, 0.0));
+    vec2 w = ice(vUv - vec2(uTexel.x, 0.0));
+    vec2 n = ice(vUv + vec2(0.0, uTexel.y));
+    vec2 s = ice(vUv - vec2(0.0, uTexel.y));
+    float soft = max(length(vec2(e.r - w.r, n.r - s.r)) * 0.5 / uMapPerMm.y, 0.002);
+    float solid = smoothstep(${f(EDGE)} - soft, ${f(EDGE)} + soft, here.r);
+    if (solid <= 0.0) discard;
+
+    vec2 slope = vec2(e.g - w.g, n.g - s.g) * (0.5 * uMapPerMm.x);
+    vec2 mm = vMm / uSize;
+    // Its skin is a little uneven.
+    slope += (texture2D(uNoiseTex, mm / vec2(11.0, 26.0)).ga - 0.5) * 0.24;
+    float steep = length(slope);
+    vec2 toMiddle = slope / max(steep, 1.0e-4);
+    vec3 normal = normalize(vec3(-slope, 1.0));
+
+    // Light goes in on one side and out on the other, bent twice toward the thick of it.
+    float sinIn = steep / sqrt(1.0 + steep * steep);
+    float bend = tan(min(2.0 * (asin(sinIn) - asin(sinIn / ${f(ICE.refraction)})), 1.25));
+    vec2 seen = vUv + toMiddle * vec2(min(uPane.y / uPane.x, 1.15), 1.0) * (bend * uReach * ${f(ICE.shift)});
+    vec3 color = texture2DLodEXT(uView, seen, 1.6 + 1.5 * sinIn).rgb;
+    float thick = here.g / uSize;
+    color *= exp(-vec3(0.2, 0.09, 0.06) * thick);
+
+    // Air frozen in as the ice grew: pale threads in its core, along the way the water took.
+    vec3 lit = snowLight(vec3(0.0, 0.35, 0.94), 0.35, uAmbient, uSun, 1.0, ${SNOW_GLOW});
+    float thread = texture2D(uNoiseTex, vec2(mm.x / 13.0, mm.y / 95.0)).b * 0.65 + texture2D(uNoiseTex, vec2(mm.x / 7.0, mm.y / 41.0) + 0.3).b * 0.35;
+    float air = smoothstep(0.52, 0.78, thread) * smoothstep(0.25, 1.0, thick) * ${f(ICE.streaks)};
+    float cloud = texture2D(uNoiseTex, mm / 21.0 + 0.7).g;
+    float milk = (1.0 - smoothstep(2.0, 11.0 + 5.0 * cloud, mm.y)) * (0.45 + 0.75 * cloud) * ${f(ICE.milk)} * smoothstep(0.0, 0.8, thick);
+    color = mix(color, lit * (0.72 + 0.28 * normal.y), clamp(air + milk, 0.0, 0.85));
+
+    // Its edges mirror the sky, and a narrow light runs down it.
+    float graze = clamp(1.0 - normal.z, 0.0, 1.0);
+    vec3 shine = uAmbient * 0.62 + uSun * 0.2 + uSky * 0.09;
+    color += shine * ${f(ICE.rim)} * pow(max(graze * 1.55, 1.0e-5), ${f(ICE.rimSharpness)});
+    float facing = max(dot(normal, normalize(vec3(-0.42, 0.3, 0.86))), 1.0e-5);
+    float back = max(dot(normal, normalize(vec3(0.62, -0.1, 0.78))), 1.0e-5);
+    float gloss = mix(60.0, 130.0, uMelt);
+    color += shine * ${f(ICE.line)} * (pow(facing, gloss) * 1.7 + pow(back, 42.0) * 0.22);
+    gl_FragColor = vec4(color, solid);
+  }
+`;
+
+/** A drop that has let go of its icicle: in the picture for a few frames, drawn out by its speed. */
+export const FALLING_VERTEX = /* glsl */ `
+  attribute vec4 aDrop; // middle (mm), radius, half length of its streak
+  uniform vec2 uPane;
+  varying vec2 vAt;
+  varying vec2 vUv;
+  flat varying vec2 vSize;
+  void main() {
+    vSize = aDrop.zw;
+    vAt = position.xy * vec2(aDrop.z, aDrop.z + aDrop.w);
+    vec2 at = (aDrop.xy + vAt) / uPane;
+    vUv = vec2(at.x, 1.0 - at.y);
+    gl_Position = vec4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0);
+  }
+`;
+
+export const FALLING_FRAGMENT = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uView;
+  uniform vec3 uAmbient;
+  varying vec2 vAt;
+  varying vec2 vUv;
+  flat varying vec2 vSize;
+  void main() {
+    float along = max(abs(vAt.y) - vSize.y, 0.0);
+    float r = length(vec2(vAt.x, along)) / vSize.x;
+    if (r >= 1.0) discard;
+    // Over the time of one picture it is in many places: each gets a little of it.
+    float share = clamp(1.6 * vSize.x / (vSize.x + vSize.y), 0.0, 1.0);
+    vec3 color = texture2DLodEXT(uView, vec2(vUv.x, 1.0 - vUv.y), 3.0).rgb;
+    color = mix(color, uAmbient * 0.55, smoothstep(0.35, 0.95, r) * 0.7);
+    gl_FragColor = vec4(color, (1.0 - smoothstep(0.75, 1.0, r)) * share);
+  }
+`;
+
+/** Snow on the frame: `aDepth` is how far a point lies inside its outline when it is as deep as can be. */
+export const SNOW_VERTEX = /* glsl */ `
+  attribute vec3 aDepth; // mm, and how it grows to the right and down
+  uniform vec2 uPane;
+  varying vec2 vMm;
+  varying vec3 vDepth;
+  void main() {
+    vMm = position.xy;
+    vDepth = aDepth;
+    vec2 at = position.xy / uPane;
+    gl_Position = vec4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0);
+  }
+`;
+
+export const SNOW_FRAGMENT = /* glsl */ `
+  precision highp float;
+  uniform sampler2D uNoiseTex;
+  uniform float uRetreat;  // mm its outline lies back
+  uniform float uSize;     // of the pane
+  uniform float uPixel;    // mm
+  uniform vec3 uAmbient;
+  uniform vec3 uSun;
+  varying vec2 vMm;
+  varying vec3 vDepth;
+  ${OVERHEAD_LIGHT_GLSL}
+  ${CELL_HASH_GLSL}
+  ${SNOW_GLSL}
+
+  // Lumps (mm) that shape its outline and its surface: x large ones, y all of them, z only the grain.
+  // (Turned against each other, or the squares of the noise show.)
+  vec3 lumps(vec2 mm) {
+    vec2 a = mat2(0.829, 0.559, -0.559, 0.829) * mm;
+    vec2 b = mat2(0.454, -0.891, 0.891, 0.454) * mm;
+    vec4 broad = texture2D(uNoiseTex, a / 57.0);
+    vec4 mid = texture2D(uNoiseTex, b / 23.0 + vec2(0.37, 0.11));
+    vec4 fine = texture2D(uNoiseTex, a / 8.5 + vec2(0.13, 0.71));
+    float large = (broad.g - 0.5) * ${f(SNOW.lumps)} + (mid.g - 0.5) * ${f(SNOW.lumps * 0.42)};
+    float small = (mid.b - 0.5) * ${f(SNOW.crumbs)} + (fine.g - 0.5) * ${f(SNOW.crumbs * 0.55)} + (fine.b - 0.5) * ${f(SNOW.crumbs * 0.4)};
+    return vec3(large, large + small, fine.b - 0.5);
+  }
+
+  // It faces the viewer, away from the sky: it is lit by what comes over its crest and through it, and
+  // that light has no hard edge. Deep inside it is bluer, and by night the lanterns reach only its rim.
+  vec3 windowSnow(vec3 n, vec3 sunDir, float open, float deep) {
+    vec3 up = normalize(n + vec3(0.0, ${f(SNOW.lift)}, 0.0));
+    float wrap = mix(${f(SNOW.through)}, 1.0, smoothstep(-0.35, 1.0, dot(up, sunDir)));
+    vec3 col = snowLight(up, wrap, uAmbient, uSun, open, ${SNOW_GLOW});
+    return col * mix(vec3(1.0), vec3(0.56, 0.78, 0.98), uNight * (0.35 + 0.65 * deep));
+  }
+
+  void main() {
+    vec2 mm = vMm / uSize;
+    vec3 here = lumps(mm);
+    float deep = vDepth.x / uSize - uRetreat + here.y;
+    vec3 sunDir = slantedSun(uShadowDir);
+
+    if (deep < 0.0) {
+      // Flakes that the wind has stuck to the glass, fewer the farther from the rim.
+      float far = -deep / ${f(SNOW.stuckReach)};
+      if (far >= 1.0) discard;
+      vec2 cell = floor(mm / ${f(SNOW.stuckCell)});
+      vec2 dice = hash22(cell);
+      vec2 other = hash22(cell + 87.0);
+      if (dice.x < far * 1.05 + 0.12) discard;
+      float r = mix(0.1, 0.34, other.x * other.x) * (1.15 - 0.7 * far) * ${f(SNOW.stuckCell)};
+      vec2 off = mm - (cell + 0.5 + (vec2(dice.y, other.y) - 0.5) * 0.4) * ${f(SNOW.stuckCell)};
+      float d = length(off) + here.z * 0.42;
+      float cover = 1.0 - smoothstep(r - 0.16 - uPixel / uSize, r + uPixel / uSize, d);
+      if (cover <= 0.0) discard;
+      vec3 n = normalize(vec3(off.x, 0.45 * r - off.y, r));
+      gl_FragColor = vec4(windowSnow(n, sunDir, 1.0, 0.0), cover * 0.86);
+      return;
+    }
+
+    const float STEP = 0.34;
+    vec3 east = lumps(mm + vec2(STEP, 0.0));
+    vec3 south = lumps(mm + vec2(0.0, STEP));
+    vec2 rough = vec2(east.y - here.y, south.y - here.y) / STEP;
+    vec2 rolls = vec2(east.x - here.x, south.x - here.x) / STEP;
+    // A round lip over the glass, behind it rolling, packed snow.
+    float lip = clamp(deep / ${f(SNOW.lip)}, 0.0, 1.0);
+    float rise = (1.0 - lip) / sqrt(max(1.0 - (1.0 - lip) * (1.0 - lip), 0.05)) * ${f(SNOW.lipRise)};
+    vec2 slope = (vDepth.yz + rolls + rough * 0.25) * rise + rolls * ${f(SNOW.relief)} + rough * ${f(SNOW.grain)} + vDepth.yz * 0.22;
+    vec3 n = normalize(vec3(-slope.x, slope.y, 1.0));
+
+    // Pressed against the glass it lies in its own shade; its crest and its thin rim have the light.
+    float inside = 1.0 - exp(-deep / 4.0);
+    vec3 col = windowSnow(n, sunDir, 1.0 - 0.2 * inside, inside);
+    col += (uAmbient * 0.5 + uSun * 0.3) * vec3(0.9, 0.97, 1.05) * exp(-deep / 0.9) * ${f(SNOW.rim)};
+    // Flakes and crumbs pressed flat against the glass, and the hollows between them.
+    float flakes = texture2D(uNoiseTex, mat2(0.454, -0.891, 0.891, 0.454) * mm / 6.1 + 0.3).b - 0.5;
+    col *= 1.0 - vec3(${WINTER.caps.pits.map(f).join(', ')}) * clamp(-(here.z + flakes) * 1.5, 0.0, 1.0) * ${f(SNOW.pits)};
+    col += snowSparkle(mm * 0.0125, n.xzy, vec3(0.0, 1.0, 0.0), sunDir.xzy) * (uSun * 0.6 + uLampColor * (uLampLevel * ${f(WINTER.snow.sparkleLamp)}));
+    float edge = max(0.42, 1.5 * uPixel / uSize);
+    gl_FragColor = vec4(col, smoothstep(0.0, edge, deep));
+  }
+`;
