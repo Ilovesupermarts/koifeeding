@@ -23,6 +23,8 @@ Neither agent is notified automatically: the User tells the other agent when it 
 
 **Picture:** [winter-window.jpg](./review/winter-window.jpg). Top row: clear at 10:00 after a minute and a half; the same, just wiped with two fingers; a blizzard at 15:00 after four minutes; 21:00. Below: flurries at 13:00 in landscape.
 
+**Update, same day:** the User found that the first fog "looks like spray paint blobs on ms paint". It is now made of packed droplets in front of a smooth blur; the picture shows the new one. The User also wants all the effects suggested below; they follow on this branch.
+
 **The User asked for:** "a window fog up effect and enable a 2 fingers swipe function to clear up the fog. The edges of the screen should see some snow accumulation and the top should have icicles forming like water dripping down and frozen", and for suggestions of other effects seen on a window in a cold winter.
 
 - **Fog** is real condensed water on the inside of the pane. Beads gather in it, one now and then runs down and leaves a clear track. Two fingers wipe it off; what they wipe up stands at their rims as drops and runs down. The lane stays clear for about 30 s and is as foggy as before after about 90 s, first in the fine streaks the fingers left. One finger still feeds.
@@ -32,7 +34,7 @@ Neither agent is notified automatically: the User tells the other agent when it 
 
 Autumn and Sakura are identical to `f88ed88` byte by byte in all 24 pictures.
 
-**What to look at:** does the fog leave enough of the koi to see (`fog.middle 0.6`, `hides 3.1`), and is the frame of snow too wide on a phone (`snow.side 3.2–7.5` mm of 74)?
+**What to look at:** does the fog leave enough of the koi to see (`fog.middle 0.62`, `blur`), and is the frame of snow too wide on a phone (`snow.side 3.2–7.5` mm of 74)?
 
 **Suggested to the User, not built:** frost flowers creeping in from the corners on the coldest nights; breathing on the glass (hold a finger still) and drawing in the fog, with drawings that show again when it fogs over; a hand print; snow that slides off the frame when the sun comes out; an icicle that breaks off when tapped; flakes that land on the glass, show their crystal and melt; the squeak of fingers on wet glass.
 

@@ -3,6 +3,7 @@ import { POND_CONFIG } from '../config/pondConfig';
 import type { SnowUniforms } from '../pond/SnowCaps';
 import type { AtmosphereState } from '../types/pond';
 import type { OverheadLightUniforms } from '../utils/overheadLightGlsl';
+import { paintCondensation } from './condensation';
 import { WindowFog } from './WindowFog';
 import { WindowIcicles } from './WindowIcicles';
 import { WindowSnow } from './WindowSnow';
@@ -12,6 +13,16 @@ const CFG = POND_CONFIG.glass;
 const FOG = CFG.winter.fog;
 
 const { lerp, clamp, smoothstep } = THREE.MathUtils;
+
+/** A texture that repeats without a seam and has nothing on it yet. */
+function tile(): THREE.DataTexture {
+  const texture = new THREE.DataTexture(new Uint8Array(4), 1, 1, THREE.RGBAFormat, THREE.UnsignedByteType);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
+  texture.generateMipmaps = true;
+  return texture;
+}
 
 /** What the winter's shaders share with the pane (`RainOnGlass`). */
 export interface PaneUniforms {
@@ -33,6 +44,8 @@ export interface PaneUniforms {
  */
 export class WinterPane {
   public readonly fog = new WindowFog();
+  /** What the fog is made of, for the pane's shader (painted when the first winter comes). */
+  public readonly droplets = tile();
   public readonly icicles: WindowIcicles;
   public readonly snow: WindowSnow;
   /** What lies outside, drawn over the picture in this order. */
@@ -112,6 +125,11 @@ export class WinterPane {
 
   private layOut(): void {
     const { width, height, size } = this;
+    if (this.droplets.image.width === 1) {
+      this.droplets.dispose();
+      this.droplets.image = paintCondensation();
+      this.droplets.needsUpdate = true;
+    }
     this.icicles.resize(width, height, size);
     this.snow.resize(width, height, size, this.lee);
     this.fog.resize(width, height, (x, y) => this.snow.coverAt(x, y));
@@ -179,6 +197,7 @@ export class WinterPane {
   /** Takes everything off the GPU but the shaders. */
   public release(): void {
     this.fog.dispose();
+    this.droplets.dispose();
     this.icicles.release();
     this.snow.release();
     this.strip.dispose();

@@ -213,6 +213,7 @@ export class RainOnGlass extends Pass {
     this.foggedMaterial = seenThrough(
       {
         uFog: { value: this.winter.fog.texture },
+        uDroplets: { value: this.winter.droplets },
         uFogLight: { value: this.winter.fogLight },
         uFogged: { value: 0 },
       },

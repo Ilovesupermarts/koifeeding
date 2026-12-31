@@ -35,6 +35,8 @@ const EMPTIED = 2;
 
 /** Every drop at rest clears the fog round it once in this many frames. */
 const CLEAR_EVERY = 12;
+/** Half width (mm) from which it does. */
+const CLEARS_FROM = 0.75;
 
 /** Grid for finding neighbours, and for wet tracks. */
 const CELL = 4;
@@ -568,14 +570,17 @@ export class PaneWater {
       }
     }
 
-    // Under a drop there is no fog, and a little beside it neither: the drop has drawn it in. A few
-    // drops in each frame are enough, running ones clear their way themselves.
+    // A large drop has drawn in the fog it lies on. (Small ones sit among the droplets: a clear spot
+    // round each looks like a speck of dirt.) A few drops in each frame are enough, running ones
+    // clear their way themselves.
     for (let k = this.clearing++ % CLEAR_EVERY; k < this.used; k += CLEAR_EVERY) {
       if (this.state[k] !== ALIVE || this.into[k] >= 0) continue;
-      const far = this.halfWidth(k, this.shown[k]) * (Math.exp(this.stretch[k]) - 1);
+      const half = this.halfWidth(k, this.shown[k]);
+      if (half < CLEARS_FROM) continue;
+      const far = half * (Math.exp(this.stretch[k]) - 1);
       const dx = this.dirX[k] * far;
       const dy = this.dirY[k] * far;
-      this.volume[k] += fog.sweep(this.x[k] - dx, this.y[k] - dy, this.x[k] + dx, this.y[k] + dy, this.halfWidth(k, this.shown[k]) * 1.12, false);
+      this.volume[k] += fog.sweep(this.x[k] - dx, this.y[k] - dy, this.x[k] + dx, this.y[k] + dy, half * 0.92, false);
     }
   }
 

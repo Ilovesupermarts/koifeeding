@@ -3197,16 +3197,16 @@ export const POND_CONFIG = {
          * How thick it gets (1: only light and dark are seen through it): in the middle, at the sill
          * and the sides, and at the top, where the warm air of the room keeps the glass clearer.
          */
-        middle: 0.6,
+        middle: 0.62,
         rim: 0.95,
         top: 0.3,
         /** How far it reaches in from the sides and from the sill, and down to where the top ends (share of the height). */
         sideReach: 9,
         sillReach: 17,
         topReach: 0.34,
-        /** Patches, where the glass is a little colder or cleaner: depth and size. */
-        patches: 0.17,
-        patchSize: 15,
+        /** The glass is not equally cold everywhere: how much thinner or thicker, and over what distance. Condensation has no clouds: keep it broad and faint. */
+        patches: 0.05,
+        patchSize: 42,
         /** Fog by how cold it is (0: sunny noon, 1: blizzard or night): share of the above. */
         level: [0.72, 1] as readonly [number, number],
         /**
@@ -3215,16 +3215,22 @@ export const POND_CONFIG = {
          * fogs up within a minute, first in the streaks the fingers have left.
          */
         pace: [0.055, 0.085] as readonly [number, number],
-        seed: 0.018,
+        seed: 0.003,
         /** Share of the full fog there is when winter begins or the app opens. */
         start: 0.62,
-        /** Streaks of water a finger leaves in it: at most this thick. */
-        streaks: 0.13,
-        /** How fast it hides the sharp picture behind it (per unit of thickness), and how much of what it shows instead is blurred far (0..1). */
-        hides: 3.1,
-        far: 0.4,
-        blur: 1.55,
-        blurFar: 4.4,
+        /** Streaks of water a finger leaves in it: at most this thick; and the narrow rim of water it pushes aside along its way (mm). */
+        streaks: 0.035,
+        ridge: 0.8,
+        /**
+         * How fast it hides the sharp picture behind it (per unit of thickness): nothing sharp shows
+         * through full fog, or it looks like paint on the glass. What it shows instead: the picture
+         * blurred by a millimetre or two (mip level, thin and thick fog), and this much of it from
+         * far around.
+         */
+        hides: 7,
+        blur: [1, 2] as readonly [number, number],
+        blurFar: 4,
+        far: 0.34,
         /**
          * Light it catches: of the winter sky by day (its own colour, and how much of the sky's), and
          * of the lanterns at night; share of the picture that gives way to it.
@@ -3234,10 +3240,33 @@ export const POND_CONFIG = {
         skyTint: 0.3,
         lantern: 0.035,
         lanternTint: [0.6, 0.8, 1.15] as readonly [number, number, number],
-        veil: 0.5,
-        /** Its grain of tiny drops: depth, and size of one tile of noise (mm). */
-        grain: 0.16,
-        grainTile: 7,
+        veil: 0.42,
+        /**
+         * The droplets it is made of (`paintCondensation()`): one seamless tile (mm, pixels),
+         * how steeply they meet the glass (sine) and how uneven their rims are. Then one generation
+         * after the other: radius (mm), how many are tried for per mm², and how thick the fog has to
+         * be for the first and the last of them.
+         */
+        droplets: {
+          tile: 26,
+          pixels: 512,
+          contact: 0.86,
+          lobes: 0.1,
+          sizes: [
+            { radius: [0.3, 0.46], count: 0.16, needs: [0.5, 1] },
+            { radius: [0.17, 0.3], count: 2.6, needs: [0.3, 0.75] },
+            { radius: [0.09, 0.17], count: 9, needs: [0.14, 0.5] },
+            { radius: [0.05, 0.09], count: 22, needs: [0.06, 0.3] },
+          ] as readonly {
+            readonly radius: readonly [number, number];
+            readonly count: number;
+            readonly needs: readonly [number, number];
+          }[],
+          /** What each shows: the garden this far aside (share of the picture's height), and light from above in its lower half, shade in its upper one. */
+          bend: 0.05,
+          shade: 0.62,
+          gleam: 0.5,
+        },
         /** Beads that grow in it: seconds between two, how large (radius, mm), and how many there may be. */
         beadEvery: 0.55,
         beadRadius: [0.2, 0.62] as readonly [number, number],

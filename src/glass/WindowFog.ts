@@ -127,10 +127,12 @@ export class WindowFog implements Condensate {
     // One cell's width at least is soft: a drop smaller than that thins the fog out.
     const inner = Math.max(radius - (finger ? radius * 0.14 : 0) - cell * 0.5, 0);
     const outer = Math.max(radius + cell * 0.5, cell * 0.8);
-    const fromCol = Math.max(Math.floor((Math.min(x0, x1) - outer) / cell), 0);
-    const toCol = Math.min(Math.floor((Math.max(x0, x1) + outer) / cell), cols - 1);
-    const fromRow = Math.max(Math.floor((Math.min(y0, y1) - outer) / cell), 0);
-    const toRow = Math.min(Math.floor((Math.max(y0, y1) + outer) / cell), this.rows - 1);
+    const ridge = finger ? FOG.ridge : 0;
+    const reach = outer + ridge;
+    const fromCol = Math.max(Math.floor((Math.min(x0, x1) - reach) / cell), 0);
+    const toCol = Math.min(Math.floor((Math.max(x0, x1) + reach) / cell), cols - 1);
+    const fromRow = Math.max(Math.floor((Math.min(y0, y1) - reach) / cell), 0);
+    const toRow = Math.min(Math.floor((Math.max(y0, y1) + reach) / cell), this.rows - 1);
     let taken = 0;
     for (let row = fromRow; row <= toRow; row++) {
       const dy = (row + 0.5) * cell - y0;
@@ -141,7 +143,18 @@ export class WindowFog implements Condensate {
         const dx = (col + 0.5) * cell - x0;
         const at = way2 > 0 ? Math.min(Math.max((dx * wayX + dy * wayY) / way2, 0), 1) : 0;
         const d = Math.hypot(dx - wayX * at, dy - wayY * at);
-        if (d >= outer) continue;
+        if (d >= outer) {
+          // Beside its way the water stands a little higher: finest drops, pushed together there.
+          const goal = this.goal[i];
+          if (d >= reach || a < goal * 0.4) continue;
+          const uneven = 0.32 + 0.5 * dirtOn((col + 0.5) * cell * 0.9 + 20, (row + 0.5) * cell * 0.9);
+          const heaped = goal + (1 - goal) * (1 - (d - outer) / ridge) * uneven;
+          if (heaped <= a) continue;
+          taken -= heaped - a;
+          amount[i] = heaped;
+          pixels[i] = Math.round(heaped * 255);
+          continue;
+        }
         const cover = d <= inner ? 1 : (outer - d) / (outer - inner);
         let left = a * (1 - cover);
         if (finger && far > 0) {
@@ -156,7 +169,7 @@ export class WindowFog implements Condensate {
         pixels[i] = Math.round(left * 255);
       }
     }
-    return taken * cell * cell * FOG.film;
+    return Math.max(taken, 0) * cell * cell * FOG.film;
   }
 
   /** Takes the picture off the GPU (sent again when it is next drawn). */

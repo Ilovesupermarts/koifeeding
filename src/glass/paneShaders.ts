@@ -168,6 +168,7 @@ export const PANE_FRAGMENT = /* glsl */ `
   uniform vec3 uBank;
   #ifdef WINTER
     uniform sampler2D uFog;  // thickness; its first row is the top of the pane
+    uniform sampler2D uDroplets; // the droplets it is made of
     uniform vec3 uFogLight;  // what it catches of the light outside
     uniform float uFogged;   // it comes and goes with the season (0..1)
   #endif
@@ -238,7 +239,7 @@ export const PANE_FRAGMENT = /* glsl */ `
     vec4 dirt = texture(uNoiseTex, mm / ${f(LOOK.warpTile)});
     vec2 at = vUv + (vec2(dirt.g + 0.5 * dirt.b, dirt.a - 0.5 * dirt.b + 0.5) - 0.75) * ${f(LOOK.warp * 2)} / uPane;
     #ifdef WINTER
-      color.rgb = throughFog(color.rgb, at, mm);
+      color.rgb = throughFog(color.rgb, mm);
     #endif
     vec2 here = texture(uDrops, at).rg;
     if (here.r > ${f(EDGE * 0.45)}) {

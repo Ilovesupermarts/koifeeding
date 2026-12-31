@@ -13,11 +13,9 @@ const WINTER = POND_CONFIG.winter;
  * veil of the light outside.
  */
 export const FOG_GLSL = /* glsl */ `
-  // The small picture without the diamonds of a plain bilinear blow-up (cubic B-spline in 4 taps).
-  vec3 softView(vec2 at, float lod) {
-    float level = floor(lod);
-    vec2 texel = 1.0 / vec2(textureSize(uView, int(level)));
-    vec2 p = at / texel - 0.5;
+  // Four places (a, b) and their weight (that of a) that give a cubic B-spline: no diamonds, no steps.
+  void spline(vec2 at, vec2 size, out vec2 a, out vec2 b, out vec2 g0) {
+    vec2 p = at * size - 0.5;
     vec2 i = floor(p);
     vec2 t = p - i;
     vec2 t2 = t * t;
@@ -25,31 +23,49 @@ export const FOG_GLSL = /* glsl */ `
     vec2 w0 = (1.0 - 3.0 * t + 3.0 * t2 - t3) / 6.0;
     vec2 w1 = (4.0 - 6.0 * t2 + 3.0 * t3) / 6.0;
     vec2 w3 = t3 / 6.0;
-    vec2 g0 = w0 + w1;
+    g0 = w0 + w1;
+    a = (i - 0.5 + w1 / g0) / size;
+    b = (i + 1.5 + w3 / (1.0 - g0)) / size;
+  }
+
+  float fogAt(vec2 at) {
+    vec2 a, b, g0;
+    spline(at, vec2(textureSize(uFog, 0)), a, b, g0);
+    return mix(
+      mix(texture(uFog, b).r, texture(uFog, vec2(a.x, b.y)).r, g0.x),
+      mix(texture(uFog, vec2(b.x, a.y)).r, texture(uFog, a).r, g0.x), g0.y);
+  }
+
+  // The small picture at one of its mip levels.
+  vec3 softView(vec2 at, float level) {
+    vec2 a, b, g0;
+    spline(at, vec2(textureSize(uView, int(level))), a, b, g0);
     vec2 g1 = 1.0 - g0;
-    vec2 a = (i - 0.5 + w1 / g0) * texel;
-    vec2 b = (i + 1.5 + w3 / g1) * texel;
     return (textureLod(uView, vec2(a.x, a.y), level).rgb * g0.x + textureLod(uView, vec2(b.x, a.y), level).rgb * g1.x) * g0.y
       + (textureLod(uView, vec2(a.x, b.y), level).rgb * g0.x + textureLod(uView, vec2(b.x, b.y), level).rgb * g1.x) * g1.y;
   }
 
-  vec3 throughFog(vec3 sharp, vec2 at, vec2 mm) {
-    float thick = texture(uFog, vec2(at.x, 1.0 - at.y)).r * uFogged;
+  // Every droplet is a lens of its own, far too small to show a picture: together they give a smooth,
+  // soft blur of all that lies behind them, and up close a fine beading, dark above, light below.
+  vec3 throughFog(vec3 sharp, vec2 mm) {
+    float thick = fogAt(vec2(vUv.x, 1.0 - vUv.y)) * uFogged;
     if (thick < 0.004) return sharp;
-    // Drops too small to see, but not quite even: a breath of grain, and mottled where they are
-    // larger. (Turned against each other, or the squares of the noise show.)
-    vec2 a = mat2(0.829, 0.559, -0.559, 0.829) * mm;
-    vec2 b = mat2(0.454, -0.891, 0.891, 0.454) * mm;
-    float grain = 0.5 * (texture(uNoiseTex, a / ${f(FOG.grainTile)}).b + texture(uNoiseTex, b / ${f(FOG.grainTile * 1.37)} + 0.4).b - 1.0)
-      + 0.8 * (texture(uNoiseTex, b / ${f(FOG.grainTile * 9)} + 0.7).g + texture(uNoiseTex, a / ${f(FOG.grainTile * 6.3)} + 0.2).g - 1.0);
-    float veiled = thick * (1.0 + grain * ${f(FOG.grain)});
-    float straight = exp(-${f(FOG.hides)} * veiled);
-    vec3 near = softView(vUv, ${f(FOG.blur)});
+    vec4 bead = texture(uDroplets, vec2(mm.x, -mm.y) / ${f(FOG.droplets.tile)});
+    float hidden = 1.0 - exp(-${f(FOG.hides)} * thick);
+    vec3 near = mix(softView(vUv, ${f(FOG.blur[0])}), softView(vUv, ${f(FOG.blur[1])}), smoothstep(0.3, 1.0, thick));
     vec3 far = softView(vUv, ${f(FOG.blurFar)});
-    vec3 scattered = mix(near, far, ${f(FOG.far)} + 0.25 * thick);
-    float caught = veiled * ${f(FOG.veil)};
-    scattered = scattered * (1.0 - caught) + uFogLight * caught * (1.0 + 0.5 * grain);
-    return mix(scattered, sharp, straight);
+    vec3 soft = mix(near, far, ${f(FOG.far)});
+    soft = mix(soft, uFogLight, thick * ${f(FOG.veil)});
+
+    // There from a certain thickness on: at the edge of a wiped lane whole droplets are missing.
+    float there = bead.b * smoothstep(bead.a - 0.05, bead.a + 0.05, thick);
+    vec2 lean = bead.rg * 2.0 - 1.0; // y down the pane
+    vec3 shown = textureLod(uView, vUv - vec2(lean.x * uPane.y / uPane.x, -lean.y) * ${f(FOG.droplets.bend)}, 3.0).rgb;
+    shown = mix(mix(soft, shown, 0.35), uFogLight, thick * ${f(FOG.veil)} * 0.35);
+    float light = lean.y;
+    shown *= 1.0 + ${f(FOG.droplets.shade)} * min(light, 0.0);
+    shown += (uFogLight * 0.6 + soft * 0.4) * ${f(FOG.droplets.gleam)} * max(light, 0.0) * max(light, 0.0);
+    return mix(mix(sharp, soft, hidden), shown, there);
   }
 `;
 
