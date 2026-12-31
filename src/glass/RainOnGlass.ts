@@ -216,7 +216,7 @@ export class RainOnGlass extends Pass {
         uDroplets: { value: this.winter.droplets },
         uFogLight: { value: this.winter.fogLight },
         uFogged: { value: 0 },
-        uFerns: { value: this.winter.frost.texture },
+        uCrystals: { value: this.winter.frost.texture },
         uFrost: { value: 0 },
         uFrostLight: { value: this.winter.frostLight },
       },

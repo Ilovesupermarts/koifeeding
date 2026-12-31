@@ -27,6 +27,8 @@ Neither agent is notified automatically: the User tells the other agent when it 
 
 **Second update, same day:** on the User's word ("Give it one more pass to ensure that visuals checks out as per real world") every effect was compared with real windows and corrected; both pictures are new. The main changes: frost flowers are now ragged blades of ice instead of drawn feathers; a hand print has whole fingers instead of single pads; wiped lanes have sharp edges with beads along them instead of a pale rim; drops running down the fog leave beads, no rivulet; the fog's droplets are finer; the snow round the frame is sharp, because it touches the glass; icicles have no match heads at their tips any more.
 
+**Third update, same day:** the User found that the frost still "looks like fern / palm leaves". It is no longer made of plumes at all, but of hundreds of small crystals (bundles of needles, splinters, lopsided sprays) that lie every way, one over the other, as on photographs of real frost: [winter-frost.jpg](./review/winter-frost.jpg).
+
 **The User asked for:** "a window fog up effect and enable a 2 fingers swipe function to clear up the fog. The edges of the screen should see some snow accumulation and the top should have icicles forming like water dripping down and frozen", and for suggestions of other effects seen on a window in a cold winter.
 
 - **Fog** is real condensed water on the inside of the pane. Beads gather in it, one now and then runs down and leaves a clear track. Two fingers wipe it off; what they wipe up stands at their rims as drops and runs down. The lane stays clear for about 30 s and is as foggy as before after about 90 s, first in the fine streaks the fingers left. One finger still feeds.
@@ -36,7 +38,7 @@ Neither agent is notified automatically: the User tells the other agent when it 
 
 Autumn and Sakura are identical to `f88ed88` byte by byte in all 24 pictures.
 
-**What to look at:** are the frost flowers and flakes true enough now, does the fog leave enough of the koi to see (`fog.middle 0.62`, `blur`), and is the frame of snow too wide on a phone (`snow.side 3.2–7.5` mm of 74)?
+**What to look at:** are the frost and the flakes true enough now, does the frost leave enough of the pane free on a clear night (`frost.side`, `sill`, `onWide`), does the fog leave enough of the koi to see (`fog.middle 0.62`, `blur`), and is the frame of snow too wide on a phone (`snow.side 3.2–7.5` mm of 74)?
 
 ### The seven effects
 
@@ -46,7 +48,7 @@ Autumn and Sakura are identical to `f88ed88` byte by byte in all 24 pictures.
 | --- | --- |
 | Breath and drawing | One finger held still for `0.62` s breathes a patch of fog, then draws in the fog. Skin leaves oil, so a drawing still shows faintly after the window has fogged up again, for some four minutes |
 | Hand print | Four or five fingers, or a palm, held still. A hand worked out from the fingertips: joints, ball of the thumb, creases |
-| Frost flowers | On clear nights, half as far under clouds. Plumes grow in from the edges, the middle stays free; fingers thaw them |
+| Frost | On clear nights, half as far under clouds. A crust of hundreds of small ice crystals creeps in from the frame, the middle stays free; fingers thaw it |
 | Snow slides off | In the sun around noon a piece `30–52` mm long creeps, tears off, and vanishes in the drift on the sill; the gap fills up in about three minutes |
 | Icicle breaks | A tap on one of `6` mm or more: it snaps, slides down, stands in the snow and sinks in. The stump grows on |
 | Flakes on the glass | In snowfall. Six-armed crystals, each different, that melt into real drops |

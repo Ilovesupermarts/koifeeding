@@ -3332,8 +3332,8 @@ export const POND_CONFIG = {
       /** Frost flowers on the inside of the glass on the coldest nights (`WindowFrost`). */
       frost: {
         /** Size of the cells of its picture (mm), and most of them on a large screen. */
-        cell: 0.135,
-        maxCells: 780000,
+        cell: 0.11,
+        maxCells: 1000000,
         /** Seconds in which it creeps in as far as it can, and melts back; share of that there is when the app opens at night. */
         growSec: 260,
         thawSec: 55,
@@ -3341,16 +3341,53 @@ export const POND_CONFIG = {
         /** Light it catches: of the moon, and of the lanterns. */
         moon: [0.085, 0.115, 0.16] as readonly [number, number, number],
         lantern: 0.03,
+        /** How much brighter thick crystals are than the thin ice between them; and how much of the frost can be seen before the snow on the frame. */
+        bright: 2.9,
+        onSnow: 0.4,
+        /** How much of the garden the finest ice hides near the frame. */
+        veil: 0.86,
+        /** When the app opens at night it is not there at once: seconds in which it then comes into view. */
+        appearSec: 3,
         /** Under clouds the night stays milder: share of the frost they keep away. */
         clouds: 0.5,
-        /** A plume (mm): shortest and longest stem, half its width, how it bends (1/mm) and curls up, how readily it forks, its size on a wide pane, and how far apart they begin along the frame. */
-        stem: { length: [9, 40] as readonly [number, number], wide: 0.13, bend: 0.014, curl: 0.012, forks: 0.075, onWide: 0.8, every: 10 },
         /**
-         * Barbs on both sides of a stem, side by side, so that a plume is a blade of ice with fine
-         * ridges, not a drawing of a feather: distance, longest, half width, angle, bend, how fast
-         * they grow (stem: 1), how fuzzy they are, how ragged the edge of the blade is, and how uneven the crystals they are made of.
+         * How far it reaches from each side of the frame once it is full grown (mm): left and right
+         * (at the top, at the sill), from the sill, from the upper frame; how ragged its edge is, and
+         * over which length; and its size on a wide pane.
          */
-        barbs: { apart: 0.44, length: 6.6, wide: 0.28, angle: 0.74, bend: 0.018, pace: 0.7, fuzz: 0.16, ragged: 0.5, grain: 0.42 },
+        side: [8, 14] as readonly [number, number],
+        sill: 20,
+        lintel: 7,
+        ragged: 1.25,
+        raggedLength: 17,
+        onWide: 0.68,
+        /**
+         * Small crystals that lie every way, one over the other. In each of two layers (a faint one
+         * on the glass, a bright one over it): the distance between places where one can begin (mm),
+         * how large they get (mm), how thick they are, and up to where they are crowded and how
+         * many there still are at the edge (share).
+         */
+        layers: [
+          { apart: 1.1, size: [2.5, 9] as readonly [number, number], thick: [0.26, 0.5] as readonly [number, number], crowded: 0.76, last: 0.25 },
+          { apart: 1.5, size: [2, 12] as readonly [number, number], thick: [0.45, 1] as readonly [number, number], crowded: 0.68, last: 0.12 },
+        ],
+        /**
+         * Share of them that are bundles of needles, and splinters; the others are sprays with side
+         * needles. Sprays grow only where they are crowded (up to `sprays` of the way): alone on the
+         * glass, one with needles on both sides looks like the leaf of a fern.
+         */
+        bundles: 0.42,
+        splinters: 0.16,
+        sprays: 0.7,
+        /** Side needles: how far apart (mm), how uneven their lengths (1: evenly, more: most of them short, a few long), half their width, and the thin ice that joins them (half its width, how thick it is). */
+        needles: { apart: 0.21, uneven: 2.1, wide: 0.065, web: [0.27, 0.46] as readonly [number, number] },
+        /** Fuzz on the needles of a bundle: at most this share of the room there is. */
+        fuzz: 0.62,
+        /** Finest grains between them, close to the frame: how thick, up to where, and over which part of the way they thin out. */
+        grains: { thick: 0.27, reach: 0.88, thins: 0.27 },
+        /** How far a crystal takes the light from those it lies over (mm), and how much of it. */
+        shade: 0.6,
+        shaded: 0.8,
         /** Seconds until thawed frost has grown back in the cold. */
         healSec: 150,
         /** A finger thaws it: share per second where it lies still, and per radius of its way where it rubs. */

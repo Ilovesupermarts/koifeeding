@@ -4,7 +4,7 @@ import { SNOW_GLSL, SNOW_GLOW } from '../utils/snowShadingGlsl';
 import { CELL_HASH_GLSL } from '../utils/underwaterShadingGlsl';
 import { DOME, EDGE, REACH } from './dropField';
 
-const { fog: FOG, snow: SNOW, icicles: ICE } = POND_CONFIG.glass.winter;
+const { fog: FOG, frost: FROST, snow: SNOW, icicles: ICE } = POND_CONFIG.glass.winter;
 const WINTER = POND_CONFIG.winter;
 
 /**
@@ -67,19 +67,19 @@ export const FOG_GLSL = /* glsl */ `
     // Fog blurs what lies behind the glass, not the ice and the snow that touch it.
     thick *= 1.0 - 0.8 * smoothstep(${f(EDGE * 0.6)}, ${f(EDGE * 1.3)}, texture(uDrops, vUv).b);
     thick *= mix(${f(SNOW.veiled)}, 1.0, open);
-    vec4 fern = vec4(1.0, 0.0, 0.5, 0.5);
+    vec4 crust = vec4(1.0, 0.0, 0.5, 0.5);
     float ice = 0.0;
     float film = 0.0;
     if (uFrost > 0.0) {
       // What fingers have thawed goes from the thinnest needles on.
       float left = texture(uFog, at).g;
-      fern = texture(uFerns, at);
-      float came = smoothstep(fern.r - 0.012, fern.r + 0.03, uFrost);
-      ice = came * smoothstep(0.02, 0.45, fern.g - 1.15 * (1.0 - left));
+      crust = texture(uCrystals, at);
+      float came = smoothstep(crust.r - 0.012, crust.r + 0.03, uFrost);
+      ice = came * smoothstep(0.02, 0.45, crust.g - 1.15 * (1.0 - left));
       // Ice draws the damp out of the air round it: no droplets stand between its needles.
       // Between them the finest crystals make a white breath on the glass.
-      vec4 round = textureLod(uFerns, at, 3.0);
-      film = smoothstep(0.03, 0.3, round.g) * smoothstep(round.r - 0.2, round.r + 0.05, uFrost) * left;
+      vec4 round = textureLod(uCrystals, at, 3.0);
+      film = smoothstep(0.03, 0.42, round.g) * smoothstep(round.r - 0.2, round.r + 0.05, uFrost) * left;
       thick *= 1.0 - 0.9 * film;
     }
     if (thick < 0.004 && film <= 0.0 && ice <= 0.0) return sharp;
@@ -102,16 +102,19 @@ export const FOG_GLSL = /* glsl */ `
     if (film > 0.0 || ice > 0.0) {
       // Fine ridges of clear ice, white where they are many: the light behind them, scattered, and
       // that of moon and lanterns on their flanks.
-      vec2 flank = fern.ba * 2.0 - 1.0;
+      vec2 flank = crust.ba * 2.0 - 1.0;
       float toLight = dot(flank, vec2(-0.5, -0.87));
       vec3 glow = mix(near, far, 0.6);
-      color = mix(color, glow * 0.8 + uFrostLight * 0.62, film * 0.6);
-      vec3 crystal = glow * 0.75 + uFrostLight * (1.0 + 1.5 * fern.g);
-      crystal *= 1.0 + 0.5 * toLight;
+      // White ice before white snow: only its shimmer is left.
+      float seen = mix(${f(FROST.onSnow)}, 1.0, open);
+      color = mix(color, glow * 0.45 + far * 0.2 + uFrostLight * 0.7, film * ${f(FROST.veil)} * seen);
+      // Thin ice is a grey breath; thick crystals stand out, bright on the side that faces the light.
+      float lit = pow(clamp(0.5 + 0.55 * toLight, 1e-4, 1.0), 1.4);
+      vec3 crystal = glow * 0.7 + uFrostLight * (0.22 + (0.5 + ${f(FROST.bright)} * crust.g * crust.g) * (0.3 + 1.5 * lit));
       // Here and there a facet flashes.
       float glint = texture(uNoiseTex, mm / 9.0).r * texture(uNoiseTex, mm / 5.3 + 0.4).b;
-      crystal += uFrostLight * 6.0 * smoothstep(0.4, 0.6, glint) * max(toLight, 0.0) * fern.g;
-      color = mix(color, crystal, ice * (0.35 + 0.6 * fern.g));
+      crystal += uFrostLight * 6.0 * smoothstep(0.4, 0.6, glint) * max(toLight, 0.0) * crust.g;
+      color = mix(color, crystal, ice * (0.3 + 0.7 * min(crust.g * 1.6, 1.0)) * seen);
     }
     return color;
   }
