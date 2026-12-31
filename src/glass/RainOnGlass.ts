@@ -235,6 +235,10 @@ export class RainOnGlass extends Pass {
     this.winter.sounds = sounds;
   }
 
+  /** Is there snow on the window at this point (CSS pixels), or this close beside it (mm on a phone)? */
+  public readonly snowAt = (x: number, y: number, beside: number): boolean =>
+    this.supported && this.winter.snowUnder(x * this.mmPerPx, y * this.mmPerPx, beside);
+
   /** One finger taps the window (CSS pixels): true if that broke off an icicle, and is not for the pond. */
   public tap(x: number, y: number): boolean {
     return this.supported && this.winter.tap(x * this.mmPerPx, y * this.mmPerPx);
@@ -283,7 +287,9 @@ export class RainOnGlass extends Pass {
     }
     this.blow(dt, bounds, atm, windAt);
     if (this.winter.shown) this.touch(hand, dt);
-    if (hand.wiping || hand.drawing) this.wipe(hand, dt);
+    const slides = hand.wiping || hand.drawing || hand.brushing;
+    if (slides) this.wipe(hand);
+    if (this.winter.shown) this.brush(hand, dt, slides);
     hand.arrive();
     this.water.step(dt, this.weather);
   }
@@ -306,34 +312,48 @@ export class RainOnGlass extends Pass {
     }
   }
 
-  private wipe(hand: WipingHand, dt: number): void {
-    let fastest: Fingertip | null = null;
-    let farthest = 0;
+  private wipe(hand: WipingHand): void {
     for (let k = 0; k < hand.fingers.length; k++) {
       const finger = hand.fingers[k];
       const tip = (this.tips[k] ??= { down: false, fromX: 0, fromY: 0, toX: 0, toY: 0, smear: 0, streakIn: 0, gathered: 0 });
       // While it only breathes on the glass it does not touch it yet.
-      tip.down = finger.id >= 0 && (hand.wiping || finger.draws);
+      tip.down = finger.id >= 0 && (hand.wiping || hand.brushing || finger.draws);
       if (!tip.down) continue;
       tip.fromX = finger.fromX * this.mmPerPx;
       tip.fromY = finger.fromY * this.mmPerPx;
       tip.toX = finger.toX * this.mmPerPx;
       tip.toY = finger.toY * this.mmPerPx;
-      const way = Math.hypot(tip.toX - tip.fromX, tip.toY - tip.fromY);
-      if (way > farthest) {
-        farthest = way;
-        fastest = tip;
-      }
-    }
-    if (fastest && dt > 0 && this.winter.shown) {
-      this.winter.sounds?.glassRub(fastest.toX / this.water.width, farthest / dt, this.winter.fog.amountAt(fastest.toX, fastest.toY));
     }
     const { touch } = CFG.winter;
-    this.water.wipe(
-      this.tips,
-      (hand.wiping ? CFG.wipe.fingerPx : touch.drawPx) * this.mmPerPx,
-      hand.wiping ? touch.oilWiped : 1,
-    );
+    this.water.wipe(this.tips, this.fingertip(hand), hand.drawing ? 1 : touch.oilWiped);
+  }
+
+  /** Radius (mm) of a finger that slides over the glass. */
+  private fingertip(hand: WipingHand): number {
+    const { touch, snow } = CFG.winter;
+    return (hand.wiping ? CFG.wipe.fingerPx : hand.drawing ? touch.drawPx : snow.brush.fingerPx) * this.mmPerPx;
+  }
+
+  /** Whatever slides over the glass takes the snow on the frame along, and is heard. */
+  private brush(hand: WipingHand, dt: number, slides: boolean): void {
+    const { winter, tips } = this;
+    if (!slides) for (const tip of tips) tip.down = false;
+    const wind = this.windX[(WIND_ROWS >> 1) * WIND_COLS + (WIND_COLS >> 1)];
+    const comesOff = winter.brush(dt, tips, this.fingertip(hand), wind);
+    let fastest: Fingertip | null = null;
+    let farthest = 0;
+    for (const tip of tips) {
+      const way = tip.down ? Math.hypot(tip.toX - tip.fromX, tip.toY - tip.fromY) : 0;
+      if (way <= farthest) continue;
+      farthest = way;
+      fastest = tip;
+    }
+    if (!fastest || dt <= 0) return;
+    const at = fastest.toX / this.water.width;
+    const snow = Math.min(comesOff / 900, 1);
+    if (snow > 0.02) winter.sounds?.snowBrush(at, farthest / dt, snow);
+    // Snow under the finger mutes the glass.
+    if (snow < 0.3) winter.sounds?.glassRub(at, farthest / dt, Math.max(winter.fog.amountAt(fastest.toX, fastest.toY), snow * 3));
   }
 
   /** Reads the wind over the part of the garden that is seen through each part of the pane. */
@@ -384,6 +404,7 @@ export class RainOnGlass extends Pass {
     this.viewTarget.setSize(Math.max(2, Math.round((look.viewHeight * width) / height)), look.viewHeight);
 
     this.winter.resize(paneW, paneH, 1 / pixelsPerMm, shortMm / shortSideMm);
+    this.winter.snow.loose.setMapSize(mapW, mapH);
 
     const uniforms = this.paneMaterial.uniforms;
     (uniforms.uPane.value as THREE.Vector2).set(paneW, paneH);
@@ -409,7 +430,7 @@ export class RainOnGlass extends Pass {
     this.writeDrops();
     winter.icicles.ice.visible = winter.shown || first;
     if (winter.shown) winter.write();
-    // The drops add up from nothing, whatever colour the pond is cleared to.
+    // Drops and clods add up from nothing, whatever colour the pond is cleared to.
     renderer.getClearColor(this.clearColor);
     const clearAlpha = renderer.getClearAlpha();
     const autoClear = renderer.autoClear;
@@ -417,6 +438,7 @@ export class RainOnGlass extends Pass {
     renderer.autoClear = true;
     renderer.setRenderTarget(this.dropTarget);
     renderer.render(this.dropScene, this.dropCamera);
+    if (winter.shown || first) winter.snow.loose.draw(renderer);
     renderer.autoClear = autoClear;
     renderer.setClearColor(this.clearColor, clearAlpha);
 

@@ -1,0 +1,960 @@
+import * as THREE from 'three';
+import { POND_CONFIG } from '../config/pondConfig';
+import { createRng } from '../pond/rockGeometry';
+import { dirtOn } from './PaneWater';
+import { CLOD_FRAGMENT, CLOD_VERTEX, LOOSE_FRAGMENT, OUTSIDE_VERTEX, POWDER_FRAGMENT, POWDER_VERTEX } from './winterPaneShaders';
+import type { SnowField } from './SnowField';
+
+const BRUSH = POND_CONFIG.glass.winter.snow.brush;
+
+/** Clods, bonds between them, and grains of powder at once. */
+const MAX_CLODS = 520;
+const MAX_BONDS = 900;
+const MAX_POWDER = 300;
+/** Longest step of the physics (s). */
+const STEP = 1 / 120;
+/** Seconds for which a picture is exposed. */
+const EXPOSURE = 0.008;
+/** Longest half of a streak that a grain of powder draws (mm). */
+const GRAIN_STREAK = 0.3;
+/** Room between the clods of a piece that comes off whole (mm), and how large they are. */
+const PIECE_ROOM = 1.35;
+const PIECE_CLOD = 0.95;
+/** Cells in which neighbours are looked up (mm): no two clods that touch are further apart. */
+const LOOKUP = 4.8;
+
+const { clamp, lerp, smoothstep } = THREE.MathUtils;
+
+/** A fingertip on its way through the snow (mm on a phone). */
+export interface Plough {
+  down: boolean;
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+}
+
+/** What brushed-off snow does to the rest of the window (mm on a phone). */
+export interface BrushHost {
+  /** So much snow is being pushed off (mm² per second). */
+  brushed(amount: number): void;
+  /** A piece has let go of the glass. */
+  slides(x: number, length: number): void;
+  /** Clods have come down on snow: how hard (0..1). */
+  landed(x: number, y: number, strength: number): void;
+  /** Water (mm³) left on the glass. */
+  melted(x: number, y: number, water: number): void;
+}
+
+/**
+ * Snow that a finger has pushed off the frame. It is made of clods that press against each other
+ * and cling together: they pile up in front of the finger, spill off to its sides, and fall down
+ * the pane, crumbling as they go. What lands on snow stays there as a heap, what does not falls out
+ * of view. Snow higher up that has lost its hold slides after them in one piece and breaks up as it
+ * lands. Fine powder flies off wherever snow breaks, hangs in the air and drifts away with the wind.
+ *
+ * All clods are added up in one map (`draw()`), so that they are one mass where they touch, with
+ * the grain each of them had where it came from; `mesh` shows that map as snow.
+ */
+export class LooseSnow {
+  /** The clods as snow (goes with what lies outside the window), and the powder in the air (drawn over the finished pane). */
+  public readonly mesh: THREE.Mesh;
+  public readonly powder: THREE.Mesh;
+
+  private count = 0;
+  private readonly x = new Float32Array(MAX_CLODS);
+  private readonly y = new Float32Array(MAX_CLODS);
+  private readonly wasX = new Float32Array(MAX_CLODS);
+  private readonly wasY = new Float32Array(MAX_CLODS);
+  private readonly speedX = new Float32Array(MAX_CLODS);
+  private readonly speedY = new Float32Array(MAX_CLODS);
+  private readonly radius = new Float32Array(MAX_CLODS);
+  /** Where its grain comes from: it is painted as the snow there was. */
+  private readonly homeX = new Float32Array(MAX_CLODS);
+  private readonly homeY = new Float32Array(MAX_CLODS);
+  private readonly mark = new Float32Array(MAX_CLODS);
+  private readonly age = new Float32Array(MAX_CLODS);
+  /** Seconds it has lain still, and seconds it will cling to the glass (below 0: it does not). */
+  private readonly still = new Float32Array(MAX_CLODS);
+  private readonly clings = new Float32Array(MAX_CLODS);
+  /** 1: part of a piece that is still whole .. 0: a clod on its own. */
+  private readonly whole = new Float32Array(MAX_CLODS);
+  private readonly bonds = new Uint8Array(MAX_CLODS);
+  /** Seconds until this part of a piece lets go of the glass. */
+  private readonly held = new Float32Array(MAX_CLODS);
+  /** Something holds it up (this step). */
+  private readonly onSnow = new Uint8Array(MAX_CLODS);
+  private readonly perClod: readonly (Float32Array | Uint8Array)[] = [
+    this.x, this.y, this.wasX, this.wasY, this.speedX, this.speedY, this.radius, this.homeX, this.homeY,
+    this.mark, this.age, this.still, this.clings, this.whole, this.bonds, this.held, this.onSnow,
+  ];
+
+  private bondCount = 0;
+  private readonly bondA = new Uint16Array(MAX_BONDS);
+  private readonly bondB = new Uint16Array(MAX_BONDS);
+  private readonly bondLength = new Float32Array(MAX_BONDS);
+
+  private lookupCols = 1;
+  private lookupRows = 1;
+  private first = new Int16Array(1);
+  private readonly next = new Int16Array(MAX_CLODS);
+
+  private grains = 0;
+  private readonly grain = {
+    x: new Float32Array(MAX_POWDER),
+    y: new Float32Array(MAX_POWDER),
+    speedX: new Float32Array(MAX_POWDER),
+    speedY: new Float32Array(MAX_POWDER),
+    size: new Float32Array(MAX_POWDER),
+    sinks: new Float32Array(MAX_POWDER),
+    age: new Float32Array(MAX_POWDER),
+    life: new Float32Array(MAX_POWDER),
+  };
+  private readonly perGrain: readonly Float32Array[] = Object.values(this.grain);
+
+  private readonly rng = createRng(6173);
+  private width = 1;
+  private height = 1;
+  private time = 0;
+  private owed = 0;
+  private nextRadius = 1;
+  /** Cells just cleared, one of a few picked at random. */
+  private takenArea = 0;
+  private takenCells = 0;
+  private readonly takenX = new Float32Array(4);
+  private readonly takenY = new Float32Array(4);
+  private readonly take = (x: number, y: number, area: number): void => {
+    this.takenArea += area;
+    const slot = this.takenCells++;
+    const k = slot < 4 ? slot : Math.floor(this.rng() * (slot + 1));
+    if (k >= 4) return;
+    this.takenX[k] = x;
+    this.takenY[k] = y;
+  };
+  private readonly fingers: { down: boolean; x: number; y: number; atX: number; atY: number; gone: number; speedX: number; speedY: number }[] = [];
+  /** For each side: height of the lower end of the snow that was looked at last, and a piece that will let go there. */
+  private readonly ends = [
+    { bottom: -1, due: -1, chance: 1 },
+    { bottom: -1, due: -1, chance: 1 },
+  ];
+  private lookIn = 0;
+  private isLooking = false;
+  private looksUntil = -1;
+  private readonly impact = { x: 0, y: 0, strength: 0, wait: 0 };
+
+  private readonly quad = new THREE.InstancedBufferGeometry();
+  private readonly spot = perInstance(MAX_CLODS, 4);
+  private readonly way = perInstance(MAX_CLODS, 4);
+  private readonly clodBuffers = [this.spot, this.way];
+  private readonly clodScene = new THREE.Scene();
+  private readonly camera = new THREE.Camera();
+  private readonly clodMaterial: THREE.ShaderMaterial;
+  private readonly target: THREE.WebGLRenderTarget;
+  private readonly box = new THREE.BufferGeometry();
+  private readonly material: THREE.ShaderMaterial;
+  private readonly dust = new THREE.InstancedBufferGeometry();
+  private readonly dustSpot = perInstance(MAX_POWDER, 4);
+  private readonly dustState = perInstance(MAX_POWDER, 2);
+  private readonly dustBuffers = [this.dustSpot, this.dustState];
+  private readonly powderMaterial: THREE.ShaderMaterial;
+  private compiled = false;
+
+  constructor(shared: Record<string, THREE.IUniform>, private readonly field: SnowField) {
+    this.target = new THREE.WebGLRenderTarget(4, 4, {
+      type: THREE.HalfFloatType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+    });
+    const corners = new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3);
+    this.quad.setAttribute('position', corners);
+    this.quad.setIndex([0, 1, 2, 2, 1, 3]);
+    this.quad.setAttribute('aSpot', this.spot);
+    this.quad.setAttribute('aWay', this.way);
+    this.quad.instanceCount = 0;
+    this.clodMaterial = new THREE.ShaderMaterial({
+      vertexShader: CLOD_VERTEX,
+      fragmentShader: CLOD_FRAGMENT,
+      uniforms: { uPane: shared.uPane, uSize: shared.uSize, uNoiseTex: shared.uNoiseTex },
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.OneFactor,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+    });
+    const clods = new THREE.Mesh(this.quad, this.clodMaterial);
+    clods.frustumCulled = false;
+    this.clodScene.add(clods);
+
+    this.box.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12), 3));
+    this.box.setIndex([0, 1, 2, 2, 1, 3]);
+    this.material = new THREE.ShaderMaterial({
+      vertexShader: OUTSIDE_VERTEX,
+      fragmentShader: LOOSE_FRAGMENT,
+      uniforms: { ...shared, uClods: { value: this.target.texture }, uClodTexel: { value: new THREE.Vector2(1, 1) } },
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+      // It touches the glass like the snow it comes from: the fog does not blur it (`WindowSnow`).
+      blending: THREE.CustomBlending,
+      blendSrc: THREE.SrcAlphaFactor,
+      blendDst: THREE.OneMinusSrcAlphaFactor,
+      blendSrcAlpha: THREE.ZeroFactor,
+      blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+    });
+    this.mesh = new THREE.Mesh(this.box, this.material);
+    this.mesh.frustumCulled = false;
+
+    this.dust.setAttribute('position', corners);
+    this.dust.setIndex([0, 1, 2, 2, 1, 3]);
+    this.dust.setAttribute('aSpot', this.dustSpot);
+    this.dust.setAttribute('aState', this.dustState);
+    this.dust.instanceCount = 0;
+    this.powderMaterial = new THREE.ShaderMaterial({
+      vertexShader: POWDER_VERTEX,
+      fragmentShader: POWDER_FRAGMENT,
+      uniforms: shared,
+      side: THREE.DoubleSide,
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+    });
+    this.powder = new THREE.Mesh(this.dust, this.powderMaterial);
+    this.powder.frustumCulled = false;
+  }
+
+  public resize(width: number, height: number): void {
+    this.width = width;
+    this.height = height;
+    this.lookupCols = Math.ceil(width / LOOKUP) + 2;
+    this.lookupRows = Math.ceil(height / LOOKUP) + 4;
+    this.first = new Int16Array(this.lookupCols * this.lookupRows);
+    this.clear();
+  }
+
+  /** Size of the map (texels). */
+  public setMapSize(width: number, height: number): void {
+    this.target.setSize(width, height);
+    (this.material.uniforms.uClodTexel.value as THREE.Vector2).set(1 / width, 1 / height);
+  }
+
+  public clear(): void {
+    this.count = this.bondCount = this.grains = 0;
+    this.owed = 0;
+    this.nextRadius = this.anyRadius();
+    this.looksUntil = -1;
+    for (const end of this.ends) {
+      end.bottom = end.due = -1;
+      end.chance = 1;
+    }
+  }
+
+  /** How many clods there are. */
+  public get clods(): number {
+    return this.count;
+  }
+
+  /** Is there anything to do at all? */
+  public get busy(): boolean {
+    return this.count > 0 || this.grains > 0 || this.time < this.looksUntil;
+  }
+
+  // ---- Coming loose --------------------------------------------------------------------------
+
+  /** Most clods are small, a few are not. */
+  private anyRadius(): number {
+    const [min, max] = BRUSH.clod;
+    return min + (max - min) * this.rng() ** 1.7;
+  }
+
+  private add(x: number, y: number, radius: number, speedX: number, speedY: number): number {
+    if (this.count >= MAX_CLODS) return -1;
+    const i = this.count++;
+    this.x[i] = this.wasX[i] = this.homeX[i] = x;
+    this.y[i] = this.wasY[i] = this.homeY[i] = y;
+    this.speedX[i] = speedX;
+    this.speedY[i] = speedY;
+    this.radius[i] = radius;
+    this.mark[i] = this.rng();
+    this.age[i] = this.still[i] = this.whole[i] = this.held[i] = 0;
+    this.bonds[i] = this.onSnow[i] = 0;
+    const [least, most] = BRUSH.sticksSec;
+    this.clings[i] = radius < BRUSH.sticksTo && this.rng() < BRUSH.sticks ? least + (most - least) * this.rng() ** 2 : -1;
+    return i;
+  }
+
+  /** The last one takes its place. */
+  private remove(i: number): void {
+    const last = --this.count;
+    for (const list of this.perClod) list[i] = list[last];
+    for (let b = this.bondCount - 1; b >= 0; b--) {
+      if (this.bondA[b] === i || this.bondB[b] === i) this.breakBond(b, i);
+      else {
+        if (this.bondA[b] === last) this.bondA[b] = i;
+        if (this.bondB[b] === last) this.bondB[b] = i;
+      }
+    }
+  }
+
+  /** `gone`: a clod that no longer counts its bonds. */
+  private breakBond(b: number, gone = -1): void {
+    const one = this.bondA[b];
+    const other = this.bondB[b];
+    if (one !== gone && this.bonds[one] > 0) this.bonds[one]--;
+    if (other !== gone && this.bonds[other] > 0) this.bonds[other]--;
+    const last = --this.bondCount;
+    this.bondA[b] = this.bondA[last];
+    this.bondB[b] = this.bondB[last];
+    this.bondLength[b] = this.bondLength[last];
+  }
+
+  /** What has just been cleared becomes clods, thrown about a little by the finger that did it. */
+  private crumble(finger: { speedX: number; speedY: number }): void {
+    if (this.takenCells === 0) return;
+    this.owed += this.takenArea * BRUSH.bulk;
+    const cells = Math.min(this.takenCells, 4);
+    const { rng } = this;
+    for (let k = 0; k < 10; k++) {
+      const area = Math.PI * this.nextRadius * this.nextRadius;
+      if (this.owed < area) break;
+      this.owed -= area;
+      const from = Math.floor(rng() * cells);
+      const throws = 0.35 + 0.5 * rng();
+      this.add(
+        this.takenX[from] + (rng() - 0.5) * 1.4,
+        this.takenY[from] + (rng() - 0.5) * 1.4,
+        this.nextRadius,
+        finger.speedX * throws + (rng() - 0.5) * 60,
+        finger.speedY * throws + (rng() - 0.6) * 60,
+      );
+      this.nextRadius = this.anyRadius();
+    }
+    const puff = this.takenArea * BRUSH.powder;
+    for (let k = Math.floor(puff + rng()); k > 0; k--) {
+      const from = Math.floor(rng() * cells);
+      this.blow(this.takenX[from], this.takenY[from], 1.6, finger.speedX * 0.75, finger.speedY * 0.75 - 40, 130);
+    }
+  }
+
+  /** A grain of powder flies up. */
+  private blow(x: number, y: number, wide: number, speedX: number, speedY: number, scatter: number): void {
+    const { rng, grain } = this;
+    // Once there are as many as there can be, one makes room for another.
+    const i = this.grains < MAX_POWDER ? this.grains++ : Math.floor(rng() * MAX_POWDER);
+    const toward = rng() * 2 * Math.PI;
+    const fast = scatter * rng();
+    grain.x[i] = x + (rng() - 0.5) * wide * 2;
+    grain.y[i] = y + (rng() - 0.5) * wide * 2;
+    grain.speedX[i] = speedX * (0.4 + 0.8 * rng()) + Math.cos(toward) * fast;
+    grain.speedY[i] = speedY * (0.4 + 0.8 * rng()) + Math.sin(toward) * fast;
+    const isDust = rng() < BRUSH.dust.share;
+    const large = rng() ** 3;
+    grain.size[i] = isDust ? lerp(BRUSH.dust.radius[0], BRUSH.dust.radius[1], rng()) : lerp(0.055, 0.17, large);
+    grain.sinks[i] = isDust ? BRUSH.sinks[0] * 0.6 : lerp(BRUSH.sinks[0], BRUSH.sinks[1], large * 0.7 + 0.3 * rng());
+    grain.age[i] = 0;
+    grain.life[i] = 0.5 + 1.9 * rng();
+  }
+
+  // ---- Pieces that lose their hold -----------------------------------------------------------
+
+  /** Is there snow at the frame itself, at this height? */
+  private heldAt(side: number, y: number): boolean {
+    return this.field.near(side === 0 ? 0.6 : this.width - 0.6, y) > 0.7;
+  }
+
+  /** A cell of snow that has lost touch with the frame crumbles where it hangs. */
+  private readonly fall = (x: number, y: number, area: number): void => {
+    this.owed += area * BRUSH.bulk;
+    const wants = Math.PI * this.nextRadius * this.nextRadius;
+    if (this.owed < wants) return;
+    this.owed -= wants;
+    this.add(x, y, this.nextRadius, (this.rng() - 0.5) * 20, 10 * this.rng());
+    this.nextRadius = this.anyRadius();
+  };
+
+  /** Looks up each side for snow with nothing under it, and makes up its mind when it lets go. */
+  private look(mild: number): void {
+    const { field, rng } = this;
+    for (let side = 0; side < 2; side++) {
+      const end = this.ends[side];
+      if (end.due >= 0) continue;
+      let bare = 0;
+      for (let y = this.height - 1; y > 8; y -= 1) {
+        if (!this.heldAt(side, y)) {
+          if (field.isBare(side === 0 ? 0.6 : this.width - 0.6, y)) bare++;
+          continue;
+        }
+        const enough = bare >= BRUSH.gap;
+        bare = 0;
+        if (!enough || Math.abs(y - end.bottom) < 2.5) continue;
+        // Decided once for each edge.
+        end.bottom = y;
+        const chance = lerp(BRUSH.letsGo[0], BRUSH.letsGo[1], mild) * end.chance;
+        end.chance *= BRUSH.next;
+        if (rng() < chance) end.due = this.time + lerp(BRUSH.holds[0], BRUSH.holds[1], rng());
+        break;
+      }
+    }
+  }
+
+  /** The snow above a gap comes off in one piece, from its lower end on. */
+  private letGo(side: number, host: BrushHost): void {
+    const { field, rng, width } = this;
+    const bottom = this.ends[side].bottom + 1;
+    const [least, most] = BRUSH.piece;
+    const long = least + (most - least) * rng();
+    let top = bottom;
+    while (top > 6 && bottom - top < long && this.heldAt(side, top - 1)) top -= 1;
+    if (bottom - top < 4) return;
+    const wide = 15;
+    const seed = rng() * 60;
+    const edge = (x: number): number => 1.5 * dirtOn(x * 0.7 + seed, seed);
+    const start = this.count;
+    // Packed like cells in a honeycomb.
+    const rowRoom = PIECE_ROOM * 0.866;
+    for (let row = 0; row * rowRoom < bottom - top + 5; row++) {
+      const y = bottom + 2.5 - row * rowRoom;
+      for (let col = 0; col * PIECE_ROOM < wide; col++) {
+        const inward = (col + (row % 2) * 0.5) * PIECE_ROOM + 0.2;
+        const x = side === 0 ? inward : width - inward;
+        const deep = Math.min(field.depthAt(x, y), y - top - edge(x));
+        if (deep < 0.25) continue;
+        const i = this.add(x + (rng() - 0.5) * 0.24, y + (rng() - 0.5) * 0.24, PIECE_CLOD * (0.92 + 0.16 * rng()), 0, 0);
+        if (i < 0) break;
+        this.whole[i] = 1;
+        this.clings[i] = -1;
+        // The crack runs up from below.
+        this.held[i] = 0.1 + (bottom - y) / 75 + 0.12 * rng();
+      }
+    }
+    if (this.count === start) return;
+    for (let a = start; a < this.count; a++) {
+      for (let b = a + 1; b < this.count && this.bondCount < MAX_BONDS; b++) {
+        const far = Math.hypot(this.x[a] - this.x[b], this.y[a] - this.y[b]);
+        if (far > PIECE_ROOM * 1.32) continue;
+        this.bondA[this.bondCount] = a;
+        this.bondB[this.bondCount] = b;
+        this.bondLength[this.bondCount++] = far;
+        this.bonds[a]++;
+        this.bonds[b]++;
+      }
+    }
+    field.tearOff(side, top, bottom, wide, edge);
+    for (let k = 0; k < 16; k++) {
+      const x = 5 * rng();
+      this.blow(side === 0 ? x : width - x, k < 10 ? top + 1 : bottom, 1, 0, 0, 60);
+    }
+    host.slides(side === 0 ? 0 : width, bottom - top);
+    this.looksUntil = this.time + 3;
+  }
+
+  // ---- Moving --------------------------------------------------------------------------------
+
+  /** `wind`: across the pane (mm/s). `mild`: 0 hard frost .. 1 the sun is out. `tips`: fingers on the glass. */
+  public step(dt: number, tips: readonly Plough[], radius: number, wind: number, mild: number, host: BrushHost): void {
+    let farthest = 0;
+    let any = false;
+    for (let k = 0; k < tips.length; k++) {
+      const tip = tips[k];
+      const finger = (this.fingers[k] ??= { down: false, x: 0, y: 0, atX: 0, atY: 0, gone: 0, speedX: 0, speedY: 0 });
+      if (!finger.down) finger.gone = 0;
+      finger.down = tip.down;
+      if (!tip.down) continue;
+      any = true;
+      finger.x = finger.atX = tip.fromX;
+      finger.y = finger.atY = tip.fromY;
+      farthest = Math.max(farthest, Math.hypot(tip.toX - tip.fromX, tip.toY - tip.fromY));
+    }
+    for (let k = tips.length; k < this.fingers.length; k++) this.fingers[k].down = false;
+    if (dt <= 0 || (!any && !this.busy)) return;
+
+    const steps = clamp(Math.max(Math.ceil(dt / STEP), Math.ceil(farthest / (radius * 0.3))), 1, 14);
+    const h = dt / steps;
+    let brushed = 0;
+    for (let s = 1; s <= steps; s++) {
+      this.time += h;
+      for (let k = 0; k < tips.length; k++) {
+        const finger = this.fingers[k];
+        if (!finger.down) continue;
+        const tip = tips[k];
+        const x = lerp(tip.fromX, tip.toX, s / steps);
+        const y = lerp(tip.fromY, tip.toY, s / steps);
+        // Snow in a hurry keeps its speed, but nothing is as fast as a flick of the finger.
+        const speed = Math.hypot(x - finger.x, y - finger.y) / h;
+        const share = speed > 0 ? Math.min(speed, 900) / speed / h : 0;
+        finger.speedX = (x - finger.x) * share;
+        finger.speedY = (y - finger.y) * share;
+        finger.x = x;
+        finger.y = y;
+        const moved = Math.hypot(x - finger.atX, y - finger.atY);
+        if (moved < 0.45 && s < steps) continue;
+        if (this.field.touched || this.nearSnow(finger.atX, finger.atY, x, y, radius)) {
+          this.takenArea = this.takenCells = 0;
+          this.field.brush(finger.atX, finger.atY, x, y, finger.gone, radius, this.take);
+          this.crumble(finger);
+          if (this.takenArea > 0) {
+            brushed += this.takenArea;
+            for (const end of this.ends) end.chance = 1;
+            this.looksUntil = this.time + 2;
+          }
+        }
+        finger.gone += moved;
+        finger.atX = x;
+        finger.atY = y;
+      }
+      this.move(h, radius);
+    }
+    if (brushed > 0) host.brushed(brushed / dt);
+
+    this.lookIn -= dt;
+    if (this.lookIn <= 0 && this.time < this.looksUntil) {
+      this.lookIn = 0.16;
+      this.look(mild);
+      this.isLooking = !this.isLooking;
+      if (this.isLooking) this.field.dropIsles(this.fall);
+    }
+    for (let side = 0; side < 2; side++) {
+      const end = this.ends[side];
+      if (end.due < 0 || this.time < end.due) continue;
+      end.due = -1;
+      this.letGo(side, host);
+    }
+    this.settle(dt, host);
+    this.drift(dt, wind);
+  }
+
+  private nearSnow(x0: number, y0: number, x1: number, y1: number, radius: number): boolean {
+    for (let k = 0; k < 9; k++) {
+      const reach = k === 8 ? 0 : radius + 1;
+      const x = Math.cos(k * 0.7854) * reach;
+      const y = Math.sin(k * 0.7854) * reach;
+      if (this.field.near(x1 + x, y1 + y) > -1 || this.field.near((x0 + x1) / 2 + x, (y0 + y1) / 2 + y) > -1) return true;
+    }
+    return false;
+  }
+
+  private move(h: number, radius: number): void {
+    const { x, y, wasX, wasY, speedX, speedY, whole, held, bonds, age, clings } = this;
+    for (let i = 0; i < this.count; i++) {
+      age[i] += h;
+      wasX[i] = x[i];
+      wasY[i] = y[i];
+      this.onSnow[i] = 0;
+      whole[i] = bonds[i] > 1 ? whole[i] : Math.max(whole[i] - h * 4, 0);
+      if (held[i] > 0) {
+        // It gives by a hair, sticks, and gives again, before it goes.
+        held[i] -= h;
+        speedX[i] = 0;
+        speedY[i] = held[i] < 0.12 ? 9 : 0;
+      } else if (clings[i] > 0 && age[i] > 0.12 && Math.hypot(speedX[i], speedY[i]) < 50) {
+        clings[i] -= h;
+        speedX[i] = speedY[i] = 0;
+        continue;
+      } else {
+        const drag = lerp(BRUSH.drag / Math.sqrt(Math.max(this.radius[i], 0.35)), BRUSH.pieceDrag, whole[i]);
+        speedY[i] += BRUSH.pull * h;
+        const slows = 1 / (1 + drag * h);
+        speedX[i] *= slows;
+        speedY[i] *= slows;
+      }
+      x[i] += speedX[i] * h;
+      y[i] += speedY[i] * h;
+    }
+    this.sortIn();
+    for (let round = 0; round < 2; round++) {
+      this.pullBonds();
+      this.press();
+      this.meetFingers(radius, h);
+      this.meetSnow(h);
+    }
+    for (let i = 0; i < this.count; i++) {
+      if (clings[i] > 0 && speedX[i] === 0 && speedY[i] === 0 && x[i] === wasX[i] && y[i] === wasY[i]) continue;
+      speedX[i] = (x[i] - wasX[i]) / h;
+      speedY[i] = (y[i] - wasY[i]) / h;
+      const fast = Math.hypot(speedX[i], speedY[i]);
+      if (fast > 900) {
+        speedX[i] *= 900 / fast;
+        speedY[i] *= 900 / fast;
+      }
+      if (fast > 60) clings[i] = this.age[i] > 0.5 ? -1 : clings[i];
+    }
+    this.cling(h);
+  }
+
+  private sortIn(): void {
+    this.first.fill(-1);
+    for (let i = 0; i < this.count; i++) {
+      const cell = this.cellOf(this.x[i], this.y[i]);
+      this.next[i] = this.first[cell];
+      this.first[cell] = i;
+    }
+  }
+
+  private cellOf(x: number, y: number): number {
+    const col = clamp(Math.floor(x / LOOKUP) + 1, 0, this.lookupCols - 1);
+    const row = clamp(Math.floor(y / LOOKUP) + 1, 0, this.lookupRows - 1);
+    return row * this.lookupCols + col;
+  }
+
+  /** Calls `meet` for each two clods that may touch. */
+  private pairs(meet: (a: number, b: number) => void): void {
+    const { lookupCols, lookupRows, first, next } = this;
+    for (let row = 0; row < lookupRows; row++) {
+      for (let col = 0; col < lookupCols; col++) {
+        const cell = row * lookupCols + col;
+        for (let a = first[cell]; a >= 0; a = next[a]) {
+          for (let b = next[a]; b >= 0; b = next[b]) meet(a, b);
+          if (col + 1 < lookupCols) for (let b = first[cell + 1]; b >= 0; b = next[b]) meet(a, b);
+          if (row + 1 >= lookupRows) continue;
+          for (let c = Math.max(col - 1, 0); c <= Math.min(col + 1, lookupCols - 1); c++) {
+            for (let b = first[cell + lookupCols + c - col]; b >= 0; b = next[b]) meet(a, b);
+          }
+        }
+      }
+    }
+  }
+
+  private pullBonds(): void {
+    const { x, y } = this;
+    for (let k = this.bondCount - 1; k >= 0; k--) {
+      const a = this.bondA[k];
+      const b = this.bondB[k];
+      const dx = x[b] - x[a];
+      const dy = y[b] - y[a];
+      const far = Math.max(Math.hypot(dx, dy), 1e-4);
+      const off = far - this.bondLength[k];
+      if (Math.abs(off) > this.bondLength[k] * BRUSH.tears * (0.7 + 0.6 * this.mark[a])) {
+        this.breakBond(k);
+        continue;
+      }
+      // What still holds on to the glass does not follow.
+      const heldA = this.held[a] > 0.12 ? 0 : 1;
+      const heldB = this.held[b] > 0.12 ? 0 : 1;
+      if (heldA + heldB === 0) continue;
+      const push = (off / far / (heldA + heldB)) * 0.9;
+      x[a] += dx * push * heldA;
+      y[a] += dy * push * heldA;
+      x[b] -= dx * push * heldB;
+      y[b] -= dy * push * heldB;
+    }
+  }
+
+  private press(): void {
+    this.pairs(this.pressPair);
+  }
+
+  /** Two clods give way to each other. */
+  private readonly pressPair = (a: number, b: number): void => {
+    const { x, y, radius } = this;
+    const dx = x[b] - x[a];
+    const dy = y[b] - y[a];
+    // They are no marbles: they sit into each other.
+    const room = (radius[a] + radius[b]) * 0.74;
+    const far2 = dx * dx + dy * dy;
+    if (far2 >= room * room) return;
+    const far = Math.max(Math.sqrt(far2), 1e-3);
+    const heavyA = radius[a] * radius[a];
+    const heavyB = radius[b] * radius[b];
+    const push = ((room - far) / far) * 0.55;
+    const shareA = this.held[a] > 0.12 ? 0 : this.held[b] > 0.12 ? 1 : heavyB / (heavyA + heavyB);
+    const shareB = this.held[b] > 0.12 ? 0 : this.held[a] > 0.12 ? 1 : heavyA / (heavyA + heavyB);
+    x[a] -= dx * push * shareA;
+    y[a] -= dy * push * shareA;
+    x[b] += dx * push * shareB;
+    y[b] += dy * push * shareB;
+    this.onSnow[a] |= this.onSnow[b] & 1 && dy > 0 ? 1 : 0;
+    this.onSnow[b] |= this.onSnow[a] & 1 && dy < 0 ? 1 : 0;
+  };
+
+  /** Damp snow clings: what touches takes on each other's speed. */
+  private cling(h: number): void {
+    this.clingShare = 1 - (1 - BRUSH.cling) ** (h / STEP);
+    this.pairs(this.clingPair);
+  }
+  private clingShare = 0;
+  private readonly clingPair = (a: number, b: number): void => {
+    const { x, y, speedX, speedY, radius, clings } = this;
+    const reach = (radius[a] + radius[b]) * 0.96;
+    const dx = x[b] - x[a];
+    const dy = y[b] - y[a];
+    if (dx * dx + dy * dy > reach * reach || this.held[a] > 0 || this.held[b] > 0 || clings[a] > 0 || clings[b] > 0) return;
+    const heavyA = radius[a] * radius[a];
+    const heavyB = radius[b] * radius[b];
+    const share = this.clingShare / (heavyA + heavyB);
+    const vx = (speedX[b] - speedX[a]) * share;
+    const vy = (speedY[b] - speedY[a]) * share;
+    speedX[a] += vx * heavyB;
+    speedY[a] += vy * heavyB;
+    speedX[b] -= vx * heavyA;
+    speedY[b] -= vy * heavyA;
+  };
+
+  /** A finger is solid: snow is pushed out from under it, the shortest way, and goes along with it. */
+  private meetFingers(radius: number, h: number): void {
+    const { x, y, wasX, wasY, clings } = this;
+    for (const finger of this.fingers) {
+      if (!finger.down) continue;
+      for (let i = 0; i < this.count; i++) {
+        const dx = x[i] - finger.x;
+        const dy = y[i] - finger.y;
+        const room = radius * 0.94 + this.radius[i] * 0.55;
+        const far2 = dx * dx + dy * dy;
+        if (far2 >= room * room) continue;
+        const far = Math.max(Math.sqrt(far2), 1e-3);
+        this.held[i] = 0;
+        clings[i] = -1;
+        this.still[i] = 0;
+        x[i] += (dx / far) * (room - far);
+        y[i] += (dy / far) * (room - far);
+        // It drags along the skin.
+        const alongX = finger.speedX * h - (x[i] - wasX[i]);
+        const alongY = finger.speedY * h - (y[i] - wasY[i]);
+        const out = (alongX * dx + alongY * dy) / far;
+        x[i] += (alongX - (out * dx) / far) * BRUSH.grip;
+        y[i] += (alongY - (out * dy) / far) * BRUSH.grip;
+        // Clods in front of a finger roll over: their grain runs on through them.
+        const rolls = 0.35;
+        this.homeX[i] -= (x[i] - wasX[i]) * rolls * (1 - this.whole[i]) * 0.5;
+        this.homeY[i] -= (y[i] - wasY[i]) * rolls * (1 - this.whole[i]) * 0.5;
+      }
+    }
+  }
+
+  /** Snow that lies still holds up what falls on it. */
+  private meetSnow(h: number): void {
+    const { field, x, y, wasX, wasY, radius } = this;
+    for (let i = 0; i < this.count; i++) {
+      // The snow a piece has come out of is no obstacle to it.
+      if (this.held[i] > 0 || field.near(x[i], y[i]) < -2) continue;
+      const deep = field.depthAt(x[i], y[i]) + radius[i] * 0.35;
+      if (deep <= 0) continue;
+      const e = 0.7;
+      let nx = field.depthAt(x[i] - e, y[i]) - field.depthAt(x[i] + e, y[i]);
+      let ny = field.depthAt(x[i], y[i] - e) - field.depthAt(x[i], y[i] + e);
+      const steep = Math.hypot(nx, ny);
+      if (steep < 0.05) {
+        nx = 0;
+        ny = -1;
+      } else {
+        nx /= steep;
+        ny /= steep;
+      }
+      const out = Math.min(deep, 0.5);
+      const intoSpeed = -((x[i] - wasX[i]) * nx + (y[i] - wasY[i]) * ny) / h;
+      if (intoSpeed > 90 && ny < -0.3) this.hits(x[i], y[i], intoSpeed, radius[i]);
+      x[i] += nx * out;
+      y[i] += ny * out;
+      // Snow on snow hardly slides.
+      const moveX = x[i] - wasX[i];
+      const moveY = y[i] - wasY[i];
+      const along = moveX * -ny + moveY * nx;
+      const holds = ny < -0.35 ? 0.42 : 0.05;
+      x[i] -= -ny * along * holds;
+      y[i] -= nx * along * holds;
+      if (ny < -0.35) this.onSnow[i] = 1;
+    }
+  }
+
+  private hits(x: number, y: number, speed: number, radius: number): void {
+    const { impact } = this;
+    const hard = (speed / 350) * radius * radius * 0.16;
+    if (hard > 0.05 && this.rng() < 0.5) this.blow(x, y, 1, 0, -30, 100);
+    impact.strength = Math.min(impact.strength + hard, 1);
+    impact.x = x;
+    impact.y = y;
+  }
+
+  /** What lies still becomes part of the snow under it, or melts on the glass; what has fallen out of view is gone. */
+  private settle(dt: number, host: BrushHost): void {
+    const { x, y, speedX, speedY, radius, still, age, rng } = this;
+    for (let i = this.count - 1; i >= 0; i--) {
+      if (y[i] > this.height + 8 || x[i] < -9 || x[i] > this.width + 9 || !(radius[i] > 0)) {
+        this.remove(i);
+        continue;
+      }
+      const fast = Math.hypot(speedX[i], speedY[i]);
+      still[i] = fast < 22 && this.held[i] <= 0 ? still[i] + dt : 0;
+      if (this.onSnow[i] && still[i] > 0.14 + 0.25 * this.mark[i]) {
+        this.field.pile(x[i], y[i], radius[i]);
+        this.remove(i);
+        continue;
+      }
+      if (!this.onSnow[i] && still[i] > 0.5 && radius[i] < 1 && this.clings[i] > 0) {
+        // On bare glass a crumb melts where it sticks.
+        radius[i] -= dt * 0.035;
+        if (radius[i] < 0.2) {
+          host.melted(x[i], y[i], 0.05);
+          this.remove(i);
+          continue;
+        }
+      }
+      // A clod loses crumbs as it falls.
+      if (fast > 130 && radius[i] > 0.85 && this.whole[i] < 0.1 && rng() < dt * 2.6 * radius[i]) {
+        const crumb = 0.3 + 0.28 * rng();
+        const side = rng() < 0.5 ? -1 : 1;
+        const c = this.add(x[i] + side * radius[i] * 0.9, y[i] - radius[i] * 0.4, crumb, speedX[i] + side * 55 * rng(), speedY[i] * 0.75);
+        if (c >= 0) {
+          this.homeX[c] = this.homeX[i] + side;
+          this.homeY[c] = this.homeY[i];
+        }
+        radius[i] = Math.sqrt(Math.max(radius[i] * radius[i] - crumb * crumb * 1.3, 0.16));
+        this.blow(x[i], y[i], radius[i], speedX[i] * 0.5, speedY[i] * 0.5, 50);
+      }
+      // Pressed together long enough, two are one.
+      if (age[i] > 0.25 && fast < 220 && radius[i] < 0.75 && this.whole[i] === 0) this.pressInto(i);
+    }
+    const { impact } = this;
+    impact.wait -= dt;
+    if (impact.strength > 0.12 && impact.wait <= 0) {
+      host.landed(impact.x, impact.y, impact.strength);
+      impact.strength = 0;
+      impact.wait = 0.11;
+    }
+    impact.strength *= Math.exp(-dt * 9);
+  }
+
+  /** Fingers make snowballs: a small clod held tight against a larger one becomes part of it. */
+  private pressInto(i: number): void {
+    const cell = this.cellOf(this.x[i], this.y[i]);
+    for (let b = this.first[cell]; b >= 0 && b < this.count; b = this.next[b]) {
+      if (b === i || this.radius[b] < this.radius[i] || this.radius[b] > BRUSH.pressed || this.whole[b] > 0) continue;
+      const far = Math.hypot(this.x[b] - this.x[i], this.y[b] - this.y[i]);
+      if (far > this.radius[b] * 0.8) continue;
+      this.radius[b] = Math.min(Math.sqrt(this.radius[b] ** 2 + this.radius[i] ** 2 * 0.8), BRUSH.pressed);
+      this.remove(i);
+      return;
+    }
+  }
+
+  /** Powder is so light that it goes where the air goes. */
+  private drift(dt: number, wind: number): void {
+    const { grain } = this;
+    for (let i = this.grains - 1; i >= 0; i--) {
+      grain.age[i] += dt;
+      const x = grain.x[i];
+      const y = grain.y[i];
+      if (grain.age[i] > grain.life[i] || y > this.height + 3) {
+        const last = --this.grains;
+        for (const list of this.perGrain) list[i] = list[last];
+        continue;
+      }
+      let airX = wind * BRUSH.drifts + 45 * dirtOn(x * 0.16 + this.time * 1.1, y * 0.16 + 30);
+      let airY = grain.sinks[i] + 32 * dirtOn(x * 0.16 + 70, y * 0.16 - this.time * 1.4);
+      for (const finger of this.fingers) {
+        if (!finger.down) continue;
+        const near = Math.exp(-((x - finger.x) ** 2 + (y - finger.y) ** 2) / 70);
+        airX += finger.speedX * 0.4 * near;
+        airY += finger.speedY * 0.4 * near;
+      }
+      const follows = 1 - Math.exp(-dt * lerp(8, 4, Math.min(grain.size[i] * 5, 1)));
+      grain.speedX[i] += (airX - grain.speedX[i]) * follows;
+      grain.speedY[i] += (airY - grain.speedY[i]) * follows;
+      grain.x[i] += grain.speedX[i] * dt;
+      grain.y[i] += grain.speedY[i] * dt;
+    }
+  }
+
+  // ---- Drawing -------------------------------------------------------------------------------
+
+  /** `presence`: 0 (no winter) .. 1. */
+  public write(presence: number): void {
+    const { count, grains, grain } = this;
+    const spot = this.spot.array as Float32Array;
+    const way = this.way.array as Float32Array;
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    for (let i = 0; i < count; i++) {
+      const r = this.radius[i] * smoothstep(this.age[i], -0.02, this.whole[i] > 0 ? 0 : 0.05);
+      const streakX = this.speedX[i] * EXPOSURE * 0.5;
+      const streakY = this.speedY[i] * EXPOSURE * 0.5;
+      const reach = r * 2 + Math.abs(streakX) + Math.abs(streakY);
+      const x = this.x[i];
+      const y = this.y[i];
+      left = Math.min(left, x - reach);
+      right = Math.max(right, x + reach);
+      top = Math.min(top, y - reach);
+      bottom = Math.max(bottom, y + reach);
+      spot[i * 4] = x;
+      spot[i * 4 + 1] = y;
+      spot[i * 4 + 2] = r;
+      spot[i * 4 + 3] = this.whole[i];
+      way[i * 4] = streakX;
+      way[i * 4 + 1] = streakY;
+      way[i * 4 + 2] = x - this.homeX[i];
+      way[i * 4 + 3] = y - this.homeY[i];
+    }
+    this.quad.instanceCount = count;
+    send(this.clodBuffers, count);
+    const size = (this.material.uniforms.uSize.value as number) ?? 1;
+    const box = this.box.getAttribute('position') as THREE.BufferAttribute;
+    if (count > 0) {
+      for (let k = 0; k < 4; k++) box.setXYZ(k, (k % 2 === 0 ? left : right) * size, (k < 2 ? top : bottom) * size, 0);
+      box.needsUpdate = true;
+    }
+    this.mesh.visible = count > 0 || !this.compiled;
+
+    const place = this.dustSpot.array as Float32Array;
+    const state = this.dustState.array as Float32Array;
+    for (let i = 0; i < grains; i++) {
+      place[i * 4] = grain.x[i];
+      place[i * 4 + 1] = grain.y[i];
+      const fast = Math.hypot(grain.speedX[i], grain.speedY[i]);
+      const streak = Math.min(EXPOSURE * 0.5, GRAIN_STREAK / Math.max(fast, 1));
+      place[i * 4 + 2] = grain.speedX[i] * streak;
+      place[i * 4 + 3] = grain.speedY[i] * streak;
+      const t = grain.age[i] / grain.life[i];
+      const isDust = grain.size[i] > 1;
+      // Dust spreads as it hangs in the air.
+      state[i * 2] = grain.size[i] * (isDust ? 1 + 0.7 * t : 1);
+      state[i * 2 + 1] = presence * smoothstep(grain.age[i], 0, isDust ? 0.12 : 0.03) * (1 - t * t) * (isDust ? BRUSH.dust.alpha : 1);
+    }
+    this.dust.instanceCount = grains;
+    send(this.dustBuffers, grains);
+    this.powder.visible = grains > 0 || !this.compiled;
+  }
+
+  /** Adds the clods up in their map. (The first time only its shaders are compiled.) */
+  public draw(renderer: THREE.WebGLRenderer): void {
+    if (this.count === 0 && this.compiled) return;
+    this.compiled = true;
+    renderer.setRenderTarget(this.target);
+    renderer.clear();
+    renderer.render(this.clodScene, this.camera);
+  }
+
+  public release(): void {
+    this.clear();
+    this.quad.instanceCount = this.dust.instanceCount = 0;
+    this.quad.dispose();
+    this.dust.dispose();
+    this.box.dispose();
+    this.target.dispose();
+  }
+
+  public dispose(): void {
+    this.release();
+    this.clodMaterial.dispose();
+    this.material.dispose();
+    this.powderMaterial.dispose();
+  }
+}
+
+function perInstance(count: number, size: number): THREE.InstancedBufferAttribute {
+  return new THREE.InstancedBufferAttribute(new Float32Array(count * size), size).setUsage(THREE.DynamicDrawUsage);
+}
+
+/** Sends the first `count` entries of each buffer to the GPU. */
+function send(attributes: readonly THREE.InstancedBufferAttribute[], count: number): void {
+  if (count === 0) return;
+  for (const attribute of attributes) {
+    attribute.clearUpdateRanges();
+    attribute.addUpdateRange(0, count * attribute.itemSize);
+    attribute.needsUpdate = true;
+  }
+}

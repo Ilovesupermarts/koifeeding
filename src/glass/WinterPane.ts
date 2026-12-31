@@ -7,7 +7,8 @@ import { paintCondensation } from './condensation';
 import { GlassFlakes, GRAIN, type FlakeHost } from './GlassFlakes';
 import { layHand } from './handPrint';
 import type { PaneSounds } from './paneSounds';
-import type { PaneWater } from './PaneWater';
+import type { BrushHost, Plough } from './LooseSnow';
+import type { Fingertip, PaneWater } from './PaneWater';
 import { WindowFog } from './WindowFog';
 import { WindowFrost } from './WindowFrost';
 import { WindowIcicles, type IceHost } from './WindowIcicles';
@@ -87,7 +88,7 @@ export class WinterPane {
   private readonly moonlit = new THREE.Color(...FOG.lanternTint);
   private readonly flakeHost: FlakeHost = {
     drip: (x, y, water) => this.water?.drip(x, y, water),
-    coverAt: (x, y) => this.snow.coverAt(x, y),
+    coverAt: (x, y) => (this.snow.liesAt(x, y) ? 1 : 0),
     tick: (at, strength) => this.sounds?.glassTick(at, strength),
   };
   private readonly iceHost: IceHost = {
@@ -105,6 +106,18 @@ export class WinterPane {
     },
     landed: (x, y, size) => this.land(x > 0 ? x - 5 * this.size : 5 * this.size, y, 0.6 + 0.4 * size, 16, 14),
   };
+
+  /** Fingers in the snow, in mm on a phone. */
+  private readonly ploughs: Plough[] = [];
+  private readonly brushHost: BrushHost = {
+    brushed: (amount) => {
+      this.brushedOff = amount;
+    },
+    slides: (x, length) => this.sounds?.snowSlide((x * this.size) / this.width, 0.35 + length / 60),
+    landed: (x, _y, strength) => this.sounds?.snowThump((x * this.size) / this.width, 0.15 + 0.75 * strength),
+    melted: (x, y, water) => this.water?.drip(x * this.size, y * this.size, water),
+  };
+  private brushedOff = 0;
 
   constructor(pane: PaneUniforms, light: SnowUniforms, private readonly overheadLight: OverheadLightUniforms) {
     const uniforms: Record<string, THREE.IUniform> = {
@@ -128,7 +141,7 @@ export class WinterPane {
     this.snow = new WindowSnow(uniforms);
     this.flakes = new GlassFlakes(uniforms);
     this.snow.over.renderOrder = -1;
-    this.onGlass.add(this.snow.over, this.flakes.mesh);
+    this.onGlass.add(this.snow.over, this.snow.loose.powder, this.flakes.mesh);
     this.iceMaterial = new THREE.ShaderMaterial({
       vertexShader: OUTSIDE_VERTEX,
       fragmentShader: ICE_FRAGMENT,
@@ -140,7 +153,7 @@ export class WinterPane {
     });
     const ice = new THREE.Mesh(this.strip, this.iceMaterial);
     ice.frustumCulled = false;
-    [ice, this.icicles.falling, this.snow.slab, this.snow.mesh].forEach((mesh, order) => {
+    [ice, this.icicles.falling, this.snow.slab, this.snow.mesh, this.snow.loose.mesh].forEach((mesh, order) => {
       mesh.renderOrder = order;
       this.outside.add(mesh);
     });
@@ -238,6 +251,34 @@ export class WinterPane {
     this.frost.step(dt, this.chill);
     this.snow.step(dt, this.snowStrength, 1 - smoothstep(this.cold, 0.1, 0.34), this.snowHost);
     this.flakes.step(dt, this.snowStrength, this.cold, wind * 1000, this.flakeHost);
+  }
+
+  /**
+   * Fingers slide over the window (mm): the snow on their way is brushed off. Called every frame,
+   * for what they have brushed off goes on falling. Returns how fast snow is coming off right now
+   * (mm² on a phone per second).
+   */
+  public brush(dt: number, tips: readonly Fingertip[], radius: number, wind: number): number {
+    if (!this.active) return 0;
+    const { size, ploughs } = this;
+    for (let k = 0; k < tips.length; k++) {
+      const tip = tips[k];
+      const plough = (ploughs[k] ??= { down: false, fromX: 0, fromY: 0, toX: 0, toY: 0 });
+      plough.down = tip.down;
+      plough.fromX = tip.fromX / size;
+      plough.fromY = tip.fromY / size;
+      plough.toX = tip.toX / size;
+      plough.toY = tip.toY / size;
+    }
+    for (let k = tips.length; k < ploughs.length; k++) ploughs[k].down = false;
+    this.brushedOff = 0;
+    this.snow.brush(dt, ploughs, radius / size, this.snowStrength, 1 - this.cold, (wind * 1000) / size, this.brushHost);
+    return this.brushedOff;
+  }
+
+  /** Does a finger at this point (mm) touch the snow on the frame, or miss it by no more than this (mm on a phone)? */
+  public snowUnder(x: number, y: number, beside: number): boolean {
+    return this.active && this.presence > 0.5 && this.snow.isUnder(x, y, beside);
   }
 
   /** How thick the fog gets now (share). */

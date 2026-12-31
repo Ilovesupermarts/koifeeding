@@ -2,6 +2,7 @@ import { POND_CONFIG } from '../config/pondConfig';
 
 const CFG = POND_CONFIG.glass.wipe;
 const TOUCH = POND_CONFIG.glass.winter.touch;
+const BRUSH = POND_CONFIG.glass.winter.snow.brush;
 
 /** Fingers followed at once. */
 const FINGERS = 5;
@@ -25,6 +26,8 @@ export interface Finger {
   width: number;
   /** While drawing: it slides, or it came down to go on with the drawing. */
   draws: boolean;
+  /** It came down on the snow at the edge of the window. */
+  onSnow: boolean;
 }
 
 /**
@@ -36,6 +39,11 @@ export interface Finger {
  * On a fogged-up window (`foggy`) there is more: one finger that keeps still breathes on the glass
  * and then draws in the fog, stroke after stroke, as long as the next one follows soon; a whole
  * hand that rests on it leaves its print.
+ *
+ * A finger that slides over the snow on the frame (`snowAt`) brushes it off: from the start if it
+ * came down on it, else as soon as it slides into it or along its edge. (A flick that begins beside
+ * the snow and leads away from it still throws feed.) From then on it lies on the glass until it is
+ * lifted, wherever it goes.
  *
  * Positions are CSS px from the top left corner of the picture.
  */
@@ -54,21 +62,26 @@ export class WipingHand {
     time: 0,
     width: 0,
     draws: false,
+    onSnow: false,
   }));
 
   /** Two fingers lie on the glass, not in the water, and wipe it. */
   public wiping = false;
   /** One finger lies on the glass: it breathes on it, and draws as soon as it slides. */
   public drawing = false;
+  /** One finger brushes snow off. */
+  public brushing = false;
   /** There is fog to breathe on and to draw in. */
   public foggy = false;
+  /** Is there snow on the window at this point (CSS px), or this close beside it (mm)? */
+  public snowAt: (x: number, y: number, beside: number) => boolean = () => false;
   private printing = false;
   private printDue = false;
   private nextStroke = 0;
 
   /** Whatever touches the screen has nothing to do with the pond. */
   public get onGlass(): boolean {
-    return this.wiping || this.drawing || this.printing;
+    return this.wiping || this.drawing || this.brushing || this.printing;
   }
 
   /** @param first No other finger is on the screen: whatever is still noted here was lost. */
@@ -86,6 +99,7 @@ export class WipingHand {
     // The next stroke of a drawing, or the dot on its i.
     if (this.foggy && this.nextStroke > 0) this.drawing = true;
     finger.draws = this.drawing;
+    finger.onSnow = this.snowAt(x, y, 0);
   }
 
   /** This pointer is a finger on the screen (not a mouse passing over it). */
@@ -104,15 +118,19 @@ export class WipingHand {
     if (this.wiping) return;
     let sliding = 0;
     for (const f of this.fingers) if (f.id >= 0 && f.moved) sliding++;
-    if (sliding < 2) return;
+    if (sliding < 2) {
+      if (this.onGlass || !finger.moved) return;
+      this.brushing = finger.onSnow || this.snowAt(x, y, BRUSH.beside);
+      return;
+    }
     this.wiping = true;
-    this.drawing = this.printing = false;
+    this.drawing = this.brushing = this.printing = false;
   }
 
   public up(id: number): void {
     const finger = this.touching(id);
     if (!finger) return;
-    if (this.wiping || this.drawing) {
+    if (this.wiping || this.drawing || this.brushing) {
       finger.lifted = true;
       return;
     }
@@ -128,6 +146,7 @@ export class WipingHand {
     let longest = 0;
     let shortest = Infinity;
     let widest = 0;
+    let onSnow = false;
     for (const finger of this.fingers) {
       if (finger.id < 0) continue;
       finger.time += dt;
@@ -136,13 +155,16 @@ export class WipingHand {
       longest = Math.max(longest, finger.time);
       shortest = Math.min(shortest, finger.time);
       widest = Math.max(widest, finger.width);
+      onSnow ||= finger.onSnow;
     }
-    if (!this.foggy || count === 0 || this.wiping || this.printing || still < count) return;
+    if (!this.foggy || count === 0 || this.wiping || this.brushing || this.printing || still < count) return;
     if ((count >= TOUCH.printFingers || widest >= TOUCH.palmPx) && shortest >= TOUCH.printSec) {
       this.printing = this.printDue = true;
       this.drawing = false;
     } else if (!this.drawing && count === 1 && longest >= TOUCH.holdSec) {
-      this.drawing = true;
+      // Snow takes the shape of a finger that is pressed into it.
+      if (onSnow) this.brushing = true;
+      else this.drawing = true;
     }
   }
 
@@ -155,7 +177,7 @@ export class WipingHand {
 
   /** The glass has been wiped as far as the fingers have come: their way goes on from there. */
   public arrive(): void {
-    if (!this.wiping && !this.drawing) return;
+    if (!this.wiping && !this.drawing && !this.brushing) return;
     let left = 0;
     for (const finger of this.fingers) {
       finger.fromX = finger.toX;
@@ -165,7 +187,7 @@ export class WipingHand {
     }
     if (left > 0) return;
     if (this.drawing) this.nextStroke = TOUCH.strokeGapSec;
-    this.wiping = this.drawing = false;
+    this.wiping = this.drawing = this.brushing = false;
   }
 
   /** Forgets all fingers (the app goes into the background). */
@@ -176,7 +198,7 @@ export class WipingHand {
 
   private clear(): void {
     for (const finger of this.fingers) finger.id = -1;
-    this.wiping = this.drawing = this.printing = this.printDue = false;
+    this.wiping = this.drawing = this.brushing = this.printing = this.printDue = false;
   }
 
   private touching(id: number): Finger | undefined {

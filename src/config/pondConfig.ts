@@ -2221,6 +2221,8 @@ export const POND_CONFIG = {
       /** An icicle snaps: level, and how its ice rings (Hz; a long one lower). */
       crack: { level: 0.13, ring: [2500, 4600] as readonly [number, number] },
       slide: { level: 0.12 },
+      /** A finger ploughs through the snow on the frame: soft rush, creak of packed snow (Hz), and speed (mm/s) at which it is full. */
+      brush: { level: 0.15, creak: 0.05, pitch: [340, 620] as readonly [number, number], fullSpeed: 240, minIntervalSec: 0.055 },
       thump: { level: 0.15 },
       /** Fingers on wet glass: rush of the water, squeak of clean glass (Hz), and speed (mm/s) at which both are full. */
       rub: { level: 0.1, squeak: 0.045, pitch: [620, 1750] as readonly [number, number], fullSpeed: 260, restSec: 5 },
@@ -3460,6 +3462,57 @@ export const POND_CONFIG = {
           sag: 1.9,
           gravity: 0.075,
           drag: 3.6,
+        },
+        /** A finger that drags across it brushes it off (`SnowField`, `LooseSnow`). */
+        brush: {
+          /** Radius of the fingertip (CSS px), and how close to the snow (mm) its middle has to slide to brush it. */
+          fingerPx: 28,
+          beside: 3.6,
+          /** Size of the cells that know where it has been (mm). */
+          cell: 0.5,
+          /** Broken snow takes up more room than snow the wind has packed: this many times as much. */
+          bulk: 2.2,
+          /** Radius of a clod (mm; most of them small), and of the largest that fingers press together. */
+          clod: [0.42, 1.75] as readonly [number, number],
+          pressed: 2.3,
+          /** What pulls it down (mm/s²: it drags along the glass), and what holds it back (1/s; a clod of 1 mm, a whole piece). */
+          pull: 2300,
+          drag: 6.4,
+          pieceDrag: 10.5,
+          /** How firmly clods cling to each other, and to the finger that pushes them (share of the difference in speed per 1/120 s). */
+          cling: 0.2,
+          grip: 0.34,
+          /** Share of the crumbs that stick to the bare glass, for how long (s), and radius up to which they can (mm). */
+          sticks: 0.4,
+          sticksSec: [0.5, 7] as readonly [number, number],
+          sticksTo: 0.72,
+          /** Smeared over the glass behind the finger: how much of it, how well it covers, and seconds in which it melts (mild, cold). */
+          smear: 0.55,
+          smearCover: 0.44,
+          smearSec: [8, 17] as readonly [number, number],
+          /**
+           * Snow on the side that has lost its hold below: length (mm) of the piece that lets go, from
+           * how much of a gap on, seconds until then, how likely (cold, mild), and share of that for
+           * each further piece above it.
+           */
+          piece: [11, 27] as readonly [number, number],
+          gap: 4,
+          holds: [0.22, 0.85] as readonly [number, number],
+          letsGo: [0.4, 0.8] as readonly [number, number],
+          next: 0.5,
+          /** The bond between its clods tears when it is stretched or crushed by this share. */
+          tears: 0.17,
+          /** Powder: grains per mm² brushed off, how fast it sinks (mm/s), and how much of the wind it feels. */
+          powder: 2.1,
+          sinks: [55, 210] as readonly [number, number],
+          drifts: 0.05,
+          /** Some of it is dust too fine to see grain by grain: share, radius of a breath of it (mm), and how much it covers. */
+          dust: { share: 0.1, radius: [2.2, 4.6] as readonly [number, number], alpha: 0.13 },
+          /** It stays clear for a while (s), then snow gathers again from the edges (mm/s: dry weather, heavy snow, blizzard). */
+          clearSec: 14,
+          gathers: [0.017, 0.07, 0.12] as readonly [number, number, number],
+          /** What has piled up settles (mm/s). */
+          settles: 0.012,
         },
       },
       /** Snowflakes that land on the glass and melt, and hard grains thrown against it (`GlassFlakes`). */

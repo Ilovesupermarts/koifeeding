@@ -577,6 +577,7 @@ export class PondEngine {
     );
     this.rainOnGlass.pixelRatio = dpr;
     this.rainOnGlass.sounds = this.audio;
+    this.hand.snowAt = this.rainOnGlass.snowAt;
 
     this.composer.addPass(renderPass);
     this.composer.addPass(this.bloomPass);

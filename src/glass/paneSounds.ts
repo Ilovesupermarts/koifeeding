@@ -10,6 +10,8 @@ export interface PaneSounds {
   snowThump(at: number, strength: number): void;
   /** Called while fingers move on the glass: how fast (mm/s), and how much water is under them (0 clean .. 1). */
   glassRub(at: number, speed: number, wet: number): void;
+  /** Called while a finger brushes snow off: how fast it goes (mm/s), and how much snow comes off (0..1). */
+  snowBrush(at: number, speed: number, amount: number): void;
   /** Somebody breathes on the glass (called while it lasts). */
   glassBreath(at: number): void;
 }

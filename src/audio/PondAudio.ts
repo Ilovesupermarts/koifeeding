@@ -198,6 +198,7 @@ export class PondAudio implements PaneSounds {
   private lastGustAt = -10;
   private lastPadDropAt = -10;
   private lastDragSwishAt = -10;
+  private lastBrushAt = -10;
   private lastTickAt = -10;
   private rubVoice: RubVoice | null = null;
   /** How well the finger grips the glass right now (0 slides .. 1 squeaks), and until when. */
@@ -899,6 +900,26 @@ export class PondAudio implements PaneSounds {
     const { level } = POND_CONFIG.sound.window.thump;
     this.ping(at, [170, 72], level * strength, 0.15);
     this.hiss(at, { type: 'lowpass', hz: [900, 240], q: 0.6, level: level * 0.8 * strength, attack: 0.006, length: 0.15 });
+  }
+
+  /**
+   * A finger ploughs through the snow on the frame (called while it does): many small crunches close
+   * together, duller the more snow it pushes, and the creak of snow that is pressed.
+   */
+  public snowBrush(at: number, speed: number, amount: number): void {
+    const { level, creak, pitch, fullSpeed, minIntervalSec } = POND_CONFIG.sound.window.brush;
+    const ctx = this.atWindow;
+    if (!ctx || ctx.currentTime - this.lastBrushAt < minIntervalSec) return;
+    this.lastBrushAt = ctx.currentTime;
+    const fast = clamp01(speed / fullSpeed);
+    const loud = level * Math.sqrt(amount) * (0.35 + 0.65 * fast) * (0.7 + 0.6 * Math.random());
+    const top = 2600 - 1300 * amount + 900 * fast;
+    this.hiss(at, { type: 'bandpass', hz: [top, top * 0.7], q: 0.7, level: loud, attack: 0.012, length: 0.13 });
+    this.hiss(at, { type: 'lowpass', hz: [620, 380], q: 0.6, level: loud * 0.7, attack: 0.01, length: 0.12 });
+    if (Math.random() < 0.3 * amount) {
+      const tone = between(pitch);
+      this.hiss(at, { type: 'bandpass', hz: [tone, tone * (0.86 + 0.3 * Math.random())], q: 9, level: creak * amount * 6, attack: 0.008, length: 0.07 });
+    }
   }
 
   /** Somebody breathes on the pane: a long soft *hah*. */
