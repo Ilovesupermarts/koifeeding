@@ -171,6 +171,9 @@ export const PANE_FRAGMENT = /* glsl */ `
     uniform sampler2D uDroplets; // the droplets it is made of
     uniform vec3 uFogLight;  // what it catches of the light outside
     uniform float uFogged;   // it comes and goes with the season (0..1)
+    uniform sampler2D uFerns; // frost flowers: when, how thick, lean (first row: top of the pane)
+    uniform float uFrost;    // how far they have come (0..1)
+    uniform vec3 uFrostLight;
   #endif
   in vec2 vUv;
   out vec4 outColor;

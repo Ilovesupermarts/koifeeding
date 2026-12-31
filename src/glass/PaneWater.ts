@@ -85,9 +85,9 @@ export interface Fingertip {
 export interface Condensate {
   /**
    * Something of this radius (mm) has slid from (x0, y0) to (x1, y1). Returns the water that lay on
-   * its way (mm³). A finger leaves streaks, a drop none.
+   * its way (mm³). `skin`: 0 for a drop; a finger leaves streaks and this much oil (0..1).
    */
-  sweep(x0: number, y0: number, x1: number, y1: number, radius: number, finger: boolean): number;
+  sweep(x0: number, y0: number, x1: number, y1: number, radius: number, skin: number): number;
   /** How thick it is at a point (0 clear .. 1). */
   amountAt(x: number, y: number): number;
 }
@@ -97,8 +97,6 @@ export interface PaneWeather {
   /** Rain rate (mm/h), and the share of it that meets the pane. */
   rainRate: number;
   catchShare: number;
-  /** It is melting snow: it lies down in round beads, without streaks, splashes or rivulets. */
-  melting: boolean;
   /** Seconds in which a drop of 1 mm radius dries up. */
   drySec: number;
   /** Wind along the pane (m/s; right and down) at a point, written to `out`. */
@@ -183,6 +181,8 @@ export class PaneWater {
   /** In winter the window is fogged up: this is the fog on it (null: none). */
   public fog: Condensate | null = null;
   private readonly fogDice = createRng(8191);
+  /** Oil that the fingers now on the glass leave on it. */
+  private skin = 1;
   private beadIn = 0;
   private swellIn: number = FOG.swellEvery[0];
   /** The bead that is about to run (-1: none), and which one that was. */
@@ -309,8 +309,10 @@ export class PaneWater {
    * them. It piles up in front, slips off along both sides, and what is too heavy runs down as ever,
    * round the finger or away from it. Behind them stays a thin smear that draws together into tiny
    * beads. Call it before `step()`, also for fingers that lie still: water runs round those too.
+   * `skin`: how much oil they leave on the glass (0..1).
    */
-  public wipe(tips: readonly Fingertip[], radius: number): void {
+  public wipe(tips: readonly Fingertip[], radius: number, skin: number): void {
+    this.skin = skin;
     let farthest = 0;
     let near = 0;
     for (const tip of tips) {
@@ -420,7 +422,7 @@ export class PaneWater {
     radius: number,
     near: number,
   ): number {
-    tip.gathered += fog.sweep(cx - stepX, cy - stepY, cx, cy, radius, true);
+    tip.gathered += fog.sweep(cx - stepX, cy - stepY, cx, cy, radius, this.skin);
     if (tip.gathered < FOG.gather || near >= this.capacity) return near;
     // It is squeezed out all round the front, most of it to the sides.
     const ahead = stepX * stepX + stepY * stepY > 1e-6 ? Math.atan2(stepY, stepX) : Math.PI / 2;
@@ -530,6 +532,11 @@ export class PaneWater {
 
   // ---- Fog -----------------------------------------------------------------------------------
 
+  /** Something has left water (mm³) at a point of the glass: it stands there as a drop. */
+  public drip(x: number, y: number, water: number): void {
+    if (water > TRACE && this.alive < this.capacity * 0.9) this.add(x, y, water);
+  }
+
   /**
    * On the fogged-up pane fine drops flow together into beads, each in a small clear spot. Now and
    * then one of them has grown so heavy that it runs down and draws a clear track through the fog.
@@ -580,7 +587,7 @@ export class PaneWater {
       const far = half * (Math.exp(this.stretch[k]) - 1);
       const dx = this.dirX[k] * far;
       const dy = this.dirY[k] * far;
-      this.volume[k] += fog.sweep(this.x[k] - dx, this.y[k] - dy, this.x[k] + dx, this.y[k] + dy, half * 0.92, false);
+      this.volume[k] += fog.sweep(this.x[k] - dx, this.y[k] - dy, this.x[k] + dx, this.y[k] + dy, half * 0.92, 0);
     }
   }
 
@@ -611,7 +618,6 @@ export class PaneWater {
       this.hit(Math.random() * w - m, Math.random() * h - m, diameter, weather);
     }
 
-    if (weather.melting) return;
     // Rivulets from the glass above.
     this.fromAbove += RAIN.fromAbove * (w / 100) * (rainRate / RAIN.rateMax) * dt;
     if (this.fromAbove >= 1) {
@@ -643,9 +649,9 @@ export class PaneWater {
       this.wobble[i] = Math.min(0.12 + diameter * 0.07, 0.34);
       weather.windAt(x, y, this.wind);
       this.point(i, this.wind.x + (Math.random() - 0.5) * 2, Math.max(fallSpeed(diameter), 2));
-      this.stretch[i] = weather.melting ? 0 : RAIN.streak * Math.random() ** 1.5;
+      this.stretch[i] = RAIN.streak * Math.random() ** 1.5;
     }
-    if (diameter < RAIN.splashFrom || weather.melting) return;
+    if (diameter < RAIN.splashFrom) return;
     const r = PaneWater.radiusOf(volume);
     const drops = Math.floor(Math.random() * (RAIN.splashDrops + 1));
     for (let k = 0; k < drops; k++) {
@@ -778,7 +784,7 @@ export class PaneWater {
       this.leaveTrack(i, r, v, step);
       if (this.fog) {
         const wide = this.halfWidth(i, volume[i]) * 0.94;
-        volume[i] += this.fog.sweep(x[i] - vx[i] * h, y[i] - vy[i] * h, x[i], y[i], wide, false);
+        volume[i] += this.fog.sweep(x[i] - vx[i] * h, y[i] - vy[i] * h, x[i], y[i], wide, 0);
       }
 
       if (this.isOutside(i)) {

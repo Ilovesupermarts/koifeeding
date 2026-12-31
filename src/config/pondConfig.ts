@@ -2212,6 +2212,20 @@ export const POND_CONFIG = {
         synthBed: 0.1,
       },
     },
+    /** Winter: what is heard at the window itself, right before the listener's ears (all synthesized). */
+    window: {
+      /** How far to the side it is heard at the edge of the pane. */
+      pan: 0.6,
+      /** Hard grains ticking against the glass: level, ring of the pane (Hz), least time between two. */
+      tick: { level: 0.085, ring: [2100, 3900] as readonly [number, number], minIntervalSec: 0.03 },
+      /** An icicle snaps: level, and how its ice rings (Hz; a long one lower). */
+      crack: { level: 0.13, ring: [2500, 4600] as readonly [number, number] },
+      slide: { level: 0.12 },
+      thump: { level: 0.15 },
+      /** Fingers on wet glass: rush of the water, squeak of clean glass (Hz), and speed (mm/s) at which both are full. */
+      rub: { level: 0.1, squeak: 0.045, pitch: [620, 1750] as readonly [number, number], fullSpeed: 260, restSec: 5 },
+      breath: { level: 0.1, durationSec: 1.35 },
+    },
     /** Rolling distant thunder (`thunder-rolls.mp3` when present, else dual-band harmonic synthesis). */
     thunder: {
       level: 0.34,
@@ -3029,8 +3043,6 @@ export const POND_CONFIG = {
       /** Longest streak a raindrop leaves as it hits at a flat angle (logarithm of length over width). */
       streak: 1.1,
     },
-    /** Winter: from this `snowStrength` on flakes melt on the pane, like rain of this share of its strength. */
-    melt: { from: 0.15, share: 0.18 },
     /** Water on glass. */
     water: {
       /** Surface tension (µN/mm), weight (µN/mm³), viscosity (µN·s/mm²). */
@@ -3279,6 +3291,58 @@ export const POND_CONFIG = {
         /** Seconds in which a drop of 1 mm radius dries up on the damp glass. */
         drySec: 150,
       },
+      /** What fingers do on the fogged-up glass, besides wiping it (`WipingHand`, `WindowFog`). */
+      touch: {
+        /** A finger that keeps still this long (s) breathes on the glass; when it then slides, it draws. */
+        holdSec: 0.62,
+        /** Radius of a fingertip that draws (CSS px): less than one that wipes. */
+        drawPx: 14,
+        /** The next stroke of a drawing may follow this much later (s) without breathing again. */
+        strokeGapSec: 2.6,
+        /** Breath: how wide it gets (mm), how fast it spreads (s) and settles on the glass (1/s), and how thick. */
+        breathRadius: 19,
+        breathSpreads: 0.9,
+        breathRate: 1.9,
+        breathMost: 1,
+        /**
+         * Skin leaves a trace of oil on which less water condenses: a drawing or a print shows again
+         * when the window has fogged up over it. How much thinner the fog stays there, how much of
+         * the trace a wiping hand leaves, and how long it lasts (s).
+         */
+        oil: 0.62,
+        oilWiped: 0.16,
+        oilLasts: 260,
+        /** A hand: this many fingers that keep still for `printSec`, or one contact this wide (CSS px). */
+        printFingers: 4,
+        printSec: 0.22,
+        palmPx: 78,
+        /** Share of the fog that sticks to the skin where it presses firmly. */
+        printTakes: 0.97,
+      },
+      /** Frost flowers on the inside of the glass on the coldest nights (`WindowFrost`). */
+      frost: {
+        /** Size of the cells of its picture (mm), and most of them on a large screen. */
+        cell: 0.135,
+        maxCells: 780000,
+        /** Seconds in which it creeps in as far as it can, and melts back; share of that there is when the app opens at night. */
+        growSec: 260,
+        thawSec: 55,
+        start: 0.72,
+        /** Light it catches: of the moon, and of the lanterns. */
+        moon: [0.085, 0.115, 0.16] as readonly [number, number, number],
+        lantern: 0.03,
+        /** Under clouds the night stays milder: share of the frost they keep away. */
+        clouds: 0.5,
+        /** A plume (mm): shortest and longest stem, half its width, how it bends (1/mm) and curls up, how readily it forks, and its size on a wide pane. */
+        stem: { length: [12, 50] as readonly [number, number], wide: 0.15, bend: 0.032, curl: 0.03, forks: 0.055, onWide: 0.74 },
+        /** Barbs on both sides of a stem: distance, longest, half width, angle, bend, how fast they grow (stem: 1), and how fuzzy they are. */
+        barbs: { apart: 0.42, length: 8.5, wide: 0.075, angle: 0.92, bend: 0.075, pace: 0.5, fuzz: 0.42 },
+        /** Seconds until thawed frost has grown back in the cold. */
+        healSec: 150,
+        /** A finger thaws it: share per second where it lies still, and per radius of its way where it rubs. */
+        warmth: 0.55,
+        rubbed: 0.24,
+      },
       /** Snow on the frame (`WindowSnow`). */
       snow: {
         /** How deep it lies: middle of the sill, its corners, the sides (at the top, at the sill) and under the upper frame. */
@@ -3328,6 +3392,47 @@ export const POND_CONFIG = {
         rim: 0.2,
         /** Behind it the glass is warmer: share of the fog there. */
         fog: 0.16,
+        /** In the sun a piece of it comes off the side and slides down. */
+        slide: {
+          /** Seconds until the first and between two (in full sun), until the gap has filled up again. */
+          firstSec: 16,
+          nextSec: 62,
+          healSec: 190,
+          /** Length and greatest width of a piece, and how deep the snow has to lie (mm). */
+          length: [30, 52] as readonly [number, number],
+          wide: 15,
+          leastDepth: 1.6,
+          /** It creeps this long (s) and this far (mm), then slides: share of gravity, and how the wet glass holds it back (1/s). */
+          creepSec: 3.2,
+          creep: 2.6,
+          sag: 1.9,
+          gravity: 0.075,
+          drag: 3.6,
+        },
+      },
+      /** Snowflakes that land on the glass and melt, and hard grains thrown against it (`GlassFlakes`). */
+      flakes: {
+        /** Flakes per second in the heaviest snow, and how it falls off with `snowStrength`. */
+        perSecond: 5.2,
+        rateExponent: 1.4,
+        /** Half their width (mm), and how often two cling together. */
+        size: [1.15, 2.3] as readonly [number, number],
+        together: 0.3,
+        /** How many of their arms are broken, and how far they stand off the glass (least width seen, share). */
+        broken: 0.18,
+        tilt: 0.55,
+        /** Seconds they stay as they are (mild, cold), then melt, then are gone behind their drop. */
+        stays: [1.2, 5.5] as readonly [number, number],
+        meltSec: 1.9,
+        fadeSec: 0.35,
+        /** Radius of the drop it draws together to (share of its half width), and water in the largest (mm³). */
+        drop: 0.34,
+        water: 0.5,
+        /** Grains (*arare*): from this `snowStrength` on, most per second, radius (mm). */
+        hail: { from: 0.86, perSecond: 6, size: 0.45 },
+        /** Crumbs of snow and splinters of ice: radius (mm); share of gravity (air and glass hold them up). */
+        crumb: 0.75,
+        fall: 0.42,
       },
       /** Icicles under the upper frame (`WindowIcicles`). */
       icicles: {
@@ -3348,6 +3453,14 @@ export const POND_CONFIG = {
         start: [0.4, 0.72] as readonly [number, number],
         /** Length in a mild sun, share of that in the cold. */
         thaw: 0.8,
+        /** From this length on (mm) one can be snapped off, and how near a fingertip has to be. */
+        snaps: 6,
+        touch: 1.9,
+        /** The piece: seconds until it lets go, share of gravity (it slides along the glass), how deep it sticks in the snow (mm), and how it sinks in (mm/s). */
+        cracks: 0.09,
+        slides: 0.26,
+        sticks: 4.5,
+        sinks: 0.35,
         /** Seconds between two beads of water that run down one icicle (cold, mild), and how fast they run (mm/s). */
         beadEvery: [13, 5] as readonly [number, number],
         beadSpeed: 11,

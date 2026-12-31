@@ -98,6 +98,8 @@ export interface PondEngineCallbacks {
   onFirstInteract?: () => void;
   /** Two fingers wipe the window (called for as long as they do). */
   onWipe?: () => void;
+  /** A finger draws in the fog on the window (called for as long as it does). */
+  onDraw?: () => void;
   /**
    * Return true to ignore a tap on the water (no feeding), e.g. while the settings panel is
    * open: that tap only closes the panel.
@@ -574,6 +576,7 @@ export class PondEngine {
       this.shorelineBoulders.snowLight,
     );
     this.rainOnGlass.pixelRatio = dpr;
+    this.rainOnGlass.sounds = this.audio;
 
     this.composer.addPass(renderPass);
     this.composer.addPass(this.bloomPass);
@@ -875,8 +878,8 @@ export class PondEngine {
       this.callbacks.onFirstInteract?.();
     }
     const rect = this.renderer.domElement.getBoundingClientRect();
-    this.hand.down(e.pointerId, e.clientX - rect.left, e.clientY - rect.top, e.isPrimary);
-    if (this.hand.wiping) return;
+    this.hand.down(e.pointerId, e.clientX - rect.left, e.clientY - rect.top, e.isPrimary, e.width);
+    if (this.hand.onGlass) return;
     // e.g. the settings panel is open: this tap only closes it.
     if (this.callbacks.shouldIgnorePointer?.()) return;
 
@@ -904,7 +907,10 @@ export class PondEngine {
 
     this.pointerRecentSpeedPx = 0;
     this.pointerRecentSpeedWorld = 0;
-    this.handDueTime = now + POND_CONFIG.glass.wipe.handDelayMs;
+    // On a fogged-up window a finger that keeps still will turn out to lie on the glass. (A tap
+    // reaches the animals as soon as it ends.)
+    const { wipe, winter } = POND_CONFIG.glass;
+    this.handDueTime = now + (this.hand.foggy ? winter.touch.holdSec * 1000 + 60 : wipe.handDelayMs);
     this.handWorldX = hit.x;
     this.handWorldZ = hit.z;
   };
@@ -927,10 +933,11 @@ export class PondEngine {
   private readonly onPointerMove = (e: PointerEvent): void => {
     if (this.hand.holds(e.pointerId)) {
       const rect = this.renderer.domElement.getBoundingClientRect();
-      this.hand.move(e.pointerId, e.clientX - rect.left, e.clientY - rect.top);
-      if (this.hand.wiping) {
+      this.hand.move(e.pointerId, e.clientX - rect.left, e.clientY - rect.top, e.width);
+      if (this.hand.onGlass) {
         this.takeHandOutOfWater();
-        this.callbacks.onWipe?.();
+        if (this.hand.wiping) this.callbacks.onWipe?.();
+        else if (this.hand.drawing) this.callbacks.onDraw?.();
         return;
       }
     }
@@ -996,9 +1003,26 @@ export class PondEngine {
     }
   };
 
+  /** A long touch belongs to the window, not to the browser's menu. */
+  private readonly onContextMenu = (e: Event): void => e.preventDefault();
+
+  /** A tap (no flick, no drag) on an icicle at the window snaps it off instead of feeding the koi. */
+  private tapsIcicle(e: PointerEvent): boolean {
+    if (e.type === 'pointercancel' || this.isSlowDragging) return false;
+    const moved = Math.hypot(e.clientX - this.pointerStartClientX, e.clientY - this.pointerStartClientY);
+    if (moved >= POND_CONFIG.pellets.flickMinDistancePx) return false;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return this.rainOnGlass.tap(e.clientX - rect.left, e.clientY - rect.top);
+  }
+
   private readonly onPointerUp = (e: PointerEvent): void => {
     this.hand.up(e.pointerId);
     if (e.pointerId !== this.activePointerId) return;
+    if (this.tapsIcicle(e)) {
+      this.takeHandOutOfWater();
+      this.triggerHaptic(14);
+      return;
+    }
     this.feelHand(Infinity);
 
     const wasSlowDragging = this.isSlowDragging;
@@ -1158,6 +1182,7 @@ export class PondEngine {
     canvas.addEventListener('webglcontextlost', this.onContextLost);
     canvas.addEventListener('webglcontextrestored', this.onContextRestored);
     canvas.addEventListener('pointerdown', this.onPointerDown, { passive: true });
+    canvas.addEventListener('contextmenu', this.onContextMenu);
     window.addEventListener('pointermove', this.onPointerMove, { passive: true });
     window.addEventListener('pointerup', this.onPointerUp, { passive: true });
     window.addEventListener('pointercancel', this.onPointerUp, { passive: true });
@@ -1170,6 +1195,7 @@ export class PondEngine {
     canvas.removeEventListener('webglcontextlost', this.onContextLost);
     canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
     canvas.removeEventListener('pointerdown', this.onPointerDown);
+    canvas.removeEventListener('contextmenu', this.onContextMenu);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
     window.removeEventListener('pointercancel', this.onPointerUp);
@@ -1502,6 +1528,7 @@ export class PondEngine {
     }
     // Still drifts while it fades away after winter was left.
     this.winterFog.update(dt, this.bounds, fountainState);
+    if (this.hand.onGlass) this.takeHandOutOfWater();
     this.feelHand(performance.now());
     this.fauna.update(dt, this.elapsedTime, this.bounds, fountainState);
     this.rainOnGlass.update(dt, this.bounds, atm, this.windAt, this.hand);

@@ -16,6 +16,7 @@ import {
   TRAIL_VERTEX,
   VIEW_FRAGMENT,
 } from './paneShaders';
+import type { PaneSounds } from './paneSounds';
 import { PaneWater, type Fingertip, type PaneWeather } from './PaneWater';
 import { MAX_TRAIL_PIECES, type TrailPicture } from './Rivulets';
 import type { WipingHand } from './WipingHand';
@@ -74,7 +75,6 @@ export class RainOnGlass extends Pass {
   private readonly weather: PaneWeather = {
     rainRate: 0,
     catchShare: 0,
-    melting: false,
     drySec: CFG.drySec,
     windAt: (x, y, out) => {
       const u = THREE.MathUtils.clamp(x / this.water.width, 0, 1) * (WIND_COLS - 1);
@@ -216,6 +216,9 @@ export class RainOnGlass extends Pass {
         uDroplets: { value: this.winter.droplets },
         uFogLight: { value: this.winter.fogLight },
         uFogged: { value: 0 },
+        uFerns: { value: this.winter.frost.texture },
+        uFrost: { value: 0 },
+        uFrostLight: { value: this.winter.frostLight },
       },
       { WINTER: '' },
     );
@@ -227,12 +230,19 @@ export class RainOnGlass extends Pass {
     return this.supported && (!this.compiled || !this.water.isDry || this.winter.shown);
   }
 
+  /** Who makes the sounds heard at the window in winter. */
+  public set sounds(sounds: PaneSounds) {
+    this.winter.sounds = sounds;
+  }
+
+  /** One finger taps the window (CSS pixels): true if that broke off an icicle, and is not for the pond. */
+  public tap(x: number, y: number): boolean {
+    return this.supported && this.winter.tap(x * this.mmPerPx, y * this.mmPerPx);
+  }
+
   public applyAtmosphere(atm: Readonly<AtmosphereState>): void {
     const { look, rain } = CFG;
-    // Snowflakes melt where they touch the pane: as little water as a faint drizzle, in round beads.
-    const melt = atm.snowStrength > CFG.melt.from ? CFG.melt.share * atm.snowStrength : 0;
-    const water = Math.max(atm.rainStrength, melt);
-    this.weather.melting = melt > atm.rainStrength;
+    const water = atm.rainStrength;
     this.weather.rainRate = water > 0.004 ? rain.rateMax * water ** rain.rateExponent : 0;
     this.weather.catchShare = rain.catchCalm + rain.catchWind * atm.windStrength;
     // Dry air, drizzle (strength 0.28), rain (0.62) and more.
@@ -263,30 +273,67 @@ export class RainOnGlass extends Pass {
     windAt: (x: number, z: number) => number,
     hand: WipingHand,
   ): void {
-    if (this.supported) this.winter.update(dt);
+    if (this.supported) this.winter.update(dt, this.water, this.windX[(WIND_ROWS >> 1) * WIND_COLS + (WIND_COLS >> 1)]);
+    hand.foggy = this.supported && this.winter.presence > 0.5;
+    hand.wait(dt);
     this.water.fog = this.winter.shown ? this.winter.fog : null;
     if (!this.supported || (this.weather.rainRate === 0 && this.water.isDry && !this.winter.shown)) {
       hand.arrive();
       return;
     }
     this.blow(dt, bounds, atm, windAt);
-    if (hand.wiping) this.wipe(hand);
+    if (this.winter.shown) this.touch(hand, dt);
+    if (hand.wiping || hand.drawing) this.wipe(hand, dt);
     hand.arrive();
     this.water.step(dt, this.weather);
   }
 
-  private wipe(hand: WipingHand): void {
+  /** What fingers do to a cold window besides wiping it: breath, warmth, a print. */
+  private touch(hand: WipingHand, dt: number): void {
+    const { touch } = CFG.winter;
+    if (hand.takePrint()) this.winter.print(hand, this.mmPerPx, this.water);
+    if (!hand.onGlass) return;
+    const radius = (hand.drawing ? touch.drawPx : CFG.wipe.fingerPx) * this.mmPerPx;
+    for (const finger of hand.fingers) {
+      if (finger.id < 0) continue;
+      const x = finger.toX * this.mmPerPx;
+      const y = finger.toY * this.mmPerPx;
+      this.winter.fog.warm(x, y, radius, dt);
+      if (hand.drawing && !finger.draws) {
+        if (finger.time - dt < touch.holdSec) this.winter.sounds?.glassBreath(x / this.water.width);
+        this.winter.fog.breathe(x, y, Math.min((finger.time - touch.holdSec) / touch.breathSpreads, 1), dt);
+      }
+    }
+  }
+
+  private wipe(hand: WipingHand, dt: number): void {
+    let fastest: Fingertip | null = null;
+    let farthest = 0;
     for (let k = 0; k < hand.fingers.length; k++) {
       const finger = hand.fingers[k];
       const tip = (this.tips[k] ??= { down: false, fromX: 0, fromY: 0, toX: 0, toY: 0, smear: 0, streakIn: 0, gathered: 0 });
-      tip.down = finger.id >= 0;
+      // While it only breathes on the glass it does not touch it yet.
+      tip.down = finger.id >= 0 && (hand.wiping || finger.draws);
       if (!tip.down) continue;
       tip.fromX = finger.fromX * this.mmPerPx;
       tip.fromY = finger.fromY * this.mmPerPx;
       tip.toX = finger.toX * this.mmPerPx;
       tip.toY = finger.toY * this.mmPerPx;
+      const way = Math.hypot(tip.toX - tip.fromX, tip.toY - tip.fromY);
+      if (way > farthest) {
+        farthest = way;
+        fastest = tip;
+      }
     }
-    this.water.wipe(this.tips, CFG.wipe.fingerPx * this.mmPerPx);
+    if (fastest && dt > 0 && this.winter.shown) {
+      this.winter.sounds?.glassRub(fastest.toX / this.water.width, farthest / dt, this.winter.fog.amountAt(fastest.toX, fastest.toY));
+    }
+    const { touch } = CFG.winter;
+    this.water.wipe(
+      this.tips,
+      (hand.wiping ? CFG.wipe.fingerPx : touch.drawPx) * this.mmPerPx,
+      hand.wiping ? touch.oilWiped : 1,
+    );
   }
 
   /** Reads the wind over the part of the garden that is seen through each part of the pane. */
@@ -382,6 +429,7 @@ export class RainOnGlass extends Pass {
       // Snow and icicles belong to the picture that fog and drops show: the ice needs the small copy
       // without them, the pane the one with them.
       this.foggedMaterial.uniforms.uFogged.value = winter.presence;
+      this.foggedMaterial.uniforms.uFrost.value = winter.frost.shown * winter.presence;
       renderer.autoClear = false;
       renderer.setRenderTarget(readBuffer);
       renderer.render(winter.outside, this.dropCamera);
@@ -392,6 +440,13 @@ export class RainOnGlass extends Pass {
     this.fullScreen.material = pane;
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
     this.fullScreen.render(renderer);
+    if (winter.shown || first) {
+      // What clings to the glass itself lies in front of the fog (the first time only its shader is compiled).
+      renderer.autoClear = false;
+      renderer.render(winter.onGlass, this.dropCamera);
+      renderer.autoClear = autoClear;
+      if (!winter.shown) winter.release();
+    }
   }
 
   private drawView(renderer: THREE.WebGLRenderer, picture: THREE.WebGLRenderTarget): void {

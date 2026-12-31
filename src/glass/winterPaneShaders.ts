@@ -48,8 +48,26 @@ export const FOG_GLSL = /* glsl */ `
   // Every droplet is a lens of its own, far too small to show a picture: together they give a smooth,
   // soft blur of all that lies behind them, and up close a fine beading, dark above, light below.
   vec3 throughFog(vec3 sharp, vec2 mm) {
-    float thick = fogAt(vec2(vUv.x, 1.0 - vUv.y)) * uFogged;
-    if (thick < 0.004) return sharp;
+    vec2 at = vec2(vUv.x, 1.0 - vUv.y);
+    float thick = fogAt(at) * uFogged;
+    // Fog blurs what lies behind the glass, not the ice that touches it.
+    thick *= 1.0 - 0.8 * smoothstep(${f(EDGE * 0.6)}, ${f(EDGE * 1.3)}, texture(uDrops, vUv).b);
+    vec4 fern = vec4(1.0, 0.0, 0.5, 0.5);
+    float ice = 0.0;
+    float film = 0.0;
+    if (uFrost > 0.0) {
+      // What fingers have thawed goes from the thinnest needles on.
+      float left = texture(uFog, at).g;
+      fern = texture(uFerns, at);
+      float came = smoothstep(fern.r - 0.012, fern.r + 0.03, uFrost);
+      ice = came * smoothstep(0.02, 0.45, fern.g - 1.15 * (1.0 - left));
+      // Ice draws the damp out of the air round it: no droplets stand between its needles.
+      // Between them the finest crystals make a white breath on the glass.
+      vec4 round = textureLod(uFerns, at, 3.0);
+      film = smoothstep(0.03, 0.3, round.g) * smoothstep(round.r - 0.2, round.r + 0.05, uFrost) * left;
+      thick *= 1.0 - 0.9 * film;
+    }
+    if (thick < 0.004 && film <= 0.0 && ice <= 0.0) return sharp;
     vec4 bead = texture(uDroplets, vec2(mm.x, -mm.y) / ${f(FOG.droplets.tile)});
     float hidden = 1.0 - exp(-${f(FOG.hides)} * thick);
     vec3 near = mix(softView(vUv, ${f(FOG.blur[0])}), softView(vUv, ${f(FOG.blur[1])}), smoothstep(0.3, 1.0, thick));
@@ -65,7 +83,22 @@ export const FOG_GLSL = /* glsl */ `
     float light = lean.y;
     shown *= 1.0 + ${f(FOG.droplets.shade)} * min(light, 0.0);
     shown += (uFogLight * 0.6 + soft * 0.4) * ${f(FOG.droplets.gleam)} * max(light, 0.0) * max(light, 0.0);
-    return mix(mix(sharp, soft, hidden), shown, there);
+    vec3 color = mix(mix(sharp, soft, hidden), shown, there);
+    if (film > 0.0 || ice > 0.0) {
+      // Fine ridges of clear ice, white where they are many: the light behind them, scattered, and
+      // that of moon and lanterns on their flanks.
+      vec2 flank = fern.ba * 2.0 - 1.0;
+      float toLight = dot(flank, vec2(-0.5, -0.87));
+      vec3 glow = mix(near, far, 0.6);
+      color = mix(color, glow * 0.8 + uFrostLight * 0.62, film * 0.6);
+      vec3 crystal = glow * 0.75 + uFrostLight * (1.0 + 1.5 * fern.g);
+      crystal *= 1.0 + 0.5 * toLight;
+      // Here and there a facet flashes.
+      float glint = texture(uNoiseTex, mm / 9.0).r * texture(uNoiseTex, mm / 5.3 + 0.4).b;
+      crystal += uFrostLight * 6.0 * smoothstep(0.4, 0.6, glint) * max(toLight, 0.0) * fern.g;
+      color = mix(color, crystal, ice * (0.35 + 0.6 * fern.g));
+    }
+    return color;
   }
 `;
 
@@ -75,17 +108,24 @@ export const FOG_GLSL = /* glsl */ `
 export const ICICLE_VERTEX = /* glsl */ `
   attribute vec4 aRoot; // x of its middle, length, half width at the root and at the tip (mm)
   attribute vec3 aGrown; // how far it leans per mm, its own number (0..1), size of the pane
+  attribute vec4 aCut;  // a piece snapped off: from where on (mm; 0: whole), how far it has come, how it is turned
   uniform vec2 uPane;   // mm
   varying vec2 vAt;     // from its root (mm)
   flat varying vec4 vRoot;
   flat varying vec3 vGrown;
+  flat varying float vFrom;
   void main() {
     vRoot = aRoot;
+    vFrom = aCut.x;
     vGrown = aGrown;
     float wide = (aRoot.z * 1.75 + 0.6 * aGrown.z) * ${f(REACH)};
     vAt.x = position.x * wide + (position.y * 0.5 + 0.5) * aRoot.y * aGrown.x;
-    vAt.y = mix(-1.0, aRoot.y + aRoot.w * ${f(REACH)}, position.y * 0.5 + 0.5);
-    vec2 at = vec2(aRoot.x + vAt.x, vAt.y) / uPane;
+    vAt.y = mix(aCut.x > 0.0 ? aCut.x - 1.5 : -1.0, aRoot.y + aRoot.w * ${f(REACH)}, position.y * 0.5 + 0.5);
+    vec2 middle = vec2(0.0, 0.5 * (aCut.x + aRoot.y));
+    vec2 off = vAt - middle;
+    float c = cos(aCut.w);
+    float s = sin(aCut.w);
+    vec2 at = (vec2(aRoot.x, 0.0) + middle + aCut.yz + vec2(off.x * c - off.y * s, off.x * s + off.y * c)) / uPane;
     gl_Position = vec4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0);
   }
 `;
@@ -95,6 +135,7 @@ export const ICICLE_FRAGMENT = /* glsl */ `
   varying vec2 vAt;
   flat varying vec4 vRoot;
   flat varying vec3 vGrown;
+  flat varying float vFrom;
   void main() {
     float down = max(vAt.y, 0.0);
     float share = clamp(down / vRoot.y, 0.0, 1.0);
@@ -109,6 +150,11 @@ export const ICICLE_FRAGMENT = /* glsl */ `
     float across = vAt.x - middle;
     float past = max(vAt.y - vRoot.y, 0.0);
     float r2 = (across * across + past * past) / (wide * wide);
+    if (vFrom > 0.0) {
+      // Where it has snapped off: a slanting break.
+      float above = max(vFrom - vAt.y + across * 0.5, 0.0);
+      r2 += 14.0 * above * above / (wide * wide);
+    }
     float field = max(1.0 - r2 * ${f(1 / REACH ** 2)}, 0.0);
     // Round like a candle, with a flat or two along it.
     float height = 2.0 * wide * sqrt(max(${f(DOME ** 2)} - r2, 0.0)) * (0.92 + 0.08 * sin(across / wide * 5.0 + mark));
@@ -276,12 +322,17 @@ export const FALLING_FRAGMENT = /* glsl */ `
 export const SNOW_VERTEX = /* glsl */ `
   attribute vec3 aDepth; // mm, and how it grows to the right and down
   uniform vec2 uPane;
+  uniform vec4 uPiece;   // the piece that has come loose: top, bottom, side, how far it has slid (mm on a phone)
+  uniform float uSize;
   varying vec2 vMm;
   varying vec3 vDepth;
   void main() {
     vMm = position.xy;
     vDepth = aDepth;
     vec2 at = position.xy / uPane;
+    #ifdef PIECE
+      at.y += uPiece.w * uSize / uPane.y;
+    #endif
     gl_Position = vec4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0);
   }
 `;
@@ -292,6 +343,11 @@ export const SNOW_FRAGMENT = /* glsl */ `
   uniform float uRetreat;  // mm its outline lies back
   uniform float uSize;     // of the pane
   uniform float uPixel;    // mm
+  uniform vec2 uPane;
+  uniform vec4 uPiece;
+  uniform vec2 uSill;      // where the drift on the sill begins: at the frame, and as far in as the piece reaches
+  uniform float uOver;     // how much of the piece is drawn over the fog (0..1)
+  uniform vec4 uBreaks[2]; // left, right: top, bottom, how far it has healed (0..1), how far its piece sags (mm)
   uniform vec3 uAmbient;
   uniform vec3 uSun;
   varying vec2 vMm;
@@ -326,6 +382,39 @@ export const SNOW_FRAGMENT = /* glsl */ `
     vec2 mm = vMm / uSize;
     vec3 here = lumps(mm);
     float deep = vDepth.x / uSize - uRetreat + here.y;
+    vec2 grow = vDepth.yz;
+    // Where a piece has come loose: how far inside its torn outline this is.
+    float wide = uPane.x / uSize;
+    bool onRight = mm.x * 2.0 > wide;
+    float inward = onRight ? wide - mm.x : mm.x;
+    #ifdef PIECE
+      if (onRight != (uPiece.z > 0.5)) discard;
+      vec4 torn = uPiece;
+      // It sags before it lets go.
+      deep += onRight ? uBreaks[1].w : uBreaks[0].w;
+      #ifdef OVER
+        // It vanishes in the drift on the sill.
+        if (mm.y + uPiece.w + here.y * 1.2 > mix(uSill.x, uSill.y, clamp(inward / ${f(SNOW.slide.wide)}, 0.0, 1.0))) discard;
+      #endif
+    #else
+      vec4 torn = onRight ? uBreaks[1] : uBreaks[0];
+    #endif
+    float cut = min(min(mm.y - torn.x, torn.y - mm.y), ${f(SNOW.slide.wide)} - inward) + (here.x * 1.1 + here.y * 0.9);
+    float up = mm.y * 2.0 < torn.x + torn.y ? 1.0 : -1.0;
+    #ifdef PIECE
+      if (cut <= 0.0) discard;
+      if (cut < deep) {
+        deep = cut;
+        grow = vec2(0.0, up);
+      }
+      if (deep <= 0.0) discard;
+    #else
+      float left = torn.z * ${f(SNOW.slide.wide)} - cut;
+      if (torn.z < 1.0 && left < deep) {
+        deep = left;
+        grow = vec2(0.0, -up);
+      }
+    #endif
     vec3 sunDir = slantedSun(uShadowDir);
 
     if (deep < 0.0) {
@@ -354,7 +443,7 @@ export const SNOW_FRAGMENT = /* glsl */ `
     // A round lip over the glass, behind it rolling, packed snow.
     float lip = clamp(deep / ${f(SNOW.lip)}, 0.0, 1.0);
     float rise = (1.0 - lip) / sqrt(max(1.0 - (1.0 - lip) * (1.0 - lip), 0.05)) * ${f(SNOW.lipRise)};
-    vec2 slope = (vDepth.yz + rolls + rough * 0.25) * rise + rolls * ${f(SNOW.relief)} + rough * ${f(SNOW.grain)} + vDepth.yz * 0.22;
+    vec2 slope = (grow + rolls + rough * 0.25) * rise + rolls * ${f(SNOW.relief)} + rough * ${f(SNOW.grain)} + grow * 0.22;
     vec3 n = normalize(vec3(-slope.x, slope.y, 1.0));
 
     // Pressed against the glass it lies in its own shade; its crest and its thin rim have the light.
@@ -367,5 +456,10 @@ export const SNOW_FRAGMENT = /* glsl */ `
     col += snowSparkle(mm * 0.0125, n.xzy, vec3(0.0, 1.0, 0.0), sunDir.xzy) * (uSun * 0.6 + uLampColor * (uLampLevel * ${f(WINTER.snow.sparkleLamp)}));
     float edge = max(0.42, 1.5 * uPixel / uSize);
     gl_FragColor = vec4(col, smoothstep(0.0, edge, deep));
+    #ifdef OVER
+      gl_FragColor.a *= uOver;
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    #endif
   }
 `;
