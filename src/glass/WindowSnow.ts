@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import { createRng } from '../pond/rockGeometry';
+import { LooseSnow, type BrushHost, type Plough } from './LooseSnow';
+import { SnowField } from './SnowField';
 import { SNOW_FRAGMENT, SNOW_VERTEX } from './winterPaneShaders';
 
 const SNOW = POND_CONFIG.glass.winter.snow;
@@ -10,7 +12,7 @@ const CELL = 1.7;
 /** mm beyond the outline that the mesh still covers: flakes stuck to the glass, and lumps of the outline. */
 const MARGIN = SNOW.stuckReach + (SNOW.lumps + SNOW.crumbs) * 0.8;
 
-const { slide: SLIDE } = SNOW;
+const { slide: SLIDE, brush: BRUSH } = SNOW;
 
 const { lerp, clamp, smoothstep } = THREE.MathUtils;
 
@@ -27,6 +29,8 @@ export interface SnowHost {
  * Each point of the mesh knows how deep (mm) it lies inside the outline the snow has when it is as
  * deep as can be; the outline draws back by `uRetreat` where there is less. So snow piles up and
  * settles without a new mesh.
+ *
+ * A finger brushes it off: `field` remembers where, and `loose` is the snow on its way down.
  */
 export class WindowSnow {
   public readonly mesh: THREE.Mesh;
@@ -37,6 +41,8 @@ export class WindowSnow {
   public readonly slab: THREE.Mesh;
   /** The same piece once it moves: it touches the glass, so the fog does not blur it (drawn over the finished pane). */
   public readonly over: THREE.Mesh;
+  private readonly field = new SnowField();
+  public readonly loose: LooseSnow;
 
   private outline: (x: number, y: number) => number = () => -Infinity;
   private size = 1;
@@ -58,9 +64,23 @@ export class WindowSnow {
   private readonly overMaterial: THREE.ShaderMaterial;
   private readonly sill = new THREE.Vector2();
   private readonly uOver = { value: 0 };
+  private readonly uBrushed = { value: 0 };
+  private readonly wornSize = new THREE.Vector2(1, 1);
 
   constructor(shared: Record<string, THREE.IUniform>) {
-    const uniforms = { ...shared, uRetreat: { value: 0 }, uBreaks: { value: this.breaks }, uPiece: { value: this.piece }, uSill: { value: this.sill }, uOver: this.uOver };
+    const uniforms = {
+      ...shared,
+      uRetreat: { value: 0 },
+      uBreaks: { value: this.breaks },
+      uPiece: { value: this.piece },
+      uSill: { value: this.sill },
+      uOver: this.uOver,
+      uWorn: { value: this.field.texture },
+      uWornSize: { value: this.wornSize },
+      uBrushed: this.uBrushed,
+    };
+    this.field.gaps = this.breaks;
+    this.loose = new LooseSnow(uniforms, this.field);
     const material = (defines: Record<string, string>): THREE.ShaderMaterial =>
       new THREE.ShaderMaterial({
         vertexShader: SNOW_VERTEX,
@@ -101,6 +121,9 @@ export class WindowSnow {
     this.height = h;
     this.lee = lee;
     this.mend();
+    this.field.resize(w, h, depthAt);
+    this.wornSize.set(this.field.cols, this.field.rows).multiplyScalar(this.field.cell);
+    this.loose.resize(w, h);
     const cols = Math.ceil(w / CELL);
     const rows = Math.ceil(h / CELL);
     const at = new Int32Array((cols + 1) * (rows + 1)).fill(-1);
@@ -149,9 +172,45 @@ export class WindowSnow {
     return smoothstep(deep, -1.5, 3);
   }
 
+  /** The same, as fingers have left it. */
+  public liesAt(x: number, y: number): boolean {
+    return this.field.touched ? this.field.near(x / this.size, y / this.size) > -1 : this.coverAt(x, y) > 0.15;
+  }
+
+  /** Would a finger that comes down here (mm) be in the snow, or right beside it? */
+  public isUnder(x: number, y: number, beside: number): boolean {
+    const px = x / this.size;
+    const py = y / this.size;
+    this.field.back = this.back;
+    for (let k = 0; k < 8; k++) {
+      if (this.field.near(px + Math.cos(k * 0.7854) * beside, py + Math.sin(k * 0.7854) * beside) > 0) return true;
+    }
+    return this.field.near(px, py) > 0;
+  }
+
+  /**
+   * Fingers slide over the window (`tips`, in mm on a phone), and what they have brushed off so far
+   * goes on falling. `mild`: 0 hard frost .. 1 a sunny noon; `wind`: across the pane (mm/s).
+   */
+  public brush(dt: number, tips: readonly Plough[], radius: number, snowStrength: number, mild: number, wind: number, host: BrushHost): void {
+    const { field } = this;
+    field.back = this.back;
+    this.loose.step(dt, tips, radius, wind, mild, host);
+    const [dry, snowing, blizzard] = BRUSH.gathers;
+    const gathers = snowStrength < 0.7 ? lerp(dry, snowing, snowStrength / 0.7) : lerp(snowing, blizzard, (snowStrength - 0.7) / 0.3);
+    field.step(dt, gathers, lerp(BRUSH.smearSec[1], BRUSH.smearSec[0], mild), this.rng, (x, y, amount) => host.melted(x, y, 0.02 + 0.1 * amount));
+  }
+
+  /** How far the snow lies back from its outline (mm). */
+  private get back(): number {
+    return (1 - this.depth) * SNOW.retreat;
+  }
+
   /** Winter begins. */
   public begin(): void {
     this.depth = SNOW.start;
+    this.field.clear();
+    this.loose.clear();
     this.slideIn = SLIDE.firstSec;
     this.mend();
   }
@@ -163,15 +222,19 @@ export class WindowSnow {
 
   /** Where the drift on the sill begins (mm on a phone, from the top). */
   public sillAt(x: number): number {
-    const back = (1 - this.depth) * SNOW.retreat;
     let y = this.height;
-    while (y > this.height * 0.5 && this.outline(x, y) > back) y -= 0.5;
+    while (y > this.height * 0.5 && this.deepAt(x, y) > 0) y -= 0.5;
     return y;
   }
 
   /** How deep the snow lies on one side of the frame (mm on a phone). */
   private sideAt(side: number, y: number): number {
-    return this.outline(side === 0 ? 0 : this.width, y) - (1 - this.depth) * SNOW.retreat;
+    return this.deepAt(side === 0 ? 0 : this.width, y);
+  }
+
+  private deepAt(x: number, y: number): number {
+    this.field.back = this.back;
+    return this.field.touched ? this.field.depthAt(x, y) : this.outline(x, y) - this.back;
   }
 
   /**
@@ -246,7 +309,10 @@ export class WindowSnow {
 
   /** `presence`: 0 (no winter) .. 1. */
   public write(presence: number): void {
-    this.material.uniforms.uRetreat.value = (1 - this.depth) * SNOW.retreat + (1 - presence) * 30;
+    this.material.uniforms.uRetreat.value = this.back + (1 - presence) * 30;
+    this.uBrushed.value = this.field.touched ? 1 : 0;
+    this.field.write();
+    this.loose.write(presence);
     this.slab.visible = this.piece.z >= 0;
     this.uOver.value = presence * smoothstep(this.pieceAge, SLIDE.creepSec * 0.6, SLIDE.creepSec);
     this.over.visible = this.slab.visible && this.uOver.value > 0;
@@ -254,10 +320,13 @@ export class WindowSnow {
 
   public release(): void {
     this.geometry.dispose();
+    this.field.dispose();
+    this.loose.release();
   }
 
   public dispose(): void {
-    this.geometry.dispose();
+    this.release();
+    this.loose.dispose();
     this.material.dispose();
     this.slabMaterial.dispose();
     this.overMaterial.dispose();
