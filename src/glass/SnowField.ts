@@ -88,6 +88,7 @@ export class SnowField {
   private changed = false;
   private awake = 0;
   private round = 0;
+  private warned = false;
 
   constructor() {
     this.texture.minFilter = this.texture.magFilter = THREE.LinearFilter;
@@ -137,8 +138,10 @@ export class SnowField {
       return;
     }
     const grown = this.shape.sill / old.shape.sill;
+    const last = old.level.length - 1;
     this.lay(
-      (x) => Math.min(old.level[Math.min(Math.floor((x / width) * old.level.length), old.level.length - 1)] * grown, height * 0.7),
+      // (`lay()` also asks for places just outside the pane.)
+      (x) => Math.min(old.level[clamp(Math.floor((x / width) * old.level.length), 0, last)] * grown, height * 0.7),
       (which, at) => lost[which][Math.min(Math.floor(at * samples), samples - 1)],
     );
   }
@@ -182,11 +185,22 @@ export class SnowField {
   }
 
   private send(i: number): void {
+    if (Number.isNaN(this.depth[i])) this.clearLost(i);
     this.pixels[i * 4] = half(clamp(this.depth[i], -DEEP, DEEP));
     this.pixels[i * 4 + 1] = half(this.broken[i]);
     this.pixels[i * 4 + 2] = half(this.film[i]);
     this.pixels[i * 4 + 3] = half(this.was[i]);
     this.changed = true;
+  }
+
+  /**
+   * Only the safety net: a depth that is no number would spread from cell to cell and turn the window
+   * black. If this warns in the console, find the cause.
+   */
+  private clearLost(i: number): void {
+    if (!this.warned) console.warn('Snow on the window: a depth is not a number. Its cell is bare glass now.');
+    this.warned = true;
+    this.depth[i] = -DEEP;
   }
 
   // ---- What lies where -------------------------------------------------------------------------
