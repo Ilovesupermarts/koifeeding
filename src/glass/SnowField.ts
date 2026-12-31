@@ -14,6 +14,8 @@ const REACH = 11;
 const ROUND = 0.25;
 /** What `broken` is for loose snow; torn edges of packed snow are 1. */
 const LOOSE = 0.5;
+/** How far into a torn edge (mm) the snow that has come to rest against it closes its cracks. */
+const PRESSED = 2;
 /** How firm snow is: lumps that have just come to rest, flakes that have fallen there (and lumps that have frozen together since), what the wind has packed. */
 const LOOSE_SNOW = 0;
 const LAIN_SNOW = 1;
@@ -596,6 +598,7 @@ export class SnowField {
         if (inside < -3) continue;
         const was = depth[i];
         // What meets fills its corner up.
+        if (inside > -PRESSED) this.heal(i, 0.25);
         const near = Math.max(1.5 - Math.abs(inside - was), 0);
         const now = Math.max(inside, was) + (near * near) / 6;
         if (now <= was + 0.004) continue;
@@ -610,6 +613,14 @@ export class SnowField {
       }
     }
     this.stir();
+  }
+
+  /** Snow has come to rest against it: a torn edge is none any more. */
+  private heal(i: number, by: number): void {
+    const { broken } = this;
+    if (i < 0 || i >= broken.length || broken[i] <= LOOSE || this.depth[i] <= 0) return;
+    broken[i] = Math.max(broken[i] - by, LOOSE);
+    this.send(i);
   }
 
   /** A piece between two heights comes off one side, `wide` mm at most. `edge`: how ragged its upper end is (mm). */
@@ -768,6 +779,7 @@ export class SnowField {
   public slump(): void {
     const { cols, rows, depth, broken, firm, film, queue, cell } = this;
     const reach = Math.round(BRUSH.slumps / cell);
+    const pressed = Math.round(PRESSED / cell);
     let found = 0;
     for (let row = 1; row < rows - 1; row++) {
       for (let col = 1; col < cols - 1; col++) {
@@ -780,6 +792,15 @@ export class SnowField {
     for (let k = 0; k < found; k++) {
       const i = queue[k];
       const before = depth[i];
+      if (before > 0 && firm[i] === LOOSE_SNOW) {
+        const col = i % cols;
+        for (let k = 1; k <= pressed; k++) {
+          if (col >= k) this.heal(i - k, 0.12);
+          if (col + k < cols) this.heal(i + k, 0.12);
+          this.heal(i - k * cols, 0.12);
+          this.heal(i + k * cols, 0.12);
+        }
+      }
       let sum = 0;
       let loose = 0;
       for (let way = 0; way < 4; way++) {

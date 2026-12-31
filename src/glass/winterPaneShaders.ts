@@ -448,7 +448,12 @@ export const SNOW_FRAGMENT = /* glsl */ `
     float soft = smoothstep(0.45, 0.95, grow.y) * (1.0 - smoothstep(0.1, 0.4, worn.g));
     float deep = worn.r - uRetreat + here.y * (1.0 - ${f(SNOW.softCrest)} * soft) + torn * (cracks(mm) - here.x * 0.6 - here.y * 0.3);
     vec3 sunDir = slantedSun(uShadowDir);
-    float wiped = smoothstep(0.2, 0.8, worn.g) * smoothstep(0.4, -1.2, worn.r);
+    float wiped = smoothstep(0.2, 0.8, worn.g) * (1.0 - smoothstep(-1.2, 0.4, worn.r));
+    // Only at the very rim do cracks go right through. Further in there is more snow behind them, so there
+    // they are soft grooves in its shade: a hole would show fogged-up glass, like flat grey chips.
+    float behind = worn.r - uRetreat - ${f(SNOW.brush.behind)} + here.y * 0.6;
+    float groove = torn * smoothstep(0.0, 1.6, behind - deep);
+    deep = mix(deep, max(deep, behind), min(torn * 4.0, 1.0));
     if (deep < 0.0 && worn.b > 0.0) {
       // Crushed snow that the finger has smeared over the glass: a thin, grainy film in streaks that melts away.
       float grit = texture2D(uNoiseTex, mat2(0.829, 0.559, -0.559, 0.829) * mm / 11.0).b * 0.5 + texture2D(uNoiseTex, mat2(0.454, -0.891, 0.891, 0.454) * mm / 7.0).b * 0.5;
@@ -487,6 +492,7 @@ export const SNOW_FRAGMENT = /* glsl */ `
     }
 
     vec3 col = packedSnow(mm, here, grow, deep, deep, 1.0, sunDir);
+    col *= 1.0 - (1.0 - vec3(${SNOW.shade.map(f).join(', ')})) * (${f(SNOW.brush.groove)} * groove);
     float edge = max(0.42, 1.5 * uPixel / uSize);
     gl_FragColor = vec4(col, smoothstep(0.0, edge, deep));
   }
@@ -558,19 +564,27 @@ export const LOOSE_FRAGMENT = /* glsl */ `
     vec3 col = vec3(0.0);
     float cover = 0.0;
     vec2 home = mm - clods.gb / max(clods.r, 1.0e-3);
-    vec2 squeezed = fwidth(home) * uSize / uPixel;
+    float beside = texture2D(uWorn, mm / uWornSize).r - uRetreat;
     if (clods.r > ${f(EDGE * 0.2)}) {
       float state = clods.a / clods.r;
       float whole = clamp(state - 1.0, 0.0, 1.0);
-      // Where clods from different places meet, the grain they bring along would be squeezed into lines.
-      float grain = 1.0 - smoothstep(1.6, 3.6, max(squeezed.x, squeezed.y));
-      // There it takes on that of the place where it is.
-      vec3 here = mix(lumps(mm), lumps(home), grain);
       vec2 mmPerTexel = uClodTexel * uPane / uSize;
       vec2 e = uClodTexel * 2.0;
-      vec2 lean = vec2(texture2D(uClods, vUv + vec2(e.x, 0.0)).r - texture2D(uClods, vUv - vec2(e.x, 0.0)).r,
-        texture2D(uClods, vUv - vec2(0.0, e.y)).r - texture2D(uClods, vUv + vec2(0.0, e.y)).r) / (4.0 * mmPerTexel);
-      float field = clods.r - ${f(EDGE)} + here.y * 0.3 + cracks(home) * 0.2 * whole;
+      vec3 across = (texture2D(uClods, vUv + vec2(e.x, 0.0)).rgb - texture2D(uClods, vUv - vec2(e.x, 0.0)).rgb) / (4.0 * mmPerTexel.x);
+      vec3 down = (texture2D(uClods, vUv - vec2(0.0, e.y)).rgb - texture2D(uClods, vUv + vec2(0.0, e.y)).rgb) / (4.0 * mmPerTexel.y);
+      vec2 lean = vec2(across.r, down.r);
+      // Where clods from different places meet, the grain they bring along is squeezed into lines: there it
+      // gives way to that of the place where it is. (Measured in the map, never with "fwidth": that knows
+      // only blocks of 2 by 2 pixels, and they show.)
+      vec2 moved = mm - home;
+      float strain = length(vec4(across.gb - moved * across.r, down.gb - moved * down.r)) / clods.r;
+      float grain = 1.0 - smoothstep(${f(SNOW.brush.strained[0])}, ${f(SNOW.brush.strained[1])}, strain);
+      vec3 own = lumps(home);
+      vec3 local = lumps(mm);
+      vec3 here = mix(local, own, grain);
+      // Against snow that still lies there it packs close, without a gap or a dark crease between the two.
+      float joins = smoothstep(-${f(SNOW.brush.joins)}, 0.0, beside) * (1.0 - whole);
+      float field = clods.r - ${f(EDGE)} * (1.0 - 0.75 * joins) + here.y * 0.3 + cracks(home) * 0.2 * whole;
       // How deep it lay before it came loose, as long as the piece is whole.
       vec4 worn = texture2D(uWorn, home / uWornSize);
       vec2 cell = ${f(SNOW.brush.cell)} / uWornSize;
@@ -581,18 +595,19 @@ export const LOOSE_FRAGMENT = /* glsl */ `
         // Clods bulge, with dark gaps between them.
         vec2 grow = mix(lean * 0.75, grew, whole);
         float lies = mix(field * 2.6, min(lay, field * 5.0), whole);
-        col = packedSnow(mix(mm, home, step(0.5, grain)), here, grow, mix(0.6 + field, lay, whole), lies, mix(0.75, 1.0, grain), sunDir);
-        col *= mix(mix(0.66, 1.0, smoothstep(0.0, 0.62, field)), 1.0, whole);
+        float inner = mix(0.6 + field, lay, whole);
+        // (One melts into the other: a switch from pixel to pixel shows as specks.)
+        if (grain > 0.0) col = packedSnow(home, own, grow, inner, lies, 1.0, sunDir) * grain;
+        if (grain < 1.0) col += packedSnow(mm, local, grow, inner, lies, 0.75, sunDir) * (1.0 - grain);
+        col *= mix(mix(0.66, 1.0, smoothstep(0.0, 0.62, field)), 1.0, max(whole, 0.6 * joins));
         cover = smoothstep(0.0, max(0.3, 1.5 * uPixel / uSize), deep) * min(state, 1.0);
       }
     }
     // On snow that still lies there they cast a soft shade downward.
     float shade = 0.0;
     if (cover < 1.0) {
-      vec4 worn = texture2D(uWorn, mm / uWornSize);
-      float under = worn.r - uRetreat;
       vec4 above = texture2D(uClods, vUv + vec2(0.0, 0.9 * uSize / uPane.y));
-      shade = 0.42 * smoothstep(0.03, 0.5, above.r) * clamp(above.a / max(above.r, 1.0e-4), 0.0, 1.0) * smoothstep(-0.3, 0.8, under) * (1.0 - 0.5 * uNight);
+      shade = 0.42 * smoothstep(0.03, 0.5, above.r) * clamp(above.a / max(above.r, 1.0e-4), 0.0, 1.0) * smoothstep(-0.3, 0.8, beside) * (1.0 - 0.5 * uNight);
     }
     float all = cover + (1.0 - cover) * shade;
     if (all < 0.004) discard;
