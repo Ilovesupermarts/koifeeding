@@ -1,11 +1,12 @@
 import { POND_CONFIG } from '../config/pondConfig';
 
 const CFG = POND_CONFIG.glass.wipe;
+const TOUCH = POND_CONFIG.glass.winter.touch;
 
 /** Fingers followed at once. */
 const FINGERS = 5;
 
-interface Finger {
+export interface Finger {
   /** Pointer id, or -1 while nobody uses this place. */
   id: number;
   startX: number;
@@ -18,6 +19,12 @@ interface Finger {
   toY: number;
   /** No longer on the glass, but the end of its way has not been wiped yet. */
   lifted: boolean;
+  /** Seconds since it came down. */
+  time: number;
+  /** Width of its contact (CSS px, 0: the screen does not say). */
+  width: number;
+  /** While drawing: it slides, or it came down to go on with the drawing. */
+  draws: boolean;
 }
 
 /**
@@ -25,6 +32,10 @@ interface Finger {
  * fingers *both* slide over the screen, they lie on the glass and wipe it, from where they first
  * touched it, until the last of them is lifted. Two thumbs tapping at once, or a flick while the
  * other thumb rests on the edge of the phone, are no wipe.
+ *
+ * On a fogged-up window (`foggy`) there is more: one finger that keeps still breathes on the glass
+ * and then draws in the fog, stroke after stroke, as long as the next one follows soon; a whole
+ * hand that rests on it leaves its print.
  *
  * Positions are CSS px from the top left corner of the picture.
  */
@@ -40,14 +51,29 @@ export class WipingHand {
     toX: 0,
     toY: 0,
     lifted: false,
+    time: 0,
+    width: 0,
+    draws: false,
   }));
 
-  /** The fingers lie on the glass, not in the water. */
+  /** Two fingers lie on the glass, not in the water, and wipe it. */
   public wiping = false;
+  /** One finger lies on the glass: it breathes on it, and draws as soon as it slides. */
+  public drawing = false;
+  /** There is fog to breathe on and to draw in. */
+  public foggy = false;
+  private printing = false;
+  private printDue = false;
+  private nextStroke = 0;
+
+  /** Whatever touches the screen has nothing to do with the pond. */
+  public get onGlass(): boolean {
+    return this.wiping || this.drawing || this.printing;
+  }
 
   /** @param first No other finger is on the screen: whatever is still noted here was lost. */
-  public down(id: number, x: number, y: number, first: boolean): void {
-    if (first) this.letGo();
+  public down(id: number, x: number, y: number, first: boolean, width = 0): void {
+    if (first) this.clear();
     const finger = this.fingers.find((f) => f.id < 0);
     if (!finger) return;
     finger.id = id;
@@ -55,6 +81,11 @@ export class WipingHand {
     finger.startY = finger.fromY = finger.toY = y;
     finger.moved = false;
     finger.lifted = false;
+    finger.time = 0;
+    finger.width = width;
+    // The next stroke of a drawing, or the dot on its i.
+    if (this.foggy && this.nextStroke > 0) this.drawing = true;
+    finger.draws = this.drawing;
   }
 
   /** This pointer is a finger on the screen (not a mouse passing over it). */
@@ -62,28 +93,69 @@ export class WipingHand {
     return this.touching(id) !== undefined;
   }
 
-  public move(id: number, x: number, y: number): void {
+  public move(id: number, x: number, y: number, width = 0): void {
     const finger = this.touching(id);
     if (!finger) return;
     finger.toX = x;
     finger.toY = y;
+    finger.width = Math.max(finger.width, width);
     if (!finger.moved) finger.moved = Math.hypot(x - finger.startX, y - finger.startY) >= CFG.swipePx;
+    if (this.drawing && finger.moved) finger.draws = true;
     if (this.wiping) return;
     let sliding = 0;
     for (const f of this.fingers) if (f.id >= 0 && f.moved) sliding++;
-    this.wiping = sliding >= 2;
+    if (sliding < 2) return;
+    this.wiping = true;
+    this.drawing = this.printing = false;
   }
 
   public up(id: number): void {
     const finger = this.touching(id);
     if (!finger) return;
-    if (this.wiping) finger.lifted = true;
-    else finger.id = -1;
+    if (this.wiping || this.drawing) {
+      finger.lifted = true;
+      return;
+    }
+    finger.id = -1;
+    if (this.fingers.every((f) => f.id < 0)) this.printing = false;
+  }
+
+  /** Time goes by: a finger that keeps still, or a whole hand, turns out to lie on the glass. */
+  public wait(dt: number): void {
+    if (!this.drawing && this.nextStroke > 0) this.nextStroke -= dt;
+    let count = 0;
+    let still = 0;
+    let longest = 0;
+    let shortest = Infinity;
+    let widest = 0;
+    for (const finger of this.fingers) {
+      if (finger.id < 0) continue;
+      finger.time += dt;
+      count++;
+      if (!finger.moved) still++;
+      longest = Math.max(longest, finger.time);
+      shortest = Math.min(shortest, finger.time);
+      widest = Math.max(widest, finger.width);
+    }
+    if (!this.foggy || count === 0 || this.wiping || this.printing || still < count) return;
+    if ((count >= TOUCH.printFingers || widest >= TOUCH.palmPx) && shortest >= TOUCH.printSec) {
+      this.printing = this.printDue = true;
+      this.drawing = false;
+    } else if (!this.drawing && count === 1 && longest >= TOUCH.holdSec) {
+      this.drawing = true;
+    }
+  }
+
+  /** A hand has just been laid on the glass (true once). */
+  public takePrint(): boolean {
+    const due = this.printDue;
+    this.printDue = false;
+    return due;
   }
 
   /** The glass has been wiped as far as the fingers have come: their way goes on from there. */
   public arrive(): void {
-    if (!this.wiping) return;
+    if (!this.wiping && !this.drawing) return;
     let left = 0;
     for (const finger of this.fingers) {
       finger.fromX = finger.toX;
@@ -91,13 +163,20 @@ export class WipingHand {
       if (finger.lifted) finger.id = -1;
       if (finger.id >= 0) left++;
     }
-    this.wiping = left > 0;
+    if (left > 0) return;
+    if (this.drawing) this.nextStroke = TOUCH.strokeGapSec;
+    this.wiping = this.drawing = false;
   }
 
   /** Forgets all fingers (the app goes into the background). */
   public letGo(): void {
+    this.clear();
+    this.nextStroke = 0;
+  }
+
+  private clear(): void {
     for (const finger of this.fingers) finger.id = -1;
-    this.wiping = false;
+    this.wiping = this.drawing = this.printing = this.printDue = false;
   }
 
   private touching(id: number): Finger | undefined {

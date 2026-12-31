@@ -1,5 +1,6 @@
 import { POND_CONFIG } from '../config/pondConfig';
 import { croakEvery } from '../fauna/faunaWorld';
+import type { PaneSounds } from '../glass/paneSounds';
 import { hourCurve } from '../utils/hourCurve';
 
 /**
@@ -75,6 +76,18 @@ const RECORDING_ORDER: readonly RecordingName[] = [
   'waterPlop',
 ];
 
+/** Fingers sliding over the window: runs on silently between two strokes, for a while. */
+interface RubVoice {
+  readonly sources: readonly AudioScheduledSourceNode[];
+  readonly rush: BiquadFilterNode;
+  readonly rushGain: GainNode;
+  readonly tone: OscillatorNode;
+  readonly toneBand: BiquadFilterNode;
+  readonly toneGain: GainNode;
+  readonly pan: StereoPannerNode | null;
+  usedAt: number;
+}
+
 /** One playing piece of a recording. */
 interface PlayingPiece {
   readonly source: AudioBufferSourceNode;
@@ -109,7 +122,7 @@ function rainTierWeights(r: number): readonly [drizzle: number, leaves: number, 
   return [drizzle, leaves, heavy];
 }
 
-export class PondAudio {
+export class PondAudio implements PaneSounds {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   /** Three acoustic depth planes: horizon (mist-filtered), pond perimeter, and close tactile surface. */
@@ -185,6 +198,11 @@ export class PondAudio {
   private lastGustAt = -10;
   private lastPadDropAt = -10;
   private lastDragSwishAt = -10;
+  private lastTickAt = -10;
+  private rubVoice: RubVoice | null = null;
+  /** How well the finger grips the glass right now (0 slides .. 1 squeaks), and until when. */
+  private rubGrip = 0;
+  private rubGripUntil = 0;
 
   public get isMuted(): boolean {
     return this.muted;
@@ -462,6 +480,7 @@ export class PondAudio {
     const now = this.ctx.currentTime;
     if (this.bell && now >= this.bell.ends) this.bell = null;
     if (this.birds && now >= this.birds.ends) this.birds = null;
+    this.restRub(now);
 
     // As the minutes pass the last stroke may ring out; only a jump in time cuts it short.
     if (this.bell && !bellHour(solarHour, 0.1)) this.fadeAway(this.bell, now);
@@ -781,6 +800,181 @@ export class PondAudio {
     src.connect(band);
     this.connectWithPan(band, gain, panX, this.closeBus);
     src.start(now, Math.random() * Math.max(0.1, lapBuffer.duration - dur), dur + 0.04);
+  }
+
+  // ---- The window in winter --------------------------------------------------------------------
+
+  /** The running context, or null if nothing may be heard at the window now. */
+  private get atWindow(): AudioContext | null {
+    return !this.muted && this.closeBus && this.pinkNoise && this.ctx?.state === 'running' ? this.ctx : null;
+  }
+
+  /** A piece of filtered noise at the window; `at`: 0 left .. 1 right. */
+  private hiss(
+    at: number,
+    { type, hz, q, level, attack, length, delay = 0 }: {
+      type: BiquadFilterType;
+      hz: readonly [number, number];
+      q: number;
+      level: number;
+      attack: number;
+      length: number;
+      delay?: number;
+    },
+  ): void {
+    const ctx = this.atWindow;
+    if (!ctx || !this.pinkNoise) return;
+    const start = ctx.currentTime + delay;
+    const source = ctx.createBufferSource();
+    source.buffer = this.pinkNoise;
+    source.loop = true;
+    const filter = ctx.createBiquadFilter();
+    filter.type = type;
+    filter.Q.value = q;
+    filter.frequency.setValueAtTime(hz[0], start);
+    filter.frequency.exponentialRampToValueAtTime(hz[1], start + length);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(level, start + attack);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+    source.connect(filter);
+    this.connectWithPan(filter, gain, (at * 2 - 1) * POND_CONFIG.sound.window.pan, this.closeBus!);
+    source.start(start, Math.random() * this.pinkNoise.duration, length + 0.02);
+  }
+
+  /** A tone that dies away at the window. */
+  private ping(at: number, hz: readonly [number, number], level: number, length: number, delay = 0): void {
+    const ctx = this.atWindow;
+    if (!ctx) return;
+    const start = ctx.currentTime + delay;
+    const tone = ctx.createOscillator();
+    tone.frequency.setValueAtTime(hz[0], start);
+    tone.frequency.exponentialRampToValueAtTime(hz[1], start + length);
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.linearRampToValueAtTime(level, start + 0.002);
+    gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+    this.connectWithPan(tone, gain, (at * 2 - 1) * POND_CONFIG.sound.window.pan, this.closeBus!);
+    tone.start(start);
+    tone.stop(start + length + 0.02);
+  }
+
+  /** A hard grain of snow hits the pane: a dry click, and the glass answers. */
+  public glassTick(at: number, strength: number): void {
+    const { level, ring, minIntervalSec } = POND_CONFIG.sound.window.tick;
+    const ctx = this.atWindow;
+    if (!ctx || ctx.currentTime - this.lastTickAt < minIntervalSec) return;
+    this.lastTickAt = ctx.currentTime;
+    const pitch = between(ring);
+    const loud = level * strength * strength;
+    this.hiss(at, { type: 'highpass', hz: [3600, 2800], q: 0.7, level: loud * 2.4, attack: 0.001, length: 0.011 });
+    this.ping(at, [pitch, pitch * 0.985], loud * 0.42, 0.028 + 0.02 * Math.random());
+  }
+
+  /** An icicle snaps: two or three sharp cracks, the ring of the ice, and splinters after it. */
+  public iceCrack(at: number, size: number): void {
+    const { level, ring } = POND_CONFIG.sound.window.crack;
+    const root = ring[1] + (ring[0] - ring[1]) * Math.min(size, 1);
+    for (let k = 0; k < 3; k++) {
+      const delay = k === 0 ? 0 : 0.008 * k + 0.014 * Math.random();
+      this.hiss(at, { type: 'bandpass', hz: [root * 0.9, root * 0.6], q: 1.1, level: level * (2.6 - 0.8 * k), attack: 0.001, length: 0.02, delay });
+    }
+    // Partials of a bar that is free at one end: they do not fit together as those of a string do.
+    [1, 1.47, 2.09].forEach((times, k) => this.ping(at, [root * times, root * times * 0.996], level * (0.5 - 0.14 * k), 0.17 - 0.04 * k));
+    for (let k = 0; k < 4; k++) {
+      const pitch = root * (1.2 + Math.random());
+      this.ping(at, [pitch, pitch * 0.99], level * 0.12 * Math.random(), 0.05, 0.1 + 0.32 * Math.random());
+    }
+  }
+
+  /** Wet snow lets go of the pane and slides down. */
+  public snowSlide(at: number, seconds: number): void {
+    const { level } = POND_CONFIG.sound.window.slide;
+    this.hiss(at, { type: 'bandpass', hz: [760, 330], q: 0.8, level, attack: seconds * 0.35, length: seconds });
+    this.hiss(at, { type: 'highpass', hz: [2600, 2000], q: 0.5, level: level * 0.2, attack: seconds * 0.2, length: seconds * 0.9 });
+  }
+
+  /** Something lands in the snow on the sill: soft, without any ring. */
+  public snowThump(at: number, strength: number): void {
+    const { level } = POND_CONFIG.sound.window.thump;
+    this.ping(at, [170, 72], level * strength, 0.15);
+    this.hiss(at, { type: 'lowpass', hz: [900, 240], q: 0.6, level: level * 0.8 * strength, attack: 0.006, length: 0.15 });
+  }
+
+  /** Somebody breathes on the pane: a long soft *hah*. */
+  public glassBreath(at: number): void {
+    const { level, durationSec } = POND_CONFIG.sound.window.breath;
+    this.hiss(at, { type: 'bandpass', hz: [820, 560], q: 1.1, level, attack: 0.22, length: durationSec });
+    this.hiss(at, { type: 'bandpass', hz: [2300, 1700], q: 1.6, level: level * 0.4, attack: 0.3, length: durationSec * 0.9 });
+  }
+
+  /**
+   * Fingers slide over the pane (called while they do): water rushes along with them, and where the
+   * glass is wiped clean the skin sticks and slips, now and then, and squeaks.
+   */
+  public glassRub(at: number, speed: number, wet: number): void {
+    const ctx = this.atWindow;
+    if (!ctx) return;
+    const { rub, pan } = POND_CONFIG.sound.window;
+    const { level, squeak, pitch, fullSpeed } = rub;
+    const now = ctx.currentTime;
+    const voice = (this.rubVoice ??= this.startRub(ctx));
+    voice.usedAt = now;
+    const fast = clamp01(speed / fullSpeed);
+    if (now > this.rubGripUntil) {
+      this.rubGripUntil = now + 0.09 + 0.3 * Math.random();
+      this.rubGrip = Math.random() < 0.4 ? 0.4 + 0.6 * Math.random() : 0;
+    }
+    // Neither a creeping finger nor a rushing one squeaks, and no wet one.
+    const grips = this.rubGrip * (1 - smoothstep(0.12, 0.5, wet)) * smoothstep(0.08, 0.25, fast) * (1 - 0.6 * smoothstep(0.6, 1, fast));
+    const swell = (param: AudioParam, to: number, rise: number): void => {
+      param.cancelScheduledValues(now);
+      param.setTargetAtTime(to, now, rise);
+      param.setTargetAtTime(0, now + 0.07, 0.04);
+    };
+    swell(voice.rushGain.gain, level * Math.sqrt(fast) * (0.55 + 0.45 * wet), 0.03);
+    swell(voice.toneGain.gain, squeak * grips, 0.012);
+    voice.rush.frequency.setTargetAtTime(700 + 1500 * fast, now, 0.05);
+    const tone = (pitch[0] + (pitch[1] - pitch[0]) * fast) * (0.9 + 0.2 * this.rubGrip) * (0.985 + 0.03 * Math.random());
+    voice.tone.frequency.setTargetAtTime(tone, now, 0.018);
+    voice.toneBand.frequency.setTargetAtTime(tone * 2.1, now, 0.03);
+    voice.pan?.pan.setTargetAtTime((at * 2 - 1) * pan, now, 0.05);
+  }
+
+  private startRub(ctx: AudioContext): RubVoice {
+    const noise = ctx.createBufferSource();
+    noise.buffer = this.pinkNoise;
+    noise.loop = true;
+    const rush = ctx.createBiquadFilter();
+    rush.type = 'bandpass';
+    rush.Q.value = 0.9;
+    const rushGain = ctx.createGain();
+    rushGain.gain.value = 0;
+    // Skin that sticks and slips many times a second: a saw, through the narrow voice of the pane.
+    const tone = ctx.createOscillator();
+    tone.type = 'sawtooth';
+    const toneBand = ctx.createBiquadFilter();
+    toneBand.type = 'bandpass';
+    toneBand.Q.value = 3.2;
+    const toneGain = ctx.createGain();
+    toneGain.gain.value = 0;
+    const pan = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+    const out: AudioNode = pan ?? this.closeBus!;
+    pan?.connect(this.closeBus!);
+    noise.connect(rush).connect(rushGain).connect(out);
+    tone.connect(toneBand).connect(toneGain).connect(out);
+    noise.start(0, Math.random());
+    tone.start();
+    return { sources: [noise, tone], rush, rushGain, tone, toneBand, toneGain, pan, usedAt: ctx.currentTime };
+  }
+
+  /** Lets go of the voice for sliding fingers once it has rested for a while. */
+  private restRub(now: number): void {
+    const voice = this.rubVoice;
+    if (!voice || now - voice.usedAt < POND_CONFIG.sound.window.rub.restSec) return;
+    this.rubVoice = null;
+    for (const source of voice.sources) source.stop();
+    for (const node of [voice.rushGain, voice.toneGain, voice.pan]) node?.disconnect();
   }
 
   /** One stroke of the temple bell, with lower-mid phone warmth and its echo off the hills. */
@@ -1512,6 +1706,7 @@ export class PondAudio {
     this.cricketsLoopGain = null;
     this.trickleOut = null;
     this.trickleSources = [];
+    this.rubVoice = null;
     this.fountainGain = null;
     this.fountainTrickleGain = null;
     this.bellBus = null;

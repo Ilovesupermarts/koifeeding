@@ -11,11 +11,36 @@ import type { PondSeason, WeatherCondition } from '../types/pond';
 import { formatDecimalHours } from '../utils/clock';
 import { getTimePeriodLabel } from '../weather/PondAtmosphere';
 
+/** What somebody has already found out about the window in winter: its hint is never shown again on this device. */
+const WIPED_STORAGE_KEY = 'koi-pond:has-wiped-v1';
+const DRAWN_STORAGE_KEY = 'koi-pond:has-drawn-v1';
+/** Milliseconds after the first wipe (or the first tap) until the hint about drawing, and how long it stays. */
+const DRAW_HINT_AFTER = 14000;
+const DRAW_HINT_STAYS = 12000;
+
+function isKnown(key: string): boolean {
+  try {
+    return localStorage.getItem(key) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function remember(key: string): void {
+  try {
+    localStorage.setItem(key, '1');
+  } catch {
+    // Private browsing: shown again next time.
+  }
+}
+
 /**
  * Minimalist, Zen-inspired HUD overlay keeping the pond water serene and unobstructed.
  *
  * Includes:
- * - A gentle first-load prompt that dissolves permanently after the first tap on the water
+ * - A gentle first-load prompt that dissolves permanently after the first tap on the water; in winter
+ *   another one after it, until two fingers have wiped the window for the first time, and later, for a
+ *   moment, one that tells how to draw on it
  * - Bottom-right smoked-glass column: sound waveform toggle above the settings popover button
  * - Settings popover: Live Local Time, 24h Time of Day slider & quick presets, 9 Weather conditions
  *   (in winter snow instead of rain), garden Season (Autumn / Sakura / Winter), and Koi School count (6–10)
@@ -23,6 +48,10 @@ import { getTimePeriodLabel } from '../weather/PondAtmosphere';
 export class HudOverlay {
   private readonly root: HTMLElement;
   private readonly hintEl: HTMLElement;
+  /** In winter, once: that two fingers wipe the fogged-up window. */
+  private readonly wipeHintEl: HTMLElement;
+  /** Later, for a moment: that a finger held still breathes on the glass and can draw. */
+  private readonly drawHintEl: HTMLElement;
   private readonly soundBtn: HTMLButtonElement;
   private readonly menuBtn: HTMLButtonElement;
   private readonly panelEl: HTMLElement;
@@ -44,6 +73,11 @@ export class HudOverlay {
   private readonly weatherGridEl = document.createElement('div');
   /** Whether the weather chips read as snow. */
   private snowChips = false;
+  private hintDone = false;
+  private hasWiped = isKnown(WIPED_STORAGE_KEY);
+  private hasDrawn = isKnown(DRAWN_STORAGE_KEY);
+  private drawHintTimer = 0;
+  private drawHintDue = false;
 
   constructor(private readonly engine: PondEngine) {
     this.root = document.createElement('div');
@@ -57,6 +91,12 @@ export class HudOverlay {
       <span class="pond-hint__jp">タップやフリックで餌をまく</span>
       <span class="pond-hint__en">Tap or flick to scatter feed</span>
     `;
+    this.wipeHintEl = document.createElement('div');
+    this.wipeHintEl.className = 'pond-hint pond-hint--later pond-hint--hidden';
+    this.wipeHintEl.setAttribute('aria-live', 'polite');
+    this.drawHintEl = document.createElement('div');
+    this.drawHintEl.className = 'pond-hint pond-hint--hidden';
+    this.drawHintEl.setAttribute('aria-live', 'polite');
 
     // 2. Smoked-glass buttons stacked in the bottom-right corner.
     const controls = document.createElement('div');
@@ -269,7 +309,7 @@ export class HudOverlay {
 
     this.panelEl.append(liveRow, timeSection, weatherSection, seasonRow, koiRow);
 
-    this.root.append(this.hintEl, this.panelEl, controls);
+    this.root.append(this.hintEl, this.wipeHintEl, this.drawHintEl, this.panelEl, controls);
     document.body.appendChild(this.root);
 
     this.unsubscribeEnv = this.engine.onEnvironmentChange((snapshot) => {
@@ -298,6 +338,56 @@ export class HudOverlay {
   /** Permanently fades away the initial feeding whisper hint after first interaction. */
   public dismissHint(): void {
     this.hintEl.classList.add('pond-hint--hidden');
+    this.hintDone = true;
+    this.renderWindowHints();
+  }
+
+  /** They have found out how to wipe the window: never shown again on this device. */
+  public dismissWipeHint(): void {
+    if (this.hasWiped) return;
+    this.hasWiped = true;
+    remember(WIPED_STORAGE_KEY);
+    this.renderWindowHints();
+  }
+
+  /** They have drawn on the window: never shown again on this device. */
+  public dismissDrawHint(): void {
+    if (this.hasDrawn) return;
+    this.hasDrawn = true;
+    remember(DRAWN_STORAGE_KEY);
+    this.renderWindowHints();
+  }
+
+  /** The window fogs up in winter: says once how to wipe it, when the feeding hint has gone, and later how to draw on it. */
+  private renderWindowHints(): void {
+    const foggy = this.hintDone && this.snowChips && this.engine.windowFogsUp;
+    const wipes = navigator.maxTouchPoints > 1;
+    const due = foggy && !this.hasWiped && wipes;
+    if (foggy && !this.hasDrawn && !due && this.drawHintTimer === 0) {
+      this.drawHintTimer = window.setTimeout(() => {
+        this.drawHintDue = true;
+        this.renderWindowHints();
+        this.drawHintTimer = window.setTimeout(() => {
+          this.drawHintDue = false;
+          this.renderWindowHints();
+        }, DRAW_HINT_STAYS);
+      }, DRAW_HINT_AFTER);
+    }
+    const draws = foggy && !this.hasDrawn && this.drawHintDue;
+    if (draws && !this.drawHintEl.childElementCount) {
+      this.drawHintEl.innerHTML = `
+        <span class="pond-hint__jp">指を長くあてて、曇りに描く</span>
+        <span class="pond-hint__en">Hold a finger still, then draw in the fog</span>
+      `;
+    }
+    this.drawHintEl.classList.toggle('pond-hint--hidden', !draws);
+    if (due && !this.wipeHintEl.childElementCount) {
+      this.wipeHintEl.innerHTML = `
+        <span class="pond-hint__jp">二本指で窓の曇りをぬぐう</span>
+        <span class="pond-hint__en">Wipe the window with two fingers</span>
+      `;
+    }
+    this.wipeHintEl.classList.toggle('pond-hint--hidden', !due);
   }
 
   public dispose(): void {
@@ -305,6 +395,7 @@ export class HudOverlay {
     window.removeEventListener('keydown', this.onKeyDown);
     window.clearInterval(this.clockTickTimer);
     window.clearTimeout(this.seasonTimer);
+    window.clearTimeout(this.drawHintTimer);
     this.unsubscribeEnv();
     this.root.remove();
   }
@@ -341,6 +432,7 @@ export class HudOverlay {
   private renderWeatherChips(snow: boolean): void {
     this.snowChips = snow;
     this.weatherGridEl.classList.toggle('hud-chip-grid--snow', snow);
+    this.renderWindowHints();
     for (const [id, btn] of this.weatherButtons) {
       btn.innerHTML = `
         <span class="hud-weather-btn__icon" aria-hidden="true">${renderWeatherSvg(id, snow)}</span>
@@ -366,6 +458,8 @@ export class HudOverlay {
     this.menuBtn.setAttribute('aria-expanded', String(open));
     this.menuBtn.classList.toggle('hud-icon-btn--active', open);
     this.hintEl.classList.toggle('pond-hint--suppressed', open);
+    this.wipeHintEl.classList.toggle('pond-hint--suppressed', open);
+    this.drawHintEl.classList.toggle('pond-hint--suppressed', open);
   }
 
   private syncEnvironmentUI(snapshot: PondEnvironmentSnapshot): void {
