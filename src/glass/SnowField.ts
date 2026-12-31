@@ -12,8 +12,12 @@ const DEEP = 30;
 const REACH = 11;
 /** Seconds between two rounds in which snow sinks together, freezes to the glass and melts off it. */
 const ROUND = 0.25;
+/** In each of them stirred snow that stands too steep gives way so many times: it slides within a moment. */
+const GIVES_WAY = 6;
 /** What `broken` is for loose snow; torn edges of packed snow are 1. */
 const LOOSE = 0.5;
+/** And for loose snow that has been pushed together, or has run out into a mound: its crest is rough, but it has no holes. */
+const HEAPED = 0.22;
 /** How far into a torn edge (mm) the snow that has come to rest against it closes its cracks. */
 const PRESSED = 2;
 /** How firm snow is: lumps that have just come to rest, flakes that have fallen there (and lumps that have frozen together since), what the wind has packed. */
@@ -34,6 +38,15 @@ const SLUMPS_SEC = 1.2;
 const SPREAD = 1.5;
 /** Seconds for which snow that has been stirred up goes on sinking together. */
 const AWAKE = 600;
+/** From here on (mm) it no longer matters how far outside the snow a place is: the picture sets out from there. */
+const FAR = 4;
+/** And from here on it only comes nearer where there is snow beside it. */
+const NEARS = -2.5;
+/** A lane through the drift opens upward: by so much for each mm, up to so far above the fingertip (mm). */
+const FUNNEL = 0.42;
+const FUNNEL_REACH = 5;
+/** Of snow that has nothing under it, so much crumbles from below at each look (cells). */
+const CRUMBLES = 2;
 
 const { clamp, lerp } = THREE.MathUtils;
 const half = THREE.DataUtils.toHalfFloat;
@@ -50,7 +63,10 @@ const easeOut = (d: number): number => (d > 4 ? Math.min(d + (d - 4) ** 2 * 0.4,
  * - What sticks to the frame's sides and under its upper edge is a thin crust that the wind packs on
  *   while it snows (`pack()`).
  * - Fingers take snow off (`brush()`), and what falls is added where it comes to rest (`pile()`).
- * - Snow has weight: what nothing holds up any more comes down (`weigh()`).
+ * - Snow has weight: what nothing holds up any more comes down (`weigh()`), from below, bit by bit.
+ *
+ * What is drawn follows in its own time (`glide()`): snow gathers, sinks together and closes gaps before
+ * one's eyes, however large the steps are in which that is worked out. Only what is taken away is gone at once.
  *
  * Millimetres on a phone, from the top left corner. Allocates nothing except in `resize()`.
  */
@@ -79,9 +95,19 @@ export class SnowField {
   private hold = new Float32Array(1);
   private queue = new Int32Array(1);
   private pixels = new Uint16Array(4);
+  /** What is drawn of `depth` and `broken`. */
+  private seen = new Float32Array(1);
+  private seenBroken = new Float32Array(1);
+  private gliding = false;
+  /** Seconds since it last followed, and the first and last cell to look at. */
+  private glided = 0;
+  private glideFrom = Infinity;
+  private glideTo = -1;
   /** Height of the drift on the sill in each column (mm), and how much each will change. */
   private level = new Float32Array(1);
   private change = new Float32Array(1);
+  /** How high it stood before it was stirred up. */
+  private stood = new Float32Array(1);
   /** How far the crust reaches in from the left and the right, and down (mm). */
   private left = new Float32Array(1);
   private right = new Float32Array(1);
@@ -129,6 +155,9 @@ export class SnowField {
     this.pixels = new Uint16Array(count * 4);
     this.level = new Float32Array(cols);
     this.change = new Float32Array(cols);
+    this.stood = new Float32Array(cols);
+    this.seen = new Float32Array(count);
+    this.seenBroken = new Float32Array(count);
     this.left = Float32Array.from({ length: rows }, (_, row) => this.shape.left((row + 0.5) * this.cell));
     this.right = Float32Array.from({ length: rows }, (_, row) => this.shape.right((row + 0.5) * this.cell));
     this.lintel = Float32Array.from({ length: cols }, (_, col) => this.shape.lintel((col + 0.5) * this.cell));
@@ -181,18 +210,89 @@ export class SnowField {
         this.depth[row * cols + col] = clamp(join(drift > 0.3 ? sill : Math.min(sill, -0.3), join(sides, above - y)), -DEEP, DEEP);
       }
     }
-    for (let i = 0; i < this.depth.length; i++) this.send(i);
+    for (let i = 0; i < this.depth.length; i++) {
+      this.send(i);
+      this.show(i, this.depth[i], this.broken[i]);
+    }
+    this.stood.set(this.level);
+    this.gliding = false;
+    this.glideFrom = Infinity;
+    this.glideTo = -1;
     this.levelled = true;
     this.awake = 0;
   }
 
+  /** A cell has changed: the picture follows (`glide()`). */
   private send(i: number): void {
     if (Number.isNaN(this.depth[i])) this.clearLost(i);
-    this.pixels[i * 4] = half(clamp(this.depth[i], -DEEP, DEEP));
-    this.pixels[i * 4 + 1] = half(this.broken[i]);
     this.pixels[i * 4 + 2] = half(this.film[i]);
     this.pixels[i * 4 + 3] = half(this.was[i]);
-    this.changed = true;
+    this.changed = this.gliding = true;
+    if (i < this.glideFrom) this.glideFrom = i;
+    if (i > this.glideTo) this.glideTo = i;
+  }
+
+  private show(i: number, depth: number, broken: number): void {
+    this.seen[i] = depth;
+    this.seenBroken[i] = broken;
+    this.pixels[i * 4] = half(clamp(depth, -DEEP, DEEP));
+    this.pixels[i * 4 + 1] = half(broken);
+  }
+
+  /** Snow has been taken away here: that is seen at once. */
+  private cut(i: number): void {
+    this.send(i);
+    this.show(i, Math.min(this.seen[i], this.depth[i]), Math.max(this.seenBroken[i], this.broken[i]));
+  }
+
+  /**
+   * The picture follows what has come to lie, sunk in or closed. All cells change at the same speed, so
+   * that the edge of the snow moves on as it is. (By shares of the way it would get flatter as it goes,
+   * and its bumps would show as crumbs that hover in the air before the snow arrives.)
+   * And snow grows out of snow: a cell of a heap comes no nearer to being snow than the ones beside it
+   * have, or the heap would appear as hooks and scraps that meet later.
+   */
+  private glide(dt: number): void {
+    if (!this.gliding) return;
+    // In quiet snowfall it creeps: a few looks a second are enough.
+    this.glided += dt;
+    if (this.awake <= 0 && this.glided < 0.07) return;
+    dt = Math.min(this.glided, 0.1);
+    this.glided = 0;
+    this.gliding = false;
+    const { glideFrom, glideTo } = this;
+    this.glideFrom = Infinity;
+    this.glideTo = -1;
+    const { cols, depth, broken, seen, seenBroken } = this;
+    const step = BRUSH.grows * dt;
+    const smooths = 1 - Math.exp(-dt / BRUSH.smoothsSec);
+    // On bare glass nobody sees it.
+    const melts = 1 - Math.exp(-dt / 0.05);
+    const lands = 1 - Math.exp(-dt * 9);
+    for (let i = glideFrom; i <= glideTo; i++) {
+      const more = depth[i] - seen[i];
+      const rougher = broken[i] - seenBroken[i];
+      if (more === 0 && rougher === 0) continue;
+      // Far outside there is nothing to see.
+      const from = Math.max(seen[i], Math.min(depth[i], -FAR));
+      const left = depth[i] - from;
+      const goes = Math.sign(left) * Math.min(step, Math.abs(left) * lands + 0.004);
+      let next = Math.abs(left) < 0.01 ? depth[i] : from + goes;
+      if (goes > 0 && next > NEARS && next < 0.6 && broken[i] === HEAPED) {
+        const col = i % cols;
+        let most = Math.max(seen[i - cols] ?? -9, seen[i + cols] ?? 9);
+        if (col > 0) most = Math.max(most, seen[i - 1], seen[i - 1 + cols] ?? 9);
+        if (col < cols - 1) most = Math.max(most, seen[i + 1], seen[i + 1 + cols] ?? 9);
+        next = Math.min(next, Math.max(most - this.cell * 0.6, from, NEARS));
+      }
+      const smoother = Math.abs(rougher) < 0.004 ? broken[i] : seenBroken[i] + rougher * (seen[i] < 0 ? melts : smooths);
+      // (One that waits for its neighbours is looked at again as long as any of them moves.)
+      this.glideFrom = Math.min(this.glideFrom, i);
+      this.glideTo = i;
+      if (next === seen[i] && smoother === seenBroken[i]) continue;
+      this.show(i, next, smoother);
+      this.changed = this.gliding = true;
+    }
   }
 
   /**
@@ -353,8 +453,54 @@ export class SnowField {
     for (let col = from; col <= to; col++) this.lift(col, (area * weight(col)) / (sum * cell));
   }
 
-  /** The drift gets higher (or lower) by this much in one column (mm). */
-  private lift(col: number, by: number): void {
+  /**
+   * Snow (mm²) that a finger pushes along bulges up in front of it: a low mound that begins beside it (`x`)
+   * and runs out over `wide` mm to the side it is pushed to (`toward`: -1 left, 1 right). Returns whether there is room.
+   */
+  public heap(x: number, toward: number, area: number, wide: number): boolean {
+    const { cols, cell } = this;
+    const near = x / cell - 0.5;
+    const far = near + (toward * wide) / cell;
+    const from = Math.max(Math.ceil(Math.min(near, far)), 0);
+    const to = Math.min(Math.floor(Math.max(near, far)), cols - 1);
+    if (to - from < 2) return false;
+    const weight = (col: number): number => {
+      const u = Math.abs((col - near) / (far - near));
+      return (0.06 + u) * Math.max(1 - u, 0) ** 1.7;
+    };
+    let sum = 0;
+    for (let col = from; col <= to; col++) sum += weight(col);
+    if (sum <= 0) return false;
+    for (let col = from; col <= to; col++) {
+      this.lift(col, (area * weight(col)) / (sum * cell), true);
+      // It covers the cracks of the brim.
+      const row = Math.floor((this.height - this.level[col]) / cell);
+      for (let k = 0; k < 6; k++) this.heal((row + k) * cols + col, 0.5, HEAPED);
+    }
+    this.awake = Math.max(this.awake, AWAKE - SLUMPS_SEC);
+    return true;
+  }
+
+  /** Loose snow (mm²) comes to rest on the drift, and spreads `spread` mm to each side. */
+  public strew(x: number, area: number, spread: number): void {
+    const { cols, cell } = this;
+    const from = Math.max(Math.ceil((x - spread) / cell - 0.5), 0);
+    const to = Math.min(Math.floor((x + spread) / cell - 0.5), cols - 1);
+    const weight = (col: number): number => Math.max(1 - (((col + 0.5) * cell - x) / spread) ** 2, 0);
+    let sum = 0;
+    for (let col = from; col <= to; col++) sum += weight(col);
+    if (sum <= 0) return;
+    for (let col = from; col <= to; col++) this.lift(col, (area * weight(col)) / (sum * cell), true);
+    this.awake = Math.max(this.awake, AWAKE - SLUMPS_SEC);
+  }
+
+  /** Did this point belong to the drift on the sill before it was stirred up? */
+  public wasDrift(x: number, y: number): boolean {
+    return this.height - y <= this.stood[clamp(Math.floor(x / this.cell), 0, this.cols - 1)] + 0.3;
+  }
+
+  /** The drift gets higher (or lower) by this much in one column (mm). `isBroken`: by snow that has been stirred up. */
+  private lift(col: number, by: number, isBroken = false): void {
     const { cols, rows, cell, depth, broken, film, firm, cleared, height } = this;
     const level = this.levels();
     const before = level[col];
@@ -365,7 +511,7 @@ export class SnowField {
     const first = clamp(Math.floor(surface / cell) - 3, 0, rows - 1);
     const last = clamp(Math.ceil((height - Math.min(before, after)) / cell) + 3, 0, rows - 1);
     const under = clamp(Math.floor((height - before) / cell + 0.5), 1, rows - 1) * cols + col;
-    const isLoose = firm[under] === LOOSE_SNOW;
+    const isLoose = isBroken || firm[under] === LOOSE_SNOW;
     for (let row = first; row <= last; row++) {
       const i = row * cols + col;
       const was = depth[i];
@@ -378,24 +524,30 @@ export class SnowField {
         firm[i] = isLoose ? LOOSE_SNOW : LAIN_SNOW;
         cleared[i] = 0;
         film[i] = 0;
-        broken[i] = Math.min(broken[under], LOOSE) * 0.9;
+        broken[i] = isBroken ? HEAPED : Math.min(broken[under], LOOSE) * 0.9;
+      } else if (isBroken && now > NEARS && broken[i] > HEAPED) {
+        // The glass a finger has brushed is as torn as the edges round it: a heap that grows over it is not.
+        broken[i] = HEAPED;
       }
       this.send(i);
     }
   }
 
   /** Bumps sink in, and what stands too steep slides down: from one column to the next, so that nothing is lost. */
-  private even(time: number): void {
+  private even(time: number, onlyLoose: boolean): void {
     const { cols, cell, change, firm, height, rows } = this;
     const level = this.levels();
-    const flows = Math.min((FRESH.evens * time) / (cell * cell), 0.24);
+    // What has just been stirred also rounds off: no needle of loose snow stays up.
+    const flows = onlyLoose ? 0.05 : Math.min((FRESH.evens * time) / (cell * cell), 0.24);
     change.fill(0);
     for (let col = 0; col < cols - 1; col++) {
       const step = level[col] - level[col + 1];
       const high = Math.max(level[col], level[col + 1]);
       if (high < 0.05) continue;
       const row = clamp(Math.floor((height - high + 1) / cell), 0, rows - 1);
-      const stands = FRESH.stands[firm[row * cols + col + (step > 0 ? 0 : 1)]] * cell;
+      const firmness = firm[row * cols + col + (step > 0 ? 0 : 1)];
+      if (onlyLoose && firmness !== LOOSE_SNOW) continue;
+      const stands = FRESH.stands[firmness] * cell;
       const slides = Math.max(Math.abs(step) - stands, 0) * 0.2;
       const moves = Math.sign(step) * Math.min(Math.abs(step) * flows + slides, Math.abs(step) * 0.24, high);
       change[col] -= moves;
@@ -545,6 +697,8 @@ export class SnowField {
   /**
    * A fingertip has slid from one point to the other, `gone` mm after it came down. `taken` hears of
    * each cell it has cleared, how much of it was covered, and how firm the snow there was (index of `brush.bulk`).
+   * Out of the drift it takes along what lies just above it as well: the lane opens upward like a funnel, or its
+   * brim would hang over it in rags. (Where much more lies above it, that caves in: `weigh()`.)
    */
   public brush(
     x0: number,
@@ -555,6 +709,7 @@ export class SnowField {
     radius: number,
     taken: (x: number, y: number, area: number, firm: number) => void,
   ): void {
+    if (this.levelled) for (let col = 0; col < this.cols; col++) this.stood[col] = Math.max(this.stood[col], this.level[col]);
     const { cell, cols, box, depth, film } = this;
     const wayX = x1 - x0;
     const wayY = y1 - y0;
@@ -567,7 +722,13 @@ export class SnowField {
         const i = row * cols + col;
         const x = (col + 0.5) * cell;
         const along = way2 > 0 ? clamp(((x - x0) * wayX + (y - y0) * wayY) / way2, 0, 1) : 0;
-        const d = easeOut(Math.hypot(x - x0 - wayX * along, y - y0 - wayY * along) - radius);
+        const toX = x - x0 - wayX * along;
+        const toY = y - y0 - wayY * along;
+        let away = Math.hypot(toX, toY) - radius;
+        if (toY < 0 && y >= y0 + wayY * along - radius - FUNNEL_REACH && this.height - y <= this.stood[col] + 2 && this.stood[col] < this.height - y0 - wayY * along + radius + FUNNEL_REACH) {
+          away = Math.min(away, Math.max((Math.abs(toX) - radius + toY * FUNNEL) * 0.9, -radius - FUNNEL_REACH - toY));
+        }
+        const d = easeOut(away);
         const before = depth[i];
         const deeper = d < before;
         if (!deeper && (d >= 0 || film[i] === 0)) continue;
@@ -580,7 +741,7 @@ export class SnowField {
           const left = clamp(BRUSH.smear * (0.4 + 1.5 * dirtOn(across * 3.1 + 40, (gone + behind) * 0.22)), 0.02, 1) * Math.min(-d / 1.2, 1);
           film[i] = before > 0 || deeper ? Math.max(left, 0.02) : Math.min(film[i], left + film[i] * 0.8);
         }
-        this.send(i);
+        this.cut(i);
       }
     }
     this.stir();
@@ -616,10 +777,10 @@ export class SnowField {
   }
 
   /** Snow has come to rest against it: a torn edge is none any more. */
-  private heal(i: number, by: number): void {
+  private heal(i: number, by: number, to = LOOSE): void {
     const { broken } = this;
-    if (i < 0 || i >= broken.length || broken[i] <= LOOSE || this.depth[i] <= 0) return;
-    broken[i] = Math.max(broken[i] - by, LOOSE);
+    if (i < 0 || i >= broken.length || broken[i] <= to || this.depth[i] <= 0) return;
+    broken[i] = Math.max(broken[i] - by, to);
     this.send(i);
   }
 
@@ -637,7 +798,7 @@ export class SnowField {
         const i = row * cols + col;
         this.was[i] = depth[i];
         if (d < depth[i]) this.part(i, d);
-        this.send(i);
+        this.cut(i);
       }
     }
     this.stir();
@@ -647,10 +808,10 @@ export class SnowField {
 
   /**
    * Snow stands on snow, down to the sill, and sticks to the frame; from there it reaches only so far
-   * out over nothing. What is further from its support, or hangs by a thread, comes down: `falls`
-   * hears of each cell of it, and of how firm it was.
+   * out over nothing. What is further from its support, or hangs by a thread, comes down, from below,
+   * a little at each look: `falls` hears of each cell of it, and of how firm it was. Returns whether more will follow.
    */
-  public weigh(falls: (x: number, y: number, area: number, firm: number) => void): void {
+  public weigh(falls: (x: number, y: number, area: number, firm: number) => void): boolean {
     const { cols, rows, cell, depth, hold, queue, broken, firm } = this;
     const last = (rows - 1) * cols;
     for (let i = 0; i < hold.length; i++) hold[i] = 99;
@@ -676,6 +837,7 @@ export class SnowField {
       }
     }
     let found = 0;
+    let more = false;
     for (let i = 0; i < depth.length; i++) {
       if (depth[i] <= 0) continue;
       const row = Math.floor(i / cols);
@@ -683,10 +845,15 @@ export class SnowField {
       const x = (col + 0.5) * cell;
       const y = (row + 0.5) * cell;
       const reaches = BRUSH.overhang[firm[i]] * (0.8 + 0.45 * dirtOn(x * 1.3 + 11, y * 1.3 + 50));
-      if (hold[i] <= reaches && !this.isThread(i, row, col)) continue;
+      if (hold[i] <= reaches) {
+        if (!this.isThread(i, row, col)) continue;
+      } else if (!this.isOpenBelow(i)) {
+        more = true;
+        continue;
+      }
       queue[found++] = i;
     }
-    if (found === 0) return;
+    if (found === 0) return false;
     let fromCol = cols;
     let toCol = 0;
     let fromRow = rows;
@@ -699,7 +866,7 @@ export class SnowField {
       depth[i] = -DEEP;
       broken[i] = 1;
       this.cleared[i] = 1;
-      this.send(i);
+      this.cut(i);
       fromCol = Math.min(fromCol, col);
       toCol = Math.max(toCol, col);
       fromRow = Math.min(fromRow, row);
@@ -707,6 +874,16 @@ export class SnowField {
     }
     this.mend(fromCol, toCol, fromRow, toRow);
     this.stir();
+    return more;
+  }
+
+  /** Is there nothing just under it? */
+  private isOpenBelow(i: number): boolean {
+    for (let k = 1; k <= CRUMBLES; k++) {
+      const under = i + k * this.cols;
+      if (under < this.depth.length && this.depth[under] <= 0) return true;
+    }
+    return false;
   }
 
   /** Along one row: a cell reaches out from its neighbour, and the frame holds what sticks to it. */
@@ -768,8 +945,13 @@ export class SnowField {
           }
           if (now === here) continue;
           depth[i] = now;
-          if (here > 0) broken[i] = Math.max(broken[i], clamp(1.5 - now / 3, 0, 1));
-          this.send(i);
+          if (here > 0) {
+            broken[i] = Math.max(broken[i], clamp(1.5 - now / 3, 0, 1));
+            this.cut(i);
+          } else {
+            this.send(i);
+            this.show(i, now, broken[i]);
+          }
         }
       }
     }
@@ -867,6 +1049,7 @@ export class SnowField {
 
   /** Time goes by. `meltSec`: of smears on the glass; `melted` hears of the water they leave. */
   public step(dt: number, snows: boolean, meltSec: number, dice: () => number, melted: (x: number, y: number, amount: number) => void): void {
+    this.glide(dt);
     if (this.awake <= 0 && !snows) return;
     this.round += dt;
     if (this.round < ROUND) return;
@@ -875,10 +1058,11 @@ export class SnowField {
     if (this.awake < AWAKE - SLUMPS_SEC) {
       // While heaps still settle, their height is not what the last flake has left.
       if (this.awake > AWAKE - 12) this.levelled = false;
-      this.even(time);
+      this.even(time, false);
       this.close(CLOSES * time);
       this.measureOut(EASES * time);
-    }
+      this.stood.set(this.levels());
+    } else for (let k = 0; k < GIVES_WAY; k++) this.even(time, true);
     if (this.awake <= 0) return;
     this.awake -= time;
     const { broken, film, firm, cols, cell } = this;
@@ -908,7 +1092,7 @@ export class SnowField {
     if (!this.changed) return false;
     this.changed = false;
     this.texture.needsUpdate = true;
-    const { cols, rows, depth, film } = this;
+    const { cols, rows, depth, seen, film } = this;
     for (let top = 0; top < rows; top += size) {
       const bottom = Math.min(top + size, rows);
       for (let left = 0; left < cols; left += size) {
@@ -916,7 +1100,7 @@ export class SnowField {
         let any = false;
         for (let row = top; row < bottom && !any; row++) {
           for (let i = row * cols + left; i < row * cols + right; i++) {
-            if (depth[i] <= -margin && film[i] === 0) continue;
+            if (depth[i] <= -margin && seen[i] <= -margin && film[i] === 0) continue;
             any = true;
             break;
           }

@@ -3530,10 +3530,34 @@ export const POND_CONFIG = {
           cell: 0.5,
           /** How many times as much room it takes up once it is broken: loose snow, snow that has only fallen, snow the wind has packed. */
           bulk: [1, 1, 2.2] as readonly [number, number, number],
-          /** Share of what is pushed out of the drift that tumbles over the outer edge of the sill: it falls out of view in front of the drift. (A little less of what caves in by itself.) */
-          overSill: 0.72,
+          /**
+           * A fingertip digs itself in: over so much of its way (share of its radius) or within so many
+           * seconds it gets from this share of its radius to the whole of it. How fast (mm/s) it pushes
+           * clods out of its way, on top of its own speed.
+           */
+          digsIn: [1.1, 0.3, 0.5] as readonly [number, number, number],
+          pushes: 150,
+          /** Share of what is pushed out of the drift that tumbles over the outer edge of the sill: it falls out of view in front of the drift. */
+          overSill: 0.58,
+          /** And of snow above it that caves in by itself: most of that stays on the sill. */
+          cavesOver: 0.2,
+          /** Share of it that lies on a finger moving straight up, until it slips off. */
+          carries: 0.6,
+          /** The rest bulges up in front of the finger, over so many mm. */
+          bulge: 15,
+          /** Share of the clods from higher up that bounce off the drift and over that edge as they land. */
+          tumbles: 0.3,
+          /** A clod that has come to rest sinks in within so many seconds; the room it still takes up then (share), and how far it spreads (its radius). */
+          sinksSec: 0.8,
+          settles: 0.62,
+          spreads: 2.2,
+          /** The picture follows as snow gathers, sinks together and closes gaps: how fast its edge moves at most (mm/s), and seconds in which breaks smooth out. */
+          grows: 9,
+          smoothsSec: 0.5,
+          /** How far the rough edge of moved snow reaches beyond where it lies (mm): of a heap, of a torn edge; and how deep it cuts into a heap. */
+          ragged: [1, 0.45, 1.7] as readonly [number, number, number],
           /** How far snow reaches out over nothing (mm): the same three, and how much more where it sticks to the frame itself. What hangs further from its support comes down. */
-          overhang: [2.6, 3.8, 5] as readonly [number, number, number],
+          overhang: [1.3, 3.8, 5] as readonly [number, number, number],
           sticksToFrame: 4,
           /** Threads of snow thinner than this do not hold together (mm). */
           thread: 0.5,

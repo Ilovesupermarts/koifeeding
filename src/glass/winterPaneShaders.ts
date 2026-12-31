@@ -454,6 +454,11 @@ export const SNOW_FRAGMENT = /* glsl */ `
     float behind = worn.r - uRetreat - ${f(SNOW.brush.behind)} + here.y * 0.6;
     float groove = torn * smoothstep(0.0, 1.6, behind - deep);
     deep = mix(deep, max(deep, behind), min(torn * 4.0, 1.0));
+    // Snow that has been moved holds together: its rough edge neither leaves scraps hovering beside it nor
+    // tears holes into a heap that has just come to lie.
+    float lies = worn.r - uRetreat;
+    float close = max(lies, (lies + mix(${f(SNOW.brush.ragged[0])}, ${f(SNOW.brush.ragged[1])}, torn)) * 1.5);
+    deep = mix(deep, clamp(deep, min(lies, lies * 1.4 - ${f(SNOW.brush.ragged[2])}), close), min(worn.g * 6.0, 1.0));
     if (deep < 0.0 && worn.b > 0.0) {
       // Crushed snow that the finger has smeared over the glass: a thin, grainy film in streaks that melts away.
       float grit = texture2D(uNoiseTex, mat2(0.829, 0.559, -0.559, 0.829) * mm / 11.0).b * 0.5 + texture2D(uNoiseTex, mat2(0.454, -0.891, 0.891, 0.454) * mm / 7.0).b * 0.5;
@@ -502,7 +507,7 @@ export const SNOW_FRAGMENT = /* glsl */ `
 
 /** Clods, added up in a map: r their field (an outline at `EDGE`), gb how far their grain has come from where it was, a how solid they look. */
 export const CLOD_VERTEX = /* glsl */ `
-  attribute vec4 aSpot; // middle (mm on a phone), radius, 1: part of a whole piece .. 0
+  attribute vec4 aSpot; // middle (mm on a phone), radius, 1: part of a whole piece .. 0 .. -1: one with the snow it has come to lie in
   attribute vec4 aWay;  // half of the streak it draws in one picture, how far it has come from where it lay
   uniform vec2 uPane;   // mm
   uniform float uSize;  // of the pane
@@ -530,12 +535,13 @@ export const CLOD_FRAGMENT = /* glsl */ `
     // Broken snow is never round.
     vec2 home = vSpot.xy + vAt - vWay.zw;
     float lump = texture2D(uNoiseTex, home / (vSpot.z * 13.0 + 6.0)).g + 0.5 * texture2D(uNoiseTex, home / 7.0 + 0.4).b - 0.75;
-    float r = max(vSpot.z * (1.0 + 0.95 * lump * (1.0 - vSpot.w)), 0.01) * ${f(REACH)};
+    float whole = max(vSpot.w, 0.0);
+    float r = max(vSpot.z * (1.0 + 0.95 * lump * (1.0 - whole)), 0.01) * ${f(REACH)};
     float w = max(1.0 - dot(off, off) / (r * r), 0.0);
     w *= w;
     // Over the time of one picture it is in many places: each gets a little of it.
-    float solid = clamp(1.5 * vSpot.z / (vSpot.z + sqrt(way2)), 0.0, 1.0);
-    gl_FragColor = vec4(1.0, vWay.zw, solid + vSpot.w) * w;
+    float solid = clamp(1.5 * vSpot.z / (vSpot.z + sqrt(way2)), 0.0, 1.0) * min(1.0 + vSpot.w, 1.0);
+    gl_FragColor = vec4(1.0, vWay.zw, solid + whole) * w;
   }
 `;
 
