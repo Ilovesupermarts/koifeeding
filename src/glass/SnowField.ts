@@ -98,6 +98,11 @@ export class SnowField {
   }
 
   private at(i: number): number {
+    return Math.max(this.driftAt(i), this.heap[i]);
+  }
+
+  /** How deep a cell lies in the snow that has never come loose. */
+  private driftAt(i: number): number {
     let deep = Math.min(this.lay[i] - this.back, this.cut[i]);
     for (let side = 0; side < this.gaps.length; side++) {
       const gap = this.gaps[side];
@@ -108,7 +113,7 @@ export class SnowField {
       const inward = side === 0 ? x : this.cols * this.cell - x;
       deep = Math.min(deep, gap.z * SLIDE.wide - Math.min(y - gap.x, gap.y - y, SLIDE.wide - inward));
     }
-    return Math.max(deep, this.heap[i]);
+    return deep;
   }
 
   /** How deep a point lies in the snow (mm; below 0 outside it). */
@@ -283,6 +288,66 @@ export class SnowField {
       heap[i] = NOTHING;
       this.send(i);
     }
+  }
+
+  /** Broken snow is loose: it slumps into the gaps under it, and its lumps sink into each other. */
+  public slump(): void {
+    const { cols, rows, cut, heap, queue, cell } = this;
+    const reach = Math.round(BRUSH.slumps / cell);
+    let found = 0;
+    for (let row = 1; row < rows - 1; row++) {
+      for (let col = 1; col < cols - 1; col++) {
+        const i = row * cols + col;
+        const near = heap[i];
+        if (near > 4 || (near < -BRUSH.slumps && cut[i] >= 0)) continue;
+        queue[found++] = i;
+      }
+    }
+    const { film } = this;
+    for (let k = 0; k < found; k++) {
+      const i = queue[k];
+      const before = heap[i];
+      let sum = 0;
+      for (let way = 0; way < 4; way++) {
+        const other = heap[way === 0 ? i - 1 : way === 1 ? i + 1 : way === 2 ? i - cols : i + cols];
+        sum += other > -BRUSH.slumps * 1.5 ? other : before;
+      }
+      // Hollows fill up faster than lumps sink.
+      const level = sum / 4 - before;
+      let after = before + level * (level > 0 ? BRUSH.sinksIn : BRUSH.sinksIn * 0.2);
+      // Into snow that has never moved a heap tapers off: ending there with a jump, it would be seen as a dark step.
+      const fills = 1.7 - Math.max(this.driftAt(i), 0) * 1.4;
+      if (after < fills) {
+        // Snow above it and almost all round: there is nothing to keep this gap open.
+        const col = i % cols;
+        const row = (i - col) / cols;
+        const west = Math.min(reach, col);
+        const east = Math.min(reach, cols - 1 - col);
+        const north = Math.min(reach, row);
+        const south = Math.min(reach, rows - 1 - row);
+        let sides = 0;
+        if (this.isSnowWithin(i, -cols - 1, Math.min(north, west, reach - 1))) sides++;
+        if (this.isSnowWithin(i, -cols, north)) sides++;
+        if (this.isSnowWithin(i, -cols + 1, Math.min(north, east, reach - 1))) sides++;
+        if (sides > 0) {
+          if (this.isSnowWithin(i, -1, west)) sides++;
+          if (this.isSnowWithin(i, 1, east)) sides++;
+          if (this.isSnowWithin(i, cols - 1, Math.min(south, west, reach - 1))) sides++;
+          if (this.isSnowWithin(i, cols, south)) sides++;
+          if (this.isSnowWithin(i, cols + 1, Math.min(south, east, reach - 1))) sides++;
+        }
+        if (sides >= 6) after = Math.min(Math.max(before + 0.8, after, -0.6), fills);
+      }
+      if (Math.abs(after - before) < 0.01) continue;
+      heap[i] = after;
+      if (after > 0) film[i] = 0;
+      this.send(i);
+    }
+  }
+
+  private isSnowWithin(i: number, way: number, cells: number): boolean {
+    for (let k = 1; k <= cells; k++) if (this.at(i + way * k) > 0.2) return true;
+    return false;
   }
 
   /** Time goes by: smears melt, snow gathers again (mm/s), heaps settle. `melted` hears of water left on the glass. */

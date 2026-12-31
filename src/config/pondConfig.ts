@@ -3501,18 +3501,30 @@ export const POND_CONFIG = {
           letsGo: [0.4, 0.8] as readonly [number, number],
           next: 0.5,
           /** The bond between its clods tears when it is stretched or crushed by this share. */
-          tears: 0.17,
-          /** Powder: grains per mm² brushed off, how fast it sinks (mm/s), and how much of the wind it feels. */
-          powder: 2.1,
+          tears: 0.23,
+          /**
+           * Powder: grains per mm² brushed off, how fast it sinks (mm/s), and how much of the wind it
+           * feels. A falling clod of 1 mm sheds so many grains per second, and an edge that has just
+           * been torn trickles on for a while (grains per second and mm of it, at first; s).
+           */
+          powder: 4.2,
+          sheds: 46,
+          trickles: 15,
+          tricklesSec: 0.42,
           sinks: [55, 210] as readonly [number, number],
           drifts: 0.05,
           /** Some of it is dust too fine to see grain by grain: share, radius of a breath of it (mm), and how much it covers. */
+          /** Between powder and clods: crumbs, share of the grains, radius (mm), how fast they fall (mm/s). */
+          crumbs: { share: 0.15, radius: [0.15, 0.4] as readonly [number, number], falls: [230, 400] as readonly [number, number] },
           dust: { share: 0.1, radius: [2.2, 4.6] as readonly [number, number], alpha: 0.13 },
           /** It stays clear for a while (s), then snow gathers again from the edges (mm/s: dry weather, heavy snow, blizzard). */
           clearSec: 14,
           gathers: [0.017, 0.07, 0.12] as readonly [number, number, number],
           /** What has piled up settles (mm/s). */
           settles: 0.012,
+          /** Loose snow slumps: gaps up to this wide (mm) under or between lumps close, and lumps sink together (share per look, 0.32 s). */
+          slumps: 2.6,
+          sinksIn: 0.3,
         },
       },
       /** Snowflakes that land on the glass and melt, and hard grains thrown against it (`GlassFlakes`). */

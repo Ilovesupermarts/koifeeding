@@ -10,11 +10,13 @@ const BRUSH = POND_CONFIG.glass.winter.snow.brush;
 /** Clods, bonds between them, and grains of powder at once. */
 const MAX_CLODS = 520;
 const MAX_BONDS = 900;
-const MAX_POWDER = 300;
+const MAX_POWDER = 900;
+/** Places at a torn edge that go on trickling. */
+const MAX_TRICKLES = 48;
 /** Longest step of the physics (s). */
 const STEP = 1 / 120;
 /** Seconds for which a picture is exposed. */
-const EXPOSURE = 0.008;
+const EXPOSURE = 0.005;
 /** Longest half of a streak that a grain of powder draws (mm). */
 const GRAIN_STREAK = 0.3;
 /** Room between the clods of a piece that comes off whole (mm), and how large they are. */
@@ -109,8 +111,12 @@ export class LooseSnow {
     sinks: new Float32Array(MAX_POWDER),
     age: new Float32Array(MAX_POWDER),
     life: new Float32Array(MAX_POWDER),
+    own: new Float32Array(MAX_POWDER),
   };
   private readonly perGrain: readonly Float32Array[] = Object.values(this.grain);
+
+  /** Where an edge has just been torn (mm), and how long ago (s). */
+  private readonly torn = { x: new Float32Array(MAX_TRICKLES), y: new Float32Array(MAX_TRICKLES), age: new Float32Array(MAX_TRICKLES).fill(99), next: 0 };
 
   private readonly rng = createRng(6173);
   private width = 1;
@@ -154,7 +160,7 @@ export class LooseSnow {
   private readonly material: THREE.ShaderMaterial;
   private readonly dust = new THREE.InstancedBufferGeometry();
   private readonly dustSpot = perInstance(MAX_POWDER, 4);
-  private readonly dustState = perInstance(MAX_POWDER, 2);
+  private readonly dustState = perInstance(MAX_POWDER, 3);
   private readonly dustBuffers = [this.dustSpot, this.dustState];
   private readonly powderMaterial: THREE.ShaderMaterial;
   private compiled = false;
@@ -203,8 +209,10 @@ export class LooseSnow {
       blending: THREE.CustomBlending,
       blendSrc: THREE.SrcAlphaFactor,
       blendDst: THREE.OneMinusSrcAlphaFactor,
-      blendSrcAlpha: THREE.ZeroFactor,
-      blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+      // Where only a little of it is there, the fog stays: it would show the dark pond instead of snow.
+      blendEquationAlpha: THREE.ReverseSubtractEquation,
+      blendSrcAlpha: THREE.SrcAlphaFactor,
+      blendDstAlpha: THREE.OneFactor,
     });
     this.mesh = new THREE.Mesh(this.box, this.material);
     this.mesh.frustumCulled = false;
@@ -247,6 +255,7 @@ export class LooseSnow {
     this.owed = 0;
     this.nextRadius = this.anyRadius();
     this.looksUntil = -1;
+    this.torn.age.fill(99);
     for (const end of this.ends) {
       end.bottom = end.due = -1;
       end.chance = 1;
@@ -340,7 +349,32 @@ export class LooseSnow {
     }
   }
 
-  /** A grain of powder flies up. */
+  /** Snow has been torn off below this point: some of what is left there goes on trickling. */
+  private tear(x: number, y: number): void {
+    const { torn } = this;
+    torn.x[torn.next] = x;
+    torn.y[torn.next] = y;
+    torn.age[torn.next] = 0;
+    torn.next = (torn.next + 1) % MAX_TRICKLES;
+  }
+
+  private trickle(dt: number): void {
+    const { torn, rng, field } = this;
+    for (let k = 0; k < MAX_TRICKLES; k++) {
+      if (torn.age[k] > BRUSH.tricklesSec * 5) continue;
+      torn.age[k] += dt;
+      if (rng() > dt * BRUSH.trickles * 1.5 * Math.exp(-torn.age[k] / BRUSH.tricklesSec)) continue;
+      // Down from the lowest snow there is above the gap.
+      const x = torn.x[k] + (rng() - 0.5) * 1.6;
+      let y = torn.y[k] + 2.5;
+      while (y > torn.y[k] - 4 && field.near(x, y) <= 0) y -= 0.6;
+      if (field.near(x, y) <= 0 || field.near(x, y + 1.8) > 0) continue;
+      if (rng() < 0.22) this.add(x, y + 0.5, 0.42 + 0.3 * rng() ** 2, 0, 20);
+      for (let n = 0; n < 3; n++) this.blow(x, y + 0.4, 0.6, 0, 25, 25);
+    }
+  }
+
+  /** A grain of powder, a crumb or a breath of dust flies up. */
   private blow(x: number, y: number, wide: number, speedX: number, speedY: number, scatter: number): void {
     const { rng, grain } = this;
     // Once there are as many as there can be, one makes room for another.
@@ -351,12 +385,21 @@ export class LooseSnow {
     grain.y[i] = y + (rng() - 0.5) * wide * 2;
     grain.speedX[i] = speedX * (0.4 + 0.8 * rng()) + Math.cos(toward) * fast;
     grain.speedY[i] = speedY * (0.4 + 0.8 * rng()) + Math.sin(toward) * fast;
-    const isDust = rng() < BRUSH.dust.share;
+    const kind = rng();
     const large = rng() ** 3;
-    grain.size[i] = isDust ? lerp(BRUSH.dust.radius[0], BRUSH.dust.radius[1], rng()) : lerp(0.055, 0.17, large);
-    grain.sinks[i] = isDust ? BRUSH.sinks[0] * 0.6 : lerp(BRUSH.sinks[0], BRUSH.sinks[1], large * 0.7 + 0.3 * rng());
+    if (kind < BRUSH.dust.share) {
+      grain.size[i] = lerp(BRUSH.dust.radius[0], BRUSH.dust.radius[1], rng());
+      grain.sinks[i] = BRUSH.sinks[0] * (0.8 + 1.2 * rng());
+    } else if (kind < BRUSH.dust.share + BRUSH.crumbs.share) {
+      grain.size[i] = lerp(BRUSH.crumbs.radius[0], BRUSH.crumbs.radius[1], large);
+      grain.sinks[i] = lerp(BRUSH.crumbs.falls[0], BRUSH.crumbs.falls[1], large * 0.6 + 0.4 * rng());
+    } else {
+      grain.size[i] = lerp(0.055, 0.15, large);
+      grain.sinks[i] = lerp(BRUSH.sinks[0], BRUSH.sinks[1], large * 0.5 + 0.5 * rng());
+    }
     grain.age[i] = 0;
     grain.life[i] = 0.5 + 1.9 * rng();
+    grain.own[i] = rng();
   }
 
   // ---- Pieces that lose their hold -----------------------------------------------------------
@@ -427,8 +470,8 @@ export class LooseSnow {
         if (i < 0) break;
         this.whole[i] = 1;
         this.clings[i] = -1;
-        // The crack runs up from below.
-        this.held[i] = 0.1 + (bottom - y) / 75 + 0.12 * rng();
+        // The crack runs up from below, faster than the eye can follow: the plate goes as a whole.
+        this.held[i] = 0.16 + (bottom - y) / 420;
       }
     }
     if (this.count === start) return;
@@ -444,9 +487,10 @@ export class LooseSnow {
       }
     }
     field.tearOff(side, top, bottom, wide, edge);
-    for (let k = 0; k < 16; k++) {
-      const x = 5 * rng();
-      this.blow(side === 0 ? x : width - x, k < 10 ? top + 1 : bottom, 1, 0, 0, 60);
+    for (let k = 0; k < 9; k++) this.tear(side === 0 ? k : width - k, top + edge(side === 0 ? k : width - k));
+    for (let k = 0; k < 40; k++) {
+      const x = 7 * rng();
+      this.blow(side === 0 ? x : width - x, k < 26 ? top + 1 : bottom, 1, 0, 0, 60);
     }
     host.slides(side === 0 ? 0 : width, bottom - top);
     this.looksUntil = this.time + 3;
@@ -498,6 +542,7 @@ export class LooseSnow {
           this.crumble(finger);
           if (this.takenArea > 0) {
             brushed += this.takenArea;
+            for (let n = 0; n < 3; n++) this.tear(x + (n - 1) * radius * 0.6, y - radius * (n === 1 ? 1 : 0.8));
             for (const end of this.ends) end.chance = 1;
             this.looksUntil = this.time + 2;
           }
@@ -516,6 +561,7 @@ export class LooseSnow {
       this.look(mild);
       this.isLooking = !this.isLooking;
       if (this.isLooking) this.field.dropIsles(this.fall);
+      else this.field.slump();
     }
     for (let side = 0; side < 2; side++) {
       const end = this.ends[side];
@@ -524,6 +570,7 @@ export class LooseSnow {
       this.letGo(side, host);
     }
     this.settle(dt, host);
+    this.trickle(dt);
     this.drift(dt, wind);
   }
 
@@ -555,7 +602,9 @@ export class LooseSnow {
         speedX[i] = speedY[i] = 0;
         continue;
       } else {
-        const drag = lerp(BRUSH.drag / Math.sqrt(Math.max(this.radius[i], 0.35)), BRUSH.pieceDrag, whole[i]);
+        // The glass holds more here, less there: a stream of snow is drawn out as it falls.
+        const holds = 0.72 + 0.7 * this.mark[i];
+        const drag = lerp((BRUSH.drag * holds) / Math.sqrt(Math.max(this.radius[i], 0.35)), BRUSH.pieceDrag, whole[i]);
         speedY[i] += BRUSH.pull * h;
         const slows = 1 / (1 + drag * h);
         speedX[i] *= slows;
@@ -566,6 +615,8 @@ export class LooseSnow {
     }
     this.sortIn();
     for (let round = 0; round < 2; round++) {
+      // A plate of packed snow is stiff.
+      this.pullBonds();
       this.pullBonds();
       this.press();
       this.meetFingers(radius, h);
@@ -629,6 +680,7 @@ export class LooseSnow {
       const off = far - this.bondLength[k];
       if (Math.abs(off) > this.bondLength[k] * BRUSH.tears * (0.7 + 0.6 * this.mark[a])) {
         this.breakBond(k);
+        if (this.rng() < 0.7) this.blow((x[a] + x[b]) / 2, (y[a] + y[b]) / 2, 0.4, this.speedX[a] * 0.6, this.speedY[a] * 0.6, 70);
         continue;
       }
       // What still holds on to the glass does not follow.
@@ -684,7 +736,10 @@ export class LooseSnow {
     if (dx * dx + dy * dy > reach * reach || this.held[a] > 0 || this.held[b] > 0 || clings[a] > 0 || clings[b] > 0) return;
     const heavyA = radius[a] * radius[a];
     const heavyB = radius[b] * radius[b];
-    const share = this.clingShare / (heavyA + heavyB);
+    // It is brittle: what is drawn apart fast comes apart, all the more once it falls freely.
+    const apart = Math.hypot(speedX[b] - speedX[a], speedY[b] - speedY[a]);
+    const falls = Math.min(speedY[a], speedY[b]);
+    const share = (this.clingShare * Math.max(1 - apart / 150, 0) * (1 - 0.8 * smoothstep(falls, 70, 240))) / (heavyA + heavyB);
     const vx = (speedX[b] - speedX[a]) * share;
     const vy = (speedY[b] - speedY[a]) * share;
     speedX[a] += vx * heavyB;
@@ -792,7 +847,11 @@ export class LooseSnow {
           continue;
         }
       }
-      // A clod loses crumbs as it falls.
+      // A clod sheds grains as it falls, and loses crumbs.
+      if (fast > 90 && this.held[i] <= 0) {
+        const sheds = BRUSH.sheds * dt * radius[i] * Math.min(fast / 300, 1) * (1 - 0.7 * this.whole[i]);
+        if (rng() < sheds) this.blow(x[i], y[i] - radius[i] * 0.6, radius[i], speedX[i] * 0.7, speedY[i] * 0.65, 45);
+      }
       if (fast > 130 && radius[i] > 0.85 && this.whole[i] < 0.1 && rng() < dt * 2.6 * radius[i]) {
         const crumb = 0.3 + 0.28 * rng();
         const side = rng() < 0.5 ? -1 : 1;
@@ -911,8 +970,9 @@ export class LooseSnow {
       const t = grain.age[i] / grain.life[i];
       const isDust = grain.size[i] > 1;
       // Dust spreads as it hangs in the air.
-      state[i * 2] = grain.size[i] * (isDust ? 1 + 0.7 * t : 1);
-      state[i * 2 + 1] = presence * smoothstep(grain.age[i], 0, isDust ? 0.12 : 0.03) * (1 - t * t) * (isDust ? BRUSH.dust.alpha : 1);
+      state[i * 3] = grain.size[i] * (isDust ? 1 + 0.7 * t : 1);
+      state[i * 3 + 2] = grain.own[i];
+      state[i * 3 + 1] = presence * smoothstep(grain.age[i], 0, isDust ? 0.12 : 0.03) * (1 - t * t) * (isDust ? BRUSH.dust.alpha : 1);
     }
     this.dust.instanceCount = grains;
     send(this.dustBuffers, grains);

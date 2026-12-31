@@ -27,10 +27,12 @@ Neither agent is notified automatically: the User tells the other agent when it 
 
 - **The finger ploughs.** What it clears turns into clods that take up 2.2 times the room, pile up in front of the fingertip, spill off to its sides, cling, crumble, fall and heap up on the sill. It is a small physics simulation, no scripted animation.
 - **Whole pieces follow.** Snow above a gap gives, sticks, gives again and slides off in one piece of 11–27 mm. Snow with no way back to the frame crumbles.
-- **Powder and film.** Fine powder drifts off with the wind; the skin leaves a thin film in streaks, which melts into real drops.
+- **Powder and film.** A curtain of grains and crumbs comes down with the lumps and trickles on from the torn edge; dust drifts off with the wind; the skin leaves a thin film in streaks, which melts into real drops.
 - **It comes back** from the frame outward: about a minute in a blizzard, several minutes in dry weather.
 
-**What to know:** a finger that slides over the snow no longer feeds; a tap there still does. The User's request leaves no other way. Two wiping fingers take the snow along as well. Autumn, the cherry season and a window nobody has touched are identical to `25f3618` byte by byte. From the sandbox only summaries of studies on snow and glass could be read, no video; a reference video from the User would be the better measure, as it was for the rain.
+**What to know:** a finger that slides over the snow no longer feeds; a tap there still does. The User's request leaves no other way. Two wiping fingers take the snow along as well. Autumn, the cherry season and a window nobody has touched are identical to `25f3618` byte by byte.
+
+**Second round, same day:** the User asked for another look at the visuals. The first version was built from summaries of studies alone. This time every stroke was filmed frame by frame and held against real footage (people pushing snow off roofs and cars; photographs of snow on car windows, one with letters drawn into it by a finger). Corrected: snow falling in front of fog looked like dark, watery smudges; there was hardly any powder; clods hung together in ropes; the heap on the sill had holes like coral; the edges of the lane were too smooth. Pieces now move as stiff plates and then shatter. The picture is new. No footage shows exactly this, one finger on a snowy window pane from inside; a video from the User would still be the best measure.
 
 ### D54 — Brushed snow: ready for `main` once the User gives the word?
 - **A)** Yes, as it is.

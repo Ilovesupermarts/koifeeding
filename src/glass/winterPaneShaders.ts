@@ -378,6 +378,14 @@ const PACKED_SNOW_GLSL = /* glsl */ `
     return vec3(large, large + small, fine.b - 0.5);
   }
 
+  // Packed snow that breaks parts along short cracks that meet in corners (mm).
+  float cracks(vec2 mm) {
+    float wide = texture2D(uNoiseTex, mat2(0.829, 0.559, -0.559, 0.829) * mm / 27.0 + vec2(0.61, 0.27)).g - 0.5;
+    float close = texture2D(uNoiseTex, mat2(0.454, -0.891, 0.891, 0.454) * mm / 13.0 + vec2(0.2, 0.83)).g - 0.5;
+    // Blunt corners: a sharp one would leave threads of snow standing.
+    return (0.12 - sqrt(wide * wide + 0.0018)) * 6.0 + (0.12 - sqrt(close * close + 0.003)) * 3.0;
+  }
+
   // It faces the viewer, away from the sky: it is lit by what comes over its crest and through it, and
   // that light has no hard edge. Deep inside it is bluer, and by night the lanterns reach only its rim.
   vec3 windowSnow(vec3 n, vec3 sunDir, float open, float deep) {
@@ -479,14 +487,14 @@ export const SNOW_FRAGMENT = /* glsl */ `
       vec4 worn = texture2D(uWorn, at);
       vec4 toEast = texture2D(uWorn, at + vec2(e.x, 0.0)) - texture2D(uWorn, at - vec2(e.x, 0.0));
       vec4 toSouth = texture2D(uWorn, at + vec2(0.0, e.y)) - texture2D(uWorn, at - vec2(0.0, e.y));
-      // Packed snow does not part along a clean line: it breaks off in lumps.
-      float lane = worn.r + here.x * 0.55 + here.y * 0.85;
+      // Packed snow does not part along a clean line: it breaks off in lumps and corners.
+      float lane = worn.r + here.x * 0.4 + here.y * 0.7 + cracks(mm);
       if (lane < deep) {
         deep = lane;
         grow = vec2(toEast.r, toSouth.r) * ${f(0.5 / SNOW.brush.cell)};
       }
       // A heap grows into the snow it lies on: no crease between the two.
-      float heap = worn.g + here.x * 0.35 + here.y * 0.9;
+      float heap = worn.g + here.x * 0.35 + here.y * 0.7;
       float over = clamp(0.5 + (heap - deep) / 5.0, 0.0, 1.0);
       deep = mix(deep, heap, over) + 1.25 * over * (1.0 - over) * smoothstep(-0.6, 0.6, max(deep, heap));
       grow = mix(grow, vec2(toEast.g, toSouth.g) * ${f(0.5 / SNOW.brush.cell)}, over);
@@ -617,7 +625,7 @@ export const LOOSE_FRAGMENT = /* glsl */ `
       vec2 e = uClodTexel * 2.0;
       vec2 lean = vec2(texture2D(uClods, vUv + vec2(e.x, 0.0)).r - texture2D(uClods, vUv - vec2(e.x, 0.0)).r,
         texture2D(uClods, vUv - vec2(0.0, e.y)).r - texture2D(uClods, vUv + vec2(0.0, e.y)).r) / (4.0 * mmPerTexel);
-      float field = clods.r - ${f(EDGE)} + here.y * 0.3;
+      float field = clods.r - ${f(EDGE)} + here.y * 0.3 + cracks(home) * 0.2 * whole;
       // How deep it lay before it came loose, as long as the piece is whole.
       vec4 worn = texture2D(uWorn, home / uWornSize);
       vec2 cell = ${f(SNOW.brush.cell)} / uWornSize;
@@ -650,16 +658,18 @@ export const LOOSE_FRAGMENT = /* glsl */ `
 /** Powder in the air, on the finished picture. */
 export const POWDER_VERTEX = /* glsl */ `
   attribute vec4 aSpot;  // middle (mm on a phone), half of the streak it draws in one picture
-  attribute vec2 aState; // radius, strength
+  attribute vec3 aState; // radius, strength, 0..1: a number of its own
   uniform vec2 uPane;
   uniform float uSize;
   uniform float uPixel;
   varying vec2 vAt;
   flat varying vec4 vGrain; // streak, radius, strength
+  flat varying float vOwn;
   void main() {
     // Never finer than a pixel, but fainter.
     float r = max(aState.x, 0.75 * uPixel / uSize);
     float streak = length(aSpot.zw);
+    vOwn = aState.z;
     vGrain = vec4(aSpot.zw, r, aState.y * min(aState.x / r, 1.0) * clamp(1.8 * r / (r + streak), 0.0, 1.0));
     vAt = position.xy * (r + abs(aSpot.zw));
     vec2 at = (aSpot.xy + vAt) * uSize / uPane;
@@ -672,16 +682,31 @@ export const POWDER_FRAGMENT = /* glsl */ `
   uniform vec3 uAmbient;
   uniform vec3 uSun;
   uniform vec3 uFrostLight;
+  uniform sampler2D uNoiseTex;
   varying vec2 vAt;
   flat varying vec4 vGrain;
+  flat varying float vOwn;
   void main() {
     float way2 = dot(vGrain.xy, vGrain.xy);
     float along = way2 > 1.0e-6 ? clamp(dot(vAt, vGrain.xy) / way2, -1.0, 1.0) : 0.0;
     float d = length(vAt - vGrain.xy * along) / vGrain.z;
-    // A grain, or a breath of the finest dust, without an outline.
-    float cover = (vGrain.z < 1.0 ? (1.0 - smoothstep(0.1, 1.0, d)) * (1.0 - 0.65 * along * along) : exp(-4.5 * d * d) * clamp(4.0 - 4.0 * d, 0.0, 1.0)) * vGrain.w;
+    float cover;
+    float light = 1.0;
+    if (vGrain.z > 1.0) {
+      // A breath of the finest dust: denser here, thinner there, without an outline.
+      vec2 at = vAt / vGrain.z + vOwn * 17.0;
+      float dense = texture2D(uNoiseTex, at * 0.11).g * 0.65 + texture2D(uNoiseTex, at.yx * 0.23).b * 0.35;
+      cover = exp(-3.6 * d * d) * clamp(3.0 - 3.0 * d, 0.0, 1.0) * smoothstep(0.12, 0.8, dense) * 1.6;
+    } else {
+      // A crumb is as crooked as a clod, lit from above; a grain is only a spark.
+      float crumb = smoothstep(0.13, 0.2, vGrain.z);
+      d += crumb * (texture2D(uNoiseTex, vAt / (vGrain.z * 9.0) + vOwn * 31.0).g - 0.45) * 0.9;
+      cover = (1.0 - smoothstep(mix(0.1, 0.62, crumb), 1.0, d)) * (1.0 - 0.65 * along * along);
+      light = 1.0 - crumb * (0.24 + 0.3 * clamp(vAt.y / vGrain.z + 0.2, -0.3, 1.0));
+    }
+    cover *= vGrain.w;
     if (cover < 0.003) discard;
-    gl_FragColor = vec4(uAmbient * 0.85 + uSun * 0.35 + uFrostLight * 1.2, cover);
+    gl_FragColor = vec4((uAmbient * 0.85 + uSun * 0.35 + uFrostLight * 1.2) * light, min(cover, 1.0));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
