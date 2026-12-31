@@ -5,6 +5,7 @@ import type { AtmosphereState, PondBounds } from '../types/pond';
 import { CANOPY_ORDER, lensBlurLine, lensFadeAt } from '../utils/lens';
 import { glslFloat as f, OVERHEAD_LIGHT_GLSL, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import { pondHalfWidthAtZ } from '../utils/pondFrustum';
+import type { RainRings } from './RainRings';
 
 const CFG = POND_CONFIG.weather.rain;
 const RING = POND_CONFIG.weather;
@@ -104,7 +105,7 @@ const STREAK_FRAGMENT = /* glsl */ `
     // The light smeared along it breaks up into brighter and darker stretches, as the drop trembles.
     float a = 0.5 + 0.5 * sin(vLook.x + vLook.y * t);
     float b = 0.5 + 0.5 * sin(vLook.x * 2.7 + vLook.y * 0.43 * t);
-    float tremble = mix(1.0, 0.3 + 1.9 * a * a * (0.35 + 0.65 * b), ${f(CFG.tremble)} * smoothstep(3.0, 14.0, vSize.x));
+    float tremble = mix(1.0, 0.3 + 1.9 * a * a * (0.35 + 0.65 * b), mix(${f(CFG.tremble[0])}, ${f(CFG.tremble[1])}, uNight) * smoothstep(3.0, 14.0, vSize.x));
     float alpha = across * across * along * tremble * vLook.w;
     if (alpha < 0.003) discard;
     gl_FragColor = vec4(rainLight() * vLook.z, min(alpha, 1.0));
@@ -126,7 +127,7 @@ const SPLASH_VERTEX = /* glsl */ `
   // Where one of the drops thrown up is at time t of the splash.
   vec2 thrown(float n, float t) {
     float a = aState.y + n * 1.257 + 0.7 * sin(aState.y * 3.0 + n * 2.3);
-    float far = 0.35 + (0.9 + 0.7 * sin(aState.y * 5.0 + n * 4.1)) * t * 1.7;
+    float far = 0.5 + (0.9 + 0.7 * sin(aState.y * 5.0 + n * 4.1)) * t * 1.7;
     float high = 4.0 * t * (1.0 - t) * (1.5 + 1.2 * sin(aState.y * 7.0 + n * 1.9));
     return vec2(cos(a), sin(a)) * far + vUp * max(high, 0.0);
   }
@@ -185,24 +186,28 @@ const SPLASH_FRAGMENT = /* glsl */ `
     float a = atan(q.y, q.x + 1e-5);
     float torn = 0.55 + 0.45 * sin(a * 2.0 + seed * 9.0 + r * 2.0) * sin(a * 5.0 - seed * 4.0 - r * 3.0);
     float dense = min((0.3 + 0.4 * t) / wide, 1.0);
-    lit += exp(-r * r / (wide * wide)) * mix(1.0, torn, smoothstep(0.1, 0.7, r)) * dense * left * left * 1.1;
+    // It follows the drop that made it: seen in the same picture, they are a pin with a round head.
+    float born = smoothstep(0.0, 0.1, t);
+    lit += exp(-r * r / (wide * wide)) * mix(1.0, torn, smoothstep(0.1, 0.7, r)) * dense * born * exp(-t * 4.2) * left * 1.4;
 
-    // Out of it drops are flung up and out and fall back, too quick to be seen as drops. As long as
-    // they are still one with the tuft they add nothing to it, or it is a flat white lump.
-    float fade = smoothstep(0.02, 0.24, t) * (1.0 - smoothstep(0.3, 1.0, t));
+    // Out of that of a large drop others are flung up and out and fall back, too quick to be seen as
+    // drops. As long as they are still one with the tuft they add nothing to it, or it is a flat white
+    // lump, and never do all of them show: five together are a small flower.
+    float heavy = smoothstep(0.5, 0.95, vState.w / ${f(CFG.splashOpacity)});
+    float fade = smoothstep(0.2, 0.42, t) * (1.0 - smoothstep(0.45, 0.85, t)) * mix(0.15, 0.85, heavy);
     for (int i = 0; i < 5; i++) {
-      lit += flung(vFlung[i].xy, vFlung[i].zw, 0.2) * (0.6 + 0.5 * sin(seed + float(i) * 3.7)) * fade;
+      lit += flung(vFlung[i].xy, vFlung[i].zw, 0.17) * max(0.15 + 0.95 * sin(seed * 5.0 + float(i) * 3.7), 0.0) * fade;
     }
 
     float dark = 0.0;
     if (water > 0.5) {
       // The dent it leaves in the water ...
       float rim = 0.5 + 0.9 * t;
-      dark = (1.0 - smoothstep(0.3 * rim, rim, length(vP))) * smoothstep(0.1, 0.3, t) * (1.0 - smoothstep(0.35, 0.7, t)) * 0.35;
-      // ... closes, and a thread of water shoots up out of it.
-      float s = clamp((t - 0.3) / 0.7, 0.0, 1.0);
+      dark = (1.0 - smoothstep(0.3 * rim, rim, length(vP))) * smoothstep(0.1, 0.35, t) * (1.0 - smoothstep(0.55, 1.0, t)) * 0.3;
+      // ... closes, and out of that of a large drop a thread of water shoots up.
+      float s = clamp((t - 0.45) / 0.55, 0.0, 1.0);
       vec2 tip = vUp * (4.0 * s * (1.0 - s) * 2.4);
-      lit += flung(tip * 0.2, tip, 0.26) * step(0.001, s) * (1.0 - smoothstep(0.7, 1.0, s)) * 0.9;
+      lit += flung(tip * 0.2, tip, 0.26) * step(0.001, s) * (1.0 - smoothstep(0.6, 1.0, s)) * 0.8 * heavy;
     }
 
     lit = (1.0 - exp(-1.15 * lit)) * vState.w;
@@ -264,6 +269,8 @@ export class FallingRain {
   private landings = 0;
   private rings = 0;
   private ringFrom: number = LARGEST;
+  /** The smallest that leaves a fine ring (mm). */
+  private fineFrom: number = LARGEST;
   private windX = 1;
   private windZ = 0;
   /** Exposure of this frame: never shorter than the frame itself, or falling drops would leave gaps. */
@@ -274,7 +281,11 @@ export class FallingRain {
   private wide = 0;
   private readonly blur = { at: 0, perY: 0, perZ: 0, most: 0 };
 
-  constructor(atmosphere: AtmosphereState, overheadLight: OverheadLightUniforms) {
+  constructor(
+    atmosphere: AtmosphereState,
+    overheadLight: OverheadLightUniforms,
+    private readonly fineRings: RainRings,
+  ) {
     this.uniforms = {
       uSkyColor: { value: new THREE.Color(atmosphere.skyReflectColor) },
       uSunColor: { value: new THREE.Color(atmosphere.sunColor) },
@@ -322,7 +333,11 @@ export class FallingRain {
     if (atm.rainStrength !== this.strength) this.measure(atm.rainStrength);
     this.windX = atm.windDirX;
     this.windZ = atm.windDirZ;
-    (this.uniforms.uSkyColor.value as THREE.Color).setHex(atm.skyReflectColor);
+    // While it clears up, the last of the rain still falls from its own dark cloud: lit by the sky
+    // that opens behind it, a storm's drops would flash up white before they are gone.
+    const sky = (this.uniforms.uSkyColor.value as THREE.Color).setHex(atm.skyReflectColor);
+    const light = sky.r * 0.25 + sky.g * 0.6 + sky.b * 0.15;
+    sky.multiplyScalar(Math.min(1, (CFG.skyMost[0] + (CFG.skyMost[1] - CFG.skyMost[0]) * atm.rainStrength) / Math.max(light, 0.01)));
     (this.uniforms.uSunColor.value as THREE.Color).setHex(atm.sunColor);
   }
 
@@ -335,22 +350,13 @@ export class FallingRain {
     this.slope = slope;
     this.landings = CFG.landings * strength ** CFG.landingsExponent;
     this.rings = CFG.rings * strength ** CFG.ringsExponent;
-    // The size from which on just as many drops land as are to ring.
-    const share = this.rings / this.landings;
-    const all = landingFrom(SMALLEST, slope) - landingFrom(LARGEST, slope);
-    let low = SMALLEST;
-    let high = LARGEST;
-    for (let i = 0; i < 14; i++) {
-      const middle = (low + high) / 2;
-      if ((landingFrom(middle, slope) - landingFrom(LARGEST, slope)) / all > share) low = middle;
-      else high = middle;
-    }
-    this.ringFrom = high;
+    this.ringFrom = sizeOfLargest(this.rings / this.landings, slope);
+    this.fineFrom = sizeOfLargest((CFG.fineRings.perSecond * strength ** CFG.fineRings.exponent) / this.landings, slope);
   }
 
   /** Drops in the air and splashes (for tests). */
-  public get count(): { drops: number; splashes: number } {
-    return { drops: this.dropCount, splashes: this.splashCount };
+  public get count(): { drops: number; splashes: number; rings: number } {
+    return { drops: this.dropCount, splashes: this.splashCount, rings: this.fineRings.count };
   }
 
   public update(dt: number, bounds: PondBounds, world: RainWorld): void {
@@ -363,9 +369,15 @@ export class FallingRain {
       this.ageSplashes(dt);
       this.fall(dt, bounds, world);
       this.pour(dt, bounds, world);
+      this.fineRings.update(dt, this.size);
     }
     this.drawSplashes();
     this.fresh = false;
+  }
+
+  /** How much larger rain is drawn on a wide screen, which shows the pond from further off. */
+  public get size(): number {
+    return 1 + (CFG.wide.size - 1) * this.wide;
   }
 
   public dispose(): void {
@@ -538,7 +550,7 @@ export class FallingRain {
     head[n] = x;
     head[n + 1] = y;
     head[n + 2] = z;
-    head[n + 3] = drops[k + 6] * RADIUS * (1 + (CFG.wide.size - 1) * this.wide);
+    head[n + 3] = drops[k + 6] * RADIUS * this.size;
     tail[n] = x - drops[k + 3] * exposure;
     tail[n + 1] = y - drops[k + 4] * exposure;
     tail[n + 2] = z - drops[k + 5] * exposure;
@@ -569,6 +581,7 @@ export class FallingRain {
       return caughtAt;
     }
     this.splash(x, 0.012, z, diameter, false);
+    if (diameter >= this.fineFrom) this.fineRings.add(x, z, Math.min((diameter - this.fineFrom) * this.slope * 0.4, 1));
     if (!large) return 0;
     const blend = (from: number, to: number, byRain: number): number =>
       THREE.MathUtils.lerp(from, to, strength * byRain + energy * (1 - byRain));
@@ -595,7 +608,7 @@ export class FallingRain {
     splashes[k] = x;
     splashes[k + 1] = y;
     splashes[k + 2] = z;
-    splashes[k + 3] = CFG.splashSize * diameter * (0.85 + 0.3 * rng()) * (solid ? 0.8 : 1) * (1 + (CFG.wide.size - 1) * this.wide);
+    splashes[k + 3] = CFG.splashSize * diameter * (0.85 + 0.3 * rng()) * (solid ? 0.8 : 1) * this.size;
     splashes[k + 4] = 0;
     splashes[k + 5] = THREE.MathUtils.lerp(CFG.splashLife[0], CFG.splashLife[1], heft) * (0.85 + 0.3 * rng()) * (solid ? 0.7 : 1);
     splashes[k + 6] = rng() * 6.283;
@@ -644,6 +657,19 @@ function send(attributes: readonly THREE.InstancedBufferAttribute[], count: numb
 /** Drops of this diameter (mm) and more that land, up to a factor: how many there are times how fast they fall. */
 function landingFrom(diameter: number, slope: number): number {
   return (9.65 * Math.exp(-slope * diameter)) / slope - (10.3 * Math.exp(-(slope + 0.6) * diameter)) / (slope + 0.6);
+}
+
+/** The size (mm) from which on this share of all the drops that land are. */
+function sizeOfLargest(share: number, slope: number): number {
+  const all = landingFrom(SMALLEST, slope) - landingFrom(LARGEST, slope);
+  let low = SMALLEST;
+  let high = LARGEST;
+  for (let i = 0; i < 14; i++) {
+    const middle = (low + high) / 2;
+    if ((landingFrom(middle, slope) - landingFrom(LARGEST, slope)) / all > share) low = middle;
+    else high = middle;
+  }
+  return high;
 }
 
 /** How many times `way` it takes from `at` to get out of `low..high` for good, and into it. */

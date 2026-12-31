@@ -27,8 +27,9 @@ Neither agent is notified automatically: the User tells the other agent when it 
 
 - **Before:** some 15 opaque white needles on the screen even in a storm, each landing as a white ring.
 - **The measure:** studies of rain in video by Garg & Nayar and four photographs of rain on water (links in the [log](./PROGRESS.md)). A real drop hides hardly 4 % of what is behind it, and its thread is even and broken into light and dark. What makes a picture read as rain are hundreds of small torn splashes, rings and haze.
+- **Second look, against real footage** (User question: "Do you need a 2nd think through to ensure rain visuals are the best it can be and without errors?"): splashes are over in a blink instead of standing on the water like petals, threads are no longer dashed, hundreds of small, thin rings cover the pond (`RainRings`), rings are lit on one side instead of all round, and nothing flickers white while a storm clears up. Numbers and links in the [log](./PROGRESS.md).
 - **Now:** hundreds of thin, see-through threads of every size of drop, falling and slanting as fast as drops of that size do, all running from one vanishing point and soft near the lens; a small splash wherever one lands, on pads, leaves and stones too. Dry weather and winter have not changed by a byte.
-- **What to know:** the threads are clearer than in life, or a phone would not show them. A storm now has up to 2 400 drops in the air at a cost of 3 draw calls and at most 0.3 ms on this machine; a real phone has not shown it yet.
+- **What to know:** the threads are clearer than in life, or a phone would not show them. A storm now has up to 2 400 drops in the air at a cost of 4 draw calls and at most 0.5 ms on this machine; a real phone has not shown it yet.
 
 ### D56 — The falling rain: ready for `main` once the User gives the word?
 - **A)** Yes, as it is.

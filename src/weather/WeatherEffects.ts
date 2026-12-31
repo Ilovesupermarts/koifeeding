@@ -3,6 +3,7 @@ import { POND_CONFIG } from '../config/pondConfig';
 import type { AtmosphereState, PondBounds } from '../types/pond';
 import { OVERHEAD_LIGHT_GLSL, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import { FallingRain, type RainWorld } from './FallingRain';
+import type { RainRings } from './RainRings';
 
 export interface WeatherEffectCallbacks extends RainWorld {
   /** Fired when a thunderstorm lightning flash schedules a delayed distant thunder roll. */
@@ -124,8 +125,9 @@ export class WeatherEffects {
     atmosphere: AtmosphereState,
     overheadLight: OverheadLightUniforms,
     noiseTexture: THREE.Texture,
+    rainRings: RainRings,
   ) {
-    this.rain = new FallingRain(atmosphere, overheadLight);
+    this.rain = new FallingRain(atmosphere, overheadLight, rainRings);
     this.group.add(this.rain.group);
 
     // Soft drifting low-lying mist / fog layer skimming over the pond surface.
@@ -164,6 +166,11 @@ export class WeatherEffects {
   /** Current instantaneous thunderstorm sheet-lightning intensity (0..1). */
   public get lightningFlash(): number {
     return this.currentLightningFlash;
+  }
+
+  /** How much larger rain is drawn on a wide screen. */
+  public get rainSize(): number {
+    return this.rain.size;
   }
 
   public resize(waterSpanX: number, waterSpanZ: number): void {

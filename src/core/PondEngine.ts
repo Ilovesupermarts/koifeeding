@@ -42,6 +42,7 @@ import { pondHalfWidthAtZ } from '../utils/pondFrustum';
 import { RippleSimulation } from '../water/RippleSimulation';
 import { WaterSurface } from '../water/WaterSurface';
 import { WaterWaves } from '../water/WaterWaves';
+import { RainRings } from '../weather/RainRings';
 import {
   AtmosphereBlender,
   evaluateAtmosphere,
@@ -152,6 +153,7 @@ export class PondEngine {
   private readonly koiSystem: KoiSystem;
   private readonly waterSurface: WaterSurface;
   private readonly waterWaves: WaterWaves;
+  private readonly rainRings: RainRings;
   private readonly pellets: PelletSystem;
   private readonly foliage: PondFoliage;
   private readonly fauna: PondFauna;
@@ -453,12 +455,14 @@ export class PondEngine {
     this.koiSystem.companions = this.fauna.swimmers;
     this.pellets = new PelletSystem(this.targetAtmosphere);
     this.bubbles = new BubbleSystem();
+    this.rainRings = new RainRings(!this.ripples.isEncoded);
     this.weatherEffects = new WeatherEffects(
       this.waterSpanX,
       this.waterSpanZ,
       this.targetAtmosphere,
       this.overheadLight,
       this.noiseTexture,
+      this.rainRings,
     );
     this.audio = new PondAudio();
     this.audio.setMuted(this.prefs.muted);
@@ -475,6 +479,7 @@ export class PondEngine {
       this.overheadLight,
       this.noiseTexture,
       this.waterWaves.target.texture,
+      this.rainRings.uniforms,
       this.cloudDriftOffset,
       this.envDriftOffset,
     );
@@ -746,6 +751,7 @@ export class PondEngine {
     this.koiSystem.dispose();
     this.waterSurface.dispose();
     this.waterWaves.dispose();
+    this.rainRings.dispose();
     this.pellets.dispose();
     this.foliage.dispose();
     this.fountain.dispose();
@@ -1727,6 +1733,8 @@ export class PondEngine {
   private renderFrame(): void {
     this.fauna.renderPictures(this.renderer, this.camera);
     this.waterWaves.render(this.renderer);
+    const { width, height } = this.underwaterTarget;
+    this.rainRings.render(this.renderer, this.camera, this.bounds, width, height, this.weatherEffects.rainSize);
     this.pondBed.bakeIfNeeded(this.renderer);
     // Pass 1: Render linear HDR underwater pond bed, live ripple caustics, submerged lights, shadows, and koi.
     this.renderer.setRenderTarget(this.underwaterTarget);

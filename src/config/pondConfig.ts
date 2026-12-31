@@ -2947,6 +2947,28 @@ export const POND_CONFIG = {
        */
       rings: 150,
       ringsExponent: 2.0,
+      /**
+       * Nearly every drop you can see leaves a small ring of a few thin crests, finer than the ripple
+       * grid can hold (`RainRings`): `perSecond × rainStrength^exponent` (drizzle ≈ 100, storm 1000).
+       */
+      fineRings: {
+        perSecond: 1000,
+        exponent: 1.8,
+        max: 700,
+        /** From one crest to the next at the front (world units), and how much longer the waves behind it get. */
+        crest: 0.05,
+        stretch: 0.09,
+        /** How soon the crests behind the front die away. */
+        trail: 0.55,
+        /** Speed of the front (world units / s), life (s) and steepness for the smallest and the largest drop. */
+        speed: 0.5,
+        life: [0.34, 0.62] as readonly [number, number],
+        slope: [0.3, 0.75] as readonly [number, number],
+        /** Sheen of the sky on the walls of any ring in rain: those facing away from the open sky, and towards it. */
+        sheen: [0.1, 1.05] as readonly [number, number],
+        /** Fineness of the picture they are drawn into. */
+        texelsPerUnit: 90,
+      },
       /** Room for drops in the air and for splashes. */
       maxDrops: 2600,
       maxSplashes: 1300,
@@ -2964,26 +2986,36 @@ export const POND_CONFIG = {
       /** Exposure of the picture (s): how long a stretch of its way a drop is smeared over. */
       exposure: 1 / 42,
       /** How much of what lies behind it a drop of its own width hides, and at most. */
-      opacity: 0.2,
-      opacityMax: 0.55,
+      opacity: 0.175,
+      opacityMax: 0.5,
       /** How fast a drop pales as the lens spreads it (1: as much as real light does). */
       pale: 0.8,
       /** Thinnest streak (device pixels, half width); thinner drops are drawn paler instead. */
       thinnest: 0.7,
-      /** Drops tremble as they fall, so a streak is brighter here and darker there: how much (0..1). */
-      tremble: 0.8,
+      /**
+       * Drops tremble as they fall, so a streak is brighter here and darker there: how much (0..1) under
+       * an open sky and in the light of lanterns. Measured streaks (Columbia's rain streak database) vary
+       * by 4–20 % under a sky, and by nearly 100 % lit from one point: more by day makes them dashed.
+       */
+      tremble: [0.22, 0.5] as readonly [number, number],
       /** What a drop shows of the sky (how much of its colour is lost), of the sun behind the clouds, and of the light at night. */
       sky: 1.7,
       grey: 0.45,
+      /** Brightest sky it is lit by in the faintest and in the heaviest rain (just above what each kind of rain has at noon). */
+      skyMost: [0.62, 0.27] as readonly [number, number],
       sun: 0.1,
       lamp: 0.55,
-      /** Splash of a drop of 1 mm (world units), its life (s) for the smallest and the largest drop. */
+      /**
+       * Splash of a drop of 1 mm (world units), its life (s) for the smallest and the largest drop. In
+       * footage of heavy rain on a puddle the bright flash has lost 84 % after 33 ms and is gone after
+       * 67 ms, the dark dent after some 130 ms: longer, and splashes read as white petals on the water.
+       */
       splashSize: 0.0145,
-      splashLife: [0.12, 0.3] as readonly [number, number],
+      splashLife: [0.09, 0.17] as readonly [number, number],
       splashOpacity: 0.85,
       /** Its light against that of a falling drop, and the share of its life it is smeared over. */
       splashLight: 1.35,
-      splashSmear: 0.2,
+      splashSmear: 0.13,
     },
     /**
      * Raindrop splash ripple duration multiplier relative to normal splashes: one crisp ring,
