@@ -3398,34 +3398,90 @@ export const POND_CONFIG = {
       },
       /** Snow on the frame (`WindowSnow`). */
       snow: {
-        /** How deep it lies: middle of the sill, its corners, the sides (at the top, at the sill) and under the upper frame. */
-        sill: 8.5,
-        corner: 9.5,
-        cornerReach: 14,
-        side: [3.2, 7.5] as readonly [number, number],
-        lintel: 5,
-        /** On a wide pane less: share of the above. */
-        wide: 0.78,
-        /** The wind packs more of it against the side it blows to (mm). */
-        lee: 2.6,
-        /** Drifts along it: how uneven, and how long. */
-        drift: 0.42,
-        driftLength: 17,
+        /**
+         * The drift on the sill (mm): its mean height when winter begins, and its share on a wide pane.
+         * Its shape is the wind's: it climbs in one sweep toward the corner the wind blows to (share
+         * there, and how late it climbs), leans a little against the other one (share, mm), with a few
+         * long waves along it (share, mm).
+         */
+        sill: 7.4,
+        wide: 0.8,
+        drift: {
+          lee: 1.15,
+          climbs: 2.4,
+          corner: 0.4,
+          cornerReach: 5,
+          waves: 0.24,
+          waveLength: 21,
+        },
+        /** Snow that falls past the window onto that drift, flake by flake (`FreshSnow`). */
+        fresh: {
+          /** How fast the drift rises by `snowStrength` (Flurries, Snow, Heavy Snow, Blizzard; mm per minute): 0.4, 1.8, 4.8 and 11 cm an hour. */
+          perMinute: [[0, 0], [0.28, 0.06], [0.62, 0.3], [0.86, 0.8], [1, 1.8]] as readonly (readonly [number, number])[],
+          /** The higher it stands, the more its own weight packs it and the wind takes off its crest: at this share of the pane's height it rises half as fast. */
+          packsAt: 0.24,
+          /** How sharply: so that the koi stay in view for hours. */
+          packsBy: 4,
+          /** What one flake adds (mm² of the picture), radius it is drawn with (mm). */
+          flake: [0.2, 0.55] as readonly [number, number],
+          radius: [0.26, 0.5] as readonly [number, number],
+          /** How fast it comes down in front of the glass (mm/s), share of the wind it feels there, and how the air stirs it (mm/s). */
+          falls: [150, 270] as readonly [number, number],
+          drifts: 0.1,
+          stirred: 52,
+          /**
+           * Where it lands: chance on level ground, and how much more for each mm the drift lacks there of
+           * the shape the wind gives it. Slope and waves of that shape get up to so much higher, over so many mm.
+           */
+          lands: 0.62,
+          fills: 0.13,
+          shapes: 1.7,
+          shapesOver: 22,
+          /** Where the ground falls off steeper than this, it rolls on into the next hollow. */
+          rolls: 1.15,
+          /** Steepest slope that stands: loose snow, snow that has lain for a while, snow the wind has packed. */
+          stands: [1.5, 4, 6] as readonly [number, number, number],
+          /** Flakes sink into each other: how fast bumps even out (mm²/s). */
+          evens: 0.0032,
+          /** From this wind on (m/s) powder smokes off the crest, grains per second in a full storm. */
+          smokesFrom: 0.4,
+          smokes: 16,
+          /** It lies on the crest for a while before it has sunk in (s). */
+          liesSec: [5, 12] as readonly [number, number],
+        },
+        /**
+         * What sticks to the upright glass and under the upper frame is a thin, broken crust (mm): thick at
+         * the foot of the sides, over which height that thins out, pads above it and how long they are, bare
+         * glass between; the line under the upper frame; share more on the side the wind blows to.
+         */
+        crust: {
+          foot: 5.4,
+          footReach: 19,
+          pads: 3.1,
+          padLength: 12,
+          /** Share of bare glass between the pads: just above the drift, at the top; how steeply they end (mm); and how much thinner they are up there. */
+          bare: [0.38, 0.62] as readonly [number, number],
+          gaps: 15,
+          thins: 0.45,
+          lintel: 0.8,
+          lintelPads: 1.7,
+          lee: 0.5,
+          /** The wind packs more onto it while it snows: by how much at most (mm), and how fast (mm per minute), both in a blizzard. */
+          most: 1.8,
+          perMinute: 0.12,
+        },
         /** How round the corners fill up. */
-        fillet: 9,
-        /** Snow lies back from the outline above by this much for each part of `depth` that is missing. */
-        retreat: 11,
-        /** Depth in dry weather, by `snowStrength` 1, and when winter begins; change per minute. */
-        settled: 0.72,
-        blizzard: 1.16,
-        start: 0.5,
-        growPerMinute: 0.24,
-        settlePerMinute: 0.05,
-        /** Seconds in which it first gathers up to `settled`. */
-        gatherSec: 45,
+        fillet: 5,
         /** Lumps and crumbs of its outline (mm). */
         lumps: 2.4,
         crumbs: 1.1,
+        /** How much smoother its crest is on the sill, where flakes come to rest on it (share). */
+        softCrest: 0.7,
+        /** Light on that crest and how far it reaches into the snow (mm); shade of the body below, and over which depth it sets in (mm). */
+        crest: 0.34,
+        crestReach: 3.2,
+        shade: [0.52, 0.6, 0.72] as readonly [number, number, number],
+        shadeReach: 15,
         /** Its round lip (mm), and how high it stands over its depth. */
         lip: 3.4,
         lipRise: 0.8,
@@ -3446,22 +3502,24 @@ export const POND_CONFIG = {
         /** Behind it the glass is warmer: share of the fog there; and share of that which veils the snow, for it touches the glass. */
         fog: 0.7,
         veiled: 0.1,
-        /** In the sun a piece of it comes off the side and slides down. */
+        /** How much is seen of a drop on the glass in front of it. */
+        dropsOn: 0.16,
+        /** A piece of it comes off the side and slides down: in the sun, or when so much has stuck there that its weight wins. */
         slide: {
-          /** Seconds until the first and between two (in full sun), until the gap has filled up again. */
+          /** Seconds until the first and between two (in full sun; by its weight, in a blizzard), and from which share of `crust.most` on it is too heavy. */
           firstSec: 16,
           nextSec: 62,
-          healSec: 190,
+          heavyShare: 0.45,
+          heavyPace: 0.16,
+          /** Share of a piece that breaks up as it lands and tumbles on over the outer edge of the sill. */
+          overSill: 0.74,
           /** Length and greatest width of a piece, and how deep the snow has to lie (mm). */
           length: [30, 52] as readonly [number, number],
           wide: 15,
-          leastDepth: 1.6,
-          /** It creeps this long (s) and this far (mm), then slides: share of gravity, and how the wet glass holds it back (1/s). */
+          leastDepth: 1.3,
+          /** It creeps this long (s) and this far (mm) before it lets go (then: `brush.pull`, `brush.pieceDrag`). */
           creepSec: 3.2,
           creep: 2.6,
-          sag: 1.9,
-          gravity: 0.075,
-          drag: 3.6,
         },
         /** A finger that drags across it brushes it off (`SnowField`, `LooseSnow`). */
         brush: {
@@ -3470,8 +3528,15 @@ export const POND_CONFIG = {
           beside: 3.6,
           /** Size of the cells that know where it has been (mm). */
           cell: 0.5,
-          /** Broken snow takes up more room than snow the wind has packed: this many times as much. */
-          bulk: 2.2,
+          /** How many times as much room it takes up once it is broken: loose snow, snow that has only fallen, snow the wind has packed. */
+          bulk: [1, 1, 2.2] as readonly [number, number, number],
+          /** Share of what is pushed out of the drift that tumbles over the outer edge of the sill: it falls out of view in front of the drift. (A little less of what caves in by itself.) */
+          overSill: 0.72,
+          /** How far snow reaches out over nothing (mm): the same three, and how much more where it sticks to the frame itself. What hangs further from its support comes down. */
+          overhang: [2.6, 3.8, 5] as readonly [number, number, number],
+          sticksToFrame: 4,
+          /** Threads of snow thinner than this do not hold together (mm). */
+          thread: 0.5,
           /** Radius of a clod (mm; most of them small), and of the largest that fingers press together. */
           clod: [0.42, 1.75] as readonly [number, number],
           pressed: 2.3,
@@ -3513,15 +3578,12 @@ export const POND_CONFIG = {
           tricklesSec: 0.42,
           sinks: [55, 210] as readonly [number, number],
           drifts: 0.05,
-          /** Some of it is dust too fine to see grain by grain: share, radius of a breath of it (mm), and how much it covers. */
           /** Between powder and clods: crumbs, share of the grains, radius (mm), how fast they fall (mm/s). */
           crumbs: { share: 0.15, radius: [0.15, 0.4] as readonly [number, number], falls: [230, 400] as readonly [number, number] },
+          /** Some of it is dust too fine to see grain by grain: share, radius of a breath of it (mm), and how much it covers. */
           dust: { share: 0.1, radius: [2.2, 4.6] as readonly [number, number], alpha: 0.13 },
-          /** It stays clear for a while (s), then snow gathers again from the edges (mm/s: dry weather, heavy snow, blizzard). */
-          clearSec: 14,
-          gathers: [0.017, 0.07, 0.12] as readonly [number, number, number],
-          /** What has piled up settles (mm/s). */
-          settles: 0.012,
+          /** Broken snow freezes together and smooths out (s). */
+          knits: 150,
           /** Loose snow slumps: gaps up to this wide (mm) under or between lumps close, and lumps sink together (share per look, 0.32 s). */
           slumps: 2.6,
           sinksIn: 0.3,

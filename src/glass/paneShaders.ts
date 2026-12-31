@@ -242,8 +242,9 @@ export const PANE_FRAGMENT = /* glsl */ `
     vec4 dirt = texture(uNoiseTex, mm / ${f(LOOK.warpTile)});
     vec2 at = vUv + (vec2(dirt.g + 0.5 * dirt.b, dirt.a - 0.5 * dirt.b + 0.5) - 0.75) * ${f(LOOK.warp * 2)} / uPane;
     #ifdef WINTER
-      color.rgb = throughFog(color.rgb, clamp(color.a, 0.0, 1.0), mm);
-      color.a = 1.0; // (snow has left its mark there)
+      float open = clamp(color.a, 0.0, 1.0); // (snow has left its mark there)
+      color.rgb = throughFog(color.rgb, open, mm);
+      color.a = 1.0;
     #endif
     vec2 here = texture(uDrops, at).rg;
     if (here.r > ${f(EDGE * 0.45)}) {
@@ -256,6 +257,10 @@ export const PANE_FRAGMENT = /* glsl */ `
       float edge = ${f(EDGE)} * (1.0 + ${f(LOOK.ragged)} * (fine * 2.0 - 1.0));
       float soft = max(length(vec2(e.r - w.r, n.r - s.r)) * 0.5 / uMapPerMm.y, 0.002);
       float wet = smoothstep(edge - soft, edge + soft, here.r);
+      #ifdef WINTER
+        // Snow against the glass fills the whole drop with its white: only a trace of the drop is seen.
+        wet *= mix(${f(POND_CONFIG.glass.winter.snow.dropsOn)}, 1.0, open);
+      #endif
       if (wet > 0.0) {
         vec2 slope = vec2(e.g - w.g, n.g - s.g) * (0.5 * uMapPerMm.x);
         float curve = abs(e.g + w.g + n.g + s.g - 4.0 * water(here).g) * 0.5 * uMapPerMm.x * uMapPerMm.x;
