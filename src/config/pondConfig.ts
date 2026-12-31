@@ -3587,6 +3587,13 @@ export const POND_CONFIG = {
           /** Loose snow slumps: gaps up to this wide (mm) under or between lumps close, and lumps sink together (share per look, 0.32 s). */
           slumps: 2.6,
           sinksIn: 0.3,
+          /** Cracks go right through a torn edge only this far in (mm); behind that they are grooves, shaded by this much. */
+          behind: 0.7,
+          groove: 0.6,
+          /** Loose snow packs close against snow that still lies there from this distance on (mm). */
+          joins: 1.4,
+          /** Where clods meet, the grain they bring along is stretched and squeezed: from this share on it gives way to that of the place, up to where none of it is left. */
+          strained: [0.3, 1] as readonly [number, number],
         },
       },
       /** Snowflakes that land on the glass and melt, and hard grains thrown against it (`GlassFlakes`). */
