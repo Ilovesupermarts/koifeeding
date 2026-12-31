@@ -28,6 +28,25 @@ export function lensBlurAt(bounds: PondBounds, y: number, z: number): number {
   return lensAperture * THREE.MathUtils.clamp((sharpDepth - depth) / sharpDepth, 0, 1);
 }
 
+/**
+ * `lensBlurAt()` for thousands of things at once: the blur at (y, z) is `at + perY * y + perZ * z`,
+ * no less than 0 and no more than `most`. Writes to `out`.
+ */
+export function lensBlurLine(
+  { cameraY, cameraZ, bottomZ }: PondBounds,
+  out: { at: number; perY: number; perZ: number; most: number },
+): void {
+  const { lensAperture, focusDepth } = LENS;
+  const focusDistance = Math.hypot(cameraY, cameraZ);
+  const waterNear = (cameraY * cameraY + (cameraZ - bottomZ) * cameraZ) / focusDistance;
+  const sharpDepth = Math.max(waterNear - focusDepth, 0.5);
+  const perDepth = lensAperture / sharpDepth;
+  out.at = lensAperture - perDepth * focusDistance;
+  out.perY = (perDepth * cameraY) / focusDistance;
+  out.perZ = (perDepth * cameraZ) / focusDistance;
+  out.most = lensAperture;
+}
+
 /** Opacity: right against the lens a thing fades in or out. */
 export function lensFadeAt(bounds: PondBounds, x: number, y: number, z: number): number {
   const distance = Math.hypot(x, bounds.cameraY - y, z - bounds.cameraZ);
@@ -58,7 +77,7 @@ export const LENS_DISC_GLSL = /* glsl */ `
  * never have to change sides of flowers they are seen on.
  */
 export const CANOPY_ORDER = {
-  /** Falling snow under the boughs and in front of them. */
+  /** Falling snow and rain under the boughs and in front of them. */
   snowBelow: 25,
   snowAbove: 31,
   wood: 28,

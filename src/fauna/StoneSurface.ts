@@ -13,11 +13,17 @@ export interface SnowCover {
   readonly depth: Readonly<THREE.IUniform<number>>;
 }
 
+/** What a stone's height is read from: its mesh, laid out round (x, z), and how far that reaches. */
+export interface MappedStone {
+  readonly rock: Pick<RockInstance['rock'], 'x' | 'z' | 'baseY' | 'radius'>;
+  readonly geometry: THREE.BufferGeometry;
+}
+
 /**
  * Exact height field of one stone as seen from above (world space), for animals sitting on it and
  * crawling over it. `PondHabitat.floorHeightAt()` is too coarse for that and leaves boulders out.
  */
-export class StoneSurface {
+export class StoneSurface<Stone extends MappedStone = RockInstance> {
   private readonly heights = new Float32Array(CELLS * CELLS).fill(-Infinity);
   /** Half the side of the square that is mapped. */
   public readonly reach: number;
@@ -27,7 +33,7 @@ export class StoneSurface {
   private ice: Pick<ShoreIce, 'at'> | null = null;
 
   /** Only what lies above `minY` is mapped. */
-  constructor(public readonly stone: RockInstance, minY = -Infinity) {
+  constructor(public readonly stone: Stone, minY = -Infinity) {
     const { rock, geometry } = stone;
     this.reach = rock.radius * 1.5;
     const pos = geometry.attributes.position as THREE.BufferAttribute;

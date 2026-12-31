@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { AtmosphereState, FountainDisturbance, PondBounds, PondSeason } from '../types/pond';
+import { StoneSurface, type MappedStone } from '../fauna/StoneSurface';
 import { SHORELINE_STONE_COLORS } from '../pond/PondHabitat';
 import { createRockShape, type RockShape } from '../pond/rockGeometry';
 import { glslFloat as f, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
@@ -183,6 +184,8 @@ export class JapaneseFountain {
   private stoneMesh!: THREE.Mesh;
   /** The corner stones one by one, for the snow. */
   private stoneParts: readonly StonePart[] = [];
+  /** How high they are at any spot, in the fountain's own axes. */
+  private stoneSurface!: StoneSurface<MappedStone>;
   private spoutGroup!: THREE.Group;
   private isPortrait = true;
   /** Snow on stones and bamboo, and icicles: built when winter comes, gone when it leaves. */
@@ -539,6 +542,14 @@ export class JapaneseFountain {
     };
   }
 
+  /** Height of the corner stones at (x, z), -Infinity beside them: rain splashes on them. */
+  public stoneAt(x: number, z: number): number {
+    const { flowDirX: sin, flowDirZ: cos } = this.disturbanceState;
+    const dx = x - this.anchorX;
+    const dz = z - this.anchorZ;
+    return this.stoneSurface.heightAt(cos * dx - sin * dz, sin * dx + cos * dz);
+  }
+
   /** Hoarfrost on the bank's grass and ferns (0 .. 1). */
   public setWinterMix(mix: number): void {
     this.greeneryUniforms.uWinterMix.value = mix;
@@ -602,6 +613,11 @@ export class JapaneseFountain {
       const [x, z, rx, rz, height] = boulders[i];
       return { ...outline, ...part, x, z, radius: Math.min(rx, rz), height };
     });
+
+    crownGeo.computeBoundingBox();
+    const { min, max } = crownGeo.boundingBox!;
+    const reach = Math.max(-min.x, max.x, -min.z, max.z);
+    this.stoneSurface = new StoneSurface({ rock: { x: 0, z: 0, baseY: 0, radius: reach / 1.45 }, geometry: crownGeo }, 0);
 
     this.stoneMesh = new THREE.Mesh(crownGeo);
     this.stoneMesh.renderOrder = 14;

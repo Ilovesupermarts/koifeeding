@@ -596,7 +596,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
 
   /**
    * A raindrop comes down at (x, z). If it hits a lily pad or a floating leaf, that nods under it
-   * and the height it was struck at is returned; `null` over open water.
+   * and the height it was struck at is returned; `null` over open water. A fine drop (`energy` 0)
+   * moves nothing.
    */
   public catchRain(x: number, z: number, energy: number): number | null {
     const { wetness } = POND_CONFIG.foliage;
@@ -607,7 +608,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
         const dx = x - c.x;
         const dz = z - c.z;
         if (dx * dx + dz * dz > c.r * c.r * 1.3) continue;
-        PondFoliage.strike(leaf.rocking, x - leaf.position.x, z - leaf.position.y, falling.rainKick * energy);
+        if (energy > 0) PondFoliage.strike(leaf.rocking, x - leaf.position.x, z - leaf.position.y, falling.rainKick * energy);
         return leaf.pose.position.y + 0.01;
       }
     }
@@ -616,6 +617,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
       const dz = z - pad.z;
       const { scale, yaw } = pad;
       if (Math.hypot(dx, dz) > pad.radius * 0.94) continue;
+      if (energy <= 0) return pad.mesh.position.y + 0.02;
       PondFoliage.strike(pad.rocking, dx, dz, (wetness.padKick * energy) / scale);
       pad.pools.strike(
         (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / scale,

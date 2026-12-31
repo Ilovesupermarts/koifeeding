@@ -2,166 +2,12 @@ import * as THREE from 'three';
 import { POND_CONFIG } from '../config/pondConfig';
 import type { AtmosphereState, PondBounds } from '../types/pond';
 import { OVERHEAD_LIGHT_GLSL, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
-import { pondHalfWidthAtZ, pondZFromNorm } from '../utils/pondFrustum';
+import { FallingRain, type RainWorld } from './FallingRain';
 
-export interface WeatherEffectCallbacks {
-  /**
-   * Fired at the exact world (x, z) where a visible falling raindrop strikes y = 0.
-   * `durationScale` is the splash ripple length for the current rain strength; `isHeavy`
-   * marks a large storm drop whose side effects (pellet rocking, bubbles, leaf nudges) are
-   * thinned so they stay at a steady rate however dense the rain is.
-   */
-  onRainImpact: (
-    worldX: number,
-    worldZ: number,
-    size: number,
-    strength: number,
-    isHeavy: boolean,
-    durationScale: number,
-  ) => void;
-  /**
-   * Asked first for every drop: the height it strikes at if a lily pad or leaf catches it (no
-   * `onRainImpact` then, the crown appears on the leaf), `null` over open water.
-   */
-  catchRain: (worldX: number, worldZ: number, energy: number) => number | null;
+export interface WeatherEffectCallbacks extends RainWorld {
   /** Fired when a thunderstorm lightning flash schedules a delayed distant thunder roll. */
   onThunder?: (intensity: number, delaySeconds: number) => void;
 }
-
-interface Raindrop {
-  active: boolean;
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  length: number;
-  radius: number;
-  /** Normalized drop size energy (0.4..1.25) driving splash ripple size & strength. */
-  energy: number;
-}
-
-interface SplashCrown {
-  active: boolean;
-  x: number;
-  y: number;
-  z: number;
-  age: number;
-  maxAge: number;
-  maxRadius: number;
-  rotation: number;
-  intensity: number;
-}
-
-const RAINDROP_VERTEX = /* glsl */ `
-  varying vec2 vUv;
-  varying vec3 vWorldPos;
-
-  void main() {
-    vUv = uv;
-    vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
-    vWorldPos = worldPos.xyz;
-    gl_Position = projectionMatrix * viewMatrix * worldPos;
-  }
-`;
-
-const RAINDROP_FRAGMENT = /* glsl */ `
-  precision highp float;
-
-  uniform vec3 uSkyColor;
-  uniform vec3 uSunColor;
-  uniform float uLightningFlash;
-  ${OVERHEAD_LIGHT_GLSL}
-  uniform float uStreakOpacity;
-
-  varying vec2 vUv;
-  varying vec3 vWorldPos;
-
-  void main() {
-    // Tapered raindrop streak: glossy beaded leading tip (vUv.y near 0) fading into a fine motion tail.
-    float tipProfile = smoothstep(0.0, 0.16, vUv.y) * smoothstep(1.0, 0.08, vUv.y);
-    float fromBead = (vUv.y - 0.14) * 6.5;
-    float bead = exp(-fromBead * fromBead);
-    float radial = 1.0 - abs(vUv.x - 0.5) * 2.0;
-    float core = smoothstep(0.0, 0.72, radial);
-
-    // Gently fade drops in near the top of camera view so they appear naturally from above.
-    float heightFade = smoothstep(6.2, 3.6, vWorldPos.y) * smoothstep(-0.08, 0.04, vWorldPos.y);
-
-    vec3 dropColor = mix(uSkyColor * 0.92, vec3(0.92, 0.97, 1.0), 0.45 + bead * 0.35);
-    dropColor += uSunColor * (0.18 + bead * 0.28);
-
-    // At night falling drops catch the overhead light; by day they already mirror a brighter sky.
-    dropColor += uLampColor * (uLampLevel * uNight * 0.4);
-
-    dropColor += vec3(0.75, 0.86, 1.08) * uLightningFlash * 0.85;
-
-    // Opacity grows with rain strength (uStreakOpacity): faint fine drizzle, bold storm streaks.
-    float alpha = (tipProfile * 0.48 + bead * 0.44) * core * heightFade * uStreakOpacity;
-    if (alpha < 0.015) discard;
-
-    gl_FragColor = vec4(dropColor, clamp(alpha, 0.0, 0.9));
-  }
-`;
-
-const CROWN_VERTEX = /* glsl */ `
-  attribute float aCrownProgress;
-  attribute float aCrownIntensity;
-
-  varying vec2 vUv;
-  varying float vProgress;
-  varying float vIntensity;
-  varying vec3 vWorldPos;
-
-  void main() {
-    vUv = uv;
-    vProgress = aCrownProgress;
-    vIntensity = aCrownIntensity;
-    vec4 worldPos = modelMatrix * instanceMatrix * vec4(position, 1.0);
-    vWorldPos = worldPos.xyz;
-    gl_Position = projectionMatrix * viewMatrix * worldPos;
-  }
-`;
-
-const CROWN_FRAGMENT = /* glsl */ `
-  precision highp float;
-
-  uniform vec3 uSkyColor;
-  uniform vec3 uSunColor;
-  uniform float uLightningFlash;
-  ${OVERHEAD_LIGHT_GLSL}
-
-  varying vec2 vUv;
-  varying float vProgress;
-  varying float vIntensity;
-  varying vec3 vWorldPos;
-
-  void main() {
-    vec2 p = vUv * 2.0 - 1.0;
-    float r = length(p);
-    if (r > 1.0) discard;
-
-    float angle = atan(p.y, p.x);
-    // Tiny beaded liquid splash crown ring expanding swiftly after drop impact + central rebound pip.
-    float ringPos = 0.22 + vProgress * 0.68;
-    float ringWidth = mix(0.14, 0.055, vProgress);
-    float beads = 0.78 + 0.22 * sin(angle * 7.0 + vProgress * 4.0);
-    float fromRing = (r - ringPos) / ringWidth;
-    float ring = exp(-fromRing * fromRing) * beads;
-    float centerPip = exp(-r * r * 36.0) * smoothstep(0.55, 0.08, vProgress) * 0.65;
-
-    float fade = smoothstep(0.0, 0.14, vProgress) * (1.0 - smoothstep(0.32, 1.0, vProgress));
-    float alpha = (ring + centerPip) * fade * vIntensity * 0.62;
-    if (alpha < 0.012) discard;
-
-    vec3 col = mix(uSkyColor * 0.96, vec3(0.94, 0.98, 1.0), 0.50) + uSunColor * 0.16;
-    col += uLampColor * (uLampLevel * uNight * 0.4);
-    col += vec3(0.75, 0.86, 1.08) * uLightningFlash * 0.75;
-
-    gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.76));
-  }
-`;
 
 const MIST_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -242,37 +88,20 @@ const MIST_FRAGMENT = /* glsl */ `
 
 /**
  * Surface-layer atmospheric weather effects (Pass 2 `surfaceScene`):
- * - 3D falling raindrop streaks oriented along gravity + wind, hitting y = 0 to trigger exact ripples
- * - Fleeting impact splash crowns on the water meniscus
+ * - Falling rain, its splashes and the rings it calls for (`FallingRain`)
  * - Drifting low-lying garden mist / fog wisps (lit softly from above at night)
  * - Thunderstorm sheet-lightning flash envelope & delayed distant thunder trigger
  *
- * Snow and the haze of the winter garden have systems of their own (`SnowSystem`, `WinterFog`). All GPU meshes are pooled (`InstancedMesh`, `frustumCulled = false`)
- * with zero per-frame heap allocations.
+ * Snow and the haze of the winter garden have systems of their own (`SnowSystem`, `WinterFog`).
  */
 export class WeatherEffects {
   public readonly group = new THREE.Group();
 
-  private readonly rainMesh: THREE.InstancedMesh;
-  private readonly rainMaterial: THREE.ShaderMaterial;
-  private readonly raindrops: Raindrop[] = [];
-
-  private readonly crownMesh: THREE.InstancedMesh;
-  private readonly crownMaterial: THREE.ShaderMaterial;
-  private readonly crownProgress: Float32Array;
-  private readonly crownIntensity: Float32Array;
-  private readonly crownProgressAttr: THREE.InstancedBufferAttribute;
-  private readonly crownIntensityAttr: THREE.InstancedBufferAttribute;
-  private readonly crowns: SplashCrown[] = [];
-  private nextCrownSlot = 0;
+  private readonly rain: FallingRain;
 
   private readonly mistMesh: THREE.Mesh;
   private readonly mistMaterial: THREE.ShaderMaterial;
 
-  private readonly dummy = new THREE.Object3D();
-  private readonly tmpVel = new THREE.Vector3();
-  private readonly tmpUp = new THREE.Vector3(0, 1, 0);
-  private readonly tmpQuat = new THREE.Quaternion();
   private readonly tmpColor = new THREE.Color();
 
   private rainStrength = 0;
@@ -281,7 +110,6 @@ export class WeatherEffects {
   private windDirX = 0.7;
   private windDirZ = 0.7;
   private thunderStrength = 0;
-  private spawnAccumulator = 0;
 
   // Thunderstorm double-flicker sheet lightning state.
   private nextLightningTimer = 4.5;
@@ -297,94 +125,10 @@ export class WeatherEffects {
     overheadLight: OverheadLightUniforms,
     noiseTexture: THREE.Texture,
   ) {
-    const cfg = POND_CONFIG.weather;
+    this.rain = new FallingRain(atmosphere, overheadLight);
+    this.group.add(this.rain.group);
 
-    // 1. Falling 3D raindrop streaks (slim tapered cylinder viewed from camera down toward y = 0).
-    const dropGeo = new THREE.CylinderGeometry(0.0022, 0.0072, 1.0, 5, 1, true);
-    this.rainMaterial = new THREE.ShaderMaterial({
-      vertexShader: RAINDROP_VERTEX,
-      fragmentShader: RAINDROP_FRAGMENT,
-      uniforms: {
-        uSkyColor: { value: new THREE.Color(atmosphere.skyReflectColor) },
-        uSunColor: { value: new THREE.Color(atmosphere.sunColor) },
-        uLightningFlash: { value: 0.0 },
-        ...overheadLight,
-        uStreakOpacity: { value: cfg.rainStreakOpacityMin },
-      },
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-
-    this.rainMesh = new THREE.InstancedMesh(dropGeo, this.rainMaterial, cfg.maxRaindrops);
-    this.rainMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.rainMesh.count = 0;
-    this.rainMesh.renderOrder = 20;
-    this.rainMesh.frustumCulled = false;
-    this.group.add(this.rainMesh);
-
-    for (let i = 0; i < cfg.maxRaindrops; i++) {
-      this.raindrops.push({
-        active: false,
-        x: 0,
-        y: 0,
-        z: 0,
-        vx: 0,
-        vy: -14,
-        vz: 0,
-        length: 0.42,
-        radius: 1.0,
-        energy: 0.6,
-      });
-    }
-
-    // 2. Water-surface impact splash crowns right where each raindrop hits y = 0.
-    const crownGeo = new THREE.PlaneGeometry(1, 1);
-    crownGeo.rotateX(-Math.PI / 2);
-    this.crownProgress = new Float32Array(cfg.maxSplashCrowns);
-    this.crownIntensity = new Float32Array(cfg.maxSplashCrowns);
-    this.crownProgressAttr = new THREE.InstancedBufferAttribute(this.crownProgress, 1);
-    this.crownIntensityAttr = new THREE.InstancedBufferAttribute(this.crownIntensity, 1);
-    this.crownProgressAttr.setUsage(THREE.DynamicDrawUsage);
-    this.crownIntensityAttr.setUsage(THREE.DynamicDrawUsage);
-    crownGeo.setAttribute('aCrownProgress', this.crownProgressAttr);
-    crownGeo.setAttribute('aCrownIntensity', this.crownIntensityAttr);
-
-    this.crownMaterial = new THREE.ShaderMaterial({
-      vertexShader: CROWN_VERTEX,
-      fragmentShader: CROWN_FRAGMENT,
-      uniforms: {
-        uSkyColor: { value: new THREE.Color(atmosphere.skyReflectColor) },
-        uSunColor: { value: new THREE.Color(atmosphere.sunColor) },
-        uLightningFlash: { value: 0.0 },
-        ...overheadLight,
-      },
-      transparent: true,
-      depthWrite: false,
-    });
-
-    this.crownMesh = new THREE.InstancedMesh(crownGeo, this.crownMaterial, cfg.maxSplashCrowns);
-    this.crownMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    this.crownMesh.count = 0;
-    this.crownMesh.renderOrder = 16;
-    this.crownMesh.frustumCulled = false;
-    this.group.add(this.crownMesh);
-
-    for (let i = 0; i < cfg.maxSplashCrowns; i++) {
-      this.crowns.push({
-        active: false,
-        x: 0,
-        y: 0,
-        z: 0,
-        age: 0,
-        maxAge: 0.2,
-        maxRadius: 0.12,
-        rotation: 0,
-        intensity: 0.5,
-      });
-    }
-
-    // 3. Soft drifting low-lying mist / fog layer skimming over the pond surface.
+    // Soft drifting low-lying mist / fog layer skimming over the pond surface.
     const mistGeo = new THREE.PlaneGeometry(waterSpanX, waterSpanZ, 1, 1);
     mistGeo.rotateX(-Math.PI / 2);
     this.mistMaterial = new THREE.ShaderMaterial({
@@ -430,6 +174,7 @@ export class WeatherEffects {
   }
 
   public applyAtmosphere(atmosphere: AtmosphereState, lerpFactor = 1): void {
+    this.rain.applyAtmosphere(atmosphere);
     this.rainStrength = THREE.MathUtils.lerp(this.rainStrength, atmosphere.rainStrength, lerpFactor);
     // In winter the mist is made of banks and rising steam (`WinterFog`), not of this veil.
     const veil = atmosphere.mistStrength * (1 - atmosphere.winterMix);
@@ -447,22 +192,12 @@ export class WeatherEffects {
     );
 
     const skyCol = this.tmpColor.setHex(atmosphere.skyReflectColor);
-    (this.rainMaterial.uniforms.uSkyColor.value as THREE.Color).lerp(skyCol, lerpFactor);
-    (this.crownMaterial.uniforms.uSkyColor.value as THREE.Color).lerp(skyCol, lerpFactor);
     (this.mistMaterial.uniforms.uSkyColor.value as THREE.Color).lerp(skyCol, lerpFactor);
 
     const sunCol = this.tmpColor.setHex(atmosphere.sunColor);
-    (this.rainMaterial.uniforms.uSunColor.value as THREE.Color).lerp(sunCol, lerpFactor);
-    (this.crownMaterial.uniforms.uSunColor.value as THREE.Color).lerp(sunCol, lerpFactor);
     (this.mistMaterial.uniforms.uSunColor.value as THREE.Color).lerp(sunCol, lerpFactor);
 
-    const wcfg = POND_CONFIG.weather;
-    this.rainMaterial.uniforms.uStreakOpacity.value = THREE.MathUtils.lerp(
-      wcfg.rainStreakOpacityMin,
-      wcfg.rainStreakOpacityMax,
-      this.rainStrength,
-    );
-    const rainHaze = wcfg.rainHazeMax * this.rainStrength * this.rainStrength;
+    const rainHaze = POND_CONFIG.weather.rainHazeMax * this.rainStrength * this.rainStrength;
     this.mistMaterial.uniforms.uMistStrength.value = this.mistStrength;
     this.mistMaterial.uniforms.uRainHaze.value = rainHaze;
     this.mistMesh.visible = this.mistStrength > 0.002 || rainHaze > 0.002;
@@ -475,8 +210,6 @@ export class WeatherEffects {
     callbacks: WeatherEffectCallbacks,
   ): void {
     const dt = Math.min(deltaSeconds, 0.05);
-    const cfg = POND_CONFIG.weather;
-
     // 1. Step thunderstorm sheet lightning envelope & smooth continuous mist drift.
     this.updateLightning(dt, callbacks.onThunder);
 
@@ -491,202 +224,16 @@ export class WeatherEffects {
     off2.y = (((off2.y + (this.windDirX * 0.0056 * dt + dz1 * 0.62)) % 1) + 1) % 1;
 
     this.mistMaterial.uniforms.uLightningFlash.value = this.currentLightningFlash;
-    this.rainMaterial.uniforms.uLightningFlash.value = this.currentLightningFlash;
-    this.crownMaterial.uniforms.uLightningFlash.value = this.currentLightningFlash;
+    this.rain.lightning = this.currentLightningFlash;
 
-    // 2. Spawn falling 3D raindrops smoothly from 0 -> downpour with zero onset/offset jump.
-    // Continuous curve (rainStrength²): drizzle ≈ 12/s -> rain ≈ 58/s -> heavy ≈ 111/s -> storm 150/s.
-    const dropsPerSecond =
-      cfg.rainDropsPerSecondMax * Math.pow(this.rainStrength, cfg.rainDropRateExponent);
-    if (this.rainStrength > 0.004) {
-      this.spawnAccumulator += dropsPerSecond * dt;
-
-      let spawnedThisFrame = 0;
-      while (this.spawnAccumulator >= 1 && spawnedThisFrame < cfg.rainMaxSpawnPerFrame) {
-        this.spawnAccumulator -= 1;
-        this.spawnRaindrop(bounds);
-        spawnedThisFrame++;
-      }
-      if (this.spawnAccumulator > cfg.rainMaxSpawnPerFrame) {
-        this.spawnAccumulator = cfg.rainMaxSpawnPerFrame;
-      }
-    } else {
-      this.spawnAccumulator = 0;
-    }
-    // Large-drop side effects (pellet rocking, bubbles, leaf nudges) at a steady ~17/s at most.
-    const heavyFxChance = Math.min(1, 40 / Math.max(dropsPerSecond, 1));
-    const splashDurationScale = THREE.MathUtils.lerp(
-      cfg.rainSplashDurationScale,
-      cfg.rainSplashDurationScaleHeavy,
-      THREE.MathUtils.smoothstep(this.rainStrength, 0.3, 1.0),
-    );
-
-    // 3. Integrate falling raindrops & detect water surface (y = 0) impacts.
-    let activeRainCount = 0;
-    for (let i = 0; i < this.raindrops.length; i++) {
-      const d = this.raindrops[i];
-      if (!d.active) continue;
-
-      d.x += d.vx * dt;
-      d.y += d.vy * dt;
-      d.z += d.vz * dt;
-
-      if (d.y <= 0) {
-        d.active = false;
-        // Fire visible splash crown and ripple right where the falling drop strikes the pond!
-        if (
-          Math.abs(d.x) <= pondHalfWidthAtZ(bounds, d.z) * 1.06 &&
-          d.z >= bounds.topZ * 1.06 &&
-          d.z <= bounds.bottomZ * 1.06
-        ) {
-          const rs = this.rainStrength;
-          // Drizzle: tiny faint rings; Rain: small crisp rings; Heavy/Storm: larger, firmer rings.
-          const splashSize = THREE.MathUtils.lerp(
-            cfg.rainSplashSizeMin,
-            cfg.rainSplashSizeMax,
-            rs * 0.72 + d.energy * 0.28,
-          );
-          const splashStrength = THREE.MathUtils.lerp(
-            cfg.rainSplashStrengthMin,
-            cfg.rainSplashStrengthMax,
-            rs * 0.70 + d.energy * 0.30,
-          );
-          const caughtAt = callbacks.catchRain(d.x, d.z, d.energy);
-          if (caughtAt !== null) {
-            this.spawnCrown(d.x, caughtAt, d.z, rs, d.energy * 0.6);
-            continue;
-          }
-          const isHeavy = rs > 0.55 && d.energy > 0.72 && Math.random() < heavyFxChance;
-
-          this.spawnCrown(d.x, 0.015, d.z, rs, d.energy);
-          callbacks.onRainImpact(d.x, d.z, splashSize, splashStrength, isHeavy, splashDurationScale);
-        }
-        continue;
-      }
-
-      // Orient cylinder streak along the drop's 3D velocity vector (vertical fall + wind slant).
-      this.tmpVel.set(-d.vx, -d.vy, -d.vz).normalize();
-      this.tmpQuat.setFromUnitVectors(this.tmpUp, this.tmpVel);
-
-      this.dummy.position.set(d.x, d.y + d.length * 0.5, d.z);
-      this.dummy.quaternion.copy(this.tmpQuat);
-      this.dummy.scale.set(d.radius, d.length, d.radius);
-      this.dummy.updateMatrix();
-      this.rainMesh.setMatrixAt(activeRainCount, this.dummy.matrix);
-      activeRainCount++;
-    }
-
-    this.rainMesh.count = activeRainCount;
-    if (activeRainCount > 0) {
-      this.rainMesh.instanceMatrix.needsUpdate = true;
-    }
-
-    // 4. Integrate water-surface splash crowns.
-    let activeCrownCount = 0;
-    for (let i = 0; i < this.crowns.length; i++) {
-      const c = this.crowns[i];
-      if (!c.active) continue;
-
-      c.age += dt;
-      if (c.age >= c.maxAge) {
-        c.active = false;
-        continue;
-      }
-
-      const progress = c.age / c.maxAge;
-      const radius = c.maxRadius * (0.45 + 0.55 * progress);
-
-      this.dummy.position.set(c.x, c.y, c.z);
-      this.dummy.rotation.set(0, c.rotation, 0);
-      this.dummy.scale.set(radius * 2, 1, radius * 2);
-      this.dummy.updateMatrix();
-
-      this.crownMesh.setMatrixAt(activeCrownCount, this.dummy.matrix);
-      this.crownProgress[activeCrownCount] = progress;
-      this.crownIntensity[activeCrownCount] = c.intensity;
-      activeCrownCount++;
-    }
-
-    this.crownMesh.count = activeCrownCount;
-    if (activeCrownCount > 0) {
-      this.crownMesh.instanceMatrix.needsUpdate = true;
-      this.crownProgressAttr.needsUpdate = true;
-      this.crownIntensityAttr.needsUpdate = true;
-    }
+    // 2. Falling rain and its splashes.
+    this.rain.update(dt, bounds, callbacks);
   }
 
   public dispose(): void {
-    this.rainMesh.geometry.dispose();
-    this.rainMaterial.dispose();
-    this.crownMesh.geometry.dispose();
-    this.crownMaterial.dispose();
+    this.rain.dispose();
     this.mistMesh.geometry.dispose();
     this.mistMaterial.dispose();
-  }
-
-  private spawnRaindrop(bounds: PondBounds): void {
-    let slot: Raindrop | null = null;
-    for (let i = 0; i < this.raindrops.length; i++) {
-      if (!this.raindrops[i].active) {
-        slot = this.raindrops[i];
-        break;
-      }
-    }
-    if (!slot) return;
-
-    const cfg = POND_CONFIG.weather;
-    const rs = this.rainStrength;
-    const energy = 0.35 + Math.random() * 0.65;
-
-    const fallSpeed =
-      THREE.MathUtils.lerp(cfg.rainFallSpeedMin, cfg.rainFallSpeedMax, rs * 0.7 + energy * 0.3);
-    const windDrift =
-      (0.3 + this.windStrength * cfg.rainWindSlant) * (0.85 + Math.random() * 0.3);
-    const vx = this.windDirX * windDrift;
-    const vz = this.windDirZ * windDrift;
-
-    // Pick landing target inside the visible pond and backtrack to spawn height so wind-slanted
-    // drops still land cleanly across the whole pond!
-    const targetZ = pondZFromNorm(bounds, (Math.random() * 2 - 1) * 1.04);
-    const targetX = (Math.random() * 2 - 1) * pondHalfWidthAtZ(bounds, targetZ) * 1.04;
-    const spawnY = cfg.rainSpawnHeight * (0.82 + Math.random() * 0.34);
-    const flightTime = spawnY / fallSpeed;
-
-    slot.active = true;
-    slot.x = targetX - vx * flightTime;
-    slot.y = spawnY;
-    slot.z = targetZ - vz * flightTime;
-    slot.vx = vx;
-    slot.vy = -fallSpeed;
-    slot.vz = vz;
-    slot.length = THREE.MathUtils.lerp(
-      cfg.rainStreakLengthMin,
-      cfg.rainStreakLengthMax,
-      rs * 0.75 + energy * 0.25,
-    );
-    slot.radius = THREE.MathUtils.lerp(
-      cfg.rainStreakWidthMin,
-      cfg.rainStreakWidthMax,
-      rs * 0.65 + energy * 0.35,
-    );
-    slot.energy = energy;
-  }
-
-  private spawnCrown(x: number, y: number, z: number, rainStrength: number, energy: number): void {
-    const c = this.crowns[this.nextCrownSlot];
-    this.nextCrownSlot = (this.nextCrownSlot + 1) % this.crowns.length;
-
-    c.active = true;
-    c.x = x;
-    c.y = y;
-    c.z = z;
-    c.age = 0;
-    const cfg = POND_CONFIG.weather;
-    const k = rainStrength * 0.65 + energy * 0.35;
-    c.maxAge = THREE.MathUtils.lerp(cfg.rainCrownLifeMin, cfg.rainCrownLifeMax, k);
-    c.maxRadius = THREE.MathUtils.lerp(cfg.rainCrownRadiusMin, cfg.rainCrownRadiusMax, k);
-    c.rotation = Math.random() * Math.PI * 2;
-    c.intensity = THREE.MathUtils.lerp(cfg.rainCrownIntensityMin, cfg.rainCrownIntensityMax, k);
   }
 
   private updateLightning(

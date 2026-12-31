@@ -1571,10 +1571,12 @@ export class PondEngine {
   };
 
   private readonly weatherCallbacks = {
+    windAt: this.windAt,
+    stoneAt: (x: number, z: number): number => Math.max(this.fauna.stoneAt(x, z), this.fountain.stoneAt(x, z)),
     onRainImpact: this.onRainImpact,
     catchRain: (wx: number, wz: number, energy: number): number | null => {
       const hitY = this.foliage.catchRain(wx, wz, energy);
-      if (hitY !== null) {
+      if (hitY !== null && energy > 0) {
         this.audio.playPadRaindrop(this.audioPanAt(wx, wz), energy);
       }
       return hitY;

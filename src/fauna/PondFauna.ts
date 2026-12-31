@@ -186,6 +186,13 @@ export class PondFauna {
     this.birds.onKoiGulp(x, z);
   }
 
+  /** Height of the boulder at (x, z), -Infinity where there is none: rain splashes on it. */
+  public stoneAt(x: number, z: number): number {
+    let top = -Infinity;
+    for (const surface of this.perches.surfaces) top = Math.max(top, surface.heightAt(x, z));
+    return top;
+  }
+
   /** After koi, foliage and habitat have moved. */
   public update(dt: number, time: number, bounds: PondBounds, fountain: Readonly<FountainDisturbance>): void {
     const { world } = this;
