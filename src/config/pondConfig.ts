@@ -3204,7 +3204,7 @@ export const POND_CONFIG = {
         cell: 0.4,
         maxCells: 90000,
         /** Water on fogged-up glass (mm³ per mm²): what a finger or a running drop picks up. */
-        film: 0.009,
+        film: 0.014,
         /**
          * How thick it gets (1: only light and dark are seen through it): in the middle, at the sill
          * and the sides, and at the top, where the warm air of the room keeps the glass clearer.
@@ -3230,9 +3230,19 @@ export const POND_CONFIG = {
         seed: 0.003,
         /** Share of the full fog there is when winter begins or the app opens. */
         start: 0.62,
-        /** Streaks of water a finger leaves in it: at most this thick; and the narrow rim of water it pushes aside along its way (mm). */
+        /** Streaks of water a finger leaves in it: at most this thick. */
         streaks: 0.035,
-        ridge: 0.8,
+        /**
+         * The track of a drop that runs down it: half its width (share of the drop's) and how uneven.
+         * Condensed water leaves little behind: share of what rain leaves, how narrow a thread it
+         * is (share of the band that rain leaves), and how much sooner it breaks up into beads.
+         */
+        track: [0.8, 0.34] as readonly [number, number],
+        leaves: 0.4,
+        thread: 0.55,
+        threadBreaks: 3.2,
+        /** How much sharper the edges of wiped lanes are drawn than the grid holds them. */
+        crisp: 2.8,
         /**
          * How fast it hides the sharp picture behind it (per unit of thickness): nothing sharp shows
          * through full fog, or it looks like paint on the glass. What it shows instead: the picture
@@ -3265,10 +3275,10 @@ export const POND_CONFIG = {
           contact: 0.86,
           lobes: 0.1,
           sizes: [
-            { radius: [0.3, 0.46], count: 0.16, needs: [0.5, 1] },
-            { radius: [0.17, 0.3], count: 2.6, needs: [0.3, 0.75] },
-            { radius: [0.09, 0.17], count: 9, needs: [0.14, 0.5] },
-            { radius: [0.05, 0.09], count: 22, needs: [0.06, 0.3] },
+            { radius: [0.32, 0.55], count: 0.12, needs: [0.42, 1] },
+            { radius: [0.17, 0.32], count: 0.9, needs: [0.32, 1] },
+            { radius: [0.09, 0.17], count: 5, needs: [0.2, 0.95] },
+            { radius: [0.05, 0.09], count: 26, needs: [0.06, 0.5] },
           ] as readonly {
             readonly radius: readonly [number, number];
             readonly count: number;
@@ -3276,8 +3286,8 @@ export const POND_CONFIG = {
           }[],
           /** What each shows: the garden this far aside (share of the picture's height), and light from above in its lower half, shade in its upper one. */
           bend: 0.05,
-          shade: 0.62,
-          gleam: 0.5,
+          shade: 0.46,
+          gleam: 0.42,
         },
         /** Beads that grow in it: seconds between two, how large (radius, mm), and how many there may be. */
         beadEvery: 0.55,
@@ -3287,7 +3297,7 @@ export const POND_CONFIG = {
         swell: 1.1,
         swellEvery: [7, 24] as readonly [number, number],
         /** Water a finger gathers before it stands as a drop at its rim (mm³). */
-        gather: 0.22,
+        gather: 0.11,
         /** Seconds in which a drop of 1 mm radius dries up on the damp glass. */
         drySec: 150,
       },
@@ -3333,10 +3343,14 @@ export const POND_CONFIG = {
         lantern: 0.03,
         /** Under clouds the night stays milder: share of the frost they keep away. */
         clouds: 0.5,
-        /** A plume (mm): shortest and longest stem, half its width, how it bends (1/mm) and curls up, how readily it forks, and its size on a wide pane. */
-        stem: { length: [12, 50] as readonly [number, number], wide: 0.15, bend: 0.032, curl: 0.03, forks: 0.055, onWide: 0.74 },
-        /** Barbs on both sides of a stem: distance, longest, half width, angle, bend, how fast they grow (stem: 1), and how fuzzy they are. */
-        barbs: { apart: 0.42, length: 8.5, wide: 0.075, angle: 0.92, bend: 0.075, pace: 0.5, fuzz: 0.42 },
+        /** A plume (mm): shortest and longest stem, half its width, how it bends (1/mm) and curls up, how readily it forks, its size on a wide pane, and how far apart they begin along the frame. */
+        stem: { length: [9, 40] as readonly [number, number], wide: 0.13, bend: 0.014, curl: 0.012, forks: 0.075, onWide: 0.8, every: 10 },
+        /**
+         * Barbs on both sides of a stem, side by side, so that a plume is a blade of ice with fine
+         * ridges, not a drawing of a feather: distance, longest, half width, angle, bend, how fast
+         * they grow (stem: 1), how fuzzy they are, how ragged the edge of the blade is, and how uneven the crystals they are made of.
+         */
+        barbs: { apart: 0.44, length: 6.6, wide: 0.28, angle: 0.74, bend: 0.018, pace: 0.7, fuzz: 0.16, ragged: 0.5, grain: 0.42 },
         /** Seconds until thawed frost has grown back in the cold. */
         healSec: 150,
         /** A finger thaws it: share per second where it lies still, and per radius of its way where it rubs. */
@@ -3381,8 +3395,8 @@ export const POND_CONFIG = {
         grain: 0.1,
         pits: 0.75,
         /** Flakes stuck to the glass beyond its rim: how far they reach (mm), and size of a cell that may hold one. */
-        stuckReach: 8,
-        stuckCell: 1.7,
+        stuckReach: 7,
+        stuckCell: 1.1,
         /**
          * Its face is turned to the viewer, away from the sky: how far the light finds round its crest
          * all the same, how much of the sun comes through it, and what more through its thin rim.
@@ -3390,8 +3404,9 @@ export const POND_CONFIG = {
         lift: 0.62,
         through: 0.46,
         rim: 0.2,
-        /** Behind it the glass is warmer: share of the fog there. */
-        fog: 0.16,
+        /** Behind it the glass is warmer: share of the fog there; and share of that which veils the snow, for it touches the glass. */
+        fog: 0.7,
+        veiled: 0.1,
         /** In the sun a piece of it comes off the side and slides down. */
         slide: {
           /** Seconds until the first and between two (in full sun), until the gap has filled up again. */
@@ -3417,9 +3432,9 @@ export const POND_CONFIG = {
         rateExponent: 1.4,
         /** Half their width (mm), and how often two cling together. */
         size: [1.15, 2.3] as readonly [number, number],
-        together: 0.3,
+        together: 0.42,
         /** How many of their arms are broken, and how far they stand off the glass (least width seen, share). */
-        broken: 0.18,
+        broken: 0.32,
         tilt: 0.55,
         /** Seconds they stay as they are (mild, cold), then melt, then are gone behind their drop. */
         stays: [1.2, 5.5] as readonly [number, number],
@@ -3442,13 +3457,14 @@ export const POND_CONFIG = {
         shortest: 4,
         /** Half their width at the root and at the tip (mm). */
         root: [1.05, 2.1] as readonly [number, number],
-        tip: 0.34,
-        /** The sheet of ice they hang from (mm), and how uneven it is. */
-        sheet: 2.6,
-        sheetWaves: 0.7,
+        tip: 0.46,
+        /** The sheet of ice they hang from (mm; less on a wide pane: `sheetOnWide`), and how uneven it is. */
+        sheet: 2,
+        sheetOnWide: 0.55,
+        sheetWaves: 1,
         /** Rings left by freezing drops: depth (share of the width) and length (mm). */
-        rings: 0.075,
-        ringLength: 2.1,
+        rings: 0.055,
+        ringLength: 2.6,
         /** Share of its full length an icicle has when winter begins. */
         start: [0.4, 0.72] as readonly [number, number],
         /** Length in a mild sun, share of that in the cold. */
@@ -3468,7 +3484,7 @@ export const POND_CONFIG = {
         /** Water in one (mm³), counting the film that runs with it. */
         beadWater: 1.3,
         /** Radius at which the drop at the tip falls (mm), and how fast the cold freezes it (mm³/s). */
-        drop: 0.98,
+        drop: 0.86,
         freeze: 0.2,
         /** Length a frozen mm³ adds to the tip (mm). */
         growth: 1.5,
@@ -3476,7 +3492,7 @@ export const POND_CONFIG = {
         refraction: 1.31,
         shift: 0.55,
         /** Milky ice at the root, air streaks in the core, brightness of the edges and of the line of light down it. */
-        milk: 0.85,
+        milk: 0.6,
         streaks: 0.34,
         rim: 0.62,
         rimSharpness: 2.6,

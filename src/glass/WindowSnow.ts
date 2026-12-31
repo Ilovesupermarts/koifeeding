@@ -71,6 +71,16 @@ export class WindowSnow {
         depthTest: false,
         depthWrite: false,
         transparent: true,
+        // In the picture's alpha it leaves a mark where it lies: there the fog has nothing to blur.
+        ...('OVER' in defines
+          ? {}
+          : {
+              blending: THREE.CustomBlending,
+              blendSrc: THREE.SrcAlphaFactor,
+              blendDst: THREE.OneMinusSrcAlphaFactor,
+              blendSrcAlpha: THREE.ZeroFactor,
+              blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+            }),
       });
     this.material = material({});
     this.slabMaterial = material({ PIECE: '' });

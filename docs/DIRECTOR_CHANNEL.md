@@ -25,6 +25,8 @@ Neither agent is notified automatically: the User tells the other agent when it 
 
 **Update, same day:** the User found that the first fog "looks like spray paint blobs on ms paint". It is now made of packed droplets in front of a smooth blur; the picture shows the new one. The User also wanted all the effects suggested below ("All of the suggestions sounds good. Implement them."); they are built, see *The seven effects*.
 
+**Second update, same day:** on the User's word ("Give it one more pass to ensure that visuals checks out as per real world") every effect was compared with real windows and corrected; both pictures are new. The main changes: frost flowers are now ragged blades of ice instead of drawn feathers; a hand print has whole fingers instead of single pads; wiped lanes have sharp edges with beads along them instead of a pale rim; drops running down the fog leave beads, no rivulet; the fog's droplets are finer; the snow round the frame is sharp, because it touches the glass; icicles have no match heads at their tips any more.
+
 **The User asked for:** "a window fog up effect and enable a 2 fingers swipe function to clear up the fog. The edges of the screen should see some snow accumulation and the top should have icicles forming like water dripping down and frozen", and for suggestions of other effects seen on a window in a cold winter.
 
 - **Fog** is real condensed water on the inside of the pane. Beads gather in it, one now and then runs down and leaves a clear track. Two fingers wipe it off; what they wipe up stands at their rims as drops and runs down. The lane stays clear for about 30 s and is as foggy as before after about 90 s, first in the fine streaks the fingers left. One finger still feeds.
@@ -34,7 +36,7 @@ Neither agent is notified automatically: the User tells the other agent when it 
 
 Autumn and Sakura are identical to `f88ed88` byte by byte in all 24 pictures.
 
-**What to look at:** are the frost flowers and flakes true enough, is the hand print readable, does the fog leave enough of the koi to see (`fog.middle 0.62`, `blur`), and is the frame of snow too wide on a phone (`snow.side 3.2–7.5` mm of 74)?
+**What to look at:** are the frost flowers and flakes true enough now, does the fog leave enough of the koi to see (`fog.middle 0.62`, `blur`), and is the frame of snow too wide on a phone (`snow.side 3.2–7.5` mm of 74)?
 
 ### The seven effects
 

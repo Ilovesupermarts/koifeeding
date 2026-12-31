@@ -169,7 +169,9 @@ export class WindowFrost {
           continue;
         }
         const share = (tip.age * STEP) / tip.length;
-        ridge(tip.x, tip.y, nx, ny, tip.wide * (1 - 0.7 * share), tip.thick * (1 - 0.45 * share), t);
+        // A row of small crystals, not a drawn line.
+        const grain = tip.level === BARB ? 1 - BARBS.grain * rng() : 1;
+        ridge(tip.x, tip.y, nx, ny, tip.wide * (1 - 0.7 * share) * (0.6 + 0.4 * grain), tip.thick * (1 - 0.45 * share) * grain, t);
         if (inside) ground[row * groundCols + col] = tip.name;
         tip.x = nx;
         tip.y = ny;
@@ -192,19 +194,22 @@ export class WindowFrost {
         const left = tip.length - tip.age * STEP;
         const forks = tip.level < 2 && tip.age * STEP > 3 && left > 7 && rng() < STEM.forks;
         const turned = rng() < 0.5 ? -1 : 1;
+        const broad = Math.min(tip.length / 26, 1);
         for (const side of [-1, 1]) {
           const child = forks && side === turned;
           tips.push({
             x: nx,
             y: ny,
-            angle: tip.angle + side * (child ? 0.55 + 0.35 * rng() : BARBS.angle * (0.9 + 0.2 * rng())),
+            angle: tip.angle + side * (child ? 0.55 + 0.35 * rng() : BARBS.angle * (0.93 + 0.14 * rng())),
             // Barbs lean forward along the plume; a plume that leaves another curls away from it.
             bend: child ? side * STEM.bend * (0.8 + 1.4 * rng()) : -side * BARBS.bend * (0.6 + 0.8 * rng()) + tip.bend * 0.5,
-            length: child ? left * (0.55 + 0.4 * rng()) : Math.min(BARBS.length * (0.35 + 0.9 * rng()), 1 + left * 0.8),
+            // Together they make the outline of a blade: broadest in its lower third, running out to a point.
+            length: child ? left * (0.55 + 0.4 * rng()) : (0.5 + BARBS.length * broad * Math.sin(Math.PI * Math.sqrt(0.06 + 0.94 * share))) * (1 - BARBS.ragged * rng() ** 2),
             wide: child ? tip.wide * 0.85 : BARBS.wide,
-            thick: child ? tip.thick * 0.92 : tip.thick * (0.32 + 0.6 * rng()),
+            thick: child ? tip.thick * (0.75 + 0.3 * rng()) : tip.thick * (0.5 + 0.45 * rng()),
             level: child ? tip.level + 1 : BARB,
-            name: (named = (named % 65000) + 1),
+            // Barbs of one plume grow side by side and close up to one blade; other plumes stop them.
+            name: child ? (named = (named % 65000) + 1) : tip.name,
             parent: tip.name,
             age: 0,
             owed: 0,
@@ -234,7 +239,8 @@ export class WindowFrost {
         length: lerp(length[0], length[1], clamp(share, 0, 1)),
         bend: (rng() < 0.5 ? -1 : 1) * bend * (0.4 + 1.2 * rng()),
         wide: wide * (0.7 + 0.5 * rng()),
-        thick: 0.8 + 0.2 * rng(),
+        // Each lies its own way, and catches more of the light or less.
+        thick: 0.42 + 0.58 * rng(),
         level: 0,
         name: tips.length + 1,
         parent: 0,
@@ -263,19 +269,20 @@ export class WindowFrost {
         add(x, y, Math.atan2(down * Math.sin(steep), right * Math.cos(steep)) + (rng() - 0.5) * 0.35, size, 7 * rng());
       }
     }
-    // A scratch, a draught: elsewhere it takes hold in a few places only, in twos and threes.
+    // Between the corners it grows all along the frame, short blades crowded side by side, here and there a longer one.
     const patch = (x: number, y: number, toward: number, share: number): void => {
-      const count = 2 + Math.floor(rng() * 2.4);
+      const count = 1 + Math.floor(rng() * 3.4);
       for (let k = 0; k < count; k++) {
         const aside = (k - count / 2) * (1.5 + 2.5 * rng());
         const along = Math.abs(Math.cos(toward)) > 0.5 ? 0 : 1;
-        add(x + aside * along, y + aside * (1 - along), toward + (rng() - 0.5) * 1.5, share * (0.4 + rng()), 5 + 14 * rng());
+        add(x + aside * along, y + aside * (1 - along), toward + (rng() - 0.5) * 1.9, share * (0.15 + 1.9 * rng() ** 2.2), 2 + 16 * rng());
       }
     };
-    for (let k = 0; k < Math.round(width / 26); k++) patch(width * (0.25 + 0.5 * rng()), height, -Math.PI / 2, 0.34);
-    for (let k = 0; k < Math.round(height / 48); k++) {
-      patch(0, height * (0.3 + 0.55 * rng()), 0, 0.26);
-      patch(width, height * (0.25 + 0.6 * rng()), Math.PI, 0.24);
+    const { every } = STEM;
+    for (let x = width * 0.18; x < width * 0.86; x += every * (0.25 + 1.5 * rng())) patch(x, height, -Math.PI / 2, 0.34);
+    for (let y = height * 0.2; y < height * 0.9; y += every * 1.25 * (0.25 + 1.5 * rng())) {
+      patch(0, y, -0.35, 0.1 + (0.26 * y) / height);
+      patch(width, y + every * (rng() - 0.3), Math.PI + 0.35, 0.08 + (0.26 * y) / height);
     }
     return tips;
   }

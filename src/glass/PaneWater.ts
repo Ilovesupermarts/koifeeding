@@ -298,7 +298,7 @@ export class PaneWater {
       if (this.volume[i] > TRACE) this.stepDrop(i, dt, pour, weather);
       else this.remove(i);
     }
-    this.rivulets.step(dt, 1 + WATER.trailKnocks * weather.rainRate);
+    this.rivulets.step(dt, this.fog ? FOG.threadBreaks : 1 + WATER.trailKnocks * weather.rainRate);
     while (this.used > 0 && this.state[this.used - 1] !== ALIVE) this.used--;
   }
 
@@ -783,7 +783,8 @@ export class PaneWater {
       this.point(i, dirX[i] + (vx[i] / v - dirX[i]) * turn, dirY[i] + (vy[i] / v - dirY[i]) * turn);
       this.leaveTrack(i, r, v, step);
       if (this.fog) {
-        const wide = this.halfWidth(i, volume[i]) * 0.94;
+        // Its rim catches on the glass, here more, there less: no two stretches of its track are equally wide.
+        const wide = this.halfWidth(i, volume[i]) * (FOG.track[0] + FOG.track[1] * dirtOn(x[i] * 0.9 + 60, y[i] * 0.9));
         volume[i] += this.fog.sweep(x[i] - vx[i] * h, y[i] - vy[i] * h, x[i], y[i], wide, 0);
       }
 
@@ -813,10 +814,11 @@ export class PaneWater {
   private leaveTrack(i: number, r: number, v: number, step: number): void {
     const wet = this.markTrack(this.x[i], this.y[i]);
     const capillary = (WATER.viscosity * v) / WATER.surfaceTension;
-    const half = this.halfWidth(i, this.volume[i]) * WATER.trailWidth;
+    const half = this.halfWidth(i, this.volume[i]) * WATER.trailWidth * (this.fog ? FOG.thread : 1);
     const film = 1.34 * r * Math.pow(capillary, 2 / 3) * WATER.filmGain * (1 - 0.6 * wet);
     const tooMuch = Math.max(this.volume[i] - VOLUME * WATER.headMax ** 3, 0);
-    const water = Math.min(film * 2 * half * step + Math.min(tooMuch, WATER.trailFilm * 2 * half * step), this.volume[i] * 0.3);
+    let water = Math.min(film * 2 * half * step + Math.min(tooMuch, WATER.trailFilm * 2 * half * step), this.volume[i] * 0.3);
+    if (this.fog) water *= FOG.leaves;
     this.owed[i] += water;
     this.volume[i] -= water;
     if (!this.rivulets.isDue(i)) return;

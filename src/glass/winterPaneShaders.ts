@@ -45,13 +45,28 @@ export const FOG_GLSL = /* glsl */ `
       + (textureLod(uView, vec2(a.x, b.y), level).rgb * g0.x + textureLod(uView, vec2(b.x, b.y), level).rgb * g1.x) * g1.y;
   }
 
+  // The grid it is kept on is coarser than the edge of a wiped lane: that is as sharp as skin on
+  // glass, and made of single droplets, there or gone.
+  float crisp(vec2 at, vec2 mm, float thick) {
+    vec2 o = 1.5 / vec2(textureSize(uFog, 0));
+    vec4 round = vec4(texture(uFog, at + vec2(o.x, 0.0)).r, texture(uFog, at - vec2(o.x, 0.0)).r,
+      texture(uFog, at + vec2(0.0, o.y)).r, texture(uFog, at - vec2(0.0, o.y)).r);
+    float over = thick - dot(round, vec4(0.25));
+    float grit = texture(uDroplets, vec2(mm.y, mm.x) / ${f(FOG.droplets.tile)} + 0.37).b - 0.5;
+    float drawn = thick + over * ${f(FOG.crisp)} + grit * min(abs(over) * 3.0, 0.16);
+    // Never clearer or thicker than what lies round it, or an old track keeps a dark outline as it fogs up.
+    return clamp(drawn, min(thick, min(min(round.x, round.y), min(round.z, round.w))), max(thick, max(max(round.x, round.y), max(round.z, round.w))));
+  }
+
   // Every droplet is a lens of its own, far too small to show a picture: together they give a smooth,
   // soft blur of all that lies behind them, and up close a fine beading, dark above, light below.
-  vec3 throughFog(vec3 sharp, vec2 mm) {
+  // "open": 0 where snow lies against the glass.
+  vec3 throughFog(vec3 sharp, float open, vec2 mm) {
     vec2 at = vec2(vUv.x, 1.0 - vUv.y);
-    float thick = fogAt(at) * uFogged;
-    // Fog blurs what lies behind the glass, not the ice that touches it.
+    float thick = crisp(at, mm, fogAt(at)) * uFogged;
+    // Fog blurs what lies behind the glass, not the ice and the snow that touch it.
     thick *= 1.0 - 0.8 * smoothstep(${f(EDGE * 0.6)}, ${f(EDGE * 1.3)}, texture(uDrops, vUv).b);
+    thick *= mix(${f(SNOW.veiled)}, 1.0, open);
     vec4 fern = vec4(1.0, 0.0, 0.5, 0.5);
     float ice = 0.0;
     float film = 0.0;
@@ -151,8 +166,9 @@ export const ICICLE_FRAGMENT = /* glsl */ `
     float past = max(vAt.y - vRoot.y, 0.0);
     float r2 = (across * across + past * past) / (wide * wide);
     if (vFrom > 0.0) {
-      // Where it has snapped off: a slanting break.
-      float above = max(vFrom - vAt.y + across * 0.5, 0.0);
+      // Where it has snapped off: a slanting, splintered break.
+      float chip = abs(fract(across / size * 1.3 + mark) - 0.5) * 0.9 + abs(fract(across / size * 3.1 + mark * 1.7) - 0.5) * 0.45;
+      float above = max(vFrom - vAt.y + across * 0.7 + chip * size, 0.0);
       r2 += 14.0 * above * above / (wide * wide);
     }
     float field = max(1.0 - r2 * ${f(1 / REACH ** 2)}, 0.0);
@@ -186,8 +202,8 @@ export const ICE_SHEET_FRAGMENT = /* glsl */ `
     float r2 = down * down;
     float field = max(1.0 - r2 * ${f(1 / REACH ** 2)}, 0.0);
     // It ran down as water and froze in folds.
-    float fold = texture2D(uNoiseTex, vec2(vMm.x / 47.0, vMm.y / 210.0)).g * 0.65 + texture2D(uNoiseTex, vec2(vMm.x / 41.0, vMm.y / 90.0) + 0.2).b * 0.35;
-    float height = 2.0 * min(vDepth, 3.0) * (0.34 + 0.62 * fold) * sqrt(max(${f(DOME ** 2)} - r2, 0.0));
+    float fold = texture2D(uNoiseTex, vec2(vMm.x / 120.0, vMm.y / 260.0)).g * 0.7 + texture2D(uNoiseTex, vec2(vMm.x / 83.0, vMm.y / 70.0) + 0.2).b * 0.3;
+    float height = 2.0 * min(vDepth, 3.0) * (0.55 + 0.4 * fold) * sqrt(max(${f(DOME ** 2)} - r2, 0.0));
     gl_FragColor = vec4(0.0, 0.0, field * field, height * height * height);
   }
 `;
@@ -250,7 +266,7 @@ export const ICE_FRAGMENT = /* glsl */ `
     vec2 slope = vec2(e.g - w.g, n.g - s.g) * (0.5 * uMapPerMm.x);
     vec2 mm = vMm / uSize;
     // Its skin is a little uneven.
-    slope += (texture2D(uNoiseTex, mm / vec2(11.0, 26.0)).ga - 0.5) * 0.24;
+    slope += (texture2D(uNoiseTex, mm / vec2(17.0, 33.0)).ga - 0.5) * 0.18;
     float steep = length(slope);
     vec2 toMiddle = slope / max(steep, 1.0e-4);
     vec3 normal = normalize(vec3(-slope, 1.0));
@@ -266,9 +282,12 @@ export const ICE_FRAGMENT = /* glsl */ `
     // Air frozen in as the ice grew: pale threads in its core, along the way the water took.
     vec3 lit = snowLight(vec3(0.0, 0.35, 0.94), 0.35, uAmbient, uSun, 1.0, ${SNOW_GLOW});
     float thread = texture2D(uNoiseTex, vec2(mm.x / 13.0, mm.y / 95.0)).b * 0.65 + texture2D(uNoiseTex, vec2(mm.x / 7.0, mm.y / 41.0) + 0.3).b * 0.35;
-    float air = smoothstep(0.52, 0.78, thread) * smoothstep(0.25, 1.0, thick) * ${f(ICE.streaks)};
-    float cloud = texture2D(uNoiseTex, mm / 21.0 + 0.7).g;
-    float milk = (1.0 - smoothstep(2.0, 11.0 + 5.0 * cloud, mm.y)) * (0.45 + 0.75 * cloud) * ${f(ICE.milk)} * smoothstep(0.0, 0.8, thick);
+    // (In the shafts only: in the sheet above them they would stand side by side like a barcode.)
+    float shaft = smoothstep(${f(ICE.sheet * 1.1)}, ${f(ICE.sheet * 2.4)}, mm.y);
+    float air = smoothstep(0.52, 0.78, thread) * smoothstep(0.25, 1.0, thick) * shaft * ${f(ICE.streaks)};
+    // (Turned against each other, or the squares of the noise show.)
+    float cloud = 0.5 * (texture2D(uNoiseTex, mat2(0.829, 0.559, -0.559, 0.829) * mm / 37.0 + 0.7).g + texture2D(uNoiseTex, mat2(0.454, -0.891, 0.891, 0.454) * mm / 19.0).b);
+    float milk = (1.0 - smoothstep(1.0, 8.0 + 5.0 * cloud, mm.y)) * smoothstep(0.1, 0.9, cloud) * ${f(ICE.milk)} * smoothstep(0.0, 0.8, thick);
     color = mix(color, lit * (0.72 + 0.28 * normal.y), clamp(air + milk, 0.0, 0.85));
 
     // Its edges mirror the sky, and a narrow light runs down it.
@@ -344,6 +363,7 @@ export const SNOW_FRAGMENT = /* glsl */ `
   uniform float uSize;     // of the pane
   uniform float uPixel;    // mm
   uniform vec2 uPane;
+  uniform sampler2D uDrops;
   uniform vec4 uPiece;
   uniform vec2 uSill;      // where the drift on the sill begins: at the frame, and as far in as the piece reaches
   uniform float uOver;     // how much of the piece is drawn over the fog (0..1)
@@ -424,14 +444,22 @@ export const SNOW_FRAGMENT = /* glsl */ `
       vec2 cell = floor(mm / ${f(SNOW.stuckCell)});
       vec2 dice = hash22(cell);
       vec2 other = hash22(cell + 87.0);
-      if (dice.x < far * 1.05 + 0.12) discard;
-      float r = mix(0.1, 0.34, other.x * other.x) * (1.15 - 0.7 * far) * ${f(SNOW.stuckCell)};
+      // They cling where others cling already: in swarms, with bare glass between.
+      float swarm = texture2D(uNoiseTex, mm / 31.0 + 0.6).b;
+      if (dice.x < 0.42 + 0.75 * sqrt(far) - 0.6 * (swarm - 0.5)) discard;
+      // None on the ice under the upper frame: it is wet.
+      if (texture2D(uDrops, vec2(vMm.x, uPane.y - vMm.y) / uPane).b > ${f(EDGE * 0.4)}) discard;
+      float r = mix(0.12, 0.42, other.x * other.x * other.x) * (1.0 - 0.5 * far) * ${f(SNOW.stuckCell)};
       vec2 off = mm - (cell + 0.5 + (vec2(dice.y, other.y) - 0.5) * 0.4) * ${f(SNOW.stuckCell)};
-      float d = length(off) + here.z * 0.42;
-      float cover = 1.0 - smoothstep(r - 0.16 - uPixel / uSize, r + uPixel / uSize, d);
+      // Broken crystals, each lying its own way: long one way, short the other, ragged all round.
+      float c = cos(other.y * 6.2832);
+      float s = sin(other.y * 6.2832);
+      vec2 own = vec2(off.x * c + off.y * s, (off.y * c - off.x * s) * mix(1.0, 2.1, dice.y));
+      float d = length(own) + here.z * 0.6 + (texture2D(uNoiseTex, mm / 3.7).a - 0.5) * 0.5;
+      float cover = 1.0 - smoothstep(r - 0.14 - uPixel / uSize, r + uPixel / uSize, d);
       if (cover <= 0.0) discard;
       vec3 n = normalize(vec3(off.x, 0.45 * r - off.y, r));
-      gl_FragColor = vec4(windowSnow(n, sunDir, 1.0, 0.0), cover * 0.86);
+      gl_FragColor = vec4(windowSnow(n, sunDir, 1.0, 0.0), cover * mix(0.45, 0.85, other.x));
       return;
     }
 
@@ -453,7 +481,7 @@ export const SNOW_FRAGMENT = /* glsl */ `
     // Flakes and crumbs pressed flat against the glass, and the hollows between them.
     float flakes = texture2D(uNoiseTex, mat2(0.454, -0.891, 0.891, 0.454) * mm / 6.1 + 0.3).b - 0.5;
     col *= 1.0 - vec3(${WINTER.caps.pits.map(f).join(', ')}) * clamp(-(here.z + flakes) * 1.5, 0.0, 1.0) * ${f(SNOW.pits)};
-    col += snowSparkle(mm * 0.0125, n.xzy, vec3(0.0, 1.0, 0.0), sunDir.xzy) * (uSun * 0.6 + uLampColor * (uLampLevel * ${f(WINTER.snow.sparkleLamp)}));
+    col += snowSparkle(mm * 0.034, n.xzy, vec3(0.0, 1.0, 0.0), sunDir.xzy) * (uSun * 0.6 + uLampColor * (uLampLevel * ${f(WINTER.snow.sparkleLamp)}));
     float edge = max(0.42, 1.5 * uPixel / uSize);
     gl_FragColor = vec4(col, smoothstep(0.0, edge, deep));
     #ifdef OVER

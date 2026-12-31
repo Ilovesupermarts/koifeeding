@@ -305,6 +305,7 @@ export class WindowIcicles {
   /** The sheet hangs lower where water ran together: at the icicles, and here and there between them. */
   private layOutSheet(width: number, size: number): void {
     const step = SHEET_STEP * size;
+    const thick = ICE.sheet * (width > this.height ? ICE.sheetOnWide : 1);
     const count = Math.ceil((width + 4 * step) / step);
     const place = new Float32Array((count + 1) * 6);
     const depth = new Float32Array((count + 1) * 2);
@@ -321,10 +322,10 @@ export class WindowIcicles {
       const x = (k - 2) * step;
       const mm = x / size + 100;
       const uneven = (noise(mm / 11) - 0.5) * 1.3 + (noise(mm / 4.1 + 17) - 0.5) * 0.7;
-      let deep = ICE.sheet * (1 + ICE.sheetWaves * uneven);
+      let deep = thick * (1 + ICE.sheetWaves * uneven);
       for (const icicle of this.icicles) {
         const off = (x / size - icicle.x) / (1.6 + icicle.root);
-        deep += icicle.root * 1.1 * Math.exp(-off * off);
+        deep += icicle.root * 1.1 * Math.exp(-Math.abs(off) * 1.3);
       }
       depth[k * 2] = depth[k * 2 + 1] = deep * size;
       place.set([x, -2 * size, 0, x, deep * size * 1.5, 0], k * 6);
@@ -442,8 +443,9 @@ export class WindowIcicles {
       }
       if (icicle.drop > 0.02) {
         const r = Math.cbrt(icicle.drop / SPHERE);
-        // The heavier it is, the lower it hangs, on a neck of water.
-        this.writeDrop(this.tipX(icicle, 1), icicle.length + r * 0.55, r * 0.96, r, r * 1.7 + ICE.tip, 0.82);
+        // It wets the tip and hangs from all of its width: hardly wider than the ice, and longer the heavier it is.
+        const wide = lerp(icicle.tip * 1.06, r * 0.9, smoothstep(r, icicle.tip, ICE.drop * 1.25));
+        this.writeDrop(this.tipX(icicle, 1), icicle.length + r * 0.35, wide, r * 1.12, r * 3 + ICE.tip, 0.8);
       }
     }
     const box = this.looseBox.set(Infinity, Infinity, -Infinity, -Infinity);

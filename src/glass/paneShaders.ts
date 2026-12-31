@@ -242,7 +242,8 @@ export const PANE_FRAGMENT = /* glsl */ `
     vec4 dirt = texture(uNoiseTex, mm / ${f(LOOK.warpTile)});
     vec2 at = vUv + (vec2(dirt.g + 0.5 * dirt.b, dirt.a - 0.5 * dirt.b + 0.5) - 0.75) * ${f(LOOK.warp * 2)} / uPane;
     #ifdef WINTER
-      color.rgb = throughFog(color.rgb, mm);
+      color.rgb = throughFog(color.rgb, clamp(color.a, 0.0, 1.0), mm);
+      color.a = 1.0; // (snow has left its mark there)
     #endif
     vec2 here = texture(uDrops, at).rg;
     if (here.r > ${f(EDGE * 0.45)}) {
