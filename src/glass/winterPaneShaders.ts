@@ -342,19 +342,11 @@ export const FALLING_FRAGMENT = /* glsl */ `
 
 /** Snow on the frame: `aDepth` is how far a point lies inside its outline when it is as deep as can be. */
 export const SNOW_VERTEX = /* glsl */ `
-  attribute vec3 aDepth; // mm, and how it grows to the right and down
   uniform vec2 uPane;
-  uniform vec4 uPiece;   // the piece that has come loose: top, bottom, side, how far it has slid (mm on a phone)
-  uniform float uSize;
   varying vec2 vMm;
-  varying vec3 vDepth;
   void main() {
     vMm = position.xy;
-    vDepth = aDepth;
     vec2 at = position.xy / uPane;
-    #ifdef PIECE
-      at.y += uPiece.w * uSize / uPane.y;
-    #endif
     gl_Position = vec4(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.0, 1.0);
   }
 `;
@@ -406,16 +398,21 @@ const PACKED_SNOW_GLSL = /* glsl */ `
     // A round lip over the glass, behind it rolling, packed snow.
     float lip = clamp(lies / ${f(SNOW.lip)}, 0.0, 1.0);
     float rise = (1.0 - lip) / sqrt(max(1.0 - (1.0 - lip) * (1.0 - lip), 0.05)) * ${f(SNOW.lipRise)};
-    vec2 slope = (grow + rolls + rough * 0.25) * rise + rolls * ${f(SNOW.relief)} + rough * ${f(SNOW.grain)} + grow * 0.22;
+    float body = smoothstep(2.0, 14.0, deep);
+    vec2 slope = (grow + rolls + rough * 0.25) * rise + rolls * (${f(SNOW.relief)} * (1.0 - 0.72 * body)) + rough * ${f(SNOW.grain)} + grow * 0.22 * (1.0 - smoothstep(2.0, 7.0, deep));
     vec3 n = normalize(vec3(-slope.x, slope.y, 1.0));
 
     // Pressed against the glass it lies in its own shade; its crest and its thin rim have the light.
     float inside = 1.0 - exp(-deep / 4.0);
     vec3 col = windowSnow(n, sunDir, 1.0 - 0.2 * inside, inside);
     col += (uAmbient * 0.5 + uSun * 0.3) * vec3(0.9, 0.97, 1.05) * exp(-deep / 0.9) * ${f(SNOW.rim)};
+    // The sky falls on the crest of a drift and shines a little way into it; below, it leans on the glass in its own shade.
+    float crest = smoothstep(0.2, 0.9, grow.y);
+    col *= 1.0 + ${f(SNOW.crest)} * crest * exp(-deep / ${f(SNOW.crestReach)});
+    col *= mix(vec3(1.0), vec3(${SNOW.shade.map(f).join(', ')}), 1.0 - exp(-max(deep - 1.5, 0.0) / ${f(SNOW.shadeReach)}));
     // Flakes and crumbs pressed flat against the glass, and the hollows between them.
     float flakes = texture2D(uNoiseTex, mat2(0.454, -0.891, 0.891, 0.454) * mm / 6.1 + 0.3).b - 0.5;
-    col *= 1.0 - vec3(${WINTER.caps.pits.map(f).join(', ')}) * clamp(-(here.z + flakes) * 1.5, 0.0, 1.0) * ${f(SNOW.pits)} * grain;
+    col *= 1.0 - vec3(${WINTER.caps.pits.map(f).join(', ')}) * clamp(-(here.z + flakes) * 1.5, 0.0, 1.0) * ${f(SNOW.pits)} * grain * (1.0 - 0.6 * body);
     col += snowSparkle(mm * 0.034, n.xzy, vec3(0.0, 1.0, 0.0), sunDir.xzy) * (uSun * 0.6 + uLampColor * (uLampLevel * ${f(WINTER.snow.sparkleLamp)}));
     return col;
   }
@@ -424,90 +421,42 @@ const PACKED_SNOW_GLSL = /* glsl */ `
 export const SNOW_FRAGMENT = /* glsl */ `
   precision highp float;
   uniform sampler2D uNoiseTex;
-  uniform float uRetreat;  // mm its outline lies back
+  uniform float uRetreat;  // mm it lies back while another season comes or goes
   uniform float uSize;     // of the pane
   uniform float uPixel;    // mm
   uniform vec2 uPane;
   uniform sampler2D uDrops;
-  uniform vec4 uPiece;
-  uniform vec2 uSill;      // where the drift on the sill begins: at the frame, and as far in as the piece reaches
-  uniform float uOver;     // how much of the piece is drawn over the fog (0..1)
-  uniform vec4 uBreaks[2]; // left, right: top, bottom, how far it has healed (0..1), how far its piece sags (mm)
   uniform vec3 uAmbient;
   uniform vec3 uSun;
-  varying vec2 vMm;
-  varying vec3 vDepth;
-  uniform sampler2D uWorn; // what fingers have done to it
+  uniform sampler2D uWorn; // SnowField: r how deep this lies in the snow (mm), g how broken it is, b crushed snow on the glass
   uniform vec2 uWornSize;  // mm on a phone
-  uniform float uBrushed;  // 0: nothing
+  varying vec2 vMm;
   ${PACKED_SNOW_GLSL}
   void main() {
     vec2 mm = vMm / uSize;
+    vec2 at = mm / uWornSize;
+    vec4 worn = texture2D(uWorn, at);
+    if (worn.r - uRetreat < ${f(-(SNOW.stuckReach + (SNOW.lumps + SNOW.crumbs) * 0.8))} && worn.b <= 0.0) discard;
+    vec2 e = ${f(SNOW.brush.cell)} / uWornSize;
+    vec2 grow = vec2(
+      texture2D(uWorn, at + vec2(e.x, 0.0)).r - texture2D(uWorn, at - vec2(e.x, 0.0)).r,
+      texture2D(uWorn, at + vec2(0.0, e.y)).r - texture2D(uWorn, at - vec2(0.0, e.y)).r) * ${f(0.5 / SNOW.brush.cell)};
     vec3 here = lumps(mm);
-    float deep = vDepth.x / uSize - uRetreat + here.y;
-    vec2 grow = vDepth.yz;
-    // Where a piece has come loose: how far inside its torn outline this is.
-    float wide = uPane.x / uSize;
-    bool onRight = mm.x * 2.0 > wide;
-    float inward = onRight ? wide - mm.x : mm.x;
-    #ifdef PIECE
-      if (onRight != (uPiece.z > 0.5)) discard;
-      vec4 torn = uPiece;
-      // It sags before it lets go.
-      deep += onRight ? uBreaks[1].w : uBreaks[0].w;
-      #ifdef OVER
-        // It vanishes in the drift on the sill.
-        if (mm.y + uPiece.w + here.y * 1.2 > mix(uSill.x, uSill.y, clamp(inward / ${f(SNOW.slide.wide)}, 0.0, 1.0))) discard;
-      #endif
-    #else
-      vec4 torn = onRight ? uBreaks[1] : uBreaks[0];
-    #endif
-    float cut = min(min(mm.y - torn.x, torn.y - mm.y), ${f(SNOW.slide.wide)} - inward) + (here.x * 1.1 + here.y * 0.9);
-    float up = mm.y * 2.0 < torn.x + torn.y ? 1.0 : -1.0;
-    #ifdef PIECE
-      if (cut <= 0.0) discard;
-      if (cut < deep) {
-        deep = cut;
-        grow = vec2(0.0, up);
-      }
-      if (deep <= 0.0) discard;
-    #else
-      float left = torn.z * ${f(SNOW.slide.wide)} - cut;
-      if (torn.z < 1.0 && left < deep) {
-        deep = left;
-        grow = vec2(0.0, -up);
-      }
-    #endif
+    // Packed snow does not part along a clean line: it breaks off in lumps and corners.
+    float torn = smoothstep(0.5, 1.0, worn.g);
+    // Where flakes come to rest on it, its crest is soft.
+    float soft = smoothstep(0.45, 0.95, grow.y) * (1.0 - smoothstep(0.1, 0.4, worn.g));
+    float deep = worn.r - uRetreat + here.y * (1.0 - ${f(SNOW.softCrest)} * soft) + torn * (cracks(mm) - here.x * 0.6 - here.y * 0.3);
     vec3 sunDir = slantedSun(uShadowDir);
-
-    float wiped = 0.0;
-    if (uBrushed > 0.5) {
-      vec2 at = mm / uWornSize;
-      vec2 e = ${f(SNOW.brush.cell)} / uWornSize;
-      vec4 worn = texture2D(uWorn, at);
-      vec4 toEast = texture2D(uWorn, at + vec2(e.x, 0.0)) - texture2D(uWorn, at - vec2(e.x, 0.0));
-      vec4 toSouth = texture2D(uWorn, at + vec2(0.0, e.y)) - texture2D(uWorn, at - vec2(0.0, e.y));
-      // Packed snow does not part along a clean line: it breaks off in lumps and corners.
-      float lane = worn.r + here.x * 0.4 + here.y * 0.7 + cracks(mm);
-      if (lane < deep) {
-        deep = lane;
-        grow = vec2(toEast.r, toSouth.r) * ${f(0.5 / SNOW.brush.cell)};
-      }
-      // A heap grows into the snow it lies on: no crease between the two.
-      float heap = worn.g + here.x * 0.35 + here.y * 0.7;
-      float over = clamp(0.5 + (heap - deep) / 5.0, 0.0, 1.0);
-      deep = mix(deep, heap, over) + 1.25 * over * (1.0 - over) * smoothstep(-0.6, 0.6, max(deep, heap));
-      grow = mix(grow, vec2(toEast.g, toSouth.g) * ${f(0.5 / SNOW.brush.cell)}, over);
-      wiped = smoothstep(0.4, -1.2, worn.r);
-      if (deep < 0.0 && worn.b > 0.0) {
-        // Crushed snow that the finger has smeared over the glass: a thin, grainy film in streaks that melts away.
-        float grit = texture2D(uNoiseTex, mat2(0.829, 0.559, -0.559, 0.829) * mm / 11.0).b * 0.5 + texture2D(uNoiseTex, mat2(0.454, -0.891, 0.891, 0.454) * mm / 7.0).b * 0.5;
-        float smear = smoothstep(0.05, 0.95, worn.b) * (0.62 + 0.38 * smoothstep(0.3, 0.7, grit)) * ${f(SNOW.brush.smearCover)};
-        if (smear > 0.01) {
-          vec3 n = normalize(vec3((grit - 0.5) * 1.2, 0.35, 1.0));
-          gl_FragColor = vec4(windowSnow(n, sunDir, 1.0, 0.0) * 0.92, smear);
-          return;
-        }
+    float wiped = smoothstep(0.2, 0.8, worn.g) * smoothstep(0.4, -1.2, worn.r);
+    if (deep < 0.0 && worn.b > 0.0) {
+      // Crushed snow that the finger has smeared over the glass: a thin, grainy film in streaks that melts away.
+      float grit = texture2D(uNoiseTex, mat2(0.829, 0.559, -0.559, 0.829) * mm / 11.0).b * 0.5 + texture2D(uNoiseTex, mat2(0.454, -0.891, 0.891, 0.454) * mm / 7.0).b * 0.5;
+      float smear = smoothstep(0.05, 0.95, worn.b) * (0.62 + 0.38 * smoothstep(0.3, 0.7, grit)) * ${f(SNOW.brush.smearCover)};
+      if (smear > 0.01) {
+        vec3 n = normalize(vec3((grit - 0.5) * 1.2, 0.35, 1.0));
+        gl_FragColor = vec4(windowSnow(n, sunDir, 1.0, 0.0) * 0.92, smear);
+        return;
       }
     }
 
@@ -540,11 +489,6 @@ export const SNOW_FRAGMENT = /* glsl */ `
     vec3 col = packedSnow(mm, here, grow, deep, deep, 1.0, sunDir);
     float edge = max(0.42, 1.5 * uPixel / uSize);
     gl_FragColor = vec4(col, smoothstep(0.0, edge, deep));
-    #ifdef OVER
-      gl_FragColor.a *= uOver;
-      #include <tonemapping_fragment>
-      #include <colorspace_fragment>
-    #endif
   }
 `;
 
@@ -618,9 +562,10 @@ export const LOOSE_FRAGMENT = /* glsl */ `
     if (clods.r > ${f(EDGE * 0.2)}) {
       float state = clods.a / clods.r;
       float whole = clamp(state - 1.0, 0.0, 1.0);
-      // Where clods from different places meet, their grain would be squeezed into lines.
+      // Where clods from different places meet, the grain they bring along would be squeezed into lines.
       float grain = 1.0 - smoothstep(1.6, 3.6, max(squeezed.x, squeezed.y));
-      vec3 here = lumps(home) * grain;
+      // There it takes on that of the place where it is.
+      vec3 here = mix(lumps(mm), lumps(home), grain);
       vec2 mmPerTexel = uClodTexel * uPane / uSize;
       vec2 e = uClodTexel * 2.0;
       vec2 lean = vec2(texture2D(uClods, vUv + vec2(e.x, 0.0)).r - texture2D(uClods, vUv - vec2(e.x, 0.0)).r,
@@ -636,7 +581,7 @@ export const LOOSE_FRAGMENT = /* glsl */ `
         // Clods bulge, with dark gaps between them.
         vec2 grow = mix(lean * 0.75, grew, whole);
         float lies = mix(field * 2.6, min(lay, field * 5.0), whole);
-        col = packedSnow(home, here, grow, mix(0.6 + field, lay, whole), lies, grain, sunDir);
+        col = packedSnow(mix(mm, home, step(0.5, grain)), here, grow, mix(0.6 + field, lay, whole), lies, mix(0.75, 1.0, grain), sunDir);
         col *= mix(mix(0.66, 1.0, smoothstep(0.0, 0.62, field)), 1.0, whole);
         cover = smoothstep(0.0, max(0.3, 1.5 * uPixel / uSize), deep) * min(state, 1.0);
       }
@@ -645,7 +590,7 @@ export const LOOSE_FRAGMENT = /* glsl */ `
     float shade = 0.0;
     if (cover < 1.0) {
       vec4 worn = texture2D(uWorn, mm / uWornSize);
-      float under = max(min(worn.a - uRetreat, worn.r), worn.g);
+      float under = worn.r - uRetreat;
       vec4 above = texture2D(uClods, vUv + vec2(0.0, 0.9 * uSize / uPane.y));
       shade = 0.42 * smoothstep(0.03, 0.5, above.r) * clamp(above.a / max(above.r, 1.0e-4), 0.0, 1.0) * smoothstep(-0.3, 0.8, under) * (1.0 - 0.5 * uNight);
     }

@@ -3,9 +3,9 @@ import { POND_CONFIG } from '../config/pondConfig';
 import { createRng } from '../pond/rockGeometry';
 import { dirtOn } from './PaneWater';
 import { CLOD_FRAGMENT, CLOD_VERTEX, LOOSE_FRAGMENT, OUTSIDE_VERTEX, POWDER_FRAGMENT, POWDER_VERTEX } from './winterPaneShaders';
-import type { SnowField } from './SnowField';
+import { PACKED_SNOW, type SnowField } from './SnowField';
 
-const BRUSH = POND_CONFIG.glass.winter.snow.brush;
+const { brush: BRUSH, slide: SLIDE } = POND_CONFIG.glass.winter.snow;
 
 /** Clods, bonds between them, and grains of powder at once. */
 const MAX_CLODS = 520;
@@ -22,6 +22,7 @@ const GRAIN_STREAK = 0.3;
 /** Room between the clods of a piece that comes off whole (mm), and how large they are. */
 const PIECE_ROOM = 1.35;
 const PIECE_CLOD = 0.95;
+const PIECE_FILLS = 0.78;
 /** Cells in which neighbours are looked up (mm): no two clods that touch are further apart. */
 const LOOKUP = 4.8;
 
@@ -84,11 +85,17 @@ export class LooseSnow {
   private readonly bonds = new Uint8Array(MAX_CLODS);
   /** Seconds until this part of a piece lets go of the glass. */
   private readonly held = new Float32Array(MAX_CLODS);
+  /** Seconds for which its piece creeps before it slides. */
+  private readonly creeps = new Float32Array(MAX_CLODS);
+  /** How much of the room it takes up it fills once it lies still (share of its radius). */
+  private readonly fills = new Float32Array(MAX_CLODS);
+  /** 1: it has gone over the outer edge of the sill, and falls out of view in front of the drift. */
+  private readonly over = new Uint8Array(MAX_CLODS);
   /** Something holds it up (this step). */
   private readonly onSnow = new Uint8Array(MAX_CLODS);
   private readonly perClod: readonly (Float32Array | Uint8Array)[] = [
     this.x, this.y, this.wasX, this.wasY, this.speedX, this.speedY, this.radius, this.homeX, this.homeY,
-    this.mark, this.age, this.still, this.clings, this.whole, this.bonds, this.held, this.onSnow,
+    this.mark, this.age, this.still, this.clings, this.whole, this.bonds, this.held, this.creeps, this.fills, this.over, this.onSnow,
   ];
 
   private bondCount = 0;
@@ -126,11 +133,15 @@ export class LooseSnow {
   private nextRadius = 1;
   /** Cells just cleared, one of a few picked at random. */
   private takenArea = 0;
+  /** So much of it lay on the sill (mm²). */
+  private takenDrift = 0;
   private takenCells = 0;
   private readonly takenX = new Float32Array(4);
   private readonly takenY = new Float32Array(4);
-  private readonly take = (x: number, y: number, area: number): void => {
+  private readonly take = (x: number, y: number, area: number, firm: number): void => {
     this.takenArea += area;
+    if (firm !== PACKED_SNOW) this.takenDrift += area;
+    this.owed += area * BRUSH.bulk[firm];
     const slot = this.takenCells++;
     const k = slot < 4 ? slot : Math.floor(this.rng() * (slot + 1));
     if (k >= 4) return;
@@ -162,7 +173,7 @@ export class LooseSnow {
   private readonly dustSpot = perInstance(MAX_POWDER, 4);
   private readonly dustState = perInstance(MAX_POWDER, 3);
   private readonly dustBuffers = [this.dustSpot, this.dustState];
-  private readonly powderMaterial: THREE.ShaderMaterial;
+  public readonly powderMaterial: THREE.ShaderMaterial;
   private compiled = false;
 
   constructor(shared: Record<string, THREE.IUniform>, private readonly field: SnowField) {
@@ -289,8 +300,9 @@ export class LooseSnow {
     this.speedY[i] = speedY;
     this.radius[i] = radius;
     this.mark[i] = this.rng();
-    this.age[i] = this.still[i] = this.whole[i] = this.held[i] = 0;
-    this.bonds[i] = this.onSnow[i] = 0;
+    this.fills[i] = 1;
+    this.age[i] = this.still[i] = this.whole[i] = this.held[i] = this.creeps[i] = 0;
+    this.bonds[i] = this.onSnow[i] = this.over[i] = 0;
     const [least, most] = BRUSH.sticksSec;
     this.clings[i] = radius < BRUSH.sticksTo && this.rng() < BRUSH.sticks ? least + (most - least) * this.rng() ** 2 : -1;
     return i;
@@ -324,22 +336,23 @@ export class LooseSnow {
   /** What has just been cleared becomes clods, thrown about a little by the finger that did it. */
   private crumble(finger: { speedX: number; speedY: number }): void {
     if (this.takenCells === 0) return;
-    this.owed += this.takenArea * BRUSH.bulk;
     const cells = Math.min(this.takenCells, 4);
     const { rng } = this;
+    const goesOver = (BRUSH.overSill * this.takenDrift) / this.takenArea;
     for (let k = 0; k < 10; k++) {
       const area = Math.PI * this.nextRadius * this.nextRadius;
       if (this.owed < area) break;
       this.owed -= area;
       const from = Math.floor(rng() * cells);
       const throws = 0.35 + 0.5 * rng();
-      this.add(
+      const i = this.add(
         this.takenX[from] + (rng() - 0.5) * 1.4,
         this.takenY[from] + (rng() - 0.5) * 1.4,
         this.nextRadius,
         finger.speedX * throws + (rng() - 0.5) * 60,
         finger.speedY * throws + (rng() - 0.6) * 60,
       );
+      if (i >= 0 && rng() < goesOver) this.over[i] = 1;
       this.nextRadius = this.anyRadius();
     }
     const puff = this.takenArea * BRUSH.powder;
@@ -409,13 +422,14 @@ export class LooseSnow {
     return this.field.near(side === 0 ? 0.6 : this.width - 0.6, y) > 0.7;
   }
 
-  /** A cell of snow that has lost touch with the frame crumbles where it hangs. */
-  private readonly fall = (x: number, y: number, area: number): void => {
-    this.owed += area * BRUSH.bulk;
+  /** A cell of snow (mm²) that nothing holds up any more crumbles where it hangs. */
+  private readonly fall = (x: number, y: number, area: number, firm: number): void => {
+    this.owed += area * BRUSH.bulk[firm];
     const wants = Math.PI * this.nextRadius * this.nextRadius;
     if (this.owed < wants) return;
     this.owed -= wants;
-    this.add(x, y, this.nextRadius, (this.rng() - 0.5) * 20, 10 * this.rng());
+    const i = this.add(x, y, this.nextRadius, (this.rng() - 0.5) * 20, 10 * this.rng());
+    if (i >= 0 && firm !== PACKED_SNOW && this.rng() < BRUSH.overSill * 0.6) this.over[i] = 1;
     this.nextRadius = this.anyRadius();
   };
 
@@ -446,14 +460,22 @@ export class LooseSnow {
 
   /** The snow above a gap comes off in one piece, from its lower end on. */
   private letGo(side: number, host: BrushHost): void {
-    const { field, rng, width } = this;
     const bottom = this.ends[side].bottom + 1;
     const [least, most] = BRUSH.piece;
-    const long = least + (most - least) * rng();
+    const long = least + (most - least) * this.rng();
     let top = bottom;
     while (top > 6 && bottom - top < long && this.heldAt(side, top - 1)) top -= 1;
-    if (bottom - top < 4) return;
-    const wide = 15;
+    if (bottom - top < 4 || !this.comeOff(side, top, bottom, 0)) return;
+    host.slides(side === 0 ? 0 : this.width, bottom - top);
+  }
+
+  /**
+   * The snow between two heights comes off one side as a piece: it creeps for so long (s), then it
+   * slides down and breaks up where it lands. Returns whether there was any.
+   */
+  public comeOff(side: number, top: number, bottom: number, creepSec: number): boolean {
+    const { field, rng, width } = this;
+    const wide = SLIDE.wide;
     const seed = rng() * 60;
     const edge = (x: number): number => 1.5 * dirtOn(x * 0.7 + seed, seed);
     const start = this.count;
@@ -471,10 +493,13 @@ export class LooseSnow {
         this.whole[i] = 1;
         this.clings[i] = -1;
         // The crack runs up from below, faster than the eye can follow: the plate goes as a whole.
-        this.held[i] = 0.16 + (bottom - y) / 420;
+        this.held[i] = 0.16 + (bottom - y) / 420 + creepSec;
+        this.creeps[i] = creepSec;
+        this.fills[i] = PIECE_FILLS;
+        if (rng() < SLIDE.overSill) this.over[i] = 1;
       }
     }
-    if (this.count === start) return;
+    if (this.count === start) return false;
     for (let a = start; a < this.count; a++) {
       for (let b = a + 1; b < this.count && this.bondCount < MAX_BONDS; b++) {
         const far = Math.hypot(this.x[a] - this.x[b], this.y[a] - this.y[b]);
@@ -492,8 +517,13 @@ export class LooseSnow {
       const x = 7 * rng();
       this.blow(side === 0 ? x : width - x, k < 26 ? top + 1 : bottom, 1, 0, 0, 60);
     }
-    host.slides(side === 0 ? 0 : width, bottom - top);
-    this.looksUntil = this.time + 3;
+    this.looksUntil = this.time + 3 + creepSec;
+    return true;
+  }
+
+  /** The wind blows a grain off the crest of the drift (mm/s). */
+  public smoke(x: number, y: number, wind: number): void {
+    this.blow(x, y - 0.4, 0.7, wind * 0.09, -26, 34);
   }
 
   // ---- Moving --------------------------------------------------------------------------------
@@ -536,8 +566,8 @@ export class LooseSnow {
         finger.y = y;
         const moved = Math.hypot(x - finger.atX, y - finger.atY);
         if (moved < 0.45 && s < steps) continue;
-        if (this.field.touched || this.nearSnow(finger.atX, finger.atY, x, y, radius)) {
-          this.takenArea = this.takenCells = 0;
+        if (this.nearSnow(finger.atX, finger.atY, x, y, radius) || this.field.isSmeared(x, y)) {
+          this.takenArea = this.takenDrift = this.takenCells = 0;
           this.field.brush(finger.atX, finger.atY, x, y, finger.gone, radius, this.take);
           this.crumble(finger);
           if (this.takenArea > 0) {
@@ -560,7 +590,7 @@ export class LooseSnow {
       this.lookIn = 0.16;
       this.look(mild);
       this.isLooking = !this.isLooking;
-      if (this.isLooking) this.field.dropIsles(this.fall);
+      if (this.isLooking) this.field.weigh(this.fall);
       else this.field.slump();
     }
     for (let side = 0; side < 2; side++) {
@@ -596,7 +626,7 @@ export class LooseSnow {
         // It gives by a hair, sticks, and gives again, before it goes.
         held[i] -= h;
         speedX[i] = 0;
-        speedY[i] = held[i] < 0.12 ? 9 : 0;
+        speedY[i] = held[i] < 0.12 ? 9 : this.creepAt(age[i], this.creeps[i]);
       } else if (clings[i] > 0 && age[i] > 0.12 && Math.hypot(speedX[i], speedY[i]) < 50) {
         clings[i] -= h;
         speedX[i] = speedY[i] = 0;
@@ -634,6 +664,13 @@ export class LooseSnow {
       if (fast > 60) clings[i] = this.age[i] > 0.5 ? -1 : clings[i];
     }
     this.cling(h);
+  }
+
+  /** By fits and starts, a little faster each time (mm/s): the whole piece at once. */
+  private creepAt(age: number, sec: number): number {
+    if (sec <= 0 || age > sec) return 0;
+    const t = age / sec;
+    return ((2 * SLIDE.creep) / sec) * t * (1 + 0.95 * Math.sin(age * 7.5));
   }
 
   private sortIn(): void {
@@ -702,6 +739,7 @@ export class LooseSnow {
   /** Two clods give way to each other. */
   private readonly pressPair = (a: number, b: number): void => {
     const { x, y, radius } = this;
+    if (this.over[a] !== this.over[b]) return;
     const dx = x[b] - x[a];
     const dy = y[b] - y[a];
     // They are no marbles: they sit into each other.
@@ -730,6 +768,7 @@ export class LooseSnow {
   private clingShare = 0;
   private readonly clingPair = (a: number, b: number): void => {
     const { x, y, speedX, speedY, radius, clings } = this;
+    if (this.over[a] !== this.over[b]) return;
     const reach = (radius[a] + radius[b]) * 0.96;
     const dx = x[b] - x[a];
     const dy = y[b] - y[a];
@@ -784,7 +823,7 @@ export class LooseSnow {
     const { field, x, y, wasX, wasY, radius } = this;
     for (let i = 0; i < this.count; i++) {
       // The snow a piece has come out of is no obstacle to it.
-      if (this.held[i] > 0 || field.near(x[i], y[i]) < -2) continue;
+      if (this.held[i] > 0 || this.over[i] === 1 || field.near(x[i], y[i]) < -2) continue;
       const deep = field.depthAt(x[i], y[i]) + radius[i] * 0.35;
       if (deep <= 0) continue;
       const e = 0.7;
@@ -834,7 +873,7 @@ export class LooseSnow {
       const fast = Math.hypot(speedX[i], speedY[i]);
       still[i] = fast < 22 && this.held[i] <= 0 ? still[i] + dt : 0;
       if (this.onSnow[i] && still[i] > 0.14 + 0.25 * this.mark[i]) {
-        this.field.pile(x[i], y[i], radius[i]);
+        this.field.pile(x[i], y[i], radius[i] * this.fills[i]);
         this.remove(i);
         continue;
       }
@@ -857,6 +896,7 @@ export class LooseSnow {
         const side = rng() < 0.5 ? -1 : 1;
         const c = this.add(x[i] + side * radius[i] * 0.9, y[i] - radius[i] * 0.4, crumb, speedX[i] + side * 55 * rng(), speedY[i] * 0.75);
         if (c >= 0) {
+          this.over[c] = this.over[i];
           this.homeX[c] = this.homeX[i] + side;
           this.homeY[c] = this.homeY[i];
         }
@@ -880,7 +920,7 @@ export class LooseSnow {
   private pressInto(i: number): void {
     const cell = this.cellOf(this.x[i], this.y[i]);
     for (let b = this.first[cell]; b >= 0 && b < this.count; b = this.next[b]) {
-      if (b === i || this.radius[b] < this.radius[i] || this.radius[b] > BRUSH.pressed || this.whole[b] > 0) continue;
+      if (b === i || this.over[b] !== this.over[i] || this.radius[b] < this.radius[i] || this.radius[b] > BRUSH.pressed || this.whole[b] > 0) continue;
       const far = Math.hypot(this.x[b] - this.x[i], this.y[b] - this.y[i]);
       if (far > this.radius[b] * 0.8) continue;
       this.radius[b] = Math.min(Math.sqrt(this.radius[b] ** 2 + this.radius[i] ** 2 * 0.8), BRUSH.pressed);

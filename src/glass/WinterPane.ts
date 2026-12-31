@@ -104,7 +104,6 @@ export class WinterPane {
       for (let k = 0; k < 3; k++) this.water?.drip(inward + (k - 1) * 1.7 * this.size, top + long * (0.3 + 0.27 * k), 0.8 + 0.7 * k);
       this.sounds?.snowSlide(x / this.width, 0.9);
     },
-    landed: (x, y, size) => this.land(x > 0 ? x - 5 * this.size : 5 * this.size, y, 0.6 + 0.4 * size, 16, 14),
   };
 
   /** Fingers in the snow, in mm on a phone. */
@@ -140,8 +139,7 @@ export class WinterPane {
     this.icicles = new WindowIcicles(uniforms);
     this.snow = new WindowSnow(uniforms);
     this.flakes = new GlassFlakes(uniforms);
-    this.snow.over.renderOrder = -1;
-    this.onGlass.add(this.snow.over, this.snow.loose.powder, this.flakes.mesh);
+    this.onGlass.add(this.snow.fresh.mesh, this.snow.loose.powder, this.flakes.mesh);
     this.iceMaterial = new THREE.ShaderMaterial({
       vertexShader: OUTSIDE_VERTEX,
       fragmentShader: ICE_FRAGMENT,
@@ -153,7 +151,7 @@ export class WinterPane {
     });
     const ice = new THREE.Mesh(this.strip, this.iceMaterial);
     ice.frustumCulled = false;
-    [ice, this.icicles.falling, this.snow.slab, this.snow.mesh, this.snow.loose.mesh].forEach((mesh, order) => {
+    [ice, this.icicles.falling, this.snow.mesh, this.snow.loose.mesh].forEach((mesh, order) => {
       mesh.renderOrder = order;
       this.outside.add(mesh);
     });
@@ -172,10 +170,11 @@ export class WinterPane {
     this.height = height;
     this.size = this.uSize.value = size;
     // In the other seasons it is laid out when the first winter comes.
-    if (this.active) this.layOut();
+    if (this.active) this.layOut(true);
   }
 
-  private layOut(): void {
+  /** `keeps`: winter has not just begun, so the snow stays as it was. */
+  private layOut(keeps: boolean): void {
     const { width, height, size } = this;
     if (this.droplets.image.width === 1) {
       this.droplets.dispose();
@@ -183,7 +182,7 @@ export class WinterPane {
       this.droplets.needsUpdate = true;
     }
     this.icicles.resize(width, height, size);
-    this.snow.resize(width, height, size, this.lee);
+    this.snow.resize(width, height, size, this.lee, keeps);
     this.fog.resize(width, height, (x, y) => this.snow.coverAt(x, y));
     this.frost.resize(width, height);
     this.flakes.resize(width, height, size);
@@ -238,7 +237,7 @@ export class WinterPane {
         this.release();
         return;
       }
-      this.layOut();
+      this.layOut(false);
       this.fog.begin(this.level);
       this.icicles.begin();
       this.frost.begin(this.chill);
@@ -272,7 +271,7 @@ export class WinterPane {
     }
     for (let k = tips.length; k < ploughs.length; k++) ploughs[k].down = false;
     this.brushedOff = 0;
-    this.snow.brush(dt, ploughs, radius / size, this.snowStrength, 1 - this.cold, (wind * 1000) / size, this.brushHost);
+    this.snow.brush(dt, ploughs, radius / size, 1 - this.cold, (wind * 1000) / size, this.brushHost);
     return this.brushedOff;
   }
 
