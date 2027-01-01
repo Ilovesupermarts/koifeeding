@@ -872,11 +872,34 @@ export const POND_CONFIG = {
       twigTipRadius: 0.0028,
 
       /** Leaves on all boughs together, and their size (× `LEAF_PLANE_SIZE`). */
-      leafCountTarget: 214,
-      momijiScaleMin: 0.78,
-      momijiScaleMax: 1.06,
-      ginkgoScaleMin: 0.46,
-      ginkgoScaleMax: 0.6,
+      leafCountTarget: 250,
+      momijiScaleMin: 0.62,
+      momijiScaleMax: 0.98,
+      ginkgoScaleMin: 0.54,
+      ginkgoScaleMax: 0.74,
+      /**
+       * Autumn's foliage lies in sprays: pairs of leaves along each twig (how many, and from which share
+       * of its length on), the room they keep (x the usual) and how clear the limbs stay. Where others
+       * lie over a leaf it is darker on that side (`shadeSide`), deep red instead of black. `turning`:
+       * how far a maple leaf has turned by its way out from the bank, along its twig, and by chance;
+       * its painting from `steps` on.
+       */
+      sprays: {
+        pairs: 5,
+        from: 0.2,
+        room: 1.24,
+        limbsShow: 1.1,
+        shadeMax: 0.66,
+        shadeSide: 1.5,
+        shadeTint: [0.16, 0.05, 0.03] as readonly [number, number, number],
+        turning: {
+          outward: 0.85,
+          along: 0.16,
+          eager: 0.26,
+          steps: [0.13, 0.28, 0.44, 0.72] as readonly number[],
+          paintings: [5, 4, 2, 0, 1] as readonly number[],
+        },
+      },
       /** Size of the corner sprigs' leaves: so close to the lens they still look the largest. */
       foregroundLeafScale: 0.76,
       /** Extra leaf size on wide screens, which show more of the pond and so every leaf smaller. */
@@ -964,7 +987,7 @@ export const POND_CONFIG = {
       woodKnots: 0.9,
       woodSkyGain: 1.15,
       /** Sunlight glowing through the leaves. */
-      backlitTranslucency: 0.3,
+      backlitTranslucency: 0.44,
       /** Light lost by leaves deep under others (0..1): gives the foliage its depth. */
       canopyShadeMax: 0.52,
     },

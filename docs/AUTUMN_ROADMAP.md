@@ -9,7 +9,7 @@ So Claude Code builds stage after stage and pushes each when it is checked, with
 | Stage | What | State |
 | --- | --- | --- |
 | **A1** | Light, water, bank, fallen leaves: a low honey-coloured sun, clear blue-teal water, golden patches at sundown; yellow and brown lily pads with seed heads; tawny grass, *tsuwabuki* and *nanten*; leaves lying on stones, bamboo and pads | built |
-| **A2** | Boughs: layered sprays with gaps and visible slim wood, leaves darker where two overlap, crimson outside to gold and a last green inside, larger clear-yellow ginkgo fans | open |
+| **A2** | Boughs: layered sprays with gaps and visible slim wood, leaves darker where two overlap, crimson outside to gold and a last green inside, larger clear-yellow ginkgo fans | built |
 | **A3** | On the water: leaves drifting together against stones and the sheltered bank, flurries with gusts, the one golden ginkgo shower, golden morning mist; crimson and gold mirrored on grey days, softer gold at night | open |
 | **A4** | A bird of its own (*jōbitaki*, Daurian redstart) and wet leaves on the rainy window | open |
 

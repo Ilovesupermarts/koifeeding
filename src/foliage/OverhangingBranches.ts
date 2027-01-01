@@ -216,6 +216,21 @@ const BOUGHS_AUTUMN: readonly BoughSpec[] = [
 ];
 
 /**
+ * Autumn's trees on those seven boughs: more, slimmer twigs, whose foliage lies in flat sprays one over the
+ * other, with air and wood to be seen between them. What colour a maple leaf has turned depends on
+ * where it grows (`colourByPlace()`), not on these chances.
+ */
+const SPRAYS_AUTUMN: readonly BoughSpec[] = ([
+  { twigs: 9, leaves: 52, radius: 0.025 },
+  { twigs: 9, leaves: 52, radius: 0.027 },
+  { twigs: 7, leaves: 40, radius: 0.021 },
+  { twigs: 8, leaves: 42, radius: 0.025 },
+  { twigs: 5, leaves: 22, radius: 0.02 },
+  { leaves: 12 },
+  { leaves: 11 },
+] as readonly Partial<BoughSpec>[]).map((changes, i) => ({ ...BOUGHS_AUTUMN[i], ...changes }));
+
+/**
  * The same seven boughs in the same two layers (so framing, reach and the window for the mid-left
  * boulders stay as they are), as old cherry trees in full bloom. Variants: 0 hero, 1 bouquet,
  * 2 airy tip, 3 shaded backing, 4 with young leaves, 5 near white, 6 buds.
@@ -303,6 +318,8 @@ interface CanopyLook {
   readonly boughs: readonly BoughSpec[];
   /** Winter: no foliage at all, but a third generation of fine sprigs, and snow along the wood. */
   readonly bare: boolean;
+  /** Autumn: leaves in pairs along the twigs, coloured by their place, shaded where another lies over them. */
+  readonly sprays: boolean;
   /** Length of its leaders and side twigs (1: as under foliage). */
   readonly leaderStretch: number;
   readonly twigStretch: number;
@@ -350,8 +367,9 @@ const LEAFY_REACH = [CFG.portraitReachFrac, CFG.landscapeReachFrac, CFG.maxReach
 
 const LEAFY: Readonly<Record<Exclude<PondSeason, 'winter'>, CanopyLook>> = {
   autumn: {
-    boughs: BOUGHS_AUTUMN,
+    boughs: SPRAYS_AUTUMN,
     bare: false,
+    sprays: true,
     leaderStretch: 1,
     twigStretch: 1,
     reach: LEAFY_REACH,
@@ -361,16 +379,16 @@ const LEAFY: Readonly<Record<Exclude<PondSeason, 'winter'>, CanopyLook>> = {
     scale: [CFG.momijiScaleMin, CFG.momijiScaleMax],
     foregroundScale: CFG.foregroundLeafScale,
     landscapeScale: CFG.landscapeLeafScale,
-    gnarl: 0.018,
-    room: 1,
-    limbsShow: 0,
+    gnarl: 0.026,
+    room: CFG.sprays.room,
+    limbsShow: CFG.sprays.limbsShow,
     backing: 3,
     backingInside: 0,
     shadowKind: 'momiji',
     shadowOpacity: CFG.shadowOpacityMax,
     shadowThrow: CFG.shadowThrow,
-    shadeMax: CFG.canopyShadeMax,
-    shadeTint: [0, 0, 0],
+    shadeMax: CFG.sprays.shadeMax,
+    shadeTint: CFG.sprays.shadeTint,
     backlight: CFG.backlitTranslucency,
     backlightTint: AUTUMN_CANOPY_TINT,
     leafGlow: POND_CONFIG.overheadLight.leafGlow,
@@ -383,14 +401,15 @@ const LEAFY: Readonly<Record<Exclude<PondSeason, 'winter'>, CanopyLook>> = {
       taper: 0.7,
       landscape: 1,
     },
-    barkDark: [0.03, 0.019, 0.014],
-    barkLight: [0.112, 0.076, 0.054],
+    barkDark: [0.04, 0.029, 0.023],
+    barkLight: [0.17, 0.128, 0.098],
     lenticelTint: [0, 0, 0],
     lenticelStrength: 0,
   },
   sakura: {
     boughs: BOUGHS_SAKURA,
     bare: false,
+    sprays: false,
     leaderStretch: 1,
     twigStretch: 1,
     reach: LEAFY_REACH,
@@ -429,6 +448,7 @@ const LOOKS: Readonly<Record<PondSeason, CanopyLook>> = {
     ...LEAFY.autumn,
     boughs: BOUGHS_WINTER,
     bare: true,
+    sprays: false,
     leaderStretch: WINTER.leaderStretch,
     twigStretch: WINTER.twigStretch,
     reach: WINTER.reach,
@@ -599,7 +619,8 @@ const NO_SEATS: readonly Perch[] = [];
 interface CanopyLeaf {
   readonly twig: Twig;
   readonly kind: CanopyKind;
-  readonly variant: number;
+  /** Which painting (of autumn's maples by where it hangs in the layout: `colourByPlace()`). */
+  variant: number;
   /** Size in portrait, and in the current view. */
   readonly baseScale: number;
   scale: number;
@@ -609,6 +630,8 @@ interface CanopyLeaf {
   readonly whorl: number;
   /** Dark leaf hanging behind the others. */
   readonly backing: boolean;
+  /** Autumn: how early it turns, compared with its neighbours (-1 .. 1). */
+  readonly eager: number;
   /** Turn away from the twig's direction, droop and roll (radians). */
   turn: number;
   readonly droop: number;
@@ -954,6 +977,7 @@ export class OverhangingBranches {
     this.lightUniforms = {
       uCanopySun: { value: new THREE.Color(0, 0, 0) },
       uCanopyTint: { value: new THREE.Vector3() },
+      uCanopyGold: { value: 0 },
       uShadeTint: { value: new THREE.Vector3() },
     };
     const lighting = {
@@ -1026,6 +1050,7 @@ export class OverhangingBranches {
     this.grow();
     this.lightUniforms.uShadeTint.value.set(...look.shadeTint);
     this.lightUniforms.uCanopyTint.value.set(...look.backlightTint);
+    this.lightUniforms.uCanopyGold.value = look.sprays ? 1 : 0;
     if (look.bare) this.layOut();
     else this.buildFoliage(canvases);
 
@@ -1604,6 +1629,7 @@ export class OverhangingBranches {
           t: terminal ? 1 : THREE.MathUtils.clamp(1.02 - (k / perTwig) * 0.95 + between(-0.06, 0.06), 0.06, 1),
           whorl: WHORL_NODES[WHORL_ORDER[k % WHORL_ORDER.length]],
           backing: kind !== 'ginkgo' && variant === backing,
+          eager: Math.sin(bough.phase * 31 + i * 12.9898) * 0.6 + 0.4 * Math.sin(twig.phase * 17),
           turn: terminal ? between(-0.3, 0.3) : side * between(0.65, 1.45),
           droop: between(0.08, 0.78),
           roll: between(-0.58, 0.58),
@@ -2080,7 +2106,7 @@ export class OverhangingBranches {
    */
   private spaceLeaves(rng: () => number): void {
     const { tmpA: a, tmpB: b, leaves } = this;
-    const { backingInside, limbsShow, room: roomShare } = this.look;
+    const { backingInside, limbsShow, sprays, room: roomShare } = this.look;
     leaves.forEach((leaf, i) => {
       const { twig } = leaf;
       const { spec } = twig.bough;
@@ -2104,6 +2130,11 @@ export class OverhangingBranches {
         } else if (!terminal) {
           t = 0.08 + 0.92 * rng();
           turn = (rng() < 0.5 ? -1 : 1) * (0.45 + 1.05 * rng());
+          // Maple leaves stand in pairs, opposite each other, from a little way up the twig on.
+          if (sprays) {
+            const pairs = CFG.sprays.pairs;
+            t = CFG.sprays.from + (1 - CFG.sprays.from) * ((Math.floor(t * pairs) + 0.5 + 0.3 * (rng() - 0.5)) / pairs);
+          }
         }
         this.nodeTangent(twig.rest, TWIG_NODES, t, a);
         const heading = Math.atan2(a.z, a.x) + turn;
@@ -2155,7 +2186,26 @@ export class OverhangingBranches {
       leaf.t = bestT;
       leaf.turn = bestTurn;
       leaf.pos.set(bestX, bestBlade, bestZ);
+      if (sprays) this.colourByPlace(leaf);
     });
+  }
+
+  /**
+   * Maples redden from the outside in: crimson where the sun reaches the leaf, then orange and gold, and
+   * a last green deep inside by the bank.
+   */
+  private colourByPlace(leaf: CanopyLeaf): void {
+    if (leaf.kind !== 'momiji' || leaf.backing || !leaf.blade) return;
+    const { spec } = leaf.twig.bough;
+    const edge = this.leftEdge(0, leaf.pos.z);
+    const out = THREE.MathUtils.clamp((leaf.pos.x - edge) / this.boughReach(spec, edge), 0, 1);
+    const { outward, along, eager, steps, paintings } = CFG.sprays.turning;
+    const red = outward * out + along * leaf.t + eager * leaf.eager;
+    let k = 0;
+    while (k < steps.length && red > steps[k]) k++;
+    const layer = leaf.blade.layer - leaf.variant;
+    leaf.variant = paintings[k];
+    leaf.blade.layer = layer + leaf.variant;
   }
 
   /** Distance on the water, as it is seen, between a point there and a resting limb. */
@@ -2234,7 +2284,15 @@ export class OverhangingBranches {
         piece.underZ = side.z;
         piece.shade = 1 - dark;
       } else {
-        piece.shade = 1 - deepest * (1 - Math.exp(-0.75 * above));
+        const dark = deepest * (1 - Math.exp(-0.75 * above));
+        piece.shade = 1 - dark;
+        if (look.sprays) {
+          // It loses that light on the side where others lie over it.
+          const side = this.tmpA.set(sideX, 0, sideZ);
+          if (side.lengthSq() > 0) side.setLength(dark * CFG.sprays.shadeSide).applyQuaternion(this.tmpQuat.copy(piece.quat).invert());
+          piece.underX = side.x;
+          piece.underZ = side.z;
+        }
       }
       this.sheetOf(leaf).setLook(piece);
     }

@@ -1996,6 +1996,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
         { centre: '#b02d30', mid: '#821920', tip: '#4a0d14' }, // deep crimson
         { centre: '#e8a553', mid: '#cd682d', tip: '#8c301b' }, // vermilion-amber
         { centre: '#8c2a28', mid: '#64191c', tip: '#3a0e10' }, // wine-burgundy, in the shade
+        { centre: '#f2cd66', mid: '#e39a35', tip: '#b8481f' }, // golden orange, red at the tips
+        { centre: '#c3c35c', mid: '#a9a03c', tip: '#c98432' }, // the last green, turning yellow
       ].map(paintMomijiLeafCanvas),
     };
   }
