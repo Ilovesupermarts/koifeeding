@@ -33,11 +33,11 @@ export const LEAF_FILM_VERTEX = /* glsl */ `
 export const LEAF_FILM_FRAGMENT = /* glsl */ `
   precision highp float;
   precision highp sampler2DArray;
-  uniform sampler2DArray uLoose;
+  uniform sampler2DArray uWorn;
   varying vec2 vLeaf;
   flat varying vec4 vKind;
   float cover(vec2 off) {
-    return textureLod(uLoose, vec3(vLeaf + off * ${f(LOOK.filmReach)}, vKind.x), 2.5).a;
+    return textureLod(uWorn, vec3(vLeaf + off * ${f(LOOK.filmReach)}, vKind.x), 2.5).a;
   }
   void main() {
     if (vKind.w < 0.0) discard;
@@ -71,7 +71,7 @@ export const WINDOW_LEAF_VERTEX = /* glsl */ `
 export const WINDOW_LEAF_FRAGMENT = /* glsl */ `
   precision highp float;
   precision highp sampler2DArray;
-  uniform sampler2DArray uLoose;
+  uniform sampler2DArray uWorn;
   uniform sampler2D uView;
   uniform sampler2D uNoiseTex;
   uniform vec3 uSky;
@@ -88,7 +88,7 @@ export const WINDOW_LEAF_FRAGMENT = /* glsl */ `
   void main() {
     float blur = vKind.z;
     vec3 at = vec3(vLeaf, vKind.x);
-    vec4 leaf = blur > 0.0 ? textureLod(uLoose, at, blur * 4.5) : texture(uLoose, at);
+    vec4 leaf = blur > 0.0 ? textureLod(uWorn, at, blur * 4.5) : texture(uWorn, at);
     float cover = blur > 0.0 ? smoothstep(0.0, mix(1.0, 0.6, blur), leaf.a) * (1.0 - 0.35 * blur) : leaf.a;
     if (cover < 0.004) discard;
 

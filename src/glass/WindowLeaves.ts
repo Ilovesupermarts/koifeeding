@@ -4,6 +4,7 @@ import type { LoosePaintings } from '../foliage/leafTexture';
 import type { LeafPaintings } from '../foliage/FallingLeaves';
 import { createRng } from '../pond/rockGeometry';
 import { dirtOn, type Fingertip, type PaneWater } from './PaneWater';
+import { WornLeaf, type WornKind } from './wornLeaf';
 import { LEAF_FILM_FRAGMENT, LEAF_FILM_VERTEX, WINDOW_LEAF_FRAGMENT, WINDOW_LEAF_VERTEX } from './windowLeafShaders';
 
 const CFG = POND_CONFIG.glass.leaves;
@@ -18,7 +19,7 @@ const FILM_LEFT = 0.05;
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 
 interface WindowLeaf {
-  /** Place among the season's paintings; -1: this one is free. */
+  /** Its own layer of `worn`; -1: this one is free. */
   layer: number;
   /** Middle of its painting on the pane (mm), and how far it is turned (radians, clockwise). */
   x: number;
@@ -50,6 +51,9 @@ interface WindowLeaf {
  * more water gets under it, turns about the spot where the film is thinnest, and slides out of view
  * at the sill. What runs into it runs off its lowest tip. A finger that is laid on it takes it
  * along, off the window if it likes. When the rain is over and the film has dried, it falls off.
+ *
+ * No two are alike: each is weathered by itself (`WornLeaf`: folded, torn, bitten, withered), a few
+ * rows per step while it is still on its way, and has a layer of its own in one small texture.
  *
  * It touches the pane, so like the drops it is always sharp. Its film goes into the map of the
  * drops (`film`); the leaf itself lies over the finished pane (`mesh`).
@@ -84,19 +88,25 @@ export class WindowLeaves {
   private readonly state = new THREE.InstancedBufferAttribute(new Float32Array(MOST * 2), 2);
   private readonly filmMaterial: THREE.ShaderMaterial;
   private readonly leafMaterial: THREE.ShaderMaterial;
-  private readonly rng = createRng(5113);
+  /** Another autumn for everyone: seeded when it first rains. */
+  private rng = createRng(5113);
+  private seeded = false;
   private width = 1;
   private height = 1;
   private comesIn = 0;
   private raining = false;
-  /** Outline of each layer (`RAYS` radii, shares of its size), worked out from the paintings when a leaf comes. */
-  private outlines: Float32Array = new Float32Array(0);
-  private outlinedFor: THREE.Texture | null = null;
+  /** The leaves on the window, one layer each; a clear pixel until the first is on its way. */
+  private readonly worn: { value: THREE.DataArrayTexture } = { value: clearPixel() };
+  /** The next one, being weathered; finished once `ready`. */
+  private next: WornLeaf | null = null;
+  private ready = false;
+  /** Outline of each (`RAYS` radii, shares of its size). */
+  private readonly outlines = new Float32Array(MOST * RAYS);
   /** The leaf that is being asked about (`covers()`). */
   private asked: WindowLeaf = this.leaves[0];
 
   /**
-   * @param loose The season's loose leaves (`PondFoliage.loosePaintings`), shared with all that fall and float.
+   * @param loose The season's loose leaves (`PondFoliage.loosePaintings`), clean, as they fall and float.
    * @param paintings Which of them are maple leaves now.
    * @param shared `uPane`, `uView`, `uSky`, `uNoiseTex` of the pane.
    */
@@ -112,11 +122,11 @@ export class WindowLeaves {
     this.quad.setAttribute('aState', this.state.setUsage(THREE.DynamicDrawUsage));
     this.quad.instanceCount = 0;
     const flat = { side: THREE.DoubleSide, depthTest: false, depthWrite: false, transparent: true };
-    const { uLoose } = loose;
+    const uWorn = this.worn;
     this.filmMaterial = new THREE.ShaderMaterial({
       vertexShader: LEAF_FILM_VERTEX,
       fragmentShader: LEAF_FILM_FRAGMENT,
-      uniforms: { uPane: shared.uPane, uLoose },
+      uniforms: { uPane: shared.uPane, uWorn },
       blending: THREE.CustomBlending,
       blendSrc: THREE.OneFactor,
       blendDst: THREE.OneFactor,
@@ -125,7 +135,7 @@ export class WindowLeaves {
     this.leafMaterial = new THREE.ShaderMaterial({
       vertexShader: WINDOW_LEAF_VERTEX,
       fragmentShader: WINDOW_LEAF_FRAGMENT,
-      uniforms: { ...shared, uLoose },
+      uniforms: { ...shared, uWorn },
       ...flat,
     });
     this.film = new THREE.Mesh(this.quad, this.filmMaterial);
@@ -153,6 +163,9 @@ export class WindowLeaves {
   public clear(): void {
     for (const leaf of this.leaves) leaf.layer = -1;
     this.raining = false;
+    this.next = null;
+    this.worn.value.dispose();
+    this.worn.value = clearPixel();
   }
 
   /** Is there a leaf at this point of the pane (mm)? */
@@ -178,38 +191,55 @@ export class WindowLeaves {
   }
 
   private wait(dt: number, rain: number, windX: number): void {
-    const { rng } = this;
     if (rain < CFG.rainFrom) {
       this.raining = false;
       return;
     }
     if (!this.raining) {
       this.raining = true;
-      this.comesIn = between(CFG.first, rng());
+      if (!this.seeded) this.rng = createRng(Math.floor(Math.random() * 2 ** 31));
+      this.seeded = true;
+      this.comesIn = between(CFG.first, this.rng());
     }
     // A storm tears more of them off.
     this.comesIn -= dt * (0.5 + rain);
-    if (this.comesIn > 0) return;
-    this.comesIn = between(CFG.every, rng());
+    if (!this.next) this.weather();
+    else if (!this.ready) this.ready = this.next.work(CFG.wear.rowsPerStep);
+    if (this.comesIn > 0 || !this.ready) return;
+    this.comesIn = between(CFG.every, this.rng());
     const most = rain < CFG.heavyFrom ? CFG.most[0] : CFG.most[1];
     if (this.leaves.filter((leaf) => leaf.layer >= 0).length < most) this.come(windX);
   }
 
+  /** Takes one of the season's paintings and begins to weather it. */
+  private weather(): void {
+    const { rng } = this;
+    const { layers, variants } = this.paintings();
+    const kind: WornKind = rng() < CFG.ginkgoShare ? 'ginkgo' : 'momiji';
+    if (variants[kind] === 0) return;
+    const { image } = this.loose.uLoose.value;
+    const data = image.data as Uint8Array;
+    const { width } = image;
+    const bytes = width * width * 4;
+    const layer = layers[kind] + Math.floor(rng() * variants[kind]);
+    this.next = new WornLeaf(data.subarray(layer * bytes, (layer + 1) * bytes), width, kind, Math.floor(rng() * 1e9));
+    this.ready = false;
+  }
+
   private come(windX: number): void {
     const { rng } = this;
-    const leaf = this.leaves.find(({ layer }) => layer < 0);
-    const { layers, variants } = this.paintings();
-    const kind = rng() < CFG.ginkgoShare ? 'ginkgo' : 'momiji';
-    if (!leaf || variants[kind] === 0) return;
-    this.outline();
-    // To the side of the middle, where the koi are, and not beside another one.
+    const slot = this.leaves.findIndex(({ layer }) => layer < 0);
+    if (slot < 0 || !this.next) return;
+    const leaf = this.leaves[slot];
+    this.hang(slot, this.next);
+    this.next = null;
+    // Clear of the boughs, and not beside another one.
     for (let tries = 0; tries < 6; tries++) {
-      const u = between(CFG.across, rng());
-      leaf.x = (rng() < CFG.leftShare ? u : 1 - u) * this.width;
+      leaf.x = between(CFG.across, rng()) * this.width;
       leaf.y = between(CFG.down, rng()) * this.height;
       if (!this.leaves.some((o) => o !== leaf && o.layer >= 0 && Math.hypot(o.x - leaf.x, o.y - leaf.y) < CFG.size[1])) break;
     }
-    leaf.layer = layers[kind] + Math.floor(rng() * variants[kind]);
+    leaf.layer = slot;
     leaf.size = between(CFG.size, rng()) * (rng() < 0.5 ? -1 : 1);
     leaf.turn = (rng() - 0.5) * 5;
     leaf.speedX = leaf.speedY = leaf.spin = 0;
@@ -376,24 +406,30 @@ export class WindowLeaves {
     return RIM;
   }
 
-  /** Measures the paintings: how far each reaches from its middle, all round. */
-  private outline(): void {
-    const texture = this.loose.uLoose.value;
-    if (this.outlinedFor === texture) return;
-    this.outlinedFor = texture;
-    const { data, width, height, depth } = texture.image as { data: Uint8Array; width: number; height: number; depth: number };
-    this.outlines = new Float32Array(depth * RAYS);
-    for (let layer = 0; layer < depth; layer++) {
-      for (let ray = 0; ray < RAYS; ray++) {
-        const angle = (ray / RAYS) * Math.PI * 2;
-        let reach = 0;
-        for (let r = 0; r < 0.5; r += 1 / width) {
-          const col = Math.floor((0.5 + Math.cos(angle) * r) * (width - 1));
-          const row = Math.floor((0.5 + Math.sin(angle) * r) * (height - 1));
-          if (data[(layer * height * width + row * width + col) * 4 + 3] > 100) reach = r;
-        }
-        this.outlines[layer * RAYS + ray] = reach;
+  /** Gives a weathered leaf its layer, and measures how far it reaches from its middle, all round. */
+  private hang(slot: number, { pixels }: WornLeaf): void {
+    const size = Math.sqrt(pixels.length / 4);
+    if (this.worn.value.image.width !== size) {
+      this.worn.value.dispose();
+      const texture = new THREE.DataArrayTexture(new Uint8Array(pixels.length * MOST), size, size, MOST);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.generateMipmaps = true;
+      texture.anisotropy = 4;
+      this.worn.value = texture;
+    }
+    (this.worn.value.image.data as Uint8Array).set(pixels, slot * pixels.length);
+    this.worn.value.needsUpdate = true;
+    for (let ray = 0; ray < RAYS; ray++) {
+      const angle = (ray / RAYS) * Math.PI * 2;
+      let reach = 0;
+      for (let r = 0; r < 0.5; r += 1 / size) {
+        const col = Math.floor((0.5 + Math.cos(angle) * r) * (size - 1));
+        const row = Math.floor((0.5 + Math.sin(angle) * r) * (size - 1));
+        if (pixels[(row * size + col) * 4 + 3] > 100) reach = r;
       }
+      this.outlines[slot * RAYS + ray] = reach;
     }
   }
 
@@ -434,8 +470,15 @@ export class WindowLeaves {
     this.quad.dispose();
     this.filmMaterial.dispose();
     this.leafMaterial.dispose();
+    this.worn.value.dispose();
   }
 }
+
+const clearPixel = (): THREE.DataArrayTexture => {
+  const texture = new THREE.DataArrayTexture(new Uint8Array(4), 1, 1, 1);
+  texture.needsUpdate = true;
+  return texture;
+};
 
 const RIM: [number, number] = [0, 0];
 
