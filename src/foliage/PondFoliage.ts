@@ -23,6 +23,9 @@ import {
   type LeafLanding,
   type LeafPaintings,
 } from './FallingLeaves';
+import { createRng } from '../pond/rockGeometry';
+import { LeafDrifts } from './LeafDrifts';
+import { LeafLitter, type LitterFountain } from './LeafLitter';
 import { FLOATING_SHADOW, LeafShadows } from './LeafShadows';
 import {
   createLooseLeafTexture,
@@ -145,25 +148,53 @@ interface PadPainting {
   readonly mottle: string;
   /** Aged blotches toward the rim. */
   readonly bronze?: string;
+  /** Colour of the veins (r, g, b), if not the usual pale green. */
+  readonly veins?: string;
+  /** Dead brown patches eating in from the rim. */
+  readonly decay?: number;
   readonly seed: number;
 }
 
-/** The two pads that alternate over the pond in each season. */
+/** The pads that take turns over the pond in each season. */
 const PAD_PAINTINGS: Readonly<Record<PondSeason, readonly PadPainting[]>> = {
   autumn: [
     {
-      gradient: ['#8cab68', '#6c8e4c', '#4f713a', '#557a38'],
-      margin: 'rgba(84, 78, 36, 0.32)',
-      mottle: 'rgba(146, 184, 92, 0.16)',
+      // Beginning to turn: olive, yellow towards the rim.
+      gradient: ['#7f9a52', '#7f9544', '#a89a3c', '#9a6a2c'],
+      margin: 'rgba(122, 62, 26, 0.5)',
+      mottle: 'rgba(206, 178, 70, 0.2)',
+      bronze: 'rgba(128, 78, 40, 0.34)',
+      veins: '214, 202, 122',
+      decay: 2,
       seed: 313,
     },
     {
-      // Beginning to turn.
-      gradient: ['#8cab68', '#6c8e4c', '#6b7434', '#7a5432'],
-      margin: 'rgba(118, 60, 32, 0.46)',
-      mottle: 'rgba(146, 184, 92, 0.16)',
-      bronze: 'rgba(128, 78, 40, 0.34)',
+      // Yellow all over, with brown blotches.
+      gradient: ['#b9a748', '#d2ae42', '#cf9a35', '#8f5a28'],
+      margin: 'rgba(104, 52, 24, 0.6)',
+      mottle: 'rgba(238, 206, 96, 0.22)',
+      bronze: 'rgba(134, 72, 30, 0.4)',
+      veins: '246, 224, 150',
+      decay: 4,
       seed: 771,
+    },
+    {
+      // Still green, a little bronzed.
+      gradient: ['#84a35c', '#658745', '#5a7038', '#7c6030'],
+      margin: 'rgba(112, 66, 32, 0.46)',
+      mottle: 'rgba(146, 184, 92, 0.16)',
+      bronze: 'rgba(140, 92, 42, 0.3)',
+      seed: 1201,
+    },
+    {
+      // Nearly gone: russet, torn at the rim.
+      gradient: ['#8a8040', '#9a7434', '#8a5226', '#5c3620'],
+      margin: 'rgba(60, 32, 18, 0.66)',
+      mottle: 'rgba(186, 130, 58, 0.2)',
+      bronze: 'rgba(92, 48, 24, 0.44)',
+      veins: '206, 168, 104',
+      decay: 7,
+      seed: 2777,
     },
   ],
   sakura: [
@@ -360,6 +391,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   public shadowOffsetX = 0;
   public shadowOffsetZ = 0;
   public windStrength = 0.16;
+  /** Rain over the pond (`AtmosphereState.rainStrength`). */
+  public rainStrength = 0;
   public windDirX = 0.7;
   public windDirZ = 0.7;
   public bounds: PondBounds;
@@ -372,6 +405,9 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   private readonly loose: LoosePaintings;
   private paintings: LeafPaintings;
   private padTextures: readonly THREE.Texture[] = [];
+  /** What some pads carry: a closed bud in spring, its dry seed head in autumn. */
+  private readonly lotusBud = PondFoliage.createLotusBudGeometry();
+  private readonly seedHead = PondFoliage.createSeedHeadGeometry();
   /** All floating leaves (one draw call), and the order they are drawn in: whatever lies on top last. */
   private readonly leafMesh: THREE.InstancedMesh;
   private readonly leafLayer: THREE.InstancedBufferAttribute;
@@ -380,6 +416,10 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   private readonly fallingLeaves: FallingLeaves;
   private readonly sinkingLeaves: SinkingLeaves;
   private readonly branches: OverhangingBranches;
+  /** Autumn: fallen leaves on stones, bamboo and pads. */
+  private readonly litter: LeafLitter;
+  private readonly drifts: LeafDrifts;
+  private litterFountain: LitterFountain | null = null;
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpSpin = new THREE.Vector3();
   private readonly tmpMatrix = new THREE.Matrix4();
@@ -393,7 +433,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     bounds: PondBounds,
     season: PondSeason,
     atm: AtmosphereState,
-    habitat: PondHabitat,
+    private readonly habitat: PondHabitat,
     fountain: Readonly<FountainDisturbance>,
     shading: UnderwaterShadingUniforms,
     overheadLight: OverheadLightUniforms,
@@ -434,7 +474,10 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     this.disposableGeometries.push(leafGeometry);
     const shadowTexture = this.createSoftCircleShadowTexture(0.36);
     this.disposableTextures.push(shadowTexture);
-    this.shadows = new LeafShadows(shadowTexture, MOST_FLOATING + MOST_AIRBORNE + MOST_SUNKEN);
+    this.shadows = new LeafShadows(
+      shadowTexture,
+      MOST_FLOATING + MOST_AIRBORNE + MOST_SUNKEN + POND_CONFIG.autumn.drifts.most,
+    );
     this.strewFloatingLeaves(bounds);
 
     this.branches = new OverhangingBranches(
@@ -456,7 +499,9 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     );
     this.sinkingLeaves = new SinkingLeaves(looseLeaves, season, shading, habitat, current, events.onSilt);
     this.sinkingLeaves.strew(bounds);
-    this.surfaceGroup.add(this.leafMesh, this.fallingLeaves.surfaceGroup, this.branches.surfaceGroup);
+    this.litter = new LeafLitter(this.loose, this.wetness.uniforms);
+    this.drifts = new LeafDrifts(this.loose, this.wetness.uniforms);
+    this.surfaceGroup.add(this.litter.group, this.drifts.mesh, this.leafMesh, this.fallingLeaves.surfaceGroup, this.branches.surfaceGroup);
     this.shadowGroup.add(this.padShadows.mesh, this.shadows.mesh, this.sinkingLeaves.mesh, this.branches.shadowGroup);
     this.applyMood(atm);
   }
@@ -488,7 +533,41 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
 
     this.strewFloatingLeaves(this.bounds);
     this.sinkingLeaves.strew(this.bounds);
+    this.strewLitter();
     this.applyMood(atm);
+  }
+
+  /** The corner fountain's stones and bamboo, for the leaves that lie on them. */
+  public setLitterFountain(fountain: LitterFountain): void {
+    this.litterFountain = fountain;
+    this.strewLitter();
+  }
+
+  private strewLitter(): void {
+    const strewn = this.season === SEASON_LEAVES.autumn ? this.paintings : null;
+    this.litter.strew(strewn, this.bounds, this.habitat, this.lilyPads, this.litterFountain, this.fountain);
+    this.drifts.gather(strewn, this.bounds, this.shorelineColliders, this.fountain);
+  }
+
+  /** The season's loose leaves, for those that stick to the window, and where each kind's are among them. */
+  public get loosePaintings(): LoosePaintings {
+    return this.loose;
+  }
+
+  public readonly leafPaintings = (): LeafPaintings => this.paintings;
+
+  /** A ginkgo lets go of its leaves: it is heard as a soft rustle. */
+  public onShower(): void {
+    this.events.onCanopyGust?.(0.4);
+  }
+
+  public placeOnStone(out: THREE.Vector3): boolean {
+    return this.season === SEASON_LEAVES.autumn && this.litter.wanted(out);
+  }
+
+  /** A falling leaf comes down on a boulder. */
+  public settleOnStone(landing: Readonly<LeafLanding>, bend: Readonly<THREE.Vector3>): boolean {
+    return this.litter.settle(landing, bend);
   }
 
   /** Leaves lying on the pond floor (petals are small: each counts for part of one). */
@@ -703,6 +782,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     this.syncPadColliders();
     this.branches.resize(bounds);
     this.sinkingLeaves.resize(bounds, size);
+    this.strewLitter();
     if (size === 1) return;
     this.fallingLeaves.rescale(size);
     for (const leaf of this.leaves) {
@@ -762,6 +842,10 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   /** The blossoming boughs, for the birds (`BlossomHost`). */
   public get boughsVersion(): number {
     return this.branches.version;
+  }
+
+  public get isBare(): boolean {
+    return this.branches.isBare;
   }
 
   public get inBloom(): boolean {
@@ -830,6 +914,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     }
 
     this.padDrift.push(worldX, worldZ, intensity);
+    this.drifts.push(worldX, worldZ, intensity);
   }
 
   /**
@@ -857,6 +942,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     const gustStrength = this.branches.takeGust();
     if (gustStrength > 0) {
       this.fallingLeaves.onGust();
+      this.stirLitter();
       this.events.onCanopyGust?.(
         Math.min(1, gustStrength / Math.max(0.01, cfg.branches.gustStrengthWindGain)),
       );
@@ -1272,6 +1358,19 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
 
     // 4. Lily pad meshes, colliders and shadows on the pond bed.
     this.poseLilyPads(dt, elapsedTime, bedShadowY);
+    this.litter.update(dt, elapsedTime, this.windStrength);
+    const sunReach = bounds.bedDepth * 0.36;
+    this.drifts.update(
+      dt,
+      elapsedTime,
+      this.windStrength,
+      koiPositions,
+      this.afloat,
+      this.shadows,
+      this.shadowOffsetX * sunReach,
+      bedShadowY + 0.01,
+      this.shadowOffsetZ * sunReach,
+    );
 
     // 5. Sync post-collision drifting autumn leaf meshes and pond-bed shadows.
     const liftEase = 1 - Math.exp(-5 * dt);
@@ -1534,11 +1633,23 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     if (vn < -0.004) this.redirectCourse(leaf, cfg.leafCourseBlend);
   }
 
+  /** A gust runs over the stones and may take a leaf or two with it. */
+  private stirLitter(): void {
+    const { liftWind, liftChance, liftMost } = POND_CONFIG.autumn.litter;
+    if (this.season !== SEASON_LEAVES.autumn || this.windStrength < liftWind || Math.random() > liftChance) return;
+    const count = 1 + Math.floor(Math.random() * liftMost);
+    for (let i = 0; i < count; i++) {
+      this.fallingLeaves.blowOff(() => this.litter.lift(this.windDirX, this.windDirZ, this.windStrength));
+    }
+  }
+
   public applyMood(atm: AtmosphereState): void {
+    this.rainStrength = atm.rainStrength;
     [this.shadowOffsetX, this.shadowOffsetZ] = atm.shadowOffset;
     this.shadows.applyAtmosphere(atm);
     this.padShadows.applyAtmosphere(atm);
     this.branches.applyMood(atm);
+    this.litter.applyAtmosphere(atm);
     this.wetness.applyAtmosphere(atm);
     this.sinkingLeaves.applyAtmosphere(atm);
     const light = 1 - POND_CONFIG.foliage.lilyPadNightDim * atm.nightFactor;
@@ -1549,6 +1660,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     this.branches.dispose();
     this.fallingLeaves.dispose();
     this.sinkingLeaves.dispose();
+    this.litter.dispose();
+    this.drifts.dispose();
     this.shadows.dispose();
     this.padShadows.dispose();
     this.wetness.dispose();
@@ -1693,13 +1806,13 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
 
     this.disposableGeometries.push(padGeo);
 
-    const budGeo = PondFoliage.createLotusBudGeometry();
+    const budGeo = this.lotusBud;
     const budMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.6,
       side: THREE.DoubleSide,
     });
-    this.disposableGeometries.push(budGeo);
+    this.disposableGeometries.push(this.lotusBud, this.seedHead);
     this.disposableMaterials.push(budMat);
     this.lilyPadMaterials.push(budMat);
 
@@ -1774,7 +1887,11 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
       pad.mass = pad.scale * pad.scale;
       pad.mesh.visible = pad.afloat;
       pad.mesh.scale.setScalar(pad.scale);
-      if (bud) pad.mesh.children[0].visible = !winter;
+      if (bud) {
+        const flower = pad.mesh.children[0] as THREE.Mesh;
+        flower.visible = !winter;
+        flower.geometry = season === 'autumn' ? this.seedHead : this.lotusBud;
+      }
     });
     this.afloat = this.lilyPads.filter((pad) => pad.afloat);
     this.lilyPadColliders.length = 0;
@@ -1910,15 +2027,17 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   private static paintLeafCanvases(): Record<'ginkgo' | 'momiji', HTMLCanvasElement[]> {
     return {
       ginkgo: [
-        { light: '#d3a152', deep: '#a06f2d' }, // warm honey-gold
-        { light: '#bd8b41', deep: '#835c25' }, // antique ochre-olive
-        { light: '#dfb164', deep: '#b07c31' }, // sunlit pale amber
+        { light: '#ecc14e', deep: '#bd8529' }, // clear gold
+        { light: '#d6a53e', deep: '#9a6e24' }, // old gold
+        { light: '#f5d873', deep: '#d09c38' }, // pale yellow, the sun in it
       ].map(paintGinkgoLeafCanvas),
       momiji: [
         { centre: '#db6e5e', mid: '#bd403b', tip: '#7c2226' }, // sunlit coral-scarlet
         { centre: '#b02d30', mid: '#821920', tip: '#4a0d14' }, // deep crimson
         { centre: '#e8a553', mid: '#cd682d', tip: '#8c301b' }, // vermilion-amber
         { centre: '#8c2a28', mid: '#64191c', tip: '#3a0e10' }, // wine-burgundy, in the shade
+        { centre: '#f2cd66', mid: '#e39a35', tip: '#b8481f' }, // golden orange, red at the tips
+        { centre: '#c3c35c', mid: '#a9a03c', tip: '#c98432' }, // the last green, turning yellow
       ].map(paintMomijiLeafCanvas),
     };
   }
@@ -2191,7 +2310,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
       const ex = cx + Math.cos(a + bend * 0.5) * baseR * 0.96;
       const ey = cy + Math.sin(a + bend * 0.5) * baseR * 0.96;
 
-      ctx.strokeStyle = 'rgba(182, 214, 134, 0.38)';
+      ctx.strokeStyle = `rgba(${painting.veins ?? '182, 214, 134'}, 0.38)`;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
@@ -2201,7 +2320,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
       noteRib(ctx, [[cx + (mx - cx) * 0.4, cy + (my - cy) * 0.4], [mx, my], [ex, ey]], 0);
 
       // Forked secondary venation near outer margin.
-      ctx.strokeStyle = 'rgba(182, 214, 134, 0.24)';
+      ctx.strokeStyle = `rgba(${painting.veins ?? '182, 214, 134'}, 0.24)`;
       ctx.lineWidth = 1.0;
       for (const side of [-1, 1]) {
         const fa = a + bend * 0.6 + side * 0.14;
@@ -2211,6 +2330,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
         ctx.stroke();
       }
     }
+
+    if (painting.decay) PondFoliage.paintDecay(ctx, painting, baseR);
 
     // Center petiole dimple shadow.
     const dimple = ctx.createRadialGradient(cx, cy, 1, cx, cy, 10);
@@ -2222,6 +2343,105 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     ctx.fill();
     ctx.restore();
     return canvas;
+  }
+
+  /** Dead brown patches eating inward from the rim, and a few small holes. */
+  private static paintDecay(ctx: CanvasRenderingContext2D, painting: PadPainting, baseR: number): void {
+    const rng = createRng(painting.seed * 31);
+    const c = ctx.canvas.width * 0.5;
+    const blot = (x: number, y: number, r: number): void => {
+      ctx.beginPath();
+      const turn = rng() * 6.28;
+      for (let i = 0; i <= 18; i++) {
+        const a = (i / 18) * Math.PI * 2;
+        const ragged = r * (0.78 + 0.2 * Math.sin(a * 3 + turn) + 0.13 * Math.sin(a * 7 + turn * 2));
+        ctx.lineTo(x + Math.cos(a) * ragged, y + Math.sin(a) * ragged);
+      }
+      ctx.closePath();
+    };
+    for (let i = 0; i < painting.decay!; i++) {
+      const a = 0.4 + rng() * (Math.PI * 2 - 0.8);
+      const r = baseR * (0.1 + 0.15 * rng());
+      const d = baseR * (0.82 + 0.16 * rng());
+      const [x, y] = [c + Math.cos(a) * d, c + Math.sin(a) * d];
+      blot(x, y, r * 1.25);
+      ctx.fillStyle = 'rgba(214, 168, 72, 0.4)'; // yellow halo round it
+      ctx.fill();
+      blot(x, y, r);
+      ctx.fillStyle = 'rgba(92, 54, 26, 0.86)';
+      ctx.fill();
+      blot(x + Math.cos(a) * r * 0.3, y + Math.sin(a) * r * 0.3, r * 0.6);
+      ctx.fillStyle = 'rgba(56, 34, 20, 0.7)';
+      ctx.fill();
+      if (rng() < 0.55) {
+        // Torn out at the rim.
+        ctx.globalCompositeOperation = 'destination-out';
+        blot(c + Math.cos(a) * baseR * 1.02, c + Math.sin(a) * baseR * 1.02, r * 0.55);
+        ctx.fillStyle = '#000';
+        ctx.fill();
+        ctx.globalCompositeOperation = 'source-over';
+      }
+    }
+    for (let i = 0; i < painting.decay! * 2; i++) {
+      const a = 0.4 + rng() * (Math.PI * 2 - 0.8);
+      const d = baseR * (0.25 + 0.6 * rng());
+      blot(c + Math.cos(a) * d, c + Math.sin(a) * d, 2 + rng() * 3.4);
+      ctx.fillStyle = 'rgba(78, 46, 24, 0.7)';
+      ctx.fill();
+    }
+  }
+
+  /** A lotus' dry seed head on its stalk, where the bud was: a flat-topped cup with its seeds in holes. */
+  private static createSeedHeadGeometry(): THREE.BufferGeometry {
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const color = new THREE.Color();
+    const stalk = new THREE.Color(0x6a5a34);
+    const cup = new THREE.Color(0x8a6636);
+    const face = new THREE.Color(0xa8854c);
+    const top = LOTUS_BUD_HEIGHT;
+    const profile: ReadonlyArray<readonly [number, number, THREE.Color]> = [
+      [0, 0.013, stalk], [top - 0.12, 0.013, stalk], [top - 0.1, 0.03, cup], [top - 0.05, 0.064, cup],
+      [top - 0.008, 0.088, cup], [top, 0.084, face], [top - 0.002, 0.05, face], [top - 0.004, 0.0005, face],
+    ];
+    const cols = 20;
+    const vertex = (x: number, y: number, z: number): number => {
+      positions.push(x, y, z);
+      colors.push(color.r, color.g, color.b);
+      return positions.length / 3 - 1;
+    };
+    profile.forEach(([y, radius, paint], i) => {
+      for (let j = 0; j <= cols; j++) {
+        const a = (j / cols) * Math.PI * 2;
+        const rib = i > 1 && i < 5 ? 1 + 0.05 * Math.cos(a * 10) : 1;
+        color.copy(paint).multiplyScalar(0.86 + 0.14 * Math.cos(a * 10) * (i > 1 && i < 6 ? 1 : 0));
+        const k = vertex(Math.cos(a) * radius * rib, y, Math.sin(a) * radius * rib);
+        if (i > 0 && j > 0) {
+          const below = k - cols - 1;
+          indices.push(below - 1, k - 1, below, below, k - 1, k);
+        }
+      }
+    });
+    // The holes, each with the dark seed in it.
+    const seeds = [[0, 0], ...[0, 1, 2, 3, 4].map((i) => [0.033, i * 1.257]), ...[...Array(10).keys()].map((i) => [0.063, i * 0.628 + 0.3])];
+    for (const [out, a] of seeds) {
+      const [x, z] = [Math.cos(a) * out, Math.sin(a) * out];
+      color.set(0x3a2818);
+      const middle = vertex(x, top + 0.0035, z);
+      color.set(0x1c120a);
+      for (let j = 0; j <= 7; j++) {
+        const turn = (j / 7) * Math.PI * 2;
+        const k = vertex(x + Math.cos(turn) * 0.0105, top + 0.002, z + Math.sin(turn) * 0.0105);
+        if (j > 0) indices.push(middle, k, k - 1);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
   }
 
   private createSoftCircleShadowTexture(alpha: number): THREE.Texture {

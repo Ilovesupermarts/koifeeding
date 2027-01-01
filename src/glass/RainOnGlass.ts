@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js';
 import { POND_CONFIG } from '../config/pondConfig';
+import type { LeafPaintings } from '../foliage/FallingLeaves';
+import type { LoosePaintings } from '../foliage/leafTexture';
 import type { SnowUniforms } from '../pond/SnowCaps';
 import type { AtmosphereState, PondBounds } from '../types/pond';
 import type { OverheadLightUniforms } from '../utils/overheadLightGlsl';
@@ -20,6 +22,7 @@ import type { PaneSounds } from './paneSounds';
 import { PaneWater, type Fingertip, type PaneWeather } from './PaneWater';
 import { MAX_TRAIL_PIECES, type TrailPicture } from './Rivulets';
 import type { WipingHand } from './WipingHand';
+import { WindowLeaves } from './WindowLeaves';
 import { WinterPane, type PaneUniforms } from './WinterPane';
 
 const CFG = POND_CONFIG.glass;
@@ -35,7 +38,8 @@ const WIND_ROWS = 4;
  * `PaneWater` moves the drops; this draws them into a map and shows the finished picture through
  * them. It takes the place of the composer's `OutputPass` while there is water on the glass
  * (`wet`); a dry pane costs nothing and leaves the picture untouched. In winter the window fogs up,
- * and snow and icicles gather on its frame (`WinterPane`): then it is in place all the time.
+ * and snow and icicles gather on its frame (`WinterPane`): then it is in place all the time. In
+ * autumn's rain wet leaves stick to it (`WindowLeaves`).
  */
 export class RainOnGlass extends Pass {
   private readonly water = new PaneWater();
@@ -59,6 +63,9 @@ export class RainOnGlass extends Pass {
   /** The same, seen through fog. */
   private readonly foggedMaterial: THREE.RawShaderMaterial;
   private readonly winter: WinterPane;
+  private readonly leaves: WindowLeaves;
+  /** How hard it rains on an autumn garden (0..1). */
+  private autumnRain = 0;
   private readonly fullScreen = new FullScreenQuad();
 
   private readonly windX = new Float32Array(WIND_COLS * WIND_ROWS);
@@ -100,6 +107,8 @@ export class RainOnGlass extends Pass {
     noiseTexture: THREE.Texture,
     public readonly supported: boolean,
     snowLight: SnowUniforms,
+    loose: LoosePaintings,
+    paintings: () => LeafPaintings,
   ) {
     super();
     // Draws to the canvas like `OutputPass`: the composer's second buffer is never needed.
@@ -222,12 +231,13 @@ export class RainOnGlass extends Pass {
       },
       { WINTER: '' },
     );
-    this.dropScene.add(this.winter.icicles.ice);
+    this.leaves = new WindowLeaves(loose, paintings, uniforms);
+    this.dropScene.add(this.winter.icicles.ice, this.leaves.film);
   }
 
   /** There is water, fog or snow on the pane, or its shaders still have to be compiled (first frame). */
   public get wet(): boolean {
-    return this.supported && (!this.compiled || !this.water.isDry || this.winter.shown);
+    return this.supported && (!this.compiled || !this.water.isDry || this.winter.shown || !this.leaves.none);
   }
 
   /** Who makes the sounds heard at the window in winter. */
@@ -239,6 +249,14 @@ export class RainOnGlass extends Pass {
   public readonly snowAt = (x: number, y: number, beside: number): boolean =>
     this.supported && this.winter.snowUnder(x * this.mmPerPx, y * this.mmPerPx, beside);
 
+  /** Is there a wet leaf on the window at this point (CSS pixels)? */
+  public readonly leafAt = (x: number, y: number): boolean => this.leaves.isAt(x * this.mmPerPx, y * this.mmPerPx);
+
+  /** Another season: its leaves are not those on the window. */
+  public dropLeaves(): void {
+    this.leaves.clear();
+  }
+
   /** One finger taps the window (CSS pixels): true if that broke off an icicle, and is not for the pond. */
   public tap(x: number, y: number): boolean {
     return this.supported && this.winter.tap(x * this.mmPerPx, y * this.mmPerPx);
@@ -247,6 +265,7 @@ export class RainOnGlass extends Pass {
   public applyAtmosphere(atm: Readonly<AtmosphereState>): void {
     const { look, rain } = CFG;
     const water = atm.rainStrength;
+    this.autumnRain = atm.autumnMix > 0.5 ? water : 0;
     this.weather.rainRate = water > 0.004 ? rain.rateMax * water ** rain.rateExponent : 0;
     this.weather.catchShare = rain.catchCalm + rain.catchWind * atm.windStrength;
     // Dry air, drizzle (strength 0.28), rain (0.62) and more.
@@ -281,7 +300,7 @@ export class RainOnGlass extends Pass {
     hand.foggy = this.supported && this.winter.presence > 0.5;
     hand.wait(dt);
     this.water.fog = this.winter.shown ? this.winter.fog : null;
-    if (!this.supported || (this.weather.rainRate === 0 && this.water.isDry && !this.winter.shown)) {
+    if (!this.supported || (this.weather.rainRate === 0 && this.water.isDry && !this.winter.shown && this.leaves.none)) {
       hand.arrive();
       return;
     }
@@ -290,6 +309,12 @@ export class RainOnGlass extends Pass {
     const slides = hand.wiping || hand.drawing || hand.brushing;
     if (slides) this.wipe(hand);
     if (this.winter.shown) this.brush(hand, dt, slides);
+    const { leaves, tips } = this;
+    if (this.autumnRain > 0 || !leaves.none) {
+      const middle = (WIND_ROWS >> 1) * WIND_COLS + (WIND_COLS >> 1);
+      leaves.step(dt, this.autumnRain, this.windX[middle], this.windY[middle], this.water);
+      if (slides) leaves.drag(dt, tips, this.fingertip(hand));
+    }
     hand.arrive();
     this.water.step(dt, this.weather);
   }
@@ -396,6 +421,7 @@ export class RainOnGlass extends Pass {
     this.mmPerPx = pixelRatio / pixelsPerMm;
     if (Math.abs(paneW - this.water.width) + Math.abs(paneH - this.water.height) > 0.5) {
       this.water.resize(paneW, paneH);
+      this.leaves.resize(paneW, paneH);
     }
     const scale = Math.min(look.mapScale / pixelRatio, 1);
     const mapW = Math.max(2, Math.round(width * scale));
@@ -429,6 +455,9 @@ export class RainOnGlass extends Pass {
     this.compiled = true;
     this.writeDrops();
     winter.icicles.ice.visible = winter.shown || first;
+    const leafy = first || !this.leaves.none;
+    this.leaves.film.visible = leafy;
+    if (leafy) this.leaves.write();
     if (winter.shown) winter.write();
     // Drops and clods add up from nothing, whatever colour the pond is cleared to.
     renderer.getClearColor(this.clearColor);
@@ -468,6 +497,11 @@ export class RainOnGlass extends Pass {
       renderer.render(winter.onGlass, this.dropCamera);
       renderer.autoClear = autoClear;
       if (!winter.shown) winter.release();
+    }
+    if (leafy) {
+      renderer.autoClear = false;
+      renderer.render(this.leaves.scene, this.dropCamera);
+      renderer.autoClear = autoClear;
     }
   }
 
@@ -532,6 +566,7 @@ export class RainOnGlass extends Pass {
     this.paneMaterial.dispose();
     this.foggedMaterial.dispose();
     this.winter.dispose();
+    this.leaves.dispose();
     this.fullScreen.dispose();
   }
 }

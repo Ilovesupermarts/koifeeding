@@ -5,11 +5,11 @@ import { createPaintedTexture } from '../utils/paintedTexture';
 import { CreatureBuilder, placeBone, type CreatureModel, type PartLook, type Ring } from './creatureMesh';
 
 /**
- * The birds of the cherry blossom, Japanese white-eye (mejiro) and brown-eared bulbul (hiyodori), and
+ * Autumn's Daurian redstart (jobitaki), the birds of the cherry blossom, Japanese white-eye (mejiro) and brown-eared bulbul (hiyodori), and
  * those of winter: the northern long-tailed tit with its white face (shima-enaga) and the kingfisher
  * (kawasemi).
  */
-export type BirdKind = 'whiteEye' | 'bulbul' | 'enaga' | 'kawasemi';
+export type BirdKind = 'whiteEye' | 'bulbul' | 'enaga' | 'kawasemi' | 'jobitaki';
 
 /**
  * Measures of a bird of length 1 (tip of the bill to tip of the tail) along +z, the middle of its
@@ -43,6 +43,8 @@ interface BirdShape {
   readonly tailVane: number;
   /** Lengths of the tail's feathers from the middle one outward (shares; 1: all alike). */
   readonly tailSteps?: readonly number[];
+  /** From which pair on (1: next to the middle feather) they wear `tailEdge`. */
+  readonly tailEdgeFrom?: number;
   readonly hip: readonly [number, number, number];
   readonly leg: number;
   /** How far folded wings point in over the back (1: they cover it). */
@@ -204,6 +206,44 @@ const SHAPES: Readonly<Record<BirdKind, BirdShape>> = {
     closeWings: 0.25,
     coat: 0.13,
   },
+  // Slim and upright, with a round head, long thin legs and a tail it cannot keep still.
+  jobitaki: {
+    body: [
+      { z: -0.24, w: 0.03, top: 0.024, y: 0.01 },
+      { z: -0.175, w: 0.062, top: 0.047, bottom: 0.052, y: 0.004 },
+      { z: -0.09, w: 0.096, top: 0.074, bottom: 0.088 },
+      { z: 0.0, w: 0.115, top: 0.09, bottom: 0.108 },
+      { z: 0.085, w: 0.117, top: 0.092, bottom: 0.108 },
+      { z: 0.155, w: 0.103, top: 0.085, bottom: 0.092, y: 0.006 },
+      { z: 0.215, w: 0.078, top: 0.068, bottom: 0.068, y: 0.014 },
+      { z: 0.26, w: 0.044, top: 0.04, y: 0.02 },
+    ],
+    neck: [0, 0.022, 0.2],
+    head: [0, 0.02, 0.09],
+    headSize: [0.075, 0.073, 0.088],
+    bill: [0.07, 0.0125, 0.006],
+    eye: [0.044, 0.118],
+    eyeSize: 0.0165,
+    eyeRing: 0,
+    crest: 0,
+    shoulder: [0.072, 0.044, 0.13],
+    arm: 0.155,
+    hand: 0.064,
+    primary: 0.35,
+    secondary: 0.26,
+    vane: 0.066,
+    tailRoot: [0.01, -0.19],
+    tail: 0.36,
+    tailVane: 0.056,
+    tailEdgeFrom: 1,
+    hip: [0.038, -0.066, -0.015],
+    leg: 0.13,
+    slimNeck: 0.82,
+    // Folded, they leave the orange of its rump in view.
+    closeWings: 0.4,
+    coat: 0.1,
+    cells: { primary: 0, secondary: 1, handCovert: 2, armCovert: 2, tail: 0, tailEdge: 3 },
+  },
 };
 
 const STROKE = POND_CONFIG.fauna.birds.stroke;
@@ -299,6 +339,7 @@ const FEATHERS: Readonly<Record<BirdKind, readonly WingFeather[]>> = {
   bulbul: wingFeathers(SHAPES.bulbul),
   enaga: wingFeathers(SHAPES.enaga),
   kawasemi: wingFeathers(SHAPES.kawasemi),
+  jobitaki: wingFeathers(SHAPES.jobitaki),
 };
 
 /** A feather lying flat along +z, its vanes sloping a little to both sides of the shaft. `side` -1: its painting mirrored. */
@@ -429,7 +470,7 @@ export function createBirdModel(kind: BirdKind): CreatureModel {
   for (let i = 0; i < TAIL_FEATHERS; i++) {
     const k = i - (TAIL_FEATHERS - 1) / 2;
     const pair = Math.abs(k);
-    addFeather(b, TAIL + i, s.tail * (s.tailSteps?.[pair] ?? 1), s.tailVane, pair > 1 ? cells.tailEdge : cells.tail, 0, k < 0 && s.tailSteps ? -1 : 1);
+    addFeather(b, TAIL + i, s.tail * (s.tailSteps?.[pair] ?? 1), s.tailVane, pair >= (s.tailEdgeFrom ?? 2) ? cells.tailEdge : cells.tail, 0, k < 0 && s.tailSteps ? -1 : 1);
   }
 
   LEGS.forEach((bone) => {
@@ -718,12 +759,23 @@ const PLUMAGES: Readonly<Record<BirdKind, Plumage>> = {
     strokes: ['#8df3fb', '#0f3d4c', 0.22],
     plain: ['#20252b', '#e8593a', '#120806', '#ffffff'],
   },
+  // A cock: silver crown, black face and back, a white spot on each wing, the rest orange like embers.
+  jobitaki: {
+    body: [[0, '#2b2523'], [0.3, '#26211f'], [0.4, '#4a2c1c'], [0.48, '#c2571a'], [0.72, '#d66d24'], [1, '#e59650']],
+    bib: [[0, 'rgba(30,26,25,0)'], [0.34, 'rgba(26,22,21,0.9)'], [0.5, '#171413'], [1, '#141110']],
+    head: [[0, '#9da3ac'], [0.16, '#959ba5'], [0.26, '#7c828c'], [0.33, '#1f1b1b'], [1, '#151212']],
+    quill: ['#221d1b', '#4a3e37', '#0e0c0b'],
+    covert: ['#241f1d', '#54473e', '#110e0d'],
+    tail: ['#b64c16', '#d67d38', '#702c0d'],
+    strokes: ['#6d5c50', '#0f0c0b', 0.3],
+    plain: ['#17151a', '#1b1718', '#0a0706', '#ffffff'],
+  },
 };
 
 /** Side of one bird's half of the plumage texture (pixels). */
 const HALF_SHEET = 512;
 /** Where each bird's plumage lies on the sheet of its season (shift of the texture's u). */
-export const PLUMAGE_SHIFT: Readonly<Record<BirdKind, number>> = { whiteEye: 0, bulbul: 0.5, enaga: 0, kawasemi: 0.5 };
+export const PLUMAGE_SHIFT: Readonly<Record<BirdKind, number>> = { whiteEye: 0, bulbul: 0.5, enaga: 0, kawasemi: 0.5, jobitaki: 0 };
 
 /** The plumages of a season's two birds side by side; the texture coordinates of a model span one half (`u` × 0.5). */
 export function paintPlumage(kinds: readonly BirdKind[]): THREE.Texture {
@@ -747,7 +799,7 @@ export function paintPlumage(kinds: readonly BirdKind[]): THREE.Texture {
 function paintBird(ctx: CanvasRenderingContext2D, kind: BirdKind, rng: () => number): void {
   const p = PLUMAGES[kind];
   const wrap = HALF_SHEET / 2;
-  const small = kind === 'whiteEye' || kind === 'enaga';
+  const small = kind === 'whiteEye' || kind === 'enaga' || kind === 'jobitaki';
   // Back at the left of each square, belly at the right; the head's end at the top.
   const across = (stops: ReadonlyArray<readonly [number, string]>): CanvasGradient => {
     const g = ctx.createLinearGradient(0, 0, wrap, 0);
@@ -788,6 +840,14 @@ function paintBird(ctx: CanvasRenderingContext2D, kind: BirdKind, rng: () => num
     for (let y = wrap * 0.72; y < wrap; y += 4) {
       ctx.globalAlpha = 0.85 * ((y - wrap * 0.72) / (wrap * 0.28));
       ctx.fillStyle = across([[0, 'rgba(127,145,50,0)'], [0.55, 'rgba(214,204,84,0)'], [0.75, '#dccf56'], [1, '#e2d65c']]);
+      ctx.fillRect(0, y, wrap, 4);
+    }
+  }
+  // A redstart's rump glows like its tail.
+  if (kind === 'jobitaki') {
+    for (let y = wrap * 0.66; y < wrap; y += 4) {
+      ctx.globalAlpha = Math.min(1, ((y - wrap * 0.66) / (wrap * 0.14)) ** 1.5);
+      ctx.fillStyle = across([[0, '#bd5219'], [0.5, '#c2571a'], [1, '#dc8540']]);
       ctx.fillRect(0, y, wrap, 4);
     }
   }
@@ -836,6 +896,13 @@ function paintBird(ctx: CanvasRenderingContext2D, kind: BirdKind, rng: () => num
     patch(0, 0.78, 0.34, 0.26, '#a9adba', 0.6);
     patch(1, 0.78, 0.34, 0.26, '#a9adba', 0.6);
     patch(0.52, 0.5, 0.2, 0.24, '#f0e0cb', 0.55);
+  } else if (kind === 'jobitaki') {
+    // The silver ends above a black mask that runs from the bill through the eye.
+    patch(0.46, 0.35, 0.13, 0.5, '#151212', 0.95);
+    patch(0.2, 0.04, 0.34, 0.14, '#1a1617', 0.95);
+    // Darker streaks in the silver, and a paler brow along its edge.
+    patch(0.02, 0.6, 0.1, 0.5, '#6f757f', 0.6);
+    patch(0.2, 0.42, 0.07, 0.3, '#c3c7cd', 0.55);
   } else if (kind === 'kawasemi') {
     paintKingfisherHead(ctx, wrap, rng, patch);
   } else {
@@ -888,6 +955,15 @@ function paintBird(ctx: CanvasRenderingContext2D, kind: BirdKind, rng: () => num
       tip.addColorStop(1, `${edge}00`);
       ctx.fillStyle = tip;
       ctx.fillRect(0, 0, cell, height * 0.24);
+    }
+    if (kind === 'jobitaki' && i === 1) {
+      // Together these make the white spot on the wing, below the coverts.
+      const spot = ctx.createLinearGradient(0, height * 0.17, 0, height * 0.56);
+      spot.addColorStop(0, 'rgba(250,248,244,0)');
+      spot.addColorStop(0.2, '#faf8f4');
+      spot.addColorStop(1, '#ffffff');
+      ctx.fillStyle = spot;
+      ctx.fillRect(0, height * 0.17, cell, height * 0.55);
     }
     if (kind === 'kawasemi' && i === 2) {
       // Every covert ends in a drop of turquoise.

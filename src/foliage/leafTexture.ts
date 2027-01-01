@@ -400,11 +400,15 @@ export interface CanopyLightUniforms {
   uCanopySun: { value: THREE.Color };
   /** What the blade does to light passing through it (`AUTUMN_CANOPY_TINT`, or the blossoms' own). */
   uCanopyTint: { value: THREE.Vector3 };
+  /** 1 in autumn: light through yellow and green leaves stays clear instead of turning orange. */
+  uCanopyGold: { value: number };
   /** Colour of the deepest shade: black among maples, rose-lavender inside the blossom clouds. */
   uShadeTint: { value: THREE.Vector3 };
 }
 
-/** Light through maple and ginkgo leaves comes out warmer. */
+/** Light through yellow and green ones. */
+const GOLD_TINT = [1.12, 1.02, 0.5] as const;
+/** Light through red and orange leaves comes out warmer. */
 export const AUTUMN_CANOPY_TINT = [1.22, 0.86, 0.56] as const;
 
 /**
@@ -416,6 +420,7 @@ export const AUTUMN_CANOPY_TINT = [1.22, 0.86, 0.56] as const;
 export const CANOPY_LIGHT_GLSL = /* glsl */ `
   uniform vec3 uCanopySun;
   uniform vec3 uCanopyTint;
+  uniform float uCanopyGold;
   uniform vec3 uShadeTint;
 
   // What is left of the light on a leaf whose neighbours let through this share of it.
@@ -430,7 +435,9 @@ export const CANOPY_LIGHT_GLSL = /* glsl */ `
   }
 
   vec3 canopyBacklight(vec3 albedo, vec2 plane, vec3 n, float shade) {
-    vec3 through = pow(max(albedo, vec3(0.001)), vec3(0.75)) * uCanopyTint;
+    vec3 tint = uCanopyTint;
+    if (uCanopyGold > 0.0) tint = mix(tint, vec3(${GOLD_TINT.map(f).join(', ')}), smoothstep(0.3, 0.75, albedo.g / max(albedo.r, 0.02)));
+    vec3 through = pow(max(albedo, vec3(0.001)), vec3(0.75)) * tint;
     float thin = 0.65 + 0.55 * min(length(plane), 0.6);
     return uCanopySun * through * (thin * shade * (0.55 + 0.45 * (0.5 + 0.5 * n.y)));
   }

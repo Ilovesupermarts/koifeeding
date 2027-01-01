@@ -25,6 +25,21 @@ export interface FlurryTuning {
   readonly stagger: readonly [number, number];
 }
 
+/** One tree lets go of its leaves, nearly all at once. */
+export interface ShowerTuning {
+  /** Seconds until the first one and between them, and how long one lasts. */
+  readonly first: readonly [number, number];
+  readonly again: readonly [number, number];
+  readonly lasts: number;
+  readonly leaves: readonly [number, number];
+  /** Most in the air and afloat meanwhile, share that comes off the boughs in view, and the strongest wind and rain it still comes in. */
+  readonly airborne: number;
+  readonly afloat: number;
+  readonly branchShare: number;
+  readonly windMost: number;
+  readonly rainMost: number;
+}
+
 /** What falls and floats in a season, and how it moves. */
 export interface SeasonLeaves {
   readonly kinds: readonly [LeafKind, LeafKind];
@@ -39,6 +54,7 @@ export interface SeasonLeaves {
   /** Share shed by the boughs in view (portrait, landscape). */
   readonly branchShare: readonly [number, number];
   readonly flurry: FlurryTuning | null;
+  readonly shower: ShowerTuning | null;
   /** The water's skin draws the small ones together into rafts. */
   readonly rafts: boolean;
 }
@@ -52,7 +68,12 @@ export const SEASON_LEAVES: Readonly<Record<PondSeason, SeasonLeaves>> = {
     falling,
     sunken,
     branchShare: [branches.branchDetachShare, branches.branchDetachShareLandscape],
-    flurry: null,
+    flurry: {
+      wind: falling.flurryWind,
+      petals: falling.flurryLeaves,
+      stagger: falling.flurryStagger,
+    },
+    shower: POND_CONFIG.foliage.ginkgoShower,
     rafts: false,
   },
   sakura: {
@@ -68,6 +89,7 @@ export const SEASON_LEAVES: Readonly<Record<PondSeason, SeasonLeaves>> = {
       petals: sakuraFalling.flurryPetals,
       stagger: sakuraFalling.flurryStagger,
     },
+    shower: null,
     rafts: true,
   },
   // Asleep under the snow: nothing falls, floats or sinks.
@@ -80,6 +102,7 @@ export const SEASON_LEAVES: Readonly<Record<PondSeason, SeasonLeaves>> = {
     sunken: { ...sunken, maxLeaves: 0, restingAtStart: 0 },
     branchShare: [0, 0],
     flurry: null,
+    shower: null,
     rafts: false,
   },
 };
@@ -92,9 +115,9 @@ export function looseSize(season: SeasonLeaves, bounds: PondBounds): number {
 /** Room for the most that any season has in the air, afloat or under water. */
 const most = (count: (season: SeasonLeaves) => number): number =>
   Math.max(...Object.values(SEASON_LEAVES).map(count));
-export const MOST_AIRBORNE = most((s) => s.falling.maxAirborne);
+export const MOST_AIRBORNE = most((s) => Math.max(s.falling.maxAirborne, s.shower?.airborne ?? 0));
 /** New falls pause at this many afloat. */
-export const MOST_FLOATING = most((s) => s.falling.maxFloating + s.falling.maxAirborne);
+export const MOST_FLOATING = most((s) => Math.max(s.falling.maxFloating + s.falling.maxAirborne, s.shower?.afloat ?? 0));
 export const MOST_SUNKEN = most((s) => s.sunken.maxLeaves);
 
 /** How each kind flies. */

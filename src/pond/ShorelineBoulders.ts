@@ -79,6 +79,7 @@ const BOULDER_FRAGMENT = /* glsl */ `
     float mossTone = smoothstep(0.3, 0.72, relief * 0.65 + texFbm(p.xz * 5.0 + 2.7) * 0.35);
     vec3 mossColor = mix(vec3(0.085, 0.13, 0.03), vec3(0.24, 0.3, 0.075), mossTone);
     mossColor *= 0.62 + 0.38 * vOcc;
+    if (uAutumnMix > 0.0) mossColor *= mix(vec3(1.0), ${v3(POND_CONFIG.autumn.moss)}, uAutumnMix);
     // Winter: the moss sleeps, dark and blue-green, with rime on its tips; the snow above keeps the
     // stone below it soaked.
     float melt = 0.0;

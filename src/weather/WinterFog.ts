@@ -11,6 +11,7 @@ import { wander } from '../utils/wander';
 
 const CFG = POND_CONFIG.winter.fog;
 const { haze: HAZE, steam: STEAM } = CFG;
+const MIST = POND_CONFIG.autumn.mist;
 const LAYERS = HAZE.heights.length;
 const GRID_X = 44;
 const GRID_Z = 32;
@@ -24,6 +25,7 @@ const VAPOUR_LIGHT_GLSL = /* glsl */ `
   uniform vec3 uSunDir;
   uniform sampler2D uNoiseTex;
   uniform float uFog;
+  uniform float uAutumnMix;
   ${OVERHEAD_LIGHT_GLSL}
 
   // 'rim': how much of the sun gets through to this side of it (0 deep in its own shade .. 1).
@@ -36,6 +38,11 @@ const VAPOUR_LIGHT_GLSL = /* glsl */ `
     float low = 1.0 - smoothstep(${f(CFG.goldUnder[0])}, ${f(CFG.goldUnder[1])}, uSunDir.y);
     vec3 gold = mix(vec3(1.0), vec3(${CFG.gold.map(f).join(', ')}), low);
     vec3 day = uAmbient * ${f(CFG.sky)} * mix(vec3(1.0), gold, 0.5) + uSun * gold * (${f(CFG.sun)} * phase * mix(0.35, 1.5, rim));
+    if (uAutumnMix > 0.0) {
+      // Autumn's sun is honey-coloured already: in the haze it pales to a veil of light.
+      vec3 veil = mix(day, vec3(dot(day, vec3(0.3, 0.55, 0.15))) * vec3(${MIST.gold.map(f).join(', ')}), ${f(MIST.pale)}) * ${f(MIST.light)};
+      day = mix(day, veil, uAutumnMix);
+    }
     // At night only the garden's light is in it: pearl, with a breath of the light's own colour.
     vec3 lamp = lampLight(vec3(0.0, 1.0, 0.0));
     lamp = mix(lamp, vec3(dot(lamp, vec3(0.3, 0.55, 0.15))) * vec3(0.93, 0.97, 1.08), ${f(CFG.pearl)});
@@ -217,8 +224,8 @@ interface Wisp {
 }
 
 /**
- * Haze and steam over the pond on winter mornings (*asagiri*, *kearashi*): the water is warmer than
- * the air. Two draw calls: three low banks that drift over one another with the wind and leave dark
+ * Haze and steam over the pond on winter mornings (*asagiri*, *kearashi*), and a golden, thinner
+ * one in autumn: the water is warmer than the air. Two draw calls: three low banks that drift over one another with the wind and leave dark
  * water open between them, and wisps of steam that rise off the open water, curl over and dissolve.
  */
 export class WinterFog {
@@ -298,9 +305,9 @@ export class WinterFog {
   }
 
   public applyAtmosphere(atm: AtmosphereState): void {
-    this.fog.value = atm.winterFogStrength;
-    const visible = atm.winterFogStrength >= 0.003;
-    // Winter is over: nothing of it stays on the GPU (uploaded again next time).
+    this.fog.value = atm.winterFogStrength + atm.autumnHazeStrength;
+    const visible = this.fog.value >= 0.003;
+    // It is over: nothing of it stays on the GPU (uploaded again next time).
     if (this.group.visible && !visible) this.release();
     this.group.visible = visible;
     this.wind = atm.windStrength;

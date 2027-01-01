@@ -66,13 +66,20 @@ export interface FallingLeafHost {
   readonly windStrength: number;
   readonly windDirX: number;
   readonly windDirZ: number;
+  readonly rainStrength: number;
   readonly fountain: Readonly<FountainDisturbance> | null;
   /** Boulders standing out of the water (waterline circles). */
   readonly shorelineColliders: readonly ShorelineCollider[];
   readonly floatingLeafCount: number;
+  /** A tree begins to let go of its leaves (`ShowerTuning`). */
+  onShower(): void;
   /** True when a leaf of this radius would land on open water. */
   isOpenWater(x: number, z: number, radius: number): boolean;
   onLeafLanded(landing: Readonly<LeafLanding>): void;
+  /** A place on a boulder that wants a leaf; false if there is none (then it falls into the pond). */
+  placeOnStone(out: THREE.Vector3): boolean;
+  /** A leaf has come down on a boulder: true if it stays lying there. */
+  settleOnStone(landing: Readonly<LeafLanding>, bend: Readonly<THREE.Vector3>): boolean;
   /** Takes a leaf off an overhanging branch, if one is ready to fall. */
   tryDetachBranchLeaf?(preferredKind?: LeafKind): Readonly<BranchLeafDetachment> | null;
 }
@@ -94,6 +101,10 @@ interface FallingLeaf {
   /** Seconds in the air, and how many of them it takes to come out from under its cluster. */
   age: number;
   emergeTime: number;
+  /** Blown off a stone: it clears it before anything there can catch it again. */
+  blown: boolean;
+  /** Headed for a boulder: the air does not carry it round. */
+  ontoStone: boolean;
 }
 
 /** Leaves drawn together: between the same neighbours in the order of the surface scene. */
@@ -316,8 +327,14 @@ export class FallingLeaves {
   /** Petals of the current flurry still to come, and seconds until the next one. */
   private flurryLeft = 0;
   private nextFlurryIn = 0;
+  /** Leaves of the present shower still to come, how many it has in all, and how long it has lasted. */
+  private showerLeft = 0;
+  private showerSize = 0;
+  private showerAge = 0;
+  private nextShowerIn = 0;
 
   private readonly tmpTarget = { x: 0, z: 0 };
+  private readonly tmpPlace = new THREE.Vector3();
   private readonly tmpY = new THREE.Vector3();
   private readonly tmpZ = new THREE.Vector3();
   private readonly tmpView = new THREE.Vector3();
@@ -335,6 +352,7 @@ export class FallingLeaves {
     wet: WetLeafUniforms,
   ) {
     this.nextFallIn = this.cfg.firstDelay;
+    this.awaitShower(true);
     for (let i = 0; i < MOST_AIRBORNE; i++) {
       this.slots.push({
         flight: new LeafFlight(),
@@ -349,6 +367,8 @@ export class FallingLeaves {
         shedY: 0,
         age: 0,
         emergeTime: 0,
+        blown: false,
+        ontoStone: false,
       });
     }
     this.order = [...this.slots];
@@ -385,6 +405,7 @@ export class FallingLeaves {
     this.nextFallIn -= dt;
     if (this.nextFallIn <= 0) this.scheduleFall();
     this.blowFlurry(dt);
+    this.shower(dt);
 
     const gust = 0.8 + 0.2 * Math.sin(elapsedTime * 0.9);
     const wind = host.windStrength * gust;
@@ -400,11 +421,18 @@ export class FallingLeaves {
       if (fountain) {
         this.slipRound(position, fountain.stoneCenterX, fountain.stoneCenterZ, fountain.stoneRadius + 1.1, 5);
       }
-      for (const stone of host.shorelineColliders) {
-        this.slipRound(position, stone.x, stone.z, stone.radius + 0.6, 2.5);
+      if (!leaf.ontoStone) {
+        for (const stone of host.shorelineColliders) {
+          this.slipRound(position, stone.x, stone.z, stone.radius + 0.6, 2.5);
+        }
       }
       leaf.flight.step(dt, this.breeze);
-      for (const stone of host.shorelineColliders) this.slideOffStone(leaf.flight, stone, dt);
+      if (!leaf.blown || leaf.age > 0.7) {
+        for (const stone of host.shorelineColliders) {
+          if (this.slideOffStone(leaf, stone, dt)) break;
+        }
+        if (!leaf.active) continue;
+      }
 
       // A tilted leaf touches the water with its lower edge first.
       const lean = Math.sqrt(Math.max(0, 1 - normal.y * normal.y));
@@ -433,22 +461,30 @@ export class FallingLeaves {
     this.breeze.z += (dz / dist) * push;
   }
 
-  /** A leaf that still comes down on a boulder's crown slides over it and into the water. */
-  private slideOffStone(flight: LeafFlight, stone: ShorelineCollider, dt: number): void {
-    const { position, velocity } = flight;
+  /**
+   * A leaf that still comes down on a boulder's crown stays there, if it finds a hold (true), or
+   * slides over it and into the water.
+   */
+  private slideOffStone(leaf: FallingLeaf, stone: ShorelineCollider, dt: number): boolean {
+    const { position, velocity } = leaf.flight;
     const dx = position.x - stone.x;
     const dz = position.z - stone.z;
     const dist = Math.hypot(dx, dz);
     const rim = stone.radius + 0.12;
-    if (dist >= rim || dist < 1e-3) return;
+    if (dist >= rim || dist < 1e-3) return false;
     const q = dist / rim;
     const surface = (stone.height + 0.04) * Math.sqrt(1 - q * q);
-    if (position.y > surface) return;
+    if (position.y > surface) return false;
+    if (this.host.settleOnStone(this.landingOf(leaf), leaf.bend)) {
+      leaf.active = false;
+      return true;
+    }
     position.y = surface;
     velocity.multiplyScalar(Math.max(0, 1 - dt * 6));
     const slide = this.cfg.stoneSlideSpeed * (0.4 + 0.6 * q) * dt;
     position.x += (dx / dist) * slide;
     position.z += (dz / dist) * slide;
+    return false;
   }
 
   /** The season turned: whatever is still in the air is gone, and new paintings fall from now on. */
@@ -458,6 +494,7 @@ export class FallingLeaves {
     this.gustLeft = 0;
     this.flurryLeft = 0;
     this.nextFallIn = this.cfg.firstDelay;
+    this.awaitShower(true);
   }
 
   /** The view was turned: everything in the air changes size with it. */
@@ -515,11 +552,47 @@ export class FallingLeaves {
     this.spawn();
   }
 
+  private awaitShower(first: boolean): void {
+    const { shower } = this.paintings.season;
+    if (shower) this.nextShowerIn = THREE.MathUtils.lerp(...(first ? shower.first : shower.again), Math.random());
+  }
+
+  /** A ginkgo lets go of its leaves: hesitant at first, then from everywhere, and the last ones one by one. */
+  public startShower(): void {
+    const { shower } = this.paintings.season;
+    if (!shower) return;
+    this.showerSize = this.showerLeft = Math.round(THREE.MathUtils.lerp(...shower.leaves, Math.random()));
+    this.showerAge = 0;
+    this.host.onShower();
+  }
+
+  private shower(dt: number): void {
+    const { shower } = this.paintings.season;
+    if (!shower) return;
+    if (this.showerLeft <= 0) {
+      this.nextShowerIn -= dt;
+      if (this.nextShowerIn > 0) return;
+      this.awaitShower(false);
+      if (this.host.windStrength <= shower.windMost && this.host.rainStrength <= shower.rainMost) this.startShower();
+      return;
+    }
+    this.showerAge += dt / shower.lasts;
+    const due = this.showerSize * THREE.MathUtils.smootherstep(Math.min(this.showerAge, 1), 0, 1);
+    while (this.showerSize - this.showerLeft < due - 0.5) {
+      this.showerLeft--;
+      this.spawn('ginkgo');
+    }
+    if (this.showerAge >= 1) this.showerLeft = 0;
+  }
+
   /** A place in the air for one more, while there is room for it on the water too. */
   private freeSlot(): FallingLeaf | null {
-    const { maxFloating, maxAirborne } = this.cfg;
+    const { shower } = this.paintings.season;
+    const showering = this.showerLeft > 0 && shower !== null;
+    const maxAirborne = showering ? shower.airborne : this.cfg.maxAirborne;
     // Hold back while older leaves are still going under to make room.
-    if (this.host.floatingLeafCount >= maxFloating + maxAirborne) return null;
+    const room = showering ? shower.afloat : this.cfg.maxFloating + maxAirborne;
+    if (this.host.floatingLeafCount >= room) return null;
     let free: FallingLeaf | null = null;
     let airborne = 0;
     for (const slot of this.slots) {
@@ -536,7 +609,18 @@ export class FallingLeaves {
     if (leaf && petal) this.launchFromBranch(leaf, petal);
   }
 
-  private spawn(): void {
+  /** The wind has lifted one off the stones: it flies off low over the pond. */
+  public blowOff(shed: () => Readonly<BranchLeafDetachment> | null): void {
+    const leaf = this.freeSlot();
+    const lifted = leaf && shed();
+    if (!leaf || !lifted) return;
+    this.launchFromBranch(leaf, lifted);
+    leaf.shedY = 0;
+    leaf.blown = true;
+  }
+
+  /** `only`: what comes down in a shower. */
+  private spawn(only?: LeafKind): void {
     const cfg = this.cfg;
     const { season, variants } = this.paintings;
     const leaf = this.freeSlot();
@@ -544,17 +628,18 @@ export class FallingLeaves {
     const { bounds, windDirX, windDirZ, windStrength } = this.host;
 
     const landscape = bounds.halfWidth > bounds.halfHeight;
-    if (Math.random() < season.branchShare[landscape ? 1 : 0]) {
-      const shed = this.host.tryDetachBranchLeaf?.();
-      if (shed) {
+    if (Math.random() < (only ? season.shower!.branchShare : season.branchShare[landscape ? 1 : 0])) {
+      const shed = this.host.tryDetachBranchLeaf?.(only);
+      if (shed && (!only || shed.kind === only)) {
         this.launchFromBranch(leaf, shed);
         return;
       }
     }
     leaf.shedY = 0;
     leaf.emergeTime = 0;
+    leaf.blown = false;
 
-    leaf.kind = season.kinds[Math.random() < season.firstShare ? 0 : 1];
+    leaf.kind = only ?? season.kinds[Math.random() < season.firstShare ? 0 : 1];
     leaf.variant = Math.floor(Math.random() * variants[leaf.kind]);
     const [smallest, spread] = LEAF_SCALES[leaf.kind];
     leaf.scale = (smallest + Math.random() * spread) * looseSize(season, bounds);
@@ -573,6 +658,8 @@ export class FallingLeaves {
       targetX = THREE.MathUtils.lerp(leftmost, 0.84, Math.random()) * pondHalfWidthAtZ(bounds, targetZ);
       if (this.host.isOpenWater(targetX, targetZ, radius + 0.15)) break;
     }
+    leaf.ontoStone = this.host.placeOnStone(this.tmpPlace);
+    if (leaf.ontoStone) ({ x: targetX, z: targetZ } = this.tmpPlace);
 
     // At height y the view is the water-level trapezoid scaled by `view` (0 at the camera, full
     // size at the water) around the camera's centre ray at `centerZ`.
@@ -636,6 +723,7 @@ export class FallingLeaves {
     leaf.curlPhase = Math.random() * Math.PI * 2;
     leaf.shade = shed.shade;
     leaf.shedY = shed.position.y;
+    leaf.blown = false;
     leaf.emergeTime = shed.emerges ? POND_CONFIG.foliage.sakuraShedding.emergeTime : 0;
 
     // Upper boughs feed the far and middle water, lower boughs the middle and near water.
@@ -653,6 +741,8 @@ export class FallingLeaves {
       );
       if (this.host.isOpenWater(target.x, target.z, radius + 0.15)) break;
     }
+    leaf.ontoStone = this.host.placeOnStone(this.tmpPlace);
+    if (leaf.ontoStone) ({ x: target.x, z: target.z } = this.tmpPlace);
 
     const { position: p } = shed;
     this.takeOff(leaf);
@@ -661,6 +751,10 @@ export class FallingLeaves {
 
   private land(leaf: FallingLeaf): void {
     leaf.active = false;
+    this.host.onLeafLanded(this.landingOf(leaf));
+  }
+
+  private landingOf(leaf: FallingLeaf): Readonly<LeafLanding> {
     const { flight } = leaf;
     const out = this.landing;
     out.kind = leaf.kind;
@@ -670,7 +764,7 @@ export class FallingLeaves {
     out.velocity.copy(flight.velocity);
     out.quaternion.copy(flight.quaternion);
     out.spin = flight.angularVelocity.y;
-    this.host.onLeafLanded(out);
+    return out;
   }
 
   /** Writes every leaf in the air into the draw call for its height, nearer ones after farther ones. */

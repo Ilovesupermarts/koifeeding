@@ -75,6 +75,8 @@ export interface AtmosphereState extends MoodPreset {
   readonly sakuraMix: number;
   /** How far the garden has turned to winter (0 autumn or cherry blossom .. 1 winter). */
   readonly winterMix: number;
+  /** What is left of autumn beside the two (1 autumn .. exactly 0 in the cherry season and in winter). */
+  readonly autumnMix: number;
   /** Normalized solar elevation (-1 midnight .. +1 zenith). */
   readonly sunElevation: number;
   /** Smooth 0 (day) -> 1 (full night) factor across twilight. */
@@ -93,6 +95,8 @@ export interface AtmosphereState extends MoodPreset {
   readonly snowStrength: number;
   /** Haze and steam rising off the winter pond (0 none .. 1): thick at dawn, burnt off by noon; 0 in the other seasons. */
   readonly winterFogStrength: number;
+  /** Autumn: golden haze and a little steam over the pond in the morning (0..1). */
+  readonly autumnHazeStrength: number;
   /** Atmospheric pond-skimming mist/fog veil density (0..1). */
   readonly mistStrength: number;
   /** Normalized surface breeze strength driving wave chop & leaf/pellet drift (0..1). */

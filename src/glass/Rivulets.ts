@@ -194,6 +194,20 @@ export class Rivulets {
     for (let t = 0; t < this.used; t++) if (this.oldest[t] >= 0) this.takeFrom(t, x0, y0, x1, y1, r, true);
   }
 
+  /** What lies under something flat, within `reach` of (x, y). */
+  public takeAt(x: number, y: number, reach: number, covers: (x: number, y: number) => boolean): number {
+    let water = 0;
+    for (let t = 0; t < this.used; t++) {
+      for (let n = this.oldest[t]; n >= 0; n = this.newer[n]) {
+        if (this.area[n] === 0 || Math.abs(this.px[n] - x) > reach || Math.abs(this.py[n] - y) > reach) continue;
+        if (!covers(this.px[n], this.py[n])) continue;
+        water += this.area[n] * this.length[n];
+        this.area[n] = this.half[n] = this.caught[n] = 0;
+      }
+    }
+    return water;
+  }
+
   private takeFrom(t: number, x0: number, y0: number, x1: number, y1: number, r: number, gather: boolean): number {
     const wx = x1 - x0;
     const wy = y1 - y0;

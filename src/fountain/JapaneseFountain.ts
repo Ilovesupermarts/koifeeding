@@ -7,6 +7,7 @@ import { SHORELINE_STONE_COLORS } from '../pond/PondHabitat';
 import { createRockShape, type RockShape } from '../pond/rockGeometry';
 import { glslFloat as f, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import { createPaintedTexture } from '../utils/paintedTexture';
+import { buildAutumnBank } from './autumnDress';
 import { buildFountainSnow, buildIcicles, type StonePart, type WinterDressParts } from './winterDress';
 import {
   BOIL_FRAGMENT,
@@ -64,6 +65,7 @@ interface Gush {
 }
 
 const FROST = POND_CONFIG.winter.greenery;
+const BANK = POND_CONFIG.autumn.bank;
 const v3 = (c: readonly [number, number, number]): string => `vec3(${c.map(f).join(', ')})`;
 
 const GRAVITY = 9.8;
@@ -192,6 +194,8 @@ export class JapaneseFountain {
   private readonly snowMesh = new THREE.Mesh(new THREE.BufferGeometry());
   private readonly icicleMesh = new THREE.Mesh(new THREE.BufferGeometry());
   private readonly icicleMaterial: THREE.ShaderMaterial;
+  /** Autumn: flowers and berries on the bank, built when it comes, gone when it leaves. */
+  private readonly autumnBank = new THREE.Mesh(new THREE.BufferGeometry());
 
   private anchorX = 0;
   private anchorZ = 0;
@@ -214,6 +218,8 @@ export class JapaneseFountain {
     uWind: { value: new THREE.Vector2() },
     /** Hoarfrost on its tips (0 .. 1, `AtmosphereState.winterMix`). */
     uWinterMix: { value: 0 },
+    /** Tawny tips (`AtmosphereState.autumnMix`). */
+    uAutumnMix: { value: 0 },
   };
 
   private readonly disturbanceState: FountainDisturbance = {
@@ -514,6 +520,7 @@ export class JapaneseFountain {
       lerpFactor,
     );
     this.setWinterMix(mood.winterMix);
+    this.greeneryUniforms.uAutumnMix.value = mood.autumnMix;
     [this.shadowOffsetX, this.shadowOffsetZ] = mood.shadowOffset;
     this.shadowMaterial.opacity = 0.42 * mood.shadowStrength;
     this.syncShadowTransform();
@@ -524,6 +531,12 @@ export class JapaneseFountain {
    * corner boulder's edge. In the other seasons neither of these meshes exists.
    */
   public setSeason(season: PondSeason): void {
+    const autumn = season === 'autumn';
+    if (this.autumnBank.visible !== autumn) {
+      this.autumnBank.geometry.dispose();
+      this.autumnBank.geometry = autumn ? buildAutumnBank() : new THREE.BufferGeometry();
+      this.autumnBank.visible = autumn;
+    }
     const winter = season === 'winter';
     if (this.snowMesh.visible === winter) return;
     this.snowMesh.geometry.dispose();
@@ -550,6 +563,13 @@ export class JapaneseFountain {
     return this.stoneSurface.heightAt(cos * dx - sin * dz, sin * dx + cos * dz);
   }
 
+  /** The bamboo's crest this far behind its mouth (world), and the way it runs there. */
+  public spoutCrest(back: number, out: THREE.Vector3, along: THREE.Vector3): void {
+    this.spoutGroup.updateWorldMatrix(true, false);
+    out.set(0, SPOUT.radius, SPOUT.frontZ - back).applyMatrix4(this.spoutGroup.matrixWorld);
+    along.set(0, 0, 1).transformDirection(this.spoutGroup.matrixWorld);
+  }
+
   /** Hoarfrost on the bank's grass and ferns (0 .. 1). */
   public setWinterMix(mix: number): void {
     this.greeneryUniforms.uWinterMix.value = mix;
@@ -562,6 +582,7 @@ export class JapaneseFountain {
   public dispose(): void {
     this.snowMesh.geometry.dispose();
     this.icicleMesh.geometry.dispose();
+    this.autumnBank.geometry.dispose();
     for (const g of this.disposableGeometries) g.dispose();
     for (const m of this.disposableMaterials) m.dispose();
     for (const t of this.disposableTextures) t.dispose();
@@ -814,6 +835,7 @@ export class JapaneseFountain {
           attribute vec2 aSway; // how far this point bends (world units), stem phase
           attribute float aTip; // 0 at the root .. 1 at the tip of a blade
           varying float vTip;
+          varying float vStem;
           uniform float uTime;
           uniform vec2 uWind;`,
         )
@@ -821,6 +843,7 @@ export class JapaneseFountain {
           '#include <begin_vertex>',
           `#include <begin_vertex>
           vTip = aTip;
+          vStem = aSway.y;
           float wind = length(uWind);
           vec2 calm = vec2(sin(uTime * 0.9 + aSway.y), cos(uTime * 0.7 + aSway.y * 1.7));
           float gust = 0.6 + 0.4 * sin(uTime * 1.7 + position.x * 2.0) + 0.25 * sin(uTime * 4.3 + aSway.y);
@@ -837,11 +860,16 @@ export class JapaneseFountain {
         // Winter: darker, bluer green with hoarfrost on the tips (their colour tells how far out they are).
         .replace(
           '#include <common>',
-          '#include <common>\nuniform float uWinterMix;\nvarying float vTip;',
+          '#include <common>\nuniform float uWinterMix;\nuniform float uAutumnMix;\nvarying float vTip;\nvarying float vStem;',
         )
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
+          if (uAutumnMix > 0.0) {
+            // Each stem has turned as far as it has.
+            float turned = smoothstep(1.0 - fract(vStem * 2.37) * 1.15, 1.25 - fract(vStem * 2.37) * 0.9, vTip) * ${f(BANK.tawny)};
+            diffuseColor.rgb = mix(diffuseColor.rgb, ${v3(BANK.tips)} * (0.6 + 0.5 * vTip), turned * uAutumnMix);
+          }
           if (uWinterMix > 0.0) {
             float rime = smoothstep(${f(FROST.rimeFrom)}, 1.0, vTip) * ${f(FROST.rime)};
             diffuseColor.rgb = mix(diffuseColor.rgb, mix(diffuseColor.rgb * ${v3(FROST.tint)}, ${v3(FROST.rimeColor)}, rime), uWinterMix);
@@ -853,6 +881,10 @@ export class JapaneseFountain {
     const mesh = new THREE.Mesh(geo, mat);
     mesh.renderOrder = 14;
     this.surfaceRoot.add(mesh);
+    this.autumnBank.material = mat;
+    this.autumnBank.renderOrder = 14;
+    this.autumnBank.visible = false;
+    this.surfaceRoot.add(this.autumnBank);
   }
 
   // =========================================================================
