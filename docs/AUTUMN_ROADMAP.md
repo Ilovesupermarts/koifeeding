@@ -13,6 +13,8 @@ So Claude Code builds stage after stage and pushes each when it is checked, with
 | **A3** | On the water: leaves drifting together against stones and the sheltered bank, flurries with gusts, the one golden ginkgo shower, golden morning mist; crimson and gold mirrored on grey days, softer gold at night | built |
 | **A4** | A bird of its own (*jōbitaki*, Daurian redstart) and wet leaves on the rainy window | built |
 
+All four stages were merged in PR #71 on the User's word on 2027-01-01. Open: the test on a real phone (checklist in the pull request).
+
 ## Rules for all stages
 1. **Sakura and winter do not change by a pixel.** All of it sits behind `uAutumnMix > 0.0` (shader), `uSeason < 0.5` (baked floor) or the season itself; random numbers come from `createRng()` or are drawn in autumn only. Compare 15 pictures of both seasons (noon, dusk, night, mist, storm, wind, snow, both orientations) with a fixed seed and clock before every commit.
 2. **No orange filter.** The koi keep clean whites, blues and golds: the gold is in the sun's patches on floor and stones, never over the whole picture.
