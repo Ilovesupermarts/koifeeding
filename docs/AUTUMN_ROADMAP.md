@@ -15,6 +15,8 @@ So Claude Code builds stage after stage and pushes each when it is checked, with
 
 All four stages were merged in PR #71 on the User's word on 2027-01-01. Open: the test on a real phone (checklist in the pull request).
 
+**After A4 (User report 2027-01-01, from a phone):** the leaf on the window was "too perfect and unblemished", and looked like a glitch beside the boughs in light rain. Each is now weathered by itself (`WornLeaf`: folded, torn, bitten, withered), smaller, lands from the middle to the right, and comes only in steady rain.
+
 ## Rules for all stages
 1. **Sakura and winter do not change by a pixel.** All of it sits behind `uAutumnMix > 0.0` (shader), `uSeason < 0.5` (baked floor) or the season itself; random numbers come from `createRng()` or are drawn in autumn only. Compare 15 pictures of both seasons (noon, dusk, night, mist, storm, wind, snow, both orientations) with a fixed seed and clock before every commit.
 2. **No orange filter.** The koi keep clean whites, blues and golds: the gold is in the sun's patches on floor and stones, never over the whole picture.

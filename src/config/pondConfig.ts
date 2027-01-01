@@ -3479,19 +3479,17 @@ export const POND_CONFIG = {
     },
     /** Autumn: wet leaves that the rain blows against the window (`WindowLeaves`). */
     leaves: {
-      /** Only in rain from this strength on; at most so many at once: in rain, and in heavy rain. */
-      rainFrom: 0.2,
+      /** Only in rain from this strength on, when the glass is plainly wet (not in drizzle); at most so many at once: in rain, and in heavy rain. */
+      rainFrom: 0.45,
       heavyFrom: 0.72,
       most: [1, 2],
       /** Seconds of rain (at half strength) until the first, and from one to the next. */
       first: [8, 16],
       every: [26, 52],
       ginkgoShare: 0.2,
-      /** Side of its painting (mm; the blade fills about two thirds of it), and where it lands: across from either side, and down. */
-      size: [27, 34],
-      across: [0.14, 0.34],
-      /** How often it comes down on the left, where the boughs are and it is hard to make out. */
-      leftShare: 0.3,
+      /** Side of its painting (mm; the blade fills about two thirds of it), and where it lands: across (clear of the boughs at the left), and down. */
+      size: [21, 26],
+      across: [0.5, 0.78],
       down: [0.14, 0.46],
       /** Its way in: seconds, and how far off it comes from (mm). */
       fliesSec: 0.3,
@@ -3528,19 +3526,51 @@ export const POND_CONFIG = {
       tipDropBelow: 0.9,
       /** mm/s, once it has dried and let go. */
       fallSpeed: 620,
+      /** What it has been through before it got here, each one differently (`WornLeaf`). Lengths are shares of its painting; [least, most]. */
+      wear: {
+        /** Rows of its picture painted per step, while it is still on its way (256 in all). */
+        rowsPerStep: 1,
+        /** Lobes bent aside at most (radians), and how crooked its whole shape is. */
+        bend: 0.16,
+        warp: 0.035,
+        /** Tips folded over: how many, from which share of a lobe on, how far askew (radians), and how often to the front. */
+        folds: [1, 3],
+        foldAt: [0.5, 0.72],
+        foldAskew: [0.25, 0.8],
+        foldFront: 0.75,
+        /** Lobes broken off, and where; tips rolled up. */
+        broken: [0, 2],
+        brokenAt: [0.5, 0.82],
+        curled: [0, 2],
+        /** Tears: how many, how far they run across the half of a lobe and beyond its midrib, and how far they gape at the rim. */
+        tears: [1, 3],
+        tearDeep: [0.8, 1.35],
+        gape: [0.01, 0.026],
+        holes: [0, 3],
+        holeSize: [0.007, 0.026],
+        bites: [4, 10],
+        biteSize: [0.007, 0.018],
+        deadSpots: [3, 9],
+        /** How often a tip has died back, how readily the rim does, and how wide that rim is. */
+        deadTips: 0.55,
+        deadRim: 0.62,
+        rimWide: 0.03,
+        fades: 0.45,
+        creases: [2, 4],
+      },
       look: {
         /** How far the film reaches beyond its rim (share of its painting), and how thick it is there (mm). */
         filmReach: 0.014,
         filmHeight: 0.42,
         /** Light that comes through it: how much of it is sky, how much gets through, how deep its colour. */
         skyShare: 0.38,
-        through: 2,
-        saturation: 1.25,
+        through: 1.85,
+        saturation: 1.1,
         /** Pockets of air between it and the glass: their size (mm), and how they look. */
         pocketMm: 46,
         pocketPale: 1.12,
         pocketHaze: 0.05,
-        pocketRim: 0.13,
+        pocketRim: 0.05,
       },
     },
     /** How the drops look. */
