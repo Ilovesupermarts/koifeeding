@@ -178,7 +178,7 @@ export const POND_CONFIG = {
     splash: {
       /**
        * Simultaneous splash sources (12 reserved for pellets/koi/fountain + up to 52 for rain,
-       * enough for a thunderstorm's ~150 drops/s). The solver loop stops at the live count,
+       * enough for a thunderstorm's ~160–220 rings/s). The solver loop stops at the live count,
        * so dry weather pays nothing for the larger pool.
        */
       maxSources: 64,
@@ -2929,37 +2929,94 @@ export const POND_CONFIG = {
     sunriseHour: 6.25,
     sunsetHour: 18.75,
     windFromDeg: 225,
-    /** Maximum simultaneous 3D falling raindrop streaks (InstancedMesh capacity). */
-    maxRaindrops: 260,
-    /** Maximum simultaneous water-surface raindrop splash crowns (InstancedMesh capacity). */
-    maxSplashCrowns: 96,
-    /** Height above water where raindrops spawn before falling toward y = 0. */
-    rainSpawnHeight: 6.4,
     /**
-     * Rain density. Drops landing per second = `rainDropsPerSecondMax × rainStrength^rainDropRateExponent`,
-     * so each weather level looks clearly different: drizzle (0.28) ≈ 12/s, rain (0.62) ≈ 58/s,
-     * heavy rain (0.86) ≈ 111/s, thunderstorm (1.0) = 150/s.
+     * Falling rain (`FallingRain`), after real rain: many thin, see-through drops of every size, each
+     * as fast as a drop of its size falls, blurred along its way by the exposure of the picture.
+     * Millimetres and metres per second; `waterWaves.metresPerUnit` turns them into world units.
      */
-    rainDropsPerSecondMax: 150,
-    rainDropRateExponent: 2.0,
-    /** Spawn cap per rendered frame (keeps a dropped frame from releasing a burst of drops). */
-    rainMaxSpawnPerFrame: 10,
-    /** Raindrop downward speed range (world units / s): slow fine drizzle to fast heavy storm drops. */
-    rainFallSpeedMin: 7.0,
-    rainFallSpeedMax: 19.5,
-    /** Sideways drift per unit of wind strength (storms slant visibly, drizzle falls almost straight). */
-    rainWindSlant: 3.6,
-    /**
-     * Streak shape from drizzle to storm (blended by rain strength and the drop's size): length
-     * in world units (motion-blur streak), width multiplier and opacity multiplier. Seen from
-     * straight above, streaks are foreshortened, so storms need long, wide, opaque streaks to read.
-     */
-    rainStreakLengthMin: 0.16,
-    rainStreakLengthMax: 1.35,
-    rainStreakWidthMin: 0.55,
-    rainStreakWidthMax: 1.9,
-    rainStreakOpacityMin: 0.34,
-    rainStreakOpacityMax: 1.0,
+    rain: {
+      /**
+       * Drops landing in view per second = `landings × rainStrength^landingsExponent`:
+       * drizzle (0.28) ≈ 300, rain (0.62) ≈ 1610, heavy rain (0.86) ≈ 3210, thunderstorm 4400.
+       */
+      landings: 4400,
+      landingsExponent: 2.1,
+      /**
+       * The largest of them leave a ring on the water: `rings × rainStrength^ringsExponent` per
+       * second: drizzle ≈ 12, rain ≈ 58, heavy rain ≈ 111, thunderstorm 150.
+       */
+      rings: 150,
+      ringsExponent: 2.0,
+      /**
+       * Nearly every drop you can see leaves a small ring of a few thin crests, finer than the ripple
+       * grid can hold (`RainRings`): `perSecond × rainStrength^exponent` (drizzle ≈ 100, storm 1000).
+       */
+      fineRings: {
+        perSecond: 1000,
+        exponent: 1.8,
+        max: 700,
+        /** From one crest to the next at the front (world units), and how much longer the waves behind it get. */
+        crest: 0.05,
+        stretch: 0.09,
+        /** How soon the crests behind the front die away. */
+        trail: 0.55,
+        /** Speed of the front (world units / s), life (s) and steepness for the smallest and the largest drop. */
+        speed: 0.5,
+        life: [0.34, 0.62] as readonly [number, number],
+        slope: [0.3, 0.75] as readonly [number, number],
+        /** Sheen of the sky on the walls of any ring in rain: those facing away from the open sky, and towards it. */
+        sheen: [0.1, 1.05] as readonly [number, number],
+        /** Fineness of the picture they are drawn into. */
+        texelsPerUnit: 90,
+      },
+      /** Room for drops in the air and for splashes. */
+      maxDrops: 2600,
+      maxSplashes: 1300,
+      /** Smallest and largest drop (diameter, mm). How many of each there are follows the rain rate. */
+      diameter: [0.8, 5] as readonly [number, number],
+      /**
+       * On a wide screen the pond is seen from further off, and drops would be too fine and too few to
+       * tell that it rains: how many more there are, how much larger and how much longer smeared.
+       */
+      wide: { landings: 1.35, size: 1.45, exposure: 1.3 },
+      /** Height at which drops come into being unless they come into view further down. */
+      top: 9.3,
+      /** Speed of the air (m/s) per unit of wind. Small drops fall slowly, so it slants them the most. */
+      windSpeed: 4.4,
+      /** Exposure of the picture (s): how long a stretch of its way a drop is smeared over. */
+      exposure: 1 / 42,
+      /** How much of what lies behind it a drop of its own width hides, and at most. */
+      opacity: 0.175,
+      opacityMax: 0.5,
+      /** How fast a drop pales as the lens spreads it (1: as much as real light does). */
+      pale: 0.8,
+      /** Thinnest streak (device pixels, half width); thinner drops are drawn paler instead. */
+      thinnest: 0.7,
+      /**
+       * Drops tremble as they fall, so a streak is brighter here and darker there: how much (0..1) under
+       * an open sky and in the light of lanterns. Measured streaks (Columbia's rain streak database) vary
+       * by 4–20 % under a sky, and by nearly 100 % lit from one point: more by day makes them dashed.
+       */
+      tremble: [0.22, 0.5] as readonly [number, number],
+      /** What a drop shows of the sky (how much of its colour is lost), of the sun behind the clouds, and of the light at night. */
+      sky: 1.7,
+      grey: 0.45,
+      /** Brightest sky it is lit by in the faintest and in the heaviest rain (just above what each kind of rain has at noon). */
+      skyMost: [0.62, 0.27] as readonly [number, number],
+      sun: 0.1,
+      lamp: 0.55,
+      /**
+       * Splash of a drop of 1 mm (world units), its life (s) for the smallest and the largest drop. In
+       * footage of heavy rain on a puddle the bright flash has lost 84 % after 33 ms and is gone after
+       * 67 ms, the dark dent after some 130 ms: longer, and splashes read as white petals on the water.
+       */
+      splashSize: 0.0145,
+      splashLife: [0.09, 0.17] as readonly [number, number],
+      splashOpacity: 0.85,
+      /** Its light against that of a falling drop, and the share of its life it is smeared over. */
+      splashLight: 1.35,
+      splashSmear: 0.13,
+    },
     /**
      * Raindrop splash ripple duration multiplier relative to normal splashes: one crisp ring,
      * maybe a faint second. Heavy storm drops ring for a shorter time so the larger number of
@@ -2977,13 +3034,6 @@ export const POND_CONFIG = {
     rainSplashSizeMax: 0.95,
     rainSplashStrengthMin: 0.012,
     rainSplashStrengthMax: 0.075,
-    /** Splash crown (bounce ring on the meniscus) radius, opacity and lifetime from drizzle to storm. */
-    rainCrownRadiusMin: 0.04,
-    rainCrownRadiusMax: 0.21,
-    rainCrownIntensityMin: 0.28,
-    rainCrownIntensityMax: 1.0,
-    rainCrownLifeMin: 0.12,
-    rainCrownLifeMax: 0.3,
     /**
      * Grey rain-curtain haze over the whole pond at full rain strength (scaled by rainStrength²):
      * a downpour veils the koi and pond bed, a drizzle barely at all.

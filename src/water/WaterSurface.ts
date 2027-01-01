@@ -4,6 +4,7 @@ import type { MoodPreset, PondSeason } from '../types/pond';
 import { OVERHEAD_LIGHT_GLSL, glslFloat as f, type OverheadLightUniforms } from '../utils/overheadLightGlsl';
 import { createPaintedTexture } from '../utils/paintedTexture';
 import { RIPPLE_STATE_GLSL } from '../utils/rippleStateGlsl';
+import type { RainRingUniforms } from '../weather/RainRings';
 import { createGardenAboveTexture, CROWN_BLUE } from './gardenAboveTexture';
 
 const OL = POND_CONFIG.overheadLight;
@@ -12,6 +13,7 @@ const SM = OL.sakura.waterMirror;
 const SNOWY = OL.winter.waterMirror;
 
 const WG = POND_CONFIG.waterGlare;
+const FR = POND_CONFIG.weather.rain.fineRings;
 
 const WATER_VERTEX = /* glsl */ `
   varying vec2 vUv;
@@ -42,6 +44,8 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform float uSakuraMix; // 0 autumn .. 1 cherry season
   uniform float uWinterMix; // 0 .. 1 winter
   uniform sampler2D uWaves;
+  uniform sampler2D uRainRings; // tilt of the fine rings of rain, as seen on the screen (RainRings)
+  uniform float uRainRingsOn; // 0 dry .. 1 while there are any
   uniform sampler2D uNoiseTex;
   uniform vec2 uRippleTexel;
   uniform float uRippleEncoded;
@@ -192,19 +196,38 @@ const WATER_FRAGMENT = /* glsl */ `
   #endif
 
     vec2 rippleGrad = clamp(vec2(gx, gy) * uRippleNormalStrength, vec2(-0.6), vec2(0.6));
+    // The sun glints on the larger waves only: on hundreds of small rings of rain it is a white flicker.
+    vec2 sunGrad = rippleGrad;
+    // Rain's small rings, too fine for the grid, are part of the same surface.
+    if (uRainRingsOn > 0.0) rippleGrad = clamp(rippleGrad + texture2D(uRainRings, screenUv).rg, vec2(-0.6), vec2(0.6));
     // The breeze's ripples (WaterWaves), and the finer facets that only the sun's glitter sees.
     vec4 waves = texture2D(uWaves, vUv);
     vec2 waveTilt = mix(waves.rg, (waves.rg - 0.5) * 0.5, uRippleEncoded);
     vec2 facets = mix(waves.ba, waves.ba - 0.5, uRippleEncoded);
 
     vec2 macroGrad = rippleGrad + waveTilt;
-    vec2 glintGrad = rippleGrad * 1.15 + waveTilt * 1.65 + facets;
+    vec2 glintGrad = sunGrad * 1.15 + waveTilt * 1.65 + facets;
 
     vec3 macroNormal = normalize(vec3(macroGrad.x, 1.0, macroGrad.y));
     vec3 glintNormal = normalize(vec3(glintGrad.x, 1.0, glintGrad.y));
 
     float rippleSlope = length(rippleGrad);
     float totalSlope = length(macroGrad);
+    vec3 sunNormal = macroNormal;
+    float sunSlope = rippleSlope;
+    float sunTotal = totalSlope;
+    // Slope as the sheen of the sky sees it. In rain only the walls of a ring that face the open sky
+    // mirror it: lit evenly all round, the many small ones look like drawn targets.
+    float sheenSlope = rippleSlope;
+    float sheenTotal = totalSlope;
+    if (uRainRingsOn > 0.0) {
+      float facing = 0.5 + 0.5 * dot(rippleGrad, normalize(uSunDir.xz + vec2(0.0001))) / max(rippleSlope, 0.02);
+      sheenSlope *= mix(1.0, mix(${f(FR.sheen[0])}, ${f(FR.sheen[1])}, facing * facing), uRainRingsOn);
+      sheenTotal = max(totalSlope - rippleSlope + sheenSlope, 0.0);
+      sunNormal = normalize(vec3(sunGrad.x + waveTilt.x, 1.0, sunGrad.y + waveTilt.y));
+      sunSlope = length(sunGrad);
+      sunTotal = length(sunGrad + waveTilt);
+    }
 
     // 2. Chromatic-dispersion optical refraction of the linear HDR underwater pond pass.
     //    A view ray entering a tilted surface bends against the normal's tilt, so the floor is
@@ -284,8 +307,8 @@ const WATER_FRAGMENT = /* glsl */ `
 
     // Clear glassy reflection. Seen from straight above, Fresnel keeps water mostly transparent;
     // only a faint extra sky sheen rides on ripple walls (a strong boost paints rings as white tubes).
-    float rippleMirrorBoost = smoothstep(0.03, 0.40, rippleSlope) * 0.16
-                            + smoothstep(0.020, 0.14, totalSlope) * 0.05;
+    float rippleMirrorBoost = smoothstep(0.03, 0.40, sheenSlope) * 0.16
+                            + smoothstep(0.020, 0.14, sheenTotal) * 0.05;
     // Under a high sun the sky sheen on calm water fades: it lay like milk over the floor and hid
     // the koi shadows.
     float highSun = smoothstep(${f(WG.highSunStart)}, ${f(WG.highSunFull)}, sunDir.y);
@@ -306,7 +329,7 @@ const WATER_FRAGMENT = /* glsl */ `
     // 4b. The overhead light on the water: calm water lets it through to the pond below, and only
     //     the crests of rings and wakes catch it, most on the walls facing it. Wherever they are:
     //     a mirrored lamp would lie on the water as a bright spot.
-    float crest = clamp(rippleSlope * 2.6 + max(0.0, hC * 4.5), 0.0, 1.4);
+    float crest = clamp(sheenSlope * 2.6 + max(0.0, hC * 4.5), 0.0, 1.4);
     float lampFacing = dot(rippleGrad, normalize(LAMP_DIR.xz)) / max(rippleSlope, 0.02) * 0.5 + 0.5;
     vec3 lampCrest = uLampColor * (uLampLevel * crest * (0.3 + 0.7 * lampFacing) * ${f(OL.waterCrestGain)});
 
@@ -328,7 +351,7 @@ const WATER_FRAGMENT = /* glsl */ `
     //    Clear sunny midday -> tight blazing glints; sunset -> warm golden grazing glare;
     //    overcast/mist/rain -> soft diffused broad sky glare; night -> cool delicate moonlight glint.
     vec3 halfVec = normalize(sunDir + viewDir);
-    float ndothMacro = max(dot(macroNormal, halfVec), 0.0);
+    float ndothMacro = max(dot(sunNormal, halfVec), 0.0);
     float ndothGlint = max(dot(glintNormal, halfVec), 1e-5);
 
     // Near noon the sun stands almost behind the viewer and every gentle swell mirrors it: hold
@@ -338,7 +361,7 @@ const WATER_FRAGMENT = /* glsl */ `
     float ggxRippleRibbon = ggxDistribution(ndothMacro, specRough) * ${f(WG.ribbonGain)};
     float ggxSoftSheen    = ggxDistribution(ndothMacro, softRough) * (${f(WG.sheenGain)} + uCloudCover * 0.014);
     // Calm swells stay transparent; ripple slope (rings, wakes, splashes) drives the glare.
-    float rippleSpecGain  = ${f(WG.calmSpecFloor)} + smoothstep(0.010, 0.32, rippleSlope) * 1.60;
+    float rippleSpecGain  = ${f(WG.calmSpecFloor)} + smoothstep(0.010, 0.32, sunSlope) * 1.60;
     vec3 directTint = mix(uSunColor, uSkyReflectColor, uCloudCover * 0.55);
     vec3 liquidSpec = directTint * min(
       mix(2.8, ${f(WG.highSunSpecCap)}, highSun),
@@ -348,14 +371,14 @@ const WATER_FRAGMENT = /* glsl */ `
     );
 
     // Broad overcast/rainy sky-glare sheen on ripple ridges even when direct sunlight is blocked.
-    float diffusedGlare = smoothstep(0.015, 0.24, rippleSlope + totalSlope * 0.35)
+    float diffusedGlare = smoothstep(0.015, 0.24, sheenSlope + sheenTotal * 0.35)
                         * uCloudCover
                         * (0.11 + fresnel * 0.42);
     liquidSpec += uSkyReflectColor * diffusedGlare * (0.55 + 0.45 * skyOpen);
 
     // Lightning flash sharp water-crest glare!
     if (uLightningFlash > 0.005) {
-      float flashGlare = (0.14 + rippleSlope * 1.55 + totalSlope * 0.65) * uLightningFlash;
+      float flashGlare = (0.14 + sheenSlope * 1.55 + sheenTotal * 0.65) * uLightningFlash;
       liquidSpec += lightningTint * flashGlare * 0.95;
     }
 
@@ -363,7 +386,7 @@ const WATER_FRAGMENT = /* glsl */ `
     float glintRough = clamp(uGlareRoughness * 0.42, 0.018, 0.068);
     float ggxNeedle = ggxDistribution(ndothGlint, glintRough) * ${f(WG.needleGain)};
     float sharpCrestPinpoint = pow(ndothGlint, mix(${f(WG.pinpointExponent)}, 95.0, uCloudCover)) * (${f(WG.pinpointGain)} * (1.0 - uCloudCover * 0.72));
-    float glitterMask = (${f(WG.calmGlitterFloor)} + smoothstep(0.012, 0.28, rippleSlope) * 0.90 + smoothstep(0.03, 0.16, totalSlope) * ${f(WG.swellGlitterGain)})
+    float glitterMask = (${f(WG.calmGlitterFloor)} + smoothstep(0.012, 0.28, sunSlope) * 0.90 + smoothstep(0.03, 0.16, sunTotal) * ${f(WG.swellGlitterGain)})
                       * canopyLightMask
                       * uGlitterStrength
                       * (0.25 + 0.75 * uDirectLightStrength);
@@ -428,6 +451,7 @@ export class WaterSurface {
     overheadLight: OverheadLightUniforms,
     noiseTexture: THREE.Texture,
     waves: THREE.Texture,
+    rainRings: RainRingUniforms,
     sharedCloudOffset: THREE.Vector2 = new THREE.Vector2(),
     sharedEnvOffset: THREE.Vector2 = new THREE.Vector2(),
   ) {
@@ -451,6 +475,7 @@ export class WaterSurface {
         uSakuraMix: { value: season === 'sakura' ? 1 : 0 },
         uWinterMix: { value: season === 'winter' ? 1 : 0 },
         uWaves: { value: waves },
+        ...rainRings,
         uNoiseTex: { value: noiseTexture },
         // Shared by reference with RippleSimulation, which updates it in place on resize.
         uRippleTexel: { value: rippleTexel },
