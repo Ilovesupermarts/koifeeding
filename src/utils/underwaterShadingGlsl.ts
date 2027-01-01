@@ -5,6 +5,8 @@ import { OVERHEAD_LIGHT_GLSL, glslFloat as f, type OverheadLightUniforms } from 
 import { RIPPLE_STATE_GLSL } from './rippleStateGlsl';
 
 const COLD = POND_CONFIG.winter.water;
+const FALL = POND_CONFIG.autumn.water;
+const v3 = (c: readonly number[]): string => `vec3(${c.map(f).join(', ')})`;
 
 /**
  * Uniforms shared (by reference) by every pond-floor material: the natural pond bed, the
@@ -37,6 +39,8 @@ export interface UnderwaterShadingUniforms extends OverheadLightUniforms {
   uLightningFlash: THREE.IUniform<number>;
   /** 0 .. 1 as the garden turns to winter (`AtmosphereState.winterMix`); declared only by shaders that use it. */
   uWinterMix: THREE.IUniform<number>;
+  /** `AtmosphereState.autumnMix`, likewise. */
+  uAutumnMix: THREE.IUniform<number>;
 }
 
 export function createUnderwaterShadingUniforms(
@@ -79,6 +83,7 @@ export function createUnderwaterShadingUniforms(
     uCloudOffset: { value: sharedCloudOffset },
     uLightningFlash: { value: 0.0 },
     uWinterMix: { value: 0 },
+    uAutumnMix: { value: 0 },
     ...overheadLight,
   };
 }
@@ -141,6 +146,7 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
   uniform vec2 uCloudOffset;
   uniform float uLightningFlash;
   uniform float uWinterMix; // 0 .. 1 winter
+  uniform float uAutumnMix; // 0 .. 1 autumn
   ${OVERHEAD_LIGHT_GLSL}
   ${CELL_HASH_GLSL}
 
@@ -304,6 +310,10 @@ export const UNDERWATER_SHADING_GLSL = /* glsl */ `
       vec3 cold = albedo * light * vec3(${COLD.filter.map(f).join(', ')});
       cold = mix(cold, dot(cold, vec3(0.3, 0.55, 0.15)) * vec3(${COLD.grey.map(f).join(', ')}), ${f(COLD.fade)});
       filtered = mix(filtered, cold, uWinterMix * (1.0 - uNight));
+    }
+    if (uAutumnMix > 0.0) {
+      filtered = mix(filtered, albedo * light * ${v3(FALL.filter)}, uAutumnMix * (1.0 - uNight));
+      clarity = mix(clarity, 1.0 - (1.0 - clarity) * ${f(FALL.veil)}, uAutumnMix * (1.0 - uNight));
     }
     filtered *= mix(vec3(1.0), vec3(${POND_CONFIG.overheadLight.nightSkyTint.map(f).join(', ')}), uLampWarmth);
     return mix(waterTint * (0.62 + 0.2 * ao), filtered, clarity) * uSkyLight;

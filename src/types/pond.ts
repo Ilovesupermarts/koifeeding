@@ -75,6 +75,8 @@ export interface AtmosphereState extends MoodPreset {
   readonly sakuraMix: number;
   /** How far the garden has turned to winter (0 autumn or cherry blossom .. 1 winter). */
   readonly winterMix: number;
+  /** What is left of autumn beside the two (1 autumn .. exactly 0 in the cherry season and in winter). */
+  readonly autumnMix: number;
   /** Normalized solar elevation (-1 midnight .. +1 zenith). */
   readonly sunElevation: number;
   /** Smooth 0 (day) -> 1 (full night) factor across twilight. */

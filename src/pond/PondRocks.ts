@@ -66,6 +66,7 @@ const ROCK_FRAGMENT = /* glsl */ `
     moss *= smoothstep(0.03, 0.16, above);
     float mossTone = texFbm(q * 11.0 + 2.7);
     vec3 mossColor = mix(vec3(0.07, 0.12, 0.035), vec3(0.2, 0.27, 0.08), smoothstep(0.3, 0.75, mossTone));
+    if (uAutumnMix > 0.0) mossColor *= mix(vec3(1.0), vec3(${POND_CONFIG.autumn.sunkenMoss.map(f).join(', ')}), uAutumnMix);
     // Brown filamentous algae fringe where moss thins out.
     vec3 algae = vec3(0.16, 0.14, 0.07);
     float fringe = moss * (1.0 - moss) * 2.2;

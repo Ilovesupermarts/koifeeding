@@ -330,6 +330,8 @@ interface CanopyLook {
   /** Which paintings shade the pond floor. */
   readonly shadowKind: CanopyKind;
   readonly shadowOpacity: number;
+  /** How far the sun throws the boughs' shade to the side (1: all the way). */
+  readonly shadowThrow: number;
   readonly shadeMax: number;
   readonly shadeTint: readonly [number, number, number];
   readonly backlight: number;
@@ -366,6 +368,7 @@ const LEAFY: Readonly<Record<Exclude<PondSeason, 'winter'>, CanopyLook>> = {
     backingInside: 0,
     shadowKind: 'momiji',
     shadowOpacity: CFG.shadowOpacityMax,
+    shadowThrow: CFG.shadowThrow,
     shadeMax: CFG.canopyShadeMax,
     shadeTint: [0, 0, 0],
     backlight: CFG.backlitTranslucency,
@@ -404,6 +407,7 @@ const LEAFY: Readonly<Record<Exclude<PondSeason, 'winter'>, CanopyLook>> = {
     backingInside: SAKURA.backingInside,
     shadowKind: 'sakura',
     shadowOpacity: SAKURA.shadowOpacityMax,
+    shadowThrow: 1,
     shadeMax: SAKURA.canopyShadeMax,
     shadeTint: SAKURA.shadeTint,
     backlight: SAKURA.backlitTranslucency,
@@ -433,6 +437,7 @@ const LOOKS: Readonly<Record<PondSeason, CanopyLook>> = {
     count: 0,
     gnarl: WINTER.gnarl,
     shadowOpacity: WINTER.shadowOpacity,
+    shadowThrow: 1,
     wood: WINTER.wood,
     barkDark: WINTER.barkDark,
     barkLight: WINTER.barkLight,
@@ -2528,6 +2533,7 @@ export class OverhangingBranches {
     if (!this.shadowMesh.visible) return;
     const { bedDepth: bed, cameraY, cameraZ } = this.bounds;
     const [slantX, slantZ] = POND_CONFIG.koi.shadowSlant;
+    const { shadowThrow } = this.look;
     for (let i = 0; i < this.twigs.length; i++) {
       const twig = this.twigs[i];
       this.sampleNodes(twig.live, TWIG_NODES, 0.7, a);
@@ -2539,9 +2545,9 @@ export class OverhangingBranches {
       // that a straight projection would drop their shade in the middle of the pond.
       const follow = (cameraY + bed) / (cameraY - a.y);
       a.set(
-        a.x * follow + (this.shadowOffsetX + slantX) * reach,
+        a.x * follow + (this.shadowOffsetX * shadowThrow + slantX) * reach,
         -bed + 0.11,
-        cameraZ + (a.z - cameraZ) * follow + (this.shadowOffsetZ + slantZ) * reach,
+        cameraZ + (a.z - cameraZ) * follow + (this.shadowOffsetZ * shadowThrow + slantZ) * reach,
       );
       size.setScalar(CFG.shadowClusterSize * (0.8 + 0.5 * twig.length));
       m.compose(a, this.tmpQuat, size);

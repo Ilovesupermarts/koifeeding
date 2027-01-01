@@ -14,6 +14,7 @@ import { WaterPlants } from './WaterPlants';
 
 const OL = POND_CONFIG.overheadLight;
 const WINTER = POND_CONFIG.winter.floor;
+const AUTUMN = POND_CONFIG.autumn;
 const v3 = (c: readonly [number, number, number]): string => `vec3(${c.map(f).join(', ')})`;
 /** `uSeason` of the baked floor. */
 const FLOOR_SEASON: Readonly<Record<PondSeason, number>> = { autumn: 0, sakura: 1, winter: 2 };
@@ -111,10 +112,10 @@ const STATIC_FLOOR_FRAGMENT = /* glsl */ `
   }
 
   // A few waterlogged sunken leaves resting on the silt (one per sparse cell).
-  vec4 sunkenLeaf(vec2 q) {
+  vec4 sunkenLeaf(vec2 q, float share) {
     vec2 cell = floor(q);
     vec2 h = hash22(cell + vec2(91.0, 17.0));
-    if (h.x > 0.2) return vec4(0.0);
+    if (h.x > share) return vec4(0.0);
     vec2 h2 = hash22(cell + vec2(5.0, 63.0));
     vec2 d = q - cell - (0.5 + (h2 - 0.5) * 0.3);
     float ang = h2.x * 6.2831;
@@ -160,6 +161,8 @@ const STATIC_FLOOR_FRAGMENT = /* glsl */ `
     float marks = sin(dot(xz, vec2(0.6, 0.8)) * 10.0 + warp.x * 9.0) * 0.5 + 0.5;
     albedo = mix(albedo, vec3(0.215, 0.195, 0.145) * (0.9 + 0.14 * marks), sandMask * 0.8);
     float algaeMask = smoothstep(0.5, 0.78, texFbm(xz * 0.55 + vec2(11.0, 4.0) + warp * 0.3)) * (1.0 - sandMask * 0.6);
+    // Autumn: what the summer grew is dying back.
+    if (uSeason < 0.5) algaeMask *= ${f(AUTUMN.floor.algae)};
     // Winter: the algae die back, the clean silt under them shows its cool mineral grey.
     if (uSeason >= 1.5) {
       algaeMask *= ${f(WINTER.algae)};
@@ -206,13 +209,13 @@ const STATIC_FLOOR_FRAGMENT = /* glsl */ `
 
     if (uSeason < 0.5) {
       // Waterlogged sunken leaves (ginkgo gold, maple rust, old brown) half-dusted with silt.
-      vec4 leaf = sunkenLeaf(mat2(0.6, 0.8, -0.8, 0.6) * xz * 0.75 + warp * 0.2);
+      vec4 leaf = sunkenLeaf(mat2(0.6, 0.8, -0.8, 0.6) * xz * 0.75 + warp * 0.2, ${f(AUTUMN.floor.leafShare)});
       vec3 leafCol = mix(vec3(0.17, 0.09, 0.035), vec3(0.3, 0.2, 0.06), smoothstep(0.3, 0.7, leaf.z));
       leafCol = mix(leafCol, vec3(0.26, 0.08, 0.04), smoothstep(0.75, 0.9, leaf.z));
-      albedo = mix(albedo, leafCol * (1.0 - leaf.y * 0.3), leaf.x * 0.7 * (1.0 - big.x));
+      albedo = mix(albedo, leafCol * (1.0 - leaf.y * 0.3), leaf.x * ${f(AUTUMN.floor.leafAlpha)} * (1.0 - big.x));
     } else if (uSeason >= 1.5) {
       // Winter: a few old leaves, black and thin, sunk half into the silt.
-      vec4 leaf = sunkenLeaf(mat2(0.6, 0.8, -0.8, 0.6) * xz * 0.75 + warp * 0.2);
+      vec4 leaf = sunkenLeaf(mat2(0.6, 0.8, -0.8, 0.6) * xz * 0.75 + warp * 0.2, 0.2);
       albedo = mix(albedo, ${v3(WINTER.leafColor)} * (1.0 - leaf.y * 0.3), leaf.x * ${f(WINTER.leafAlpha)} * (1.0 - big.x));
     } else {
       // Spring: petals gone cream and dusty blush under a film of silt.
@@ -317,6 +320,13 @@ const BED_FRAGMENT = /* glsl */ `
     float sunPatch = sunPatchAt(xz);
     floorColor *= mix(1.06, 0.48, bankShade) * mix(mix(0.84, 1.1, sunPatch), 1.0, ${f(OL.evenness)} * uLampShare);
     floorColor *= mix(1.0, sunLit, 0.6);
+    if (uAutumnMix > 0.0) {
+      // The low sun comes in between the trees: honey-coloured patches, and cool teal shade between them.
+      float sunny = sunPatch * cloudSunMask * sunLit * (1.0 - bankShade);
+      float golden = smoothstep(0.55, 0.95, uSunColor.r - uSunColor.b);
+      vec3 honey = mix(${v3(AUTUMN.water.sunlit)}, ${v3(AUTUMN.water.golden)}, golden);
+      floorColor *= mix(vec3(1.0), mix(${v3(AUTUMN.water.shaded)}, honey, sunny), uAutumnMix * (1.0 - uLampShare));
+    }
 
     // 3. Physical wave-driven sun caustics (WaterWaves) + live ripple caustics (3-tap derivative map).
     vec3 ambientC = vec3(0.0);
@@ -327,6 +337,7 @@ const BED_FRAGMENT = /* glsl */ `
     vec3 liveCaustic = liveRippleCaustic(p, liveDim);
     float lightMask = (1.0 - bankShade * 0.7) * cloudSunMask * sunLit;
     vec3 totalCaustic = (ambientC * vec3(0.32, 0.30, 0.22) + liveCaustic * 0.6) * uSunColor * uCausticStrength * lightMask;
+    if (uAutumnMix > 0.0) totalCaustic *= mix(1.0, ${f(AUTUMN.water.caustics)}, uAutumnMix * (1.0 - uLampShare));
 
     // 4. The overhead light: the same everywhere on the floor, shaded only by what stands on it.
     vec3 lampFloor = albedo * floorAo * lampLightBelow(N, -p.y) * mix(1.0, sunLit, 0.8)
@@ -620,6 +631,7 @@ export class PondBed {
         lerpFactor,
       );
       u.uWinterMix.value = atm.winterMix;
+      u.uAutumnMix.value = atm.autumnMix;
       this.plants.setWind(atm.windStrength);
     }
   }

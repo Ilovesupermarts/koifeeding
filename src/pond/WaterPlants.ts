@@ -12,6 +12,7 @@ export const PLANT_KOI_SPHERES = POND_CONFIG.koi.maxCount * 2;
 const NIBBLE_SLOTS = 4;
 const SURGE = POND_CONFIG.habitat.undercurrent;
 const WINTER = POND_CONFIG.winter.plants;
+const AUTUMN = POND_CONFIG.autumn.plants;
 
 /** Part tags stored in `aBlade.z`. */
 const PART = { ribbon: 0, rosetteLeaf: 1, stem: 2, whorl: 3 } as const;
@@ -143,6 +144,11 @@ const PLANT_FRAGMENT = /* glsl */ `
       thin = 0.65;
     }
 
+    if (uAutumnMix > 0.0) {
+      // The older leaves have turned, from their tips down.
+      float turned = smoothstep(0.55, 1.05, vBlade.y * 0.75 + t * 0.55) * ${f(AUTUMN.turned)};
+      albedo = mix(albedo, mix(albedo * vec3(${AUTUMN.tint.map(f).join(', ')}), vec3(${AUTUMN.straw.map(f).join(', ')}), turned), uAutumnMix);
+    }
     if (uWinterMix > 0.0) albedo = mix(albedo, albedo * vec3(${WINTER.tint.map(f).join(', ')}), uWinterMix * ${f(WINTER.tintMix)});
 
     vec3 N = normalize(gl_FrontFacing ? vNormal : -vNormal);

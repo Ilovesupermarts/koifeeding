@@ -292,15 +292,29 @@ const WINTER: readonly WinterPalette[] = (
     [0x05091d, 0x111f46, 0x14141f, 0x35468c, 0xc2ceff, 0x4c5ea4, 0x050919], // night
     [0x05091d, 0x111f46, 0x14141f, 0x35468c, 0xc2ceff, 0x4c5ea4, 0x050919],
   ] as const
-).map(([deep, shallow, canopy, sky, sun, ambient, background]) => ({
-  deep: new THREE.Color(deep),
-  shallow: new THREE.Color(shallow),
-  canopy: new THREE.Color(canopy),
-  sky: new THREE.Color(sky),
-  sun: new THREE.Color(sun),
-  ambient: new THREE.Color(ambient),
-  background: new THREE.Color(background),
-}));
+).map(paletteOf);
+
+/**
+ * The colours of a late-November day in Kyoto, one entry for each of the `KEYFRAMES`, in the order of
+ * `WINTER`: deep blue-teal water, against which red and gold stand out, russet instead of green trees
+ * in its mirror, and a sun that stays low and honey-coloured all day. From dusk to dawn the garden's
+ * own illumination takes over, in the colours of the `KEYFRAMES`.
+ */
+const AUTUMN: readonly WinterPalette[] = (
+  [
+    [0x060a22, 0x15224c, 0x35110f, 0x3a4a94, 0xb4c4ff, 0x4a5aa0, 0x070b22], // midnight
+    [0x09122c, 0x1a2d5c, 0x2c1a20, 0x6468a4, 0xdcc2d8, 0x6670a4, 0x0a122c],
+    [0x0d3242, 0x20606c, 0x4e3430, 0xf8c49c, 0xffc890, 0xdabda6, 0x0e2833], // dawn
+    [0x0a3742, 0x1d666e, 0x5c3c22, 0xd2e6f4, 0xffe6ba, 0xdcdccc, 0x0d2b33],
+    [0x093844, 0x1b6a72, 0x5f4224, 0xd8ecf8, 0xffecc6, 0xe2e0d0, 0x0c2c35], // midday
+    [0x0b3542, 0x20626c, 0x65391f, 0xf2dfc4, 0xffd89c, 0xe2d2b6, 0x0d2a33],
+    [0x0f2f44, 0x255768, 0x6b2f1a, 0xffb47c, 0xffa050, 0xdca684, 0x0e2433], // sunset
+    [0x0e1c40, 0x223a72, 0x4a211a, 0x7c74b4, 0xffa878, 0x8a86b8, 0x0c1838],
+    [0x0a1330, 0x1b2d64, 0x421c18, 0x6268b0, 0xffbe74, 0x6c74b0, 0x0b1430],
+    [0x060a22, 0x15224c, 0x35110f, 0x3a4a94, 0xb4c4ff, 0x4a5aa0, 0x070b22], // night
+    [0x060a22, 0x15224c, 0x35110f, 0x3a4a94, 0xb4c4ff, 0x4a5aa0, 0x070b22],
+  ] as const
+).map(paletteOf);
 
 type WinterPalette = Readonly<
   Record<'deep' | 'shallow' | 'canopy' | 'sky' | 'sun' | 'ambient' | 'background', Readonly<THREE.Color>>
@@ -317,15 +331,30 @@ function brightness(c: Readonly<THREE.Color>): number {
   return c.r * 0.299 + c.g * 0.587 + c.b * 0.114;
 }
 
-/** Moves `out` to the winter's colour between two keyframes. */
-function towardWinter(
+function paletteOf([deep, shallow, canopy, sky, sun, ambient, background]: readonly [
+  number, number, number, number, number, number, number,
+]): WinterPalette {
+  return {
+    deep: new THREE.Color(deep),
+    shallow: new THREE.Color(shallow),
+    canopy: new THREE.Color(canopy),
+    sky: new THREE.Color(sky),
+    sun: new THREE.Color(sun),
+    ambient: new THREE.Color(ambient),
+    background: new THREE.Color(background),
+  };
+}
+
+/** Moves `out` to the colour a season's table has between two keyframes. */
+function toward(
+  table: readonly WinterPalette[],
   out: THREE.Color,
   part: keyof WinterPalette,
   from: number,
   t: number,
-  winterMix: number,
+  mix: number,
 ): void {
-  out.lerp(tmpTint.copy(WINTER[from][part]).lerp(WINTER[from + 1][part], t), winterMix);
+  out.lerp(tmpTint.copy(table[from][part]).lerp(table[from + 1][part], t), mix);
 }
 
 interface WeatherModifier {
@@ -602,6 +631,7 @@ interface MutableAtmosphereState {
   season: PondSeason;
   sakuraMix: number;
   winterMix: number;
+  autumnMix: number;
   sunElevation: number;
   nightFactor: number;
   directLightStrength: number;
@@ -710,6 +740,16 @@ function evaluateInto(
   tmpSun.copy(a.sunColor).lerp(b.sunColor, t);
   tmpAmbient.copy(a.ambientColor).lerp(b.ambientColor, t);
   tmpBg.copy(a.background).lerp(b.background, t);
+  const autumnMix = Math.max(0, 1 - sakuraMix - winterMix);
+  if (autumnMix > 0) {
+    toward(AUTUMN, tmpWaterDeep, 'deep', from, t, autumnMix);
+    toward(AUTUMN, tmpWaterShallow, 'shallow', from, t, autumnMix);
+    toward(AUTUMN, tmpCanopy, 'canopy', from, t, autumnMix);
+    toward(AUTUMN, tmpSky, 'sky', from, t, autumnMix);
+    toward(AUTUMN, tmpSun, 'sun', from, t, autumnMix);
+    toward(AUTUMN, tmpAmbient, 'ambient', from, t, autumnMix);
+    toward(AUTUMN, tmpBg, 'background', from, t, autumnMix);
+  }
   if (sakuraMix > 0) {
     const [canopyA, skyA, sunA] = SPRING[from];
     const [canopyB, skyB, sunB] = SPRING[from + 1];
@@ -718,13 +758,13 @@ function evaluateInto(
     tmpSun.lerp(tmpTint.copy(sunA).lerp(sunB, t), sakuraMix);
   }
   if (winterMix > 0) {
-    towardWinter(tmpWaterDeep, 'deep', from, t, winterMix);
-    towardWinter(tmpWaterShallow, 'shallow', from, t, winterMix);
-    towardWinter(tmpCanopy, 'canopy', from, t, winterMix);
-    towardWinter(tmpSky, 'sky', from, t, winterMix);
-    towardWinter(tmpSun, 'sun', from, t, winterMix);
-    towardWinter(tmpAmbient, 'ambient', from, t, winterMix);
-    towardWinter(tmpBg, 'background', from, t, winterMix);
+    toward(WINTER, tmpWaterDeep, 'deep', from, t, winterMix);
+    toward(WINTER, tmpWaterShallow, 'shallow', from, t, winterMix);
+    toward(WINTER, tmpCanopy, 'canopy', from, t, winterMix);
+    toward(WINTER, tmpSky, 'sky', from, t, winterMix);
+    toward(WINTER, tmpSun, 'sun', from, t, winterMix);
+    toward(WINTER, tmpAmbient, 'ambient', from, t, winterMix);
+    toward(WINTER, tmpBg, 'background', from, t, winterMix);
     const clouded = winterMix * smoothstep(0.45, 1, w.cloudCover) * (1 - THREE.MathUtils.lerp(a.nightFactor, b.nightFactor, t));
     tmpWaterDeep.lerp(SNOW_WATER_DEEP, clouded * 0.85);
     tmpWaterShallow.lerp(SNOW_WATER_SHALLOW, clouded * 0.85);
@@ -775,9 +815,16 @@ function evaluateInto(
   const clampedP = THREE.MathUtils.clamp(dayProgress, 0, 1);
   const arc = clampedP * Math.PI;
   const solarElev = Math.sin(arc);
-  const solarX = Math.cos(arc) * 0.68;
-  const solarY = 0.44 + solarElev * 0.52;
-  const solarZ = -0.44 + clampedP * 0.54;
+  let solarX = Math.cos(arc) * 0.68;
+  let solarY = 0.44 + solarElev * 0.52;
+  let solarZ = -0.44 + clampedP * 0.54;
+  if (autumnMix > 0) {
+    // Late in the year the sun stays low over the far bank: long shadows and light from the side.
+    const low = POND_CONFIG.autumn.sun;
+    solarX = THREE.MathUtils.lerp(solarX, Math.cos(arc) * low.across + low.aside, autumnMix);
+    solarY = THREE.MathUtils.lerp(solarY, low.height[0] + solarElev * (low.height[1] - low.height[0]), autumnMix);
+    solarZ = THREE.MathUtils.lerp(solarZ, THREE.MathUtils.lerp(low.behind[0], low.behind[1], clampedP), autumnMix);
+  }
 
   const nightPhase = (canonicalHour / 24) * Math.PI * 2;
   const lunarElev = -0.35 - 0.45 * Math.cos(nightPhase);
@@ -830,7 +877,9 @@ function evaluateInto(
   const sunShadow =
     THREE.MathUtils.clamp(directLightStrength, 0.15, 1) *
     (1 - w.cloudCover * 0.55) *
-    (1 - nightFactor * 0.65);
+    (1 - nightFactor * 0.65) *
+    // A low sun leaves more of the sky's light in the shade.
+    THREE.MathUtils.lerp(1, POND_CONFIG.autumn.sun.shade, autumnMix);
   const shadowStrength = THREE.MathUtils.lerp(sunShadow, lamp.shadowStrength, lampShare);
   const castX = THREE.MathUtils.lerp(dirX, LAMP_DIRECTION.x, lampShare);
   const castY = THREE.MathUtils.lerp(dirY, LAMP_DIRECTION.y, lampShare);
@@ -909,6 +958,7 @@ function evaluateInto(
   out.season = season;
   out.sakuraMix = sakuraMix;
   out.winterMix = winterMix;
+  out.autumnMix = autumnMix;
   out.sunElevation = sunElevation;
   out.nightFactor = nightFactor;
   out.directLightStrength = directLightStrength;
@@ -937,7 +987,7 @@ function evaluateInto(
   out.shadowStrength = shadowStrength;
   out.ambientLightColor = tmpAmbient.getHex();
   out.ambientLightIntensity = ambientLightIntensity;
-  out.sunLightIntensity = sunLightIntensity;
+  out.sunLightIntensity = (sunLightIntensity) * THREE.MathUtils.lerp(1, POND_CONFIG.autumn.sun.strength, autumnMix * (1 - nightFactor));
   out.bloomStrength = bloomStrength;
   out.koiDepthBias = w.koiDepthBias;
   return out;
@@ -988,6 +1038,7 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
     season: 'autumn',
     sakuraMix: 0,
     winterMix: 0,
+    autumnMix: 1,
     sunElevation: 0.7,
     nightFactor: 0,
     directLightStrength: 1,

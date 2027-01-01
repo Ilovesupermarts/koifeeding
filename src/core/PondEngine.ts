@@ -424,6 +424,7 @@ export class PondEngine {
       this.foliageEvents,
     );
     this.foliage.ice = this.shoreIce;
+    this.foliage.setLitterFountain(this.fountain);
     this.snow = new SnowSystem(this.pondBed.shared, this.shorelineBoulders.snowLight, {
       windAt: this.windAt,
       snowyWood: (dice, along, out) => this.foliage.snowyWood(dice, along, out),

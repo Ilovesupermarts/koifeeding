@@ -11,6 +11,7 @@ const OL = POND_CONFIG.overheadLight;
 const WM = POND_CONFIG.waterMirror;
 const SM = OL.sakura.waterMirror;
 const SNOWY = OL.winter.waterMirror;
+const FALL = POND_CONFIG.autumn.water;
 
 const WG = POND_CONFIG.waterGlare;
 const FR = POND_CONFIG.weather.rain.fineRings;
@@ -43,6 +44,7 @@ const WATER_FRAGMENT = /* glsl */ `
   uniform vec2 uCrownBlue; // blue of its leaves, from their red and green
   uniform float uSakuraMix; // 0 autumn .. 1 cherry season
   uniform float uWinterMix; // 0 .. 1 winter
+  uniform float uAutumnMix; // 0 .. 1 autumn
   uniform sampler2D uWaves;
   uniform sampler2D uRainRings; // tilt of the fine rings of rain, as seen on the screen (RainRings)
   uniform float uRainRingsOn; // 0 dry .. 1 while there are any
@@ -312,6 +314,8 @@ const WATER_FRAGMENT = /* glsl */ `
     // Under a high sun the sky sheen on calm water fades: it lay like milk over the floor and hid
     // the koi shadows.
     float highSun = smoothstep(${f(WG.highSunStart)}, ${f(WG.highSunFull)}, sunDir.y);
+    // Autumn's sun never climbs that high, but the water is as clear.
+    if (uAutumnMix > 0.0) highSun = mix(highSun, smoothstep(${f(FALL.clearFrom)}, ${f(FALL.clearFull)}, sunDir.y), uAutumnMix);
     float calmSheen = mix(0.055 + fresnel * 1.40, ${f(WG.highSunCalmSheen)}, highSun * uDirectLightStrength * (1.0 - uCloudCover));
     // Where the garden above is mirrored (4c), no even veil lies on the water as well.
     calmSheen *= 1.0 - 0.75 * uLampShare;
@@ -474,6 +478,7 @@ export class WaterSurface {
         uCrownBlue: { value: new THREE.Vector2(...CROWN_BLUE[season]) },
         uSakuraMix: { value: season === 'sakura' ? 1 : 0 },
         uWinterMix: { value: season === 'winter' ? 1 : 0 },
+        uAutumnMix: { value: season === 'autumn' ? 1 : 0 },
         uWaves: { value: waves },
         ...rainRings,
         uNoiseTex: { value: noiseTexture },
@@ -616,6 +621,7 @@ export class WaterSurface {
       );
       u.uSakuraMix.value = atm.sakuraMix;
       u.uWinterMix.value = atm.winterMix;
+      u.uAutumnMix.value = atm.autumnMix;
     }
   }
 

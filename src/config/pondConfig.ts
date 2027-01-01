@@ -940,6 +940,8 @@ export const POND_CONFIG = {
 
       /** Dappled shade on the pond floor, one soft cluster per twig. */
       shadowOpacityMax: 0.5,
+      /** Autumn's low sun would throw their shade across the whole pond: it stays nearer the bank. */
+      shadowThrow: 0.3,
       shadowSunReachScale: 0.1,
       shadowClusterSize: 1.75,
       shadowBlurPx: 3.5,
@@ -2518,6 +2520,112 @@ export const POND_CONFIG = {
   },
 
   /** Winter garden: snow and ice on stones and bamboo, and what sleeps under the water (its trees: `foliage.winterBranches`). */
+  /** What late November does to the garden (`AtmosphereState.autumnMix`); the boughs are in `foliage.branches`. */
+  autumn: {
+    /**
+     * Course of the low sun (direction towards it): its way across from right to left and how far it
+     * stands to one side at noon, its height at sunrise and at noon, and how far it stands over the
+     * far bank at sunrise and at sunset.
+     */
+    sun: {
+      across: 0.66,
+      aside: -0.16,
+      height: [0.36, 0.7] as readonly [number, number],
+      behind: [-0.5, -0.2] as readonly [number, number],
+      /** Depth of its shadows, and its strength on all that is above the water (x the other seasons'). */
+      shade: 0.72,
+      strength: 1.6,
+    },
+    /**
+     * Daylight under clear, cold autumn water: its colour, the honey of the sun's patches on the floor
+     * and the teal of the shade between them, and how clear the water is (x the usual veil).
+     */
+    water: {
+      filter: [0.74, 1.0, 0.95] as readonly [number, number, number],
+      sunlit: [1.62, 1.4, 1.02] as readonly [number, number, number],
+      shaded: [0.66, 0.92, 1.0] as readonly [number, number, number],
+      /** The patches of the last hour before sunset (and the first after sunrise). */
+      golden: [3.1, 1.62, 0.62] as readonly [number, number, number],
+      veil: 0.9,
+      /** Light the ripples gather on the floor, x what it is in the other seasons. */
+      caustics: 1.7,
+      /** Height of the sun (y of its direction) over which calm water loses its sheen. */
+      clearFrom: 0.3,
+      clearFull: 0.5,
+    },
+    /** The floor: how much is left of the algae, and the share of spots with an old leaf in the silt. */
+    floor: { algae: 0.4, leafShare: 0.55, leafAlpha: 0.8 },
+    /** Moss gone olive and gold, above the water and below it. */
+    moss: [1.42, 1.02, 0.62] as readonly [number, number, number],
+    sunkenMoss: [1.16, 0.96, 0.8] as readonly [number, number, number],
+    /** Water plants: their green, and the straw that the older ones have turned to. */
+    plants: {
+      tint: [1.02, 0.92, 0.72] as readonly [number, number, number],
+      straw: [0.25, 0.165, 0.05] as readonly [number, number, number],
+      turned: 0.62,
+    },
+    /** The bank round the fountain: tawny tips on grass and ferns, and what flowers and fruits there. */
+    bank: {
+      tips: [0.44, 0.255, 0.07] as readonly [number, number, number],
+      tawny: 0.82,
+      /** [x, y, z, size, seed] in the fountain's own axes. */
+      tsuwabuki: [
+        [-0.74, 0.34, -0.3, 0.46, 3],
+        [0.98, 0.16, 0.2, 0.44, 8],
+      ] as readonly (readonly [number, number, number, number, number])[],
+      nanten: [[0.34, 0.6, -0.52, 0.5, 5]] as readonly (readonly [number, number, number, number, number])[],
+    },
+    /** Fallen leaves on boulders, fountain, bamboo and lily pads (`LeafLitter`). */
+    litter: {
+      seed: 4219,
+      /** Room for this many, and how many may gather beyond those strewn at the start. */
+      most: 180,
+      gathers: 16,
+      /** A gust leaves at least this share of them lying. */
+      keeps: 0.72,
+      /** Dry leaves per squared radius of a stone, and soaked ones at its waterline per radius. */
+      perArea: 17,
+      soakedPerRadius: 3.2,
+      fountainRadius: 1.2,
+      /** Places tried for each leaf: the most level, in a hollow, beside others. */
+      tries: 26,
+      /** Size (x `LEAF_SCALES`), and how much smaller the smallest are. */
+      size: [0.84, 0.66] as readonly [number, number],
+      /** Level (y of the normal) at which a leaf keeps its hold, and the height up to which the rock is wet. */
+      holdsFrom: 0.66,
+      wetBelow: 0.1,
+      /** Share lying on their face. */
+      flipped: 0.34,
+      /** Where the ginkgo stands: [u, v, reach] over the view; elsewhere, its share of the leaves. */
+      ginkgoPlaces: [
+        [-1, 0.22, 0.42],
+        [-0.8, 1, 0.45],
+      ] as readonly (readonly [number, number, number])[],
+      ginkgoShare: 0.24,
+      /** Share of pads that carry one. */
+      onPads: 0.62,
+      /** Distances behind the bamboo's mouth at which one is draped over it. */
+      onBamboo: [0.62] as readonly number[],
+      /** What lying does to the colour, and the water at the rock's foot. */
+      brown: [1.5, 0.98, 0.56] as readonly [number, number, number],
+      browning: 0.62,
+      soakedTint: [0.5, 0.42, 0.42] as readonly [number, number, number],
+      soakedRoughness: 0.24,
+      /** Shadow on the ground: strength, and how far it slides from under the leaf (x the light's slant). */
+      shadow: 0.66,
+      shadowCast: 0.05,
+      /** Seconds from touching the stone to lying on it, and how far the wind lifts its rim. */
+      settleTime: 0.55,
+      stir: 0.34,
+      /** Gusts that lift leaves off the stones: weakest wind, chance of each, and most at once. */
+      liftWind: 0.3,
+      liftChance: 0.55,
+      liftMost: 3,
+      /** Share of falling leaves that head for a stone while some are missing there, and otherwise. */
+      refills: 0.4,
+      strays: 0.06,
+    },
+  },
   winter: {
     /** How snow answers to light, wherever it lies (linear colours). */
     snow: {
