@@ -530,6 +530,19 @@ export class PaneWater {
     }
   }
 
+  /** Something flat lies on the glass and takes up the water under it, within `reach` of (x, y): how much that is (mm³). */
+  public soakUp(x: number, y: number, reach: number, covers: (x: number, y: number) => boolean): number {
+    let water = this.rivulets.takeAt(x, y, reach, covers);
+    for (let i = 0; i < this.used; i++) {
+      if (this.state[i] !== ALIVE || Math.abs(this.x[i] - x) > reach || Math.abs(this.y[i] - y) > reach) continue;
+      if (!covers(this.x[i], this.y[i])) continue;
+      // (The water of one that has already joined another is counted there.)
+      if (this.into[i] < 0) water += this.volume[i] + this.owed[i];
+      this.remove(i);
+    }
+    return water;
+  }
+
   // ---- Fog -----------------------------------------------------------------------------------
 
   /** Something has left water (mm³) at a point of the glass: it stands there as a drop. */

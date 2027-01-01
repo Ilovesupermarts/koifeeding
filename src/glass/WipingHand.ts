@@ -26,8 +26,8 @@ export interface Finger {
   width: number;
   /** While drawing: it slides, or it came down to go on with the drawing. */
   draws: boolean;
-  /** It came down on the snow at the edge of the window. */
-  onSnow: boolean;
+  /** It came down on something loose on the window: snow at its edge, or a leaf. */
+  onLoose: boolean;
 }
 
 /**
@@ -43,7 +43,8 @@ export interface Finger {
  * A finger that slides over the snow on the frame (`snowAt`) brushes it off: from the start if it
  * came down on it, else as soon as it slides into it or along its edge. (A flick that begins beside
  * the snow and leads away from it still throws feed.) From then on it lies on the glass until it is
- * lifted, wherever it goes.
+ * lifted, wherever it goes. In the same way one that comes down on a wet leaf (`leafAt`) and slides
+ * pushes it along.
  *
  * Positions are CSS px from the top left corner of the picture.
  */
@@ -62,19 +63,21 @@ export class WipingHand {
     time: 0,
     width: 0,
     draws: false,
-    onSnow: false,
+    onLoose: false,
   }));
 
   /** Two fingers lie on the glass, not in the water, and wipe it. */
   public wiping = false;
   /** One finger lies on the glass: it breathes on it, and draws as soon as it slides. */
   public drawing = false;
-  /** One finger brushes snow off. */
+  /** One finger brushes snow off, or pushes a leaf along. */
   public brushing = false;
   /** There is fog to breathe on and to draw in. */
   public foggy = false;
   /** Is there snow on the window at this point (CSS px), or this close beside it (mm)? */
   public snowAt: (x: number, y: number, beside: number) => boolean = () => false;
+  /** Is there a wet leaf on the window at this point (CSS px)? */
+  public leafAt: (x: number, y: number) => boolean = () => false;
   private printing = false;
   private printDue = false;
   private nextStroke = 0;
@@ -99,7 +102,7 @@ export class WipingHand {
     // The next stroke of a drawing, or the dot on its i.
     if (this.foggy && this.nextStroke > 0) this.drawing = true;
     finger.draws = this.drawing;
-    finger.onSnow = this.snowAt(x, y, 0);
+    finger.onLoose = this.snowAt(x, y, 0) || this.leafAt(x, y);
   }
 
   /** This pointer is a finger on the screen (not a mouse passing over it). */
@@ -120,7 +123,7 @@ export class WipingHand {
     for (const f of this.fingers) if (f.id >= 0 && f.moved) sliding++;
     if (sliding < 2) {
       if (this.onGlass || !finger.moved) return;
-      this.brushing = finger.onSnow || this.snowAt(x, y, BRUSH.beside);
+      this.brushing = finger.onLoose || this.snowAt(x, y, BRUSH.beside);
       return;
     }
     this.wiping = true;
@@ -155,7 +158,7 @@ export class WipingHand {
       longest = Math.max(longest, finger.time);
       shortest = Math.min(shortest, finger.time);
       widest = Math.max(widest, finger.width);
-      onSnow ||= finger.onSnow;
+      onSnow ||= finger.onLoose;
     }
     if (!this.foggy || count === 0 || this.wiping || this.brushing || this.printing || still < count) return;
     if ((count >= TOUCH.printFingers || widest >= TOUCH.palmPx) && shortest >= TOUCH.printSec) {

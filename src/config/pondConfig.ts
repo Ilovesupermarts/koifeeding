@@ -885,6 +885,8 @@ export const POND_CONFIG = {
        * its painting from `steps` on.
        */
       sprays: {
+        /** Wood at least this thick (radius) carries a bird. */
+        perchRadius: 0.0042,
         pairs: 5,
         from: 0.2,
         room: 1.24,
@@ -1907,6 +1909,54 @@ export const POND_CONFIG = {
         landingPetals: 0,
         sipPetals: 0,
       },
+      /** Autumn's Daurian redstart: always alone, upright, and never still for long. */
+      jobitaki: {
+        count: [1, 1],
+        /** 15 cm. */
+        size: [0.54, 0.54],
+        stay: [80, 160],
+        away: [25, 60],
+        rainMax: 0.1,
+        windMax: 0.55,
+        flitSpeed: 2,
+        travelSpeed: 2.9,
+        touchdown: 0.33,
+        flight: { thrust: 16, brake: 13, grip: 22, fall: 0.35, stray: 0.2, swoop: 0, glide: 0 },
+        follow: [0.1, 0.2],
+        hop: [0.5, 1.5],
+        /** How often it looks round before it changes its perch, and for how long each time. */
+        flowers: [2, 5],
+        sipTime: [0, 0],
+        lookTime: [0.9, 2.2],
+        foothold: 0.66,
+        margin: 0.28,
+        hangChance: 0,
+        hang: [0, 0],
+        beat: 11.5,
+        bound: 0.5,
+        boundClosed: 0.3,
+        weight: 1.3,
+        twigKick: 0.4,
+        twigPress: 0.42,
+        boughShare: 0.11,
+        landingPetals: 0,
+        sipPetals: 0,
+      },
+      /** When it is out; what it picks up between the leaves on the stones (times at each, seconds each takes); and how deep it bows as its tail shivers (radians). */
+      autumn: {
+        activity: [
+          [6.4, 0],
+          [7.1, 1],
+          [11, 1],
+          [13, 0.75],
+          [15.5, 1],
+          [17.3, 0],
+        ],
+        nightMax: 0.25,
+        pecks: [2, 5],
+        peckTime: [0.5, 0.8],
+        bow: 0.34,
+      },
       /** When the birds of winter are out: calm, light days without more than a flurry of snow. */
       winter: {
         activity: [
@@ -1948,12 +1998,12 @@ export const POND_CONFIG = {
       ],
       nightMax: 0.3,
       /** Seconds until the first of a kind comes after the start or when the weather clears. */
-      firstAfter: { whiteEye: [3, 6], bulbul: [14, 28], enaga: [2, 5], kawasemi: [9, 18] },
+      firstAfter: { whiteEye: [3, 6], bulbul: [14, 28], enaga: [2, 5], kawasemi: [9, 18], jobitaki: [4, 9] },
       /**
        * How far a sitting bird may turn over to either side, measured from where its back squarely faces
        * the viewer (radians). Farther over it shows them its belly, and looks as if it lay on its back.
        */
-      backToViewer: { whiteEye: 0.75, bulbul: 0.75, enaga: 0.34, kawasemi: 0.34 },
+      backToViewer: { whiteEye: 0.75, bulbul: 0.75, enaga: 0.34, kawasemi: 0.34, jobitaki: 0.45 },
       /** White bellies show sooner: a winter bird leans out less, the further its bill or its tail already points at the viewer (radians, from .. to). */
       tippedToViewer: [0.6, 1.15],
       /** Room between the places of two birds in the boughs (× their mean length): so that each can turn and lean without touching the other, and at the least. */
@@ -1979,9 +2029,9 @@ export const POND_CONFIG = {
        * per move, seconds, distance (× length), and how far from the other the one that joins it comes
        * down before it shuffles up to it: at least, and where the twig is long enough for open wings.
        */
-      huddleChance: { whiteEye: 0.2, bulbul: 0, enaga: 0.42, kawasemi: 0 },
-      huddleTime: { whiteEye: [6, 12], bulbul: [6, 12], enaga: [11, 20], kawasemi: [6, 12] },
-      huddleGap: { whiteEye: 0.3, bulbul: 0.3, enaga: 0.31, kawasemi: 0.3 },
+      huddleChance: { whiteEye: 0.2, bulbul: 0, enaga: 0.42, kawasemi: 0, jobitaki: 0 },
+      huddleTime: { whiteEye: [6, 12], bulbul: [6, 12], enaga: [11, 20], kawasemi: [6, 12], jobitaki: [6, 12] },
+      huddleGap: { whiteEye: 0.3, bulbul: 0.3, enaga: 0.31, kawasemi: 0.3, jobitaki: 0.3 },
       huddleLanding: [0.48, 0.85],
       /** A bulbul drives white-eyes off this near its perch, and often picks theirs. */
       bullyReach: 0.75,
@@ -1989,7 +2039,7 @@ export const POND_CONFIG = {
       /** A tap or splash this close (as seen on the water) puts them up. */
       startleReach: 0.6,
       /** Side of the picture each is drawn into (pixels). */
-      pictureSize: { whiteEye: 256, bulbul: 512, enaga: 256, kawasemi: 512 },
+      pictureSize: { whiteEye: 256, bulbul: 512, enaga: 256, kawasemi: 512, jobitaki: 512 },
       /** Their brightness beside the blossoms, and the light the canopy takes from one that sits in it. */
       lightGain: 1.25,
       canopyShade: 0.1,
@@ -2007,17 +2057,17 @@ export const POND_CONFIG = {
        */
       water: {
         /** Seconds until one of a flock is thirsty: after it came, and after the last time. */
-        thirstFirst: { whiteEye: [9, 20], bulbul: [8, 17], enaga: [12, 24], kawasemi: [1e6, 1e6] },
-        thirstAgain: { whiteEye: [32, 60], bulbul: [24, 44], enaga: [28, 52], kawasemi: [1e6, 1e6] },
+        thirstFirst: { whiteEye: [9, 20], bulbul: [8, 17], enaga: [12, 24], kawasemi: [1e6, 1e6], jobitaki: [6, 12] },
+        thirstAgain: { whiteEye: [32, 60], bulbul: [24, 44], enaga: [28, 52], kawasemi: [1e6, 1e6], jobitaki: [16, 30] },
         /** They keep to the trees in heavier rain than this. */
         rainMax: 0.14,
         /** How many go down together, and seconds from one to the next. */
-        party: { whiteEye: [2, 3], bulbul: [1, 1], enaga: [2, 3], kawasemi: [1, 1] },
+        party: { whiteEye: [2, 3], bulbul: [1, 1], enaga: [2, 3], kawasemi: [1, 1], jobitaki: [1, 1] },
         follow: [0.25, 0.9],
         /** They drink within this of each other, at one stone or the next. */
         partyReach: 1.7,
         /** Heights: skimming the water, and where they pass the edge of the boughs, down and up. */
-        skim: { whiteEye: 0.32, bulbul: 0.36, enaga: 0.34, kawasemi: 0.3 },
+        skim: { whiteEye: 0.32, bulbul: 0.36, enaga: 0.34, kawasemi: 0.3, jobitaki: 0.34 },
         passDown: 2.3,
         passUp: 3.3,
         /** Clear way they keep beside the boughs. */
@@ -2026,8 +2076,8 @@ export const POND_CONFIG = {
         waryTime: [0.6, 1.5],
         lookTime: [0.25, 0.9],
         /** Gulps, and seconds each takes: bending down, bill in the water, head up to swallow. */
-        gulps: { whiteEye: [3, 5], bulbul: [2, 4], enaga: [3, 5], kawasemi: [0, 0] },
-        gulpTime: { whiteEye: [1.15, 1.5], bulbul: [1.5, 2], enaga: [1.1, 1.5], kawasemi: [1, 1] },
+        gulps: { whiteEye: [3, 5], bulbul: [2, 4], enaga: [3, 5], kawasemi: [0, 0], jobitaki: [1, 3] },
+        gulpTime: { whiteEye: [1.15, 1.5], bulbul: [1.5, 2], enaga: [1.1, 1.5], kawasemi: [1, 1], jobitaki: [1.2, 1.6] },
         /** Hops on the stone (× length): how far, how high, and seconds each takes. */
         hop: { reach: 0.38, height: 0.13, time: 0.17 },
         /**
@@ -2035,8 +2085,8 @@ export const POND_CONFIG = {
          * water, this far from the stone; white-eyes hop in from the rim of one boulder, two or three
          * side by side, and straight out again.
          */
-        bathChance: { whiteEye: 0.5, bulbul: 0.6, enaga: 0, kawasemi: 0 },
-        baths: { whiteEye: [3, 5], bulbul: [2, 3], enaga: [0, 0], kawasemi: [0, 0] },
+        bathChance: { whiteEye: 0.5, bulbul: 0.6, enaga: 0, kawasemi: 0, jobitaki: 0 },
+        baths: { whiteEye: [3, 5], bulbul: [2, 3], enaga: [0, 0], kawasemi: [0, 0], jobitaki: [0, 0] },
         bathReach: [0.8, 1.6],
         /**
          * It keeps clear of koi, and of where they will be so many seconds on. It waits for them to pass,
@@ -2048,8 +2098,8 @@ export const POND_CONFIG = {
         /** Looks round at most, while the others of its party are not there yet. */
         partyWaits: 9,
         /** Seconds it is in the water, and how fast the water slows it (1/s). */
-        washTime: { whiteEye: [0.6, 1.15], bulbul: [0.32, 0.5], enaga: [0.6, 1.15], kawasemi: [0.32, 0.5] },
-        washDrag: { whiteEye: 9, bulbul: 6.5, enaga: 9, kawasemi: 6.5 },
+        washTime: { whiteEye: [0.6, 1.15], bulbul: [0.32, 0.5], enaga: [0.6, 1.15], kawasemi: [0.32, 0.5], jobitaki: [0.6, 1.15] },
+        washDrag: { whiteEye: 9, bulbul: 6.5, enaga: 9, kawasemi: 6.5, jobitaki: 9 },
         /** Ducks of a white-eye's head and breast per second: under, and up again, water over its back. */
         ducks: 2.7,
         /** Seconds of shaking its feathers dry after the last bath, and between two, and of preening after the last. */
@@ -2057,32 +2107,35 @@ export const POND_CONFIG = {
         shakeBetween: [0.24, 0.45],
         preenTime: [2.5, 5.5],
         /** Chance that one comes or goes low over the water. */
-        lowPassChance: { whiteEye: 0, bulbul: 0.45, enaga: 0, kawasemi: 1 },
+        lowPassChance: { whiteEye: 0, bulbul: 0.45, enaga: 0, kawasemi: 1, jobitaki: 0 },
         /** Rings: a bill dipping in, a bird dropping into the water and beating it, a drop falling back. */
         sipSplash: {
           whiteEye: { size: 0.44, strength: 0.03, durationScale: 0.45 },
           bulbul: { size: 0.52, strength: 0.052, durationScale: 0.55 },
           enaga: { size: 0.44, strength: 0.03, durationScale: 0.45 },
           kawasemi: { size: 0.44, strength: 0.03, durationScale: 0.45 },
+          jobitaki: { size: 0.44, strength: 0.03, durationScale: 0.45 },
         },
         bathSplash: {
           whiteEye: { size: 0.62, strength: 0.095, durationScale: 0.65 },
           bulbul: { size: 1, strength: 0.19, durationScale: 1 },
           enaga: { size: 0.62, strength: 0.095, durationScale: 0.65 },
           kawasemi: { size: 0.86, strength: 0.21, durationScale: 1 },
+          jobitaki: { size: 0.62, strength: 0.095, durationScale: 0.65 },
         },
         washSplash: {
           whiteEye: { size: 0.5, strength: 0.05, durationScale: 0.48 },
           bulbul: { size: 0.62, strength: 0.08, durationScale: 0.6 },
           enaga: { size: 0.5, strength: 0.05, durationScale: 0.48 },
           kawasemi: { size: 0.7, strength: 0.11, durationScale: 0.7 },
+          jobitaki: { size: 0.5, strength: 0.05, durationScale: 0.48 },
         },
         dropSplash: { size: 0.42, strength: 0.006, durationScale: 0.3 },
         /** Drops thrown up: radius, how many as it goes in, per second in the water and while it shakes, share that ring. */
         dropRadius: [0.006, 0.019],
-        bathDrops: { whiteEye: 11, bulbul: 26, enaga: 11, kawasemi: 30 },
-        washDrops: { whiteEye: 52, bulbul: 70, enaga: 52, kawasemi: 70 },
-        shakeDrops: { whiteEye: 16, bulbul: 42, enaga: 16, kawasemi: 48 },
+        bathDrops: { whiteEye: 11, bulbul: 26, enaga: 11, kawasemi: 30, jobitaki: 11 },
+        washDrops: { whiteEye: 52, bulbul: 70, enaga: 52, kawasemi: 70, jobitaki: 52 },
+        shakeDrops: { whiteEye: 16, bulbul: 42, enaga: 16, kawasemi: 48, jobitaki: 16 },
         dropRings: 0.4,
         /**
          * Now and then (share of its trips down) a bulbul hovers beside the fountain's falling water and
@@ -3423,6 +3476,72 @@ export const POND_CONFIG = {
       gapHolds: 2.4,
       /** A touch reaches the pond's animals this much later (ms): it may still turn out to be a wipe. */
       handDelayMs: 120,
+    },
+    /** Autumn: wet leaves that the rain blows against the window (`WindowLeaves`). */
+    leaves: {
+      /** Only in rain from this strength on; at most so many at once: in rain, and in heavy rain. */
+      rainFrom: 0.2,
+      heavyFrom: 0.72,
+      most: [1, 2],
+      /** Seconds of rain (at half strength) until the first, and from one to the next. */
+      first: [8, 16],
+      every: [26, 52],
+      ginkgoShare: 0.2,
+      /** Side of its painting (mm; the blade fills about two thirds of it), and where it lands: across from either side, and down. */
+      size: [27, 34],
+      across: [0.14, 0.34],
+      /** How often it comes down on the left, where the boughs are and it is hard to make out. */
+      leftShare: 0.3,
+      down: [0.14, 0.46],
+      /** Its way in: seconds, and how far off it comes from (mm). */
+      fliesSec: 0.3,
+      fliesMm: [34, 60],
+      strikeDrops: 9,
+      strikeDropRadius: [0.25, 0.7],
+      /**
+       * It slides where its weight (1) and the wind (per m/s) are more than what holds it: on hardly any
+       * water, and nearly afloat. Dirt changes that from place to place, and while it slides it is less.
+       */
+      gripDry: 1.9,
+      gripWet: 0.62,
+      gripDirt: 0.5,
+      gripSliding: 0.84,
+      windPull: 0.045,
+      /** mm/s for each weight that it is pulled more than held. */
+      speed: 9,
+      /** Water under it: per mm³ that runs into it, per second of rain, in so many seconds it drains, and is dry after the rain; what it leaves per mm it slides. */
+      filmPerMm3: 0.004,
+      filmInRain: 0.06,
+      drainSec: 16,
+      drySec: 34,
+      filmPerMm: 0.008,
+      filmUnderFinger: 0.8,
+      /** What holds it is so far beside its middle at most (share of its size), for so many mm on average. */
+      pinAside: 0.24,
+      pinEveryMm: 22,
+      swing: 7,
+      /** Resistance to turning (radius of gyration, share of its size), and seconds it glides on after a finger. */
+      gyration: 0.22,
+      glidesOn: 0.5,
+      /** It gathers so much water (mm³) before that runs off its tip, in a drop that begins so far below it (mm). */
+      runsOffMm3: 9,
+      tipDropBelow: 0.9,
+      /** mm/s, once it has dried and let go. */
+      fallSpeed: 620,
+      look: {
+        /** How far the film reaches beyond its rim (share of its painting), and how thick it is there (mm). */
+        filmReach: 0.014,
+        filmHeight: 0.42,
+        /** Light that comes through it: how much of it is sky, how much gets through, how deep its colour. */
+        skyShare: 0.38,
+        through: 2,
+        saturation: 1.25,
+        /** Pockets of air between it and the glass: their size (mm), and how they look. */
+        pocketMm: 46,
+        pocketPale: 1.12,
+        pocketHaze: 0.05,
+        pocketRim: 0.13,
+      },
     },
     /** How the drops look. */
     look: {

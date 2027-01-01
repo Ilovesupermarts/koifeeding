@@ -549,6 +549,13 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     this.drifts.gather(strewn, this.bounds, this.shorelineColliders, this.fountain);
   }
 
+  /** The season's loose leaves, for those that stick to the window, and where each kind's are among them. */
+  public get loosePaintings(): LoosePaintings {
+    return this.loose;
+  }
+
+  public readonly leafPaintings = (): LeafPaintings => this.paintings;
+
   /** A ginkgo lets go of its leaves: it is heard as a soft rustle. */
   public onShower(): void {
     this.events.onCanopyGust?.(0.4);
@@ -835,6 +842,10 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   /** The blossoming boughs, for the birds (`BlossomHost`). */
   public get boughsVersion(): number {
     return this.branches.version;
+  }
+
+  public get isBare(): boolean {
+    return this.branches.isBare;
   }
 
   public get inBloom(): boolean {

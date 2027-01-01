@@ -21,21 +21,22 @@ const CFG = POND_CONFIG.fauna.birds;
 const WATER = CFG.water;
 const DIVE = CFG.dive;
 const WINTER = CFG.winter;
+const FALL = CFG.autumn;
 const { clamp, lerp, smoothstep } = THREE.MathUtils;
 
 type State = 'away' | 'fly' | 'perch' | 'wash' | 'hover';
 /** What it does on its twig (`watch`: an insect it is after); at the water it also hops, drinks and shakes its feathers dry. */
-type Act = 'look' | 'sip' | 'rest' | 'hop' | 'gulp' | 'shake' | 'watch';
+type Act = 'look' | 'sip' | 'rest' | 'hop' | 'gulp' | 'shake' | 'watch' | 'peck';
 /** Where its flight ends if not on its feet: in the water, in the air beside the fountain, or head first after a fish. */
 type Errand = 'bath' | 'pour' | 'dive';
 /** The birds of a season. */
-type Cast = 'sakura' | 'winter';
+type Cast = 'autumn' | 'sakura' | 'winter';
 /** What the wings do in the air: beat, held shut between two bursts, half drawn in as it drops, or held out still. */
 type WingWork = 'beat' | 'shut' | 'swoop' | 'glide';
 
-const CASTS: Readonly<Record<Cast, readonly BirdKind[]>> = { sakura: ['whiteEye', 'bulbul'], winter: ['enaga', 'kawasemi'] };
+const CASTS: Readonly<Record<Cast, readonly BirdKind[]>> = { autumn: ['jobitaki'], sakura: ['whiteEye', 'bulbul'], winter: ['enaga', 'kawasemi'] };
 /** Small birds in flocks, that fly side by side, huddle and flit; the others are larger and keep to themselves. */
-const SMALL: Readonly<Record<BirdKind, boolean>> = { whiteEye: true, bulbul: false, enaga: true, kawasemi: false };
+const SMALL: Readonly<Record<BirdKind, boolean>> = { whiteEye: true, bulbul: false, enaga: true, kawasemi: false, jobitaki: false };
 
 /** The birds of a season, and what draws them. */
 interface Troupe {
@@ -155,6 +156,8 @@ interface Bird extends BirdFigure {
   low: boolean;
   atEdge: boolean;
   gulps: number;
+  /** Bites it still means to take off the stone. */
+  pecks: number;
   baths: number;
   /** How often it still waits for open water to bathe in. */
   waits: number;
@@ -243,11 +246,11 @@ interface Bird extends BirdFigure {
 }
 
 /** How each kind holds its body on a perch (radians, nose up). */
-const POSTURE: Readonly<Record<BirdKind, number>> = { whiteEye: 0.24, bulbul: 0.4, enaga: 0.2, kawasemi: 0.34 };
+const POSTURE: Readonly<Record<BirdKind, number>> = { whiteEye: 0.24, bulbul: 0.4, enaga: 0.2, kawasemi: 0.34, jobitaki: 0.42 };
 /** Nose up as it brakes to land. A white belly would show too much of itself to a viewer in front of it. */
-const REARS_UP: Readonly<Record<BirdKind, number>> = { whiteEye: 0.62, bulbul: 0.62, enaga: 0.5, kawasemi: 0.55 };
+const REARS_UP: Readonly<Record<BirdKind, number>> = { whiteEye: 0.62, bulbul: 0.62, enaga: 0.5, kawasemi: 0.55, jobitaki: 0.52 };
 /** Its feathers as it sits, and as it rests (1: sleek). In winter they are puffed up against the cold. */
-const PUFFED: Readonly<Record<BirdKind, readonly [number, number]>> = { whiteEye: [1, 1.07], bulbul: [1, 1.07], enaga: [1.03, 1.12], kawasemi: [1, 1.05] };
+const PUFFED: Readonly<Record<BirdKind, readonly [number, number]>> = { whiteEye: [1, 1.07], bulbul: [1, 1.07], enaga: [1.03, 1.12], kawasemi: [1, 1.05], jobitaki: [1, 1.06] };
 const REMEMBERED = 5;
 /** Points of a way that lie lower than this (× scale) are passed level, over the water. */
 const SKIMMING = 1;
@@ -263,8 +266,8 @@ const MOST_WAITS = 3;
 /** What it puts up with instead when it joins its mate, beside which it comes down. */
 const ROUND_ITS_MATE = 0.45;
 /** Ends of a sitting bird along its body, and how far its bill comes out as it drinks (× length). */
-const TAIL_END: Readonly<Record<BirdKind, number>> = { whiteEye: -0.46, bulbul: -0.46, enaga: -0.6, kawasemi: -0.36 };
-const BILL_END: Readonly<Record<BirdKind, number>> = { whiteEye: 0.42, bulbul: 0.42, enaga: 0.36, kawasemi: 0.52 };
+const TAIL_END: Readonly<Record<BirdKind, number>> = { whiteEye: -0.46, bulbul: -0.46, enaga: -0.6, kawasemi: -0.36, jobitaki: -0.5 };
+const BILL_END: Readonly<Record<BirdKind, number>> = { whiteEye: 0.42, bulbul: 0.42, enaga: 0.36, kawasemi: 0.52, jobitaki: 0.4 };
 const SIP_REACH = 0.08;
 /** Room between two neighbours, from the middle line of the one to that of the other (× length). */
 const ELBOW_ROOM = 0.3;
@@ -289,19 +292,23 @@ const BULLY_AHEAD = 1;
 /** On a hop shorter than this (s) there is no time for that: it scares them off before it sets out. */
 const SHORT_HOP = 0.65;
 /** How fast each leaves the water (units/s, upward), and how often it flicks its tail as it sits (per second). */
-const LAUNCH: Readonly<Record<BirdKind, number>> = { whiteEye: 1.25, bulbul: 1.6, enaga: 1.25, kawasemi: 2.1 };
-const TAIL_FLICKS: Readonly<Record<BirdKind, number>> = { whiteEye: 0.2, bulbul: 0.35, enaga: 0.3, kawasemi: 0.6 };
+const LAUNCH: Readonly<Record<BirdKind, number>> = { whiteEye: 1.25, bulbul: 1.6, enaga: 1.25, kawasemi: 2.1, jobitaki: 1.4 };
+const TAIL_FLICKS: Readonly<Record<BirdKind, number>> = { whiteEye: 0.2, bulbul: 0.35, enaga: 0.3, kawasemi: 0.6, jobitaki: 0.55 };
 /** Steps along the twig: how far (× length), how high, seconds for one and between two, and how long before it leaves its mate it begins to move off. */
 const SHUFFLE = { reach: 0.17, height: 0.035, time: 0.11, pause: 0.05, ahead: 0.95 } as const;
 /** Room it keeps to the middle of the falling water, besides half its wings (× length). */
 const POUR_ROOM = 0.4;
 /** Turning on its feet: from this angle on with a hop, at most so far in one, how high (× length), how far its wings open, and seconds. */
-const TURN_HOP = { from: 0.55, most: 2, height: 0.13, wings: 0.42, time: { whiteEye: 0.13, bulbul: 0.17, enaga: 0.13, kawasemi: 0.16 } } as const;
+const TURN_HOP = { from: 0.55, most: 2, height: 0.13, wings: 0.42, time: { whiteEye: 0.13, bulbul: 0.17, enaga: 0.13, kawasemi: 0.16, jobitaki: 0.14 } } as const;
 /** Wings folded as far as this are shut (`furl`). */
 const WINGS_SHUT = 0.96;
 /** Tip of the tail behind the middle of the body, and the tail's own length (× length). */
-const TAIL_TIP: Readonly<Record<BirdKind, number>> = { whiteEye: 0.46, bulbul: 0.46, enaga: 0.6, kawasemi: 0.36 };
-const TAIL_LENGTH: Readonly<Record<BirdKind, number>> = { whiteEye: 0.28, bulbul: 0.28, enaga: 0.46, kawasemi: 0.17 };
+const TAIL_TIP: Readonly<Record<BirdKind, number>> = { whiteEye: 0.46, bulbul: 0.46, enaga: 0.6, kawasemi: 0.36, jobitaki: 0.5 };
+const TAIL_LENGTH: Readonly<Record<BirdKind, number>> = { whiteEye: 0.28, bulbul: 0.28, enaga: 0.46, kawasemi: 0.17, jobitaki: 0.33 };
+/** Where a redstart picks things up, ahead of its feet (× length). */
+const PECK_AHEAD = 0.36;
+/** Seconds a redstart's bow takes. */
+const BOW_TIME = 0.36;
 /** Heights at which the kingfisher's bill strikes the water, and nose down as it drops (radians). */
 const DIVE_FROM = 0.2;
 const DIVE_PITCH = -1.3;
@@ -350,7 +357,7 @@ const BANKING = 21;
 const BOUND = { fall: 9, pull: 8, damping: 0.25 } as const;
 
 /**
- * Birds in the boughs and at the water: one cast in the cherry season, another in winter, none in autumn.
+ * Birds in the boughs and at the water: one cast in the cherry season, another in winter, and a lone redstart in autumn.
  *
  * In the cherry boughs a flock of white-eyes comes over the pond, works through the blossoms
  * bough by bough (flitting and hopping from twig to twig, hanging out sideways to put its bills into
@@ -443,7 +450,7 @@ export class CanopyBirds {
 
   /** The boughs of another season call for other birds. They are made ready at once, and come once the last of the old ones has flown. */
   private recast({ foliage }: FaunaWorld): void {
-    const called = foliage.inBloom ? 'sakura' : foliage.clusterCount > 0 ? 'winter' : null;
+    const called = foliage.inBloom ? 'sakura' : foliage.clusterCount === 0 ? null : foliage.isBare ? 'winter' : 'autumn';
     const here = this.troupe?.cast ?? null;
     if (called !== this.called) {
       this.called = called;
@@ -612,6 +619,10 @@ export class CanopyBirds {
     if (this.troupe?.cast === 'winter') {
       if (world.winter < 0.5 || perches.length === 0 || world.night > WINTER.nightMax || world.snow > WINTER.snowMax || world.wind > cfg.windMax) return 0;
       return hourCurve(WINTER.activity, world.solarHour);
+    }
+    if (this.troupe?.cast === 'autumn') {
+      if (world.spring > 0.5 || world.winter > 0.5 || perches.length === 0 || world.night > FALL.nightMax) return 0;
+      return world.rain > cfg.rainMax || world.wind > cfg.windMax ? 0 : hourCurve(FALL.activity, world.solarHour);
     }
     if (world.spring < 0.5 || perches.length === 0 || world.night > CFG.nightMax) return 0;
     if (world.rain > cfg.rainMax || world.wind > cfg.windMax) return 0;
@@ -1740,7 +1751,7 @@ export class CanopyBirds {
       bird.tailSwing = 0.3;
       bird.tailClock = 0;
     }
-    const swing = bird.tailSwing * Math.sin(bird.tailClock * (SMALL[kind] ? 20 : 13));
+    const swing = bird.tailSwing * Math.sin(bird.tailClock * (kind === 'jobitaki' ? 36 : SMALL[kind] ? 20 : 13));
     bird.tailPitch = approach(bird.tailPitch, swing - 0.08 - 0.25 * bird.unrest + bird.tailRise, 26, dt);
     bird.tailFan = approach(bird.tailFan, 0.1 + 0.4 * bird.unrest + Math.abs(swing) * 0.5, 9, dt);
     if (bird.furl < WINGS_SHUT) {
@@ -1795,7 +1806,7 @@ export class CanopyBirds {
     // Seen along its body: so far over, its back squarely faces the viewer.
     const square = Math.atan2(pos.x * Math.cos(yaw) + (cameraZ - pos.z) * Math.sin(yaw), cameraY - pos.y);
     let most = CFG.backToViewer[kind];
-    if (kind === 'enaga' || kind === 'kawasemi') {
+    if (kind === 'enaga' || kind === 'kawasemi' || kind === 'jobitaki') {
       const ahead = Math.atan2((cameraZ - pos.z) * Math.cos(yaw) - pos.x * Math.sin(yaw), cameraY - pos.y);
       most *= 1 - smoothstep(Math.abs(ahead + pitch), CFG.tippedToViewer[0], CFG.tippedToViewer[1]);
     }
@@ -1856,6 +1867,11 @@ export class CanopyBirds {
     if (!bird.flock.here) return this.flyAway(world, bird);
     if (bird.spot) return this.nextAtWater(world, bird, bird.spot);
     if (bird.kind === 'kawasemi') return this.keepWatch(world, bird);
+    if (bird.kind === 'jobitaki') {
+      // Alone on its twig it only looks about, bowing and shivering its tail, and moves on.
+      if (bird.wish || bird.flowers-- > 0 || !this.setOff(world, bird)) this.lookAbout(bird);
+      return;
+    }
     if (bird.act === 'watch') return this.pounce(world, bird) ? undefined : this.lookAbout(bird);
     if (bird.act === 'look' && this.spy(world, bird)) return;
     if (bird.act === 'look' && bird.flowers > 0 && this.findFlower(world, bird)) {
@@ -2366,7 +2382,9 @@ export class CanopyBirds {
     // Hanging, it keeps its head level.
     bird.gazeRoll = approach(bird.gazeRoll, bird.glanceRoll - clamp(bird.roll * 0.6, -0.9, 0.9), 20, dt);
     bird.reach = approach(bird.reach, bird.tends ? AIM.reach : act === 'rest' ? -0.75 : -0.1 + 0.35 * Math.abs(bird.glancePitch) + bob, bob > 0 ? 18 : 9, dt);
-    this.nod(bird, POSTURE[kind] * (act === 'rest' ? 0.5 : 1) + 0.12 * bob, 15, dt);
+    // A redstart bows, quickly, each time its tail begins to shiver.
+    const bow = kind === 'jobitaki' && bird.tailClock < BOW_TIME ? FALL.bow * Math.sin((Math.PI * bird.tailClock) / BOW_TIME) : 0;
+    this.nod(bird, POSTURE[kind] * (act === 'rest' ? 0.5 : 1) + 0.12 * bob - bow, 15, dt);
     this.leanOut(bird, 0, 13, dt);
   }
 
@@ -2546,6 +2564,7 @@ export class CanopyBirds {
     bird.down = true;
     bird.atEdge = bird.wet = false;
     bird.gulps = spot.drink ? Math.round(randomIn(WATER.gulps[kind])) : 0;
+    bird.pecks = kind === 'jobitaki' ? Math.round(randomIn(FALL.pecks)) : 0;
     bird.waits = spot.drink ? WATER.bathWaits : WATER.partyWaits;
     bird.foothold.copy(spot.alight);
     this.takeWing(bird);
@@ -2806,6 +2825,16 @@ export class CanopyBirds {
     }
     if (act === 'shake' && bird.baths === 0) return this.rest(bird, randomIn(WATER.preenTime));
     if (kind === 'kawasemi') return this.keepWatch(world, bird);
+    if (bird.pecks > 0 && !bird.atEdge) {
+      // First what there is to eat between the leaves on the stone, looking up after every other bite.
+      if (act === 'peck' && Math.random() < 0.5) return this.lookAbout(bird);
+      bird.pecks--;
+      bird.act = 'peck';
+      bird.age = 0;
+      bird.until = randomIn(FALL.peckTime);
+      bird.yawGoal = this.peckingAt(bird, spot);
+      return;
+    }
     if (bird.gulps > 0) {
       if (!bird.atEdge) return this.hopOn(bird, spot);
       if (act === 'gulp' && Math.random() < 0.45) {
@@ -2877,6 +2906,7 @@ export class CanopyBirds {
       flutter = hop * TURN_HOP.wings;
     }
     if (act === 'gulp') this.gulp(dt, world, bird, spot);
+    else if (act === 'peck') this.peck(dt, bird, spot);
     else if (act === 'watch') this.watch(dt, bird);
     else this.lookRound(dt, bird);
     if (act === 'shake') {
@@ -2907,6 +2937,33 @@ export class CanopyBirds {
     const top = surface.heightAt(pos.x + Math.sin(yaw) * back, pos.z + Math.cos(yaw) * back);
     const lack = top + 0.04 * size - (pos.y - Math.sin(pitch) * long * size);
     bird.tailRise = approach(bird.tailRise, clamp(lack / (TAIL_LENGTH[kind] * size), 0, 1), 17, dt);
+  }
+
+  /** A way to face in which the stone lies level in front of its feet. */
+  private peckingAt({ yaw, lastFoot, size }: Bird, { surface }: ShoreSpot): number {
+    for (let i = 0; i < 6; i++) {
+      const heading = yaw + (Math.random() - 0.5) * 2.4;
+      const ground = surface.heightAt(lastFoot.x + Math.sin(heading) * PECK_AHEAD * size, lastFoot.z + Math.cos(heading) * PECK_AHEAD * size);
+      if (Math.abs(ground - lastFoot.y) < 0.12 * size) return heading;
+    }
+    return yaw;
+  }
+
+  /** One quick bite off the stone, and up again. */
+  private peck(dt: number, bird: Bird, { surface }: ShoreSpot): void {
+    const { kind, until, size, lastFoot, yaw } = bird;
+    if (this.isTurning(bird)) bird.age = Math.min(bird.age, 0.02);
+    const t = bird.age;
+    const down = smoothstep(t, 0.04, 0.2) * (1 - smoothstep(t, until - 0.26, until - 0.06));
+    this.nod(bird, lerp(POSTURE[kind], -0.5, down), 28, dt);
+    this.leanOut(bird, leanReach(kind) * 0.5 * down, 25, dt);
+    F.set(lastFoot.x + Math.sin(yaw) * PECK_AHEAD * size, 0, lastFoot.z + Math.cos(yaw) * PECK_AHEAD * size);
+    F.y = Math.max(surface.heightAt(F.x, F.z), lastFoot.y - 0.12 * size) + 0.015 * size;
+    this.aim(bird, F);
+    bird.reach = approach(bird.reach, lerp(-0.1, AIM.reach, down), 24, dt);
+    bird.gazeYaw = approach(bird.gazeYaw, AIM.yaw * down, 20, dt);
+    bird.gazePitch = approach(bird.gazePitch, AIM.pitch * down, 20, dt);
+    bird.gazeRoll = approach(bird.gazeRoll, 0, 10, dt);
   }
 
   /** Bends down, dips its bill in, then lifts its head high to let the water run down. */
@@ -3532,6 +3589,7 @@ function createBird(who: number, nth: number, flock: Flock): Bird {
     low: false,
     atEdge: false,
     gulps: 0,
+    pecks: 0,
     baths: 0,
     waits: 0,
     errand: null,

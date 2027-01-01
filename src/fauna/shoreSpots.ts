@@ -36,8 +36,8 @@ export interface PourSpot {
 }
 
 /** Highest its feet can stand to reach the water, and how far ahead of them the bill goes in (× its length). */
-const FEET_MAX: Readonly<Record<BirdKind, number>> = { whiteEye: 0.25, bulbul: 0.21, enaga: 0.2, kawasemi: 0 };
-const AHEAD: Readonly<Record<BirdKind, number>> = { whiteEye: 0.42, bulbul: 0.44, enaga: 0.38, kawasemi: 0 };
+const FEET_MAX: Readonly<Record<BirdKind, number>> = { whiteEye: 0.25, bulbul: 0.21, enaga: 0.2, kawasemi: 0, jobitaki: 0.24 };
+const AHEAD: Readonly<Record<BirdKind, number>> = { whiteEye: 0.42, bulbul: 0.44, enaga: 0.38, kawasemi: 0, jobitaki: 0.41 };
 /** Where its tail is, behind its feet (× its length). */
 const TAIL_AT = [0.3, 0.38, 0.46] as const;
 const LONG_TAIL_AT = [0.32, 0.46, 0.6] as const;
@@ -58,7 +58,7 @@ const WING_SPOTS = [-0.62, -0.3, 0, 0.3, 0.62] as const;
 /** Room between two birds that stand at the water's edge, bill to tail (× length): round a small boulder their tails meet first. */
 const SIDE_BY_SIDE = 0.2;
 /** So many of one kind find room round one boulder. */
-const PER_STONE: Readonly<Record<BirdKind, number>> = { whiteEye: 4, bulbul: 2, enaga: 4, kawasemi: 1 };
+const PER_STONE: Readonly<Record<BirdKind, number>> = { whiteEye: 4, bulbul: 2, enaga: 4, kawasemi: 1, jobitaki: 2 };
 /** Ice reaches so far beyond the stones it grows round, and its edge may be so near under a drinking bill. */
 const ICE_REACH = 0.45;
 const OPEN_WATER = -0.02;

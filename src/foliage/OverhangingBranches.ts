@@ -374,7 +374,7 @@ const LEAFY: Readonly<Record<Exclude<PondSeason, 'winter'>, CanopyLook>> = {
     twigStretch: 1,
     reach: LEAFY_REACH,
     fork: CFG.forkAngle,
-    sprigsApart: false,
+    sprigsApart: true,
     count: CFG.leafCountTarget,
     scale: [CFG.momijiScaleMin, CFG.momijiScaleMax],
     foregroundScale: CFG.foregroundLeafScale,
@@ -1417,14 +1417,19 @@ export class OverhangingBranches {
     return this.look === LOOKS.sakura;
   }
 
-  /** Places to sit: blossom clusters in spring, spots on the bare wood in winter; none in autumn. */
+  /** Whether they have lost their leaves. */
+  public get isBare(): boolean {
+    return this.look.bare;
+  }
+
+  /** Places to sit: blossom clusters in spring, spots on the wood in autumn and winter. */
   public get clusterCount(): number {
     return this.seats.length;
   }
 
   private get seats(): readonly Perch[] {
     if (this.look === LOOKS.sakura) return this.leaves;
-    return this.look.bare ? this.perches : NO_SEATS;
+    return this.look.bare || this.look.sprays ? this.perches : NO_SEATS;
   }
 
   /** On a corner sprig close to the lens: too near the viewer for anyone to sit there. */
@@ -1806,6 +1811,7 @@ export class OverhangingBranches {
       return;
     }
 
+    if (this.look.sprays) this.findPerches();
     this.spaceLeaves(rng);
     for (const leaf of this.leaves) {
       this.nodeTangent(leaf.twig.rest, TWIG_NODES, leaf.t, a);
@@ -2058,7 +2064,7 @@ export class OverhangingBranches {
       const count = Math.floor(twig.length / WINTER.perchApart);
       for (let i = 1; i <= count; i++) {
         const t = i / (count + 1);
-        if (this.woodRadius(twig, t) >= WINTER.perchRadius) this.perches.push({ twig, t });
+        if (this.woodRadius(twig, t) >= (this.look.bare ? WINTER.perchRadius : CFG.sprays.perchRadius)) this.perches.push({ twig, t });
       }
     }
   }

@@ -580,10 +580,13 @@ export class PondEngine {
       this.noiseTexture,
       supportsHalfFloat,
       this.shorelineBoulders.snowLight,
+      this.foliage.loosePaintings,
+      this.foliage.leafPaintings,
     );
     this.rainOnGlass.pixelRatio = dpr;
     this.rainOnGlass.sounds = this.audio;
     this.hand.snowAt = this.rainOnGlass.snowAt;
+    this.hand.leafAt = this.rainOnGlass.leafAt;
 
     this.composer.addPass(renderPass);
     this.composer.addPass(this.bloomPass);
@@ -681,6 +684,7 @@ export class PondEngine {
     this.snow.setSeason(season);
     this.fountain.setSeason(season);
     this.foliage.setSeason(season, this.targetAtmosphere);
+    this.rainOnGlass.dropLeaves();
     this.waterSurface.setSeason(season);
     this.atmosphereDirty = true;
     this.refreshAtmosphere(true);
