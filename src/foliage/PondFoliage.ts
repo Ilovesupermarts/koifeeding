@@ -24,6 +24,7 @@ import {
   type LeafPaintings,
 } from './FallingLeaves';
 import { createRng } from '../pond/rockGeometry';
+import { LeafDrifts } from './LeafDrifts';
 import { LeafLitter, type LitterFountain } from './LeafLitter';
 import { FLOATING_SHADOW, LeafShadows } from './LeafShadows';
 import {
@@ -390,6 +391,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   public shadowOffsetX = 0;
   public shadowOffsetZ = 0;
   public windStrength = 0.16;
+  /** Rain over the pond (`AtmosphereState.rainStrength`). */
+  public rainStrength = 0;
   public windDirX = 0.7;
   public windDirZ = 0.7;
   public bounds: PondBounds;
@@ -415,6 +418,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   private readonly branches: OverhangingBranches;
   /** Autumn: fallen leaves on stones, bamboo and pads. */
   private readonly litter: LeafLitter;
+  private readonly drifts: LeafDrifts;
   private litterFountain: LitterFountain | null = null;
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpSpin = new THREE.Vector3();
@@ -470,7 +474,10 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     this.disposableGeometries.push(leafGeometry);
     const shadowTexture = this.createSoftCircleShadowTexture(0.36);
     this.disposableTextures.push(shadowTexture);
-    this.shadows = new LeafShadows(shadowTexture, MOST_FLOATING + MOST_AIRBORNE + MOST_SUNKEN);
+    this.shadows = new LeafShadows(
+      shadowTexture,
+      MOST_FLOATING + MOST_AIRBORNE + MOST_SUNKEN + POND_CONFIG.autumn.drifts.most,
+    );
     this.strewFloatingLeaves(bounds);
 
     this.branches = new OverhangingBranches(
@@ -493,7 +500,8 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     this.sinkingLeaves = new SinkingLeaves(looseLeaves, season, shading, habitat, current, events.onSilt);
     this.sinkingLeaves.strew(bounds);
     this.litter = new LeafLitter(this.loose, this.wetness.uniforms);
-    this.surfaceGroup.add(this.litter.group, this.leafMesh, this.fallingLeaves.surfaceGroup, this.branches.surfaceGroup);
+    this.drifts = new LeafDrifts(this.loose, this.wetness.uniforms);
+    this.surfaceGroup.add(this.litter.group, this.drifts.mesh, this.leafMesh, this.fallingLeaves.surfaceGroup, this.branches.surfaceGroup);
     this.shadowGroup.add(this.padShadows.mesh, this.shadows.mesh, this.sinkingLeaves.mesh, this.branches.shadowGroup);
     this.applyMood(atm);
   }
@@ -538,6 +546,12 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   private strewLitter(): void {
     const strewn = this.season === SEASON_LEAVES.autumn ? this.paintings : null;
     this.litter.strew(strewn, this.bounds, this.habitat, this.lilyPads, this.litterFountain, this.fountain);
+    this.drifts.gather(strewn, this.bounds, this.shorelineColliders, this.fountain);
+  }
+
+  /** A ginkgo lets go of its leaves: it is heard as a soft rustle. */
+  public onShower(): void {
+    this.events.onCanopyGust?.(0.4);
   }
 
   public placeOnStone(out: THREE.Vector3): boolean {
@@ -889,6 +903,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     }
 
     this.padDrift.push(worldX, worldZ, intensity);
+    this.drifts.push(worldX, worldZ, intensity);
   }
 
   /**
@@ -1333,6 +1348,18 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     // 4. Lily pad meshes, colliders and shadows on the pond bed.
     this.poseLilyPads(dt, elapsedTime, bedShadowY);
     this.litter.update(dt, elapsedTime, this.windStrength);
+    const sunReach = bounds.bedDepth * 0.36;
+    this.drifts.update(
+      dt,
+      elapsedTime,
+      this.windStrength,
+      koiPositions,
+      this.afloat,
+      this.shadows,
+      this.shadowOffsetX * sunReach,
+      bedShadowY + 0.01,
+      this.shadowOffsetZ * sunReach,
+    );
 
     // 5. Sync post-collision drifting autumn leaf meshes and pond-bed shadows.
     const liftEase = 1 - Math.exp(-5 * dt);
@@ -1606,6 +1633,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
   }
 
   public applyMood(atm: AtmosphereState): void {
+    this.rainStrength = atm.rainStrength;
     [this.shadowOffsetX, this.shadowOffsetZ] = atm.shadowOffset;
     this.shadows.applyAtmosphere(atm);
     this.padShadows.applyAtmosphere(atm);
@@ -1622,6 +1650,7 @@ export class PondFoliage implements FallingLeafHost, LilyPadHost, PadHost, Bloss
     this.fallingLeaves.dispose();
     this.sinkingLeaves.dispose();
     this.litter.dispose();
+    this.drifts.dispose();
     this.shadows.dispose();
     this.padShadows.dispose();
     this.wetness.dispose();

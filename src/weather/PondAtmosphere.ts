@@ -641,6 +641,7 @@ interface MutableAtmosphereState {
   rainStrength: number;
   snowStrength: number;
   winterFogStrength: number;
+  autumnHazeStrength: number;
   mistStrength: number;
   windStrength: number;
   windDirX: number;
@@ -677,6 +678,14 @@ function winterFog(solarHour: number, w: Readonly<ContinuousWeatherState>): numb
   const mist = cfg.mist * smoothstep(0.38, 0.86, w.mistStrength);
   const torn = 1 - cfg.windTears * smoothstep(cfg.windFrom, 1, w.windStrength);
   return Math.max(hourCurve(cfg.hours, solarHour), overcast, mist) * torn;
+}
+
+/** Autumn mornings: the pond still holds the warmth of the summer. Not in rain, and torn off by wind. */
+function autumnHaze(solarHour: number, w: Readonly<ContinuousWeatherState>): number {
+  const { hours, mist } = POND_CONFIG.autumn.mist;
+  const { windTears, windFrom } = POND_CONFIG.winter.fog;
+  const torn = 1 - windTears * smoothstep(windFrom * 0.6, 0.8, w.windStrength);
+  return Math.max(hourCurve(hours, solarHour), mist * smoothstep(0.38, 0.86, w.mistStrength)) * torn * (1 - smoothstep(0.02, 0.2, w.rainStrength));
 }
 
 function buildWeatherTarget(inputs: AtmosphereInputs, out: ContinuousWeatherState): void {
@@ -969,6 +978,7 @@ function evaluateInto(
   out.rainStrength = w.rainStrength * (1 - winterMix);
   out.snowStrength = w.rainStrength * winterMix;
   out.winterFogStrength = winterMix > 0 ? winterMix * winterFog(canonicalHour, w) : 0;
+  out.autumnHazeStrength = autumnMix > 0 ? autumnMix * autumnHaze(canonicalHour, w) : 0;
   out.mistStrength = mistStrength;
   out.windStrength = w.windStrength;
   out.windDirX = WIND_DIR_X;
@@ -1048,6 +1058,7 @@ function createEmptyAtmosphere(): MutableAtmosphereState {
     rainStrength: 0,
     snowStrength: 0,
     winterFogStrength: 0,
+    autumnHazeStrength: 0,
     mistStrength: 0,
     windStrength: 0.16,
     windDirX: 0.707,

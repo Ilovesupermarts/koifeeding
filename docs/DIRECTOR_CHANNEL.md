@@ -19,12 +19,13 @@ Neither agent is notified automatically: the User tells the other agent when it 
 
 ## 2027-01-01 — Autumn at the level of Sakura and winter (User request) (Claude Code)
 
-**Status:** stages A1 and A2 of four are pushed on `claude/eager-gates-4xwitf`; the User asked for it to be built step by step without waiting. Checked in headless Chromium with software rendering only.
+**Status:** stages A1 to A3 of four are pushed on `claude/eager-gates-4xwitf`; the User asked for it to be built step by step without waiting. Checked in headless Chromium with software rendering only.
 
-**Picture:** [autumn-a1.jpg](./review/autumn-a1.jpg): 12:48 and 17:18, each before and after. [autumn-a2.jpg](./review/autumn-a2.jpg): the same hours, each A1 and A2.
+**Picture:** [autumn-a1.jpg](./review/autumn-a1.jpg): 12:48 and 17:18, each before and after. [autumn-a2.jpg](./review/autumn-a2.jpg): the same hours, each A1 and A2. [autumn-a3.jpg](./review/autumn-a3.jpg): dawn, a grey day and night before (above) and after (below), and a ginkgo shower.
 
 - **A1, light, water, bank, fallen leaves:** low honey-coloured sun, clear blue-teal water, gold on the floor before sunset; leaves lying on stones, bamboo and pads; yellow and brown pads with seed heads; tawny grass, *tsuwabuki* and *nanten*.
 - **A2, boughs:** airy sprays on slim twigs with the limbs in view, leaves darker under others; maples crimson outside, then orange and gold, a last green by the bank; larger clear-yellow ginkgo.
+- **A3, on the water:** rafts of leaves in the sheltered corners, parted by koi; flurries with gusts; now and then a ginkgo lets go all at once; pale-gold morning mist; crimson and gold mirrored on grey days, leaves instead of flat orange patches at night.
 - **Sakura and winter:** 15 pictures, not one pixel changed (after each stage).
 - Rules and stages: [AUTUMN_ROADMAP.md](./AUTUMN_ROADMAP.md) and Contract 17.
 

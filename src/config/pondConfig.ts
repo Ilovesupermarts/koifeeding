@@ -1215,6 +1215,21 @@ export const POND_CONFIG = {
     },
 
     /**
+     * Autumn: now and then, in still air, a ginkgo lets go: golden fans come down everywhere at once
+     * (`ShowerTuning`).
+     */
+    ginkgoShower: {
+      first: [80, 150] as readonly [number, number],
+      again: [260, 520] as readonly [number, number],
+      lasts: 16,
+      leaves: [38, 52] as readonly [number, number],
+      airborne: 24,
+      afloat: 52,
+      branchShare: 0.3,
+      windMost: 0.5,
+      rainMost: 0.05,
+    },
+    /**
      * Cherry petals and whole blossoms on their way down and afloat. Whatever is not named here is as
      * for the autumn leaves (`falling`).
      */
@@ -1344,7 +1359,11 @@ export const POND_CONFIG = {
       /** Speed (world units / s) of a leaf sliding off a shoreline boulder it came down on. */
       stoneSlideSpeed: 0.55,
       /** Leaves in the air at the same time. */
-      maxAirborne: 5,
+      maxAirborne: 9,
+      /** A gust (from this wind on) shakes a handful loose at once: how many, and seconds between them. */
+      flurryWind: 0.3,
+      flurryLeaves: [2, 5] as readonly [number, number],
+      flurryStagger: [0.14, 0.6] as readonly [number, number],
       /** Seconds before the first leaf after the app opens. */
       firstDelay: 2.5,
       /** Random pause between falls: exponential around the mean, clamped (shorter in wind). */
@@ -2647,6 +2666,77 @@ export const POND_CONFIG = {
       /** Share of falling leaves that head for a stone while some are missing there, and otherwise. */
       refills: 0.4,
       strays: 0.06,
+    },
+    /** *Fukiyose*: leaves blown together on the sheltered water (`LeafDrifts`). */
+    drifts: {
+      seed: 977,
+      most: 190,
+      /** Rafts, and leaves in each (fewest and most). */
+      portrait: [6, [11, 25]] as readonly [number, readonly [number, number]],
+      landscape: [9, [12, 26]] as readonly [number, readonly [number, number]],
+      /** Places looked at; how far round each stones and bank count as shelter, and the least of it a raft needs. */
+      tries: 1400,
+      shelterReach: 0.85,
+      shelterFrom: 0.34,
+      /** Distance between rafts, how far one spreads, and the share of its leaves that lie further out. */
+      apart: 1.25,
+      spread: 0.33,
+      strays: 0.14,
+      /** Kept clear of the falling water (x its plunge). */
+      fountainRoom: 2.6,
+      size: [0.62, 0.98] as readonly [number, number],
+      flipped: 0.36,
+      soaked: 0.5,
+      /** Shade on the leaves below, and shadow on the floor. */
+      shade: 0.5,
+      shadow: 0.17,
+      /** How the water takes them back to their place, and how it holds them (1/s², 1/s); the way a raft rides to and fro. */
+      pull: 0.2,
+      drag: 1.5,
+      sway: 0.07,
+      /** Koi part them: from this depth on, fully at that one; how far and how hard. */
+      koiDepth: [-0.95, -0.35] as readonly [number, number],
+      koiReach: 0.72,
+      koiPush: 2.6,
+      splashReach: 1.3,
+      splashPush: 0.5,
+      /** How fast they slide off pads and stones (1/s). */
+      giveWay: 4,
+    },
+    /** Golden morning mist: `[solar hour, strength]`; at least `mist` of it in misty weather. */
+    mist: {
+      hours: [
+        [0, 0],
+        [4.6, 0.05],
+        [5.8, 0.4],
+        [7.4, 0.46],
+        [8.5, 0.28],
+        [9.6, 0.08],
+        [10.4, 0],
+        [24, 0],
+      ] as ReadonlyArray<readonly [number, number]>,
+      mist: 0.5,
+      /** Light in it, and how far (0..1) the orange of the low sun pales in it to this gold: a veil of light, never brown dust. */
+      light: 2.3,
+      pale: 0.8,
+      gold: [1.3, 1.02, 0.56] as readonly [number, number, number],
+    },
+    /**
+     * What the water mirrors: lit maples by grey daylight (x the light of an open gap), and at night
+     * softer gold, with more maples standing in the openings further off.
+     */
+    mirror: {
+      dayLeaves: 2.1,
+      /** Share of that over a koi: no leaves printed on its skin. */
+      onKoi: 0.3,
+      daySky: 0.7,
+      nightSoft: 1.2,
+      nightGlow: 0.5,
+      farScale: 2.1,
+      farBlur: 0.9,
+      farHides: 0.9,
+      farLeaves: 0.55,
+      farNight: 0.1,
     },
   },
   winter: {

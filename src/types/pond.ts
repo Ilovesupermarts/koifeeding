@@ -95,6 +95,8 @@ export interface AtmosphereState extends MoodPreset {
   readonly snowStrength: number;
   /** Haze and steam rising off the winter pond (0 none .. 1): thick at dawn, burnt off by noon; 0 in the other seasons. */
   readonly winterFogStrength: number;
+  /** Autumn: golden haze and a little steam over the pond in the morning (0..1). */
+  readonly autumnHazeStrength: number;
   /** Atmospheric pond-skimming mist/fog veil density (0..1). */
   readonly mistStrength: number;
   /** Normalized surface breeze strength driving wave chop & leaf/pellet drift (0..1). */

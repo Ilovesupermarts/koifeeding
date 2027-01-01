@@ -11,6 +11,7 @@ const OL = POND_CONFIG.overheadLight;
 const WM = POND_CONFIG.waterMirror;
 const SM = OL.sakura.waterMirror;
 const SNOWY = OL.winter.waterMirror;
+const FALL_MIRROR = POND_CONFIG.autumn.mirror;
 const FALL = POND_CONFIG.autumn.water;
 
 const WG = POND_CONFIG.waterGlare;
@@ -119,7 +120,8 @@ const WATER_FRAGMENT = /* glsl */ `
   }
 
   // The light in the garden above at a place among the crowns.
-  vec3 gardenLight(vec2 at, vec4 crowns) {
+  // "koi": how much of a koi lies under it.
+  vec3 gardenLight(vec2 at, vec4 crowns, float koi) {
     float gap = 1.0 - crowns.a;
     // Trees stand in groups, with dark, clear water between their images (turned lookups: no grid shows).
     float grove = texture2D(uNoiseTex, vec2(at.x * 0.83 + at.y * 0.56, at.y * 0.83 - at.x * 0.56) * 0.036 + 0.43).r * 0.66
@@ -153,6 +155,19 @@ const WATER_FRAGMENT = /* glsl */ `
         * (${f(WM.sky * SNOWY.daySnow)} * mix(0.35, 1.0, grove) * (1.0 - uNight) * uWinterMix);
       shine = mix(shine, glow * vec3(1.0, 0.72 + 0.3 * strong, 0.42 + 0.6 * strong), uWinterMix);
       gains = mix(gains, vec3(${f(SNOWY.glow)}, ${f(SNOWY.glow * SNOWY.backlit)}, ${f(SNOWY.leaves)}), uWinterMix);
+    }
+    if (uAutumnMix > 0.0) {
+      // Autumn: more maples stand behind the openings, smaller, turned and out of focus, so that no
+      // gap is ever one flat patch of light. By grey daylight all of them show their colours.
+      vec4 further = texture2D(uGardenAbove, vec2(at.x * 0.6 - at.y * 0.8, at.y * 0.6 + at.x * 0.8) * ${f(FALL_MIRROR.farScale / WM.tile)} + 0.31, ${f(FALL_MIRROR.farBlur)});
+      vec3 farLeaf = crownColor(further);
+      float hides = ${f(FALL_MIRROR.farHides)} * smoothstep(0.04, 0.5, further.a);
+      float day = uLampShare * mix(0.35, 1.0, grove) * (1.0 - uNight) * ${f(WM.sky)};
+      light *= mix(1.0, ${f(FALL_MIRROR.daySky)} * (1.0 - hides), uAutumnMix);
+      light += (leaf + farLeaf * (gap * ${f(FALL_MIRROR.farLeaves)})) * uSkyReflectColor
+        * (day * ${f(FALL_MIRROR.dayLeaves)} * mix(1.0, ${f(FALL_MIRROR.onKoi)}, koi) * uAutumnMix);
+      shine *= mix(1.0, ${f(FALL_MIRROR.nightGlow)} * (1.0 - hides), uAutumnMix);
+      shine += farLeaf * (crowns.b * mix(0.4, 1.0, grove) * uNight * ${f(FALL_MIRROR.farNight)} * uAutumnMix);
     }
     light += uLampColor * (uLampLevel * uLampWarmth) * (shine * (gap * gains.x)
       + leaf * (glow * gains.y + mix(0.12, 1.0, grove) * gains.z));
@@ -271,7 +286,7 @@ const WATER_FRAGMENT = /* glsl */ `
     // Wind softens it: ripples too fine to draw ruffle the water. Over a koi the eye is on the fish
     // and the garden far out of focus: soft light glides over it, and no outline looks like a mark.
     vec2 overhead = vWorldPos.xz + reflectDir.xz / max(reflectDir.y, 0.3) * ${f(WM.height)};
-    vec4 crowns = texture2D(uGardenAbove, overhead * ${f(1 / WM.tile)}, ${f(WM.blur)} + uWindStrength * ${f(WM.ruffledBlur)} + koi * ${f(WM.koiSoft)});
+    vec4 crowns = texture2D(uGardenAbove, overhead * ${f(1 / WM.tile)}, ${f(WM.blur)} + uWindStrength * ${f(WM.ruffledBlur)} + koi * ${f(WM.koiSoft)} + uAutumnMix * uNight * ${f(FALL_MIRROR.nightSoft)});
 
     // Soft overhanging garden canopy framing anchored organically around the pond perimeter
     // (swaying gently with the breeze rather than sliding across the center of the water).
@@ -343,7 +358,7 @@ const WATER_FRAGMENT = /* glsl */ `
     //     or it would be lost on pale skin and seem to end at the fish's outline (black stays black).
     vec3 mirrored = vec3(0.0);
     if (uLampShare > 0.001 || uLampLevel > 0.001) {
-      mirrored = fresnel * gardenLight(overhead, crowns);
+      mirrored = fresnel * gardenLight(overhead, crowns, koi);
       if (uWinterMix > 0.0) {
         mirrored *= mix(1.0, mix(${f(SNOWY.velvet[0])}, 1.0, smoothstep(${f(SNOWY.velvet[1])}, ${f(SNOWY.velvet[2])}, screenUv.y)), uWinterMix * uNight);
       }

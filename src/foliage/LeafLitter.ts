@@ -125,7 +125,7 @@ export class LeafLitter {
     const blade = new THREE.PlaneGeometry(1, 1, 6, 6).rotateX(-Math.PI / 2);
     blade.setAttribute('aBend', this.bend);
     blade.setAttribute('aLook', this.look);
-    this.mesh = new THREE.InstancedMesh(blade, this.createMaterial(loose, wet), CFG.most);
+    this.mesh = new THREE.InstancedMesh(blade, createLyingLeafMaterial(loose, wet, this.uStir, this.uTime, false), CFG.most);
     this.mesh.renderOrder = 14.4;
 
     const patch = new THREE.PlaneGeometry(1.24, 1.24, 4, 4).rotateX(-Math.PI / 2);
@@ -523,93 +523,6 @@ export class LeafLitter {
     instanceMatrix.needsUpdate = true;
   }
 
-  private createMaterial(loose: LoosePaintings, wet: WetLeafUniforms): THREE.MeshStandardMaterial {
-    const material = new THREE.MeshStandardMaterial({
-      transparent: true,
-      depthWrite: false,
-      alphaTest: 0.14,
-      roughness: 0.66,
-      metalness: 0,
-      side: THREE.DoubleSide,
-      forceSinglePass: true,
-    });
-    material.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, wet, loose, { uStir: this.uStir, uLitterTime: this.uTime });
-      const varyings = /* glsl */ `
-        varying vec2 vPlane;
-        flat varying vec4 vLook; // painting, wet, old, +1 upper face up (-1 underside)
-        varying vec3 vBladeX;
-        varying vec3 vBladeZ;
-        varying float vLeafHeight;
-      `;
-      shader.vertexShader = shader.vertexShader
-        .replace(
-          '#include <common>',
-          `#include <common>
-          attribute vec4 aBend; // shape of the blade, and how freely its rim stirs in the wind
-          attribute vec4 aLook;
-          uniform float uStir;
-          uniform float uLitterTime;
-          ${varyings}
-          ${LEAF_BEND_GLSL}`,
-        )
-        .replace(
-          '#include <beginnormal_vertex>',
-          /* glsl */ `
-          vPlane = position.xz;
-          vLook = aLook;
-          float stir = uStir * aBend.w * sin(uLitterTime * 9.0 + instanceMatrix[3].x * 7.0 + instanceMatrix[3].z * 11.0 + position.x * 2.0);
-          vec3 bend = aBend.xyz + vec3(0.7, 0.5, 0.4) * max(stir, 0.0);
-          vec2 blade = onBlade(position.xz, 0.5);
-          vec2 slope = bladeSlope(blade, bend);
-          vec3 objectNormal = normalize(vec3(-slope.x, 1.0, -slope.y));`,
-        )
-        .replace(
-          '#include <begin_vertex>',
-          /* glsl */ `
-          vec3 transformed = vec3(position.x, bladeHeight(blade, bend), position.z);
-          mat3 turn = mat3(normalize(instanceMatrix[0].xyz), normalize(instanceMatrix[1].xyz), normalize(instanceMatrix[2].xyz));
-          vBladeX = turn * vec3(1.0, slope.x, 0.0);
-          vBladeZ = turn * vec3(0.0, slope.y, 1.0);
-          vLeafHeight = (instanceMatrix * vec4(transformed, 1.0)).y;`,
-        );
-      shader.fragmentShader = shader.fragmentShader
-        .replace(
-          '#include <common>',
-          `#include <common>\n${varyings}\nuniform sampler2DArray uLoose;\nuniform float uLooseWet;\n${LEAF_UNDERSIDE_GLSL}\n${WATERLINE_GLSL}\n${WET_LEAF_GLSL}`,
-        )
-        .replace(
-          '#include <map_fragment>',
-          /* glsl */ `
-          // Lying on its face it is the same leaf, seen from its other side.
-          vec2 plane = vec2(vPlane.x * vLook.w, vPlane.y);
-          Bead bead = noBead();
-          if (uWetness > 0.0) {
-            bead = beadOn(plane, uLooseWet + vLook.x, vBladeX * vLook.w, vBladeZ, normalize(vViewPosition * mat3(viewMatrix)), 0.0);
-          }
-          vec2 leafUv = vec2(plane.x, -plane.y) + 0.5 + vec2(bead.shift.x, -bead.shift.y);
-          diffuseColor *= texture(uLoose, vec3(leafUv, vLook.x));
-          if (vLeafHeight < -0.002) discard;
-          if (vLook.w < 0.0) diffuseColor.rgb = leafUnderside(diffuseColor.rgb);
-          // The longer it has lain, the browner; where the water licks at it, dark and glossy.
-          float grey = dot(diffuseColor.rgb, vec3(0.4, 0.45, 0.15));
-          diffuseColor.rgb = mix(diffuseColor.rgb, grey * ${v3(CFG.brown)}, vLook.z * ${f(CFG.browning)});
-          diffuseColor.rgb *= mix(vec3(1.0), ${v3(CFG.soakedTint)}, vLook.y);`,
-        )
-        .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix(roughness, ${f(CFG.soakedRoughness)}, vLook.y);`)
-        .replace(
-          '#include <opaque_fragment>',
-          /* glsl */ `
-          if (uWetness > 0.0) outgoingLight = wetLeaf(outgoingLight, bead, 1.0);
-          outgoingLight *= waterlineShade(vLeafHeight);
-          diffuseColor.a *= waterlineCut(vLeafHeight);
-          #include <opaque_fragment>`,
-        );
-    };
-    material.customProgramCacheKey = () => 'leaf-litter';
-    return material;
-  }
-
   /** The leaf's own outline, blurred and slid away from the light, on the ground it lies on. */
   private createShadowMaterial(loose: LoosePaintings): THREE.ShaderMaterial {
     return new THREE.ShaderMaterial({
@@ -684,4 +597,109 @@ function restOn(heightAt: HeightAt, x: number, z: number, r: number, normal: THR
   normal.set(-slopeX / (4 * r * r), 1, -slopeZ / (4 * r * r)).normalize();
   hollow = THREE.MathUtils.clamp(sum / 8 - middle, -0.06, 0.06);
   return Math.max(middle, (sum / 8) * 0.7 + highest * 0.3 - 0.01);
+}
+
+/** Shade of a floating leaf on those it lies on, in the room round its painting. */
+const AFLOAT_SHADE = /* glsl */ `
+        float soft = smoothstep(0.06, 0.8, textureLod(uLoose, vec3(leafUv, vLook.x), 3.6).a) * ${f(POND_CONFIG.autumn.drifts.shade)};
+        float whole = diffuseColor.a + soft * (1.0 - diffuseColor.a);
+        diffuseColor.rgb *= diffuseColor.a / max(whole, 0.01);
+        diffuseColor.a = whole;`;
+
+/**
+ * Leaves lying on something: painted, bent as the instance says, browned and soaked. `afloat`: on the
+ * water, where each also lays a soft shade on whatever lies under its rim.
+ */
+export function createLyingLeafMaterial(
+  loose: LoosePaintings,
+  wet: WetLeafUniforms,
+  uStir: THREE.IUniform<number>,
+  uLitterTime: THREE.IUniform<number>,
+  afloat: boolean,
+): THREE.MeshStandardMaterial {
+  const material = new THREE.MeshStandardMaterial({
+    transparent: true,
+    depthWrite: false,
+    alphaTest: afloat ? 0.01 : 0.14,
+    roughness: 0.66,
+    metalness: 0,
+    side: THREE.DoubleSide,
+    forceSinglePass: true,
+  });
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, wet, loose, { uStir, uLitterTime });
+    const varyings = /* glsl */ `
+      varying vec2 vPlane;
+      flat varying vec4 vLook; // painting, wet, old, +1 upper face up (-1 underside)
+      varying vec3 vBladeX;
+      varying vec3 vBladeZ;
+      varying float vLeafHeight;
+    `;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+        attribute vec4 aBend; // shape of the blade, and how freely its rim stirs in the wind
+        attribute vec4 aLook;
+        uniform float uStir;
+        uniform float uLitterTime;
+        ${varyings}
+        ${LEAF_BEND_GLSL}`,
+      )
+      .replace(
+        '#include <beginnormal_vertex>',
+        /* glsl */ `
+        vPlane = position.xz;
+        vLook = aLook;
+        float stir = uStir * aBend.w * sin(uLitterTime * 9.0 + instanceMatrix[3].x * 7.0 + instanceMatrix[3].z * 11.0 + position.x * 2.0);
+        vec3 bend = aBend.xyz + vec3(0.7, 0.5, 0.4) * max(stir, 0.0);
+        vec2 blade = onBlade(position.xz, 0.5);
+        vec2 slope = bladeSlope(blade, bend);
+        vec3 objectNormal = normalize(vec3(-slope.x, 1.0, -slope.y));`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+        vec3 transformed = vec3(position.x, bladeHeight(blade, bend), position.z);
+        mat3 turn = mat3(normalize(instanceMatrix[0].xyz), normalize(instanceMatrix[1].xyz), normalize(instanceMatrix[2].xyz));
+        vBladeX = turn * vec3(1.0, slope.x, 0.0);
+        vBladeZ = turn * vec3(0.0, slope.y, 1.0);
+        vLeafHeight = (instanceMatrix * vec4(transformed, 1.0)).y;`,
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>\n${varyings}\nuniform sampler2DArray uLoose;\nuniform float uLooseWet;\n${LEAF_UNDERSIDE_GLSL}\n${WATERLINE_GLSL}\n${WET_LEAF_GLSL}`,
+      )
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `
+        // Lying on its face it is the same leaf, seen from its other side.
+        vec2 plane = vec2(vPlane.x * vLook.w, vPlane.y);
+        Bead bead = noBead();
+        if (uWetness > 0.0) {
+          bead = beadOn(plane, uLooseWet + vLook.x, vBladeX * vLook.w, vBladeZ, normalize(vViewPosition * mat3(viewMatrix)), 0.0);
+        }
+        vec2 leafUv = vec2(plane.x, -plane.y) + 0.5 + vec2(bead.shift.x, -bead.shift.y);
+        diffuseColor *= texture(uLoose, vec3(leafUv, vLook.x));
+        if (vLeafHeight < -0.002) discard;
+        if (vLook.w < 0.0) diffuseColor.rgb = leafUnderside(diffuseColor.rgb);
+        // The longer it has lain, the browner; where the water licks at it, dark and glossy.
+        float grey = dot(diffuseColor.rgb, vec3(0.4, 0.45, 0.15));
+        diffuseColor.rgb = mix(diffuseColor.rgb, grey * ${v3(CFG.brown)}, vLook.z * ${f(CFG.browning)});
+        diffuseColor.rgb *= mix(vec3(1.0), ${v3(CFG.soakedTint)}, vLook.y);
+        ${afloat ? AFLOAT_SHADE : ''}`,
+      )
+      .replace('#include <roughnessmap_fragment>', `float roughnessFactor = mix(roughness, ${f(CFG.soakedRoughness)}, vLook.y);`)
+      .replace(
+        '#include <opaque_fragment>',
+        /* glsl */ `
+        if (uWetness > 0.0) outgoingLight = wetLeaf(outgoingLight, bead, 1.0);
+        outgoingLight *= waterlineShade(vLeafHeight);
+        diffuseColor.a *= waterlineCut(vLeafHeight);
+        #include <opaque_fragment>`,
+      );
+  };
+  material.customProgramCacheKey = () => `leaf-litter-${afloat}`;
+  return material;
 }
